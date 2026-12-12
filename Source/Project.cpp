@@ -81,6 +81,22 @@ int Project::addTrack (const juce::String& name)
     return (int) tracks.size() - 1;
 }
 
+int Project::addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId)
+{
+    if (fromTrack < 0 || fromTrack >= numTracks()) return -1;
+    const auto base = tracks[(size_t) fromTrack].name;
+    auto name = base + " Take " + juce::String (takeNumber);
+    for (int n = 2; std::any_of (tracks.begin(), tracks.end(), [&] (const Track& t) { return t.name == name; }); ++n)
+        name = base + " Take " + juce::String (takeNumber) + " (" + juce::String (n) + ")";
+    const int i = addTrack (name);
+    if (i < 0) return -1;
+    riff.takes[(size_t) i] = takeId;
+    auto& m = riff.mix[(size_t) i];
+    m = riff.mix[(size_t) fromTrack];
+    m.mute = true; m.solo = false;
+    return i;
+}
+
 void Project::removeTrack (int index)
 {
     if (index < 0 || index >= (int) tracks.size() || tracks.size() <= 1) return;
@@ -213,7 +229,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
-    o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countIn); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
+    o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
     // Mix, drum lane and tone are kept per riff. The song-level copies (from the first riff) are
     // only there so versions before 1.8.8 can still open the file.
     const Riff* first = p.riffs.empty() ? nullptr : &p.riffs.front();
@@ -308,7 +324,9 @@ static void projectFromVar (Project& p, const juce::var& v)
     // Songs from before 1.9.5 had no room: they stay dry.
     p.drumRoom = v.getProperty ("drumRoom", "dry").toString();
     p.drumRoomLevel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("drumRoomLevel", 0.35));
-    p.countIn = v.getProperty ("countIn", true);
+    p.countInBars = v.hasProperty ("countInBars") ? juce::jlimit (0, 4, (int) v.getProperty ("countInBars", 1))
+                                                  : ((bool) v.getProperty ("countIn", true) ? 1 : 0);   // before 2.1: on/off
+    p.loopTakes = v.getProperty ("loopTakes", false);
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
     if (auto* a = v["tracks"].getArray(); a && ! a->isEmpty())
         p.tracks.assign ((size_t) juce::jmin (kMaxTracks, a->size()), Track());

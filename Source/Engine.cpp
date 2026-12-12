@@ -731,6 +731,7 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
 void AudioEngine::stop()
 {
     const bool was = playing.load() || recActive.load();
+    const bool wasLoop = recLoop && recActive.load();
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
         playing.store (false);
@@ -740,7 +741,46 @@ void AudioEngine::stop()
         rackRiffIdx = -1;
     }
     drumAllOff.store (true);          // the drum plugin lets go of anything still sounding
+    if (wasLoop)
+    {
+        harvestLoop (true);
+        recLoop = false;
+        if (onLoopFinished) onLoopFinished (recRiffId, recTrack, recLoopPasses);
+    }
+    recLoop = false;
     if (was && onTransportChanged) onTransportChanged();
+}
+
+// Copies each finished pass out of the loop-recording ring into a new take. With final (after stop),
+// a pass the transport finished playing whose last few ms (the round-trip latency) hadn't come back
+// in yet is kept too, padded with silence; a pass cut short is dropped.
+void AudioEngine::harvestLoop (bool final)
+{
+    if (! recLoop || project == nullptr || recLength <= 0) return;
+    const int cap = recBuffer.getNumSamples();
+    for (;;)
+    {
+        const juce::int64 written = recWritten.load();
+        const juce::int64 start = recOffset + (juce::int64) recLoopPasses * recLength, end = start + recLength;
+        const bool whole = written >= end;
+        if (! whole && ! (final && written >= end - recLat)) return;
+        if (written - start > cap) { ++recLoopPasses; continue; }     // fell too far behind: that pass is lost
+        const int have = (int) std::min<juce::int64> (recLength, written - start);
+        juce::AudioBuffer<float> copy (2, (int) recLength);
+        copy.clear();
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const int from = (int) (start % cap);
+            const int first = std::min (have, cap - from);
+            copy.copyFrom (ch, 0, recBuffer, ch, from, first);
+            if (have > first) copy.copyFrom (ch, first, recBuffer, ch, 0, have - first);
+        }
+        const auto id = newId();
+        project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load() };
+        const int pass = recLoopPasses++;
+        if (onLoopTake) onLoopTake (recRiffId, recTrack, pass, id);
+        if (! whole) return;
+    }
 }
 
 void AudioEngine::setLoopRiff (const juce::String& id)
@@ -752,7 +792,7 @@ void AudioEngine::setLoopRiff (const juce::String& id)
     transport.loopRiff = juce::jmax (0, s->indexOf (id));
 }
 
-bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error)
+bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop)
 {
     if (! project) return false;
     if (! inputOn.load()) { error = "Turn on your guitar input first"; return false; }
@@ -764,17 +804,21 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     if (idx < 0) { error = "Riff not found"; return false; }
     const juce::int64 length = s->riffs[(size_t) idx].length;
     const auto& rr = s->riffs[(size_t) idx];
-    const juce::int64 preroll = project->countIn ? std::llround (s->sr * 60.0 / rr.bpm * rr.beatsPerBar) : 0;
+    const juce::int64 preroll = std::llround (s->sr * 60.0 / rr.bpm * rr.beatsPerBar * juce::jlimit (0, 4, project->countInBars));
     const juce::int64 lat = std::max<juce::int64> (0, roundTripLatency() + (juce::int64) std::llround (project->latencyOffsetMs * s->sr / 1000.0));
-    recBuffer.setSize (2, (int) (preroll + lat + length + maxBlock + 16), false, true, false);
+    if (length <= 0) { error = "This riff has no length"; return false; }
+    // loop: a ring holding a few passes (the message thread empties it 30 times a second)
+    const juce::int64 size = loop ? 3 * length + (juce::int64) s->sr : preroll + lat + length + maxBlock + 16;
+    recBuffer.setSize (2, (int) size, false, true, false);
     recBuffer.clear();
     recRiffId = riffId; recTrack = track; recOffset = preroll + lat; recLength = length;
+    recLoop = loop; recLat = lat; recLoopPasses = 0; recWritten.store (0);
     loopRiffId = riffId;
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
         transport = Transport();
         rackRiffIdx = -1;
-        transport.mode = PlayMode::recordOnce;
+        transport.mode = loop ? PlayMode::loop : PlayMode::recordOnce;
         transport.loopRiff = idx;
         transport.preroll = transport.prerollTotal = preroll;
         renderer.reset();
@@ -782,7 +826,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
         recActive.store (true);
         playing.store (true);
     }
-    currentMode = PlayMode::recordOnce;
+    currentMode = loop ? PlayMode::loop : PlayMode::recordOnce;
     if (onTransportChanged) onTransportChanged();
     return true;
 }
@@ -820,6 +864,7 @@ AudioEngine::Position AudioEngine::getPosition()
 void AudioEngine::timerCallback()
 {
     rackProc->collectGarbage();
+    if (recLoop && recActive.load()) harvestLoop (false);
     if (recDone.load())
     {
         juce::AudioBuffer<float> copy;
@@ -967,7 +1012,16 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
     }
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
-        if (recActive.load())
+        if (recActive.load() && recLoop)
+        {
+            const int cap = recBuffer.getNumSamples();
+            const juce::int64 at = recWritten.load();
+            const int from = (int) (at % cap), first = std::min (n, cap - from);
+            recBuffer.copyFrom (0, from, f0, first); recBuffer.copyFrom (1, from, f1, first);
+            if (n > first) { recBuffer.copyFrom (0, 0, f0 + first, n - first); recBuffer.copyFrom (1, 0, f1 + first, n - first); }
+            recWritten.store (at + n);
+        }
+        else if (recActive.load())
         {
             const int m = (int) std::min<juce::int64> (n, recBuffer.getNumSamples() - recPos);
             if (m > 0) { recBuffer.copyFrom (0, (int) recPos, f0, m); recBuffer.copyFrom (1, (int) recPos, f1, m); }

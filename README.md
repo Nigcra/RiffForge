@@ -90,7 +90,7 @@ Turn the launch check on or off under **SETTINGS → App updates**, or in the up
 RiffForge has to be able to write to the folder it's installed in. On macOS, keep RiffForge.app in your Applications folder; when it runs from Downloads or a disk image, macOS gives it a read-only copy. If RiffForge can't replace itself, the update window says why and offers the download page instead. On Linux, updates work for the AppImage and the zip build, and use `curl` or `wget`.
 
 ## Features
-- **Riff workflow:** each riff loops over up to 16 layers. Add or delete layers, copy and paste them between riffs, one-bar count-in, undo, and notes per riff.
+- **Riff workflow:** each riff loops over up to 16 layers. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), undo, and notes per riff.
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
 - **Your plugins:** hosts VST3 (and Audio Units on macOS) after the built-in rack. Plugin settings are saved inside the project.
 - **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (4 types), compressor, chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 7 factory presets, your own presets, and A/B tone slots. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000).
@@ -162,7 +162,10 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type.
 - **Every riff has its own tempo, length and time signature,** so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the settings of the riff you had selected.
 - **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) and **COPY TO ALL RIFFS** (on AMP RACK) copy this riff's settings to every riff when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
-- LEAD IN (count-in), ARM (which layer records next), METRONOME, and a yellow **riff notes** pad saved with each riff.
+- **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
+- **ARM:** which layer records next.
+- **TAKES:** **SINGLE** records one pass of the riff. **LOOP** keeps the riff going and records pass after pass until you press stop. Take 1 goes on the armed layer, and each take after it gets a new layer ("Rhythm Take 2", "Rhythm Take 3"...) with the same volume and pan. The extra layers start muted so they don't all play at once: solo one to hear it, and keep or delete whichever you like. A pass you stop partway through is dropped, and **Undo** removes the whole session.
+- METRONOME, and a yellow **riff notes** pad saved with each riff.
 - **TAP TEMPO** opens a window: click or tap the pad (or press Space) in time with the beat, at least 4 times. It shows the tempo as you go and starts over if you pause for 2 seconds. Choose **USE** to apply it or **KEEP CURRENT** to leave the tempo as it was. Tempo is shared by the whole song.
 
   <img src="docs/screenshots/tap-tempo.png" width="360" alt="Tap Tempo window">
@@ -193,7 +196,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 1. **Settings:** pick your interface and a buffer of 64–256 samples, then turn **INPUT** on (use headphones).
 2. Dial in a tone on **AMP RACK** (pick a classic amp, the example NAM capture, or get captures from TONE3000), or add plugin amps on **PLUGINS**. Click **Scan for plugins...** once first.
 3. Pick a drum pattern on **VIRTUAL DRUMMER** (open **PATTERN** and choose a genre).
-4. Choose a layer with **ARM** (or keys 1–8) and press the red record button.
+4. Choose a layer with **ARM** (or keys 1–8) and press the red record button. Set **TAKES** to **LOOP** to keep recording takes until you press stop.
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
@@ -315,7 +318,7 @@ cmake -S . -B build -DRIFFFORGE_TESTS=ON
 cmake --build build --config Release --target RiffForgeTests
 build/RiffForgeTests_artefacts/Release/RiffForgeTests
 ```
-The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat. They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
+The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat, including in every take of a loop recording. They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
 
 ## Code layout
 ```

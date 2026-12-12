@@ -128,7 +128,11 @@ private:
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
     LcdNumber tempo { 40, 300, 1 }, length { 1, 32, 1 }, signature { 2, 7, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
-    juce::ComboBox leadIn, armSel;
+    juce::ComboBox leadIn, armSel, takesSel;
+    // loop recording: what this session changed, for its Undo
+    struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; } loopSession;
+    void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
+    void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
     juce::TextEditor notes;
     RiffProgress progress { st };

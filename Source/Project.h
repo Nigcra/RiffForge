@@ -104,7 +104,9 @@ struct Project
     juce::String drumKit = "Black Pearl"; // Virtual Drummer kit for the whole song (see Kits::names)
     juce::String bassInstrument = "Growlybass Lite";   // Virtual Bassist sound for the whole song (see Bass.h)
     int bpm = 120, beatsPerBar = 4;       // defaults for new riffs (and for files saved before riffs had their own)
-    bool metronome = true, countIn = true;
+    bool metronome = true;
+    int countInBars = 1;         // LEAD IN: 0 (none) to 4 bars of count-in before recording
+    bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
     std::vector<Track> tracks;            // the layers (shared by every riff)
     std::vector<Riff> riffs;
@@ -132,6 +134,10 @@ struct Project
     int numTracks() const { return (int) tracks.size(); }
     void normalise();                                  // keep every riff's take list in step with the layers
     int addTrack (const juce::String& name);           // returns the new index, -1 if at the limit
+    // Loop recording: a new layer for take number `takeNumber` (2, 3...) of layer `fromTrack` in `riff`,
+    // named "<layer> Take N", with that layer's volume and pan, muted in this riff so the takes don't
+    // all play at once. Returns its index, -1 at the layer limit.
+    int addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId);
     void removeTrack (int index);                      // removes the layer from every riff
     juce::String nextTrackName() const;
 

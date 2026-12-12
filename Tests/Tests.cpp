@@ -761,7 +761,7 @@ int main (int argc, char** argv)
             AudioEngine eng;
             FakeDevice dev;
             Project q = Project::createDemo();
-            q.countIn = false; q.metronome = false; q.drumKit = def.id;
+            q.countInBars = 0; q.metronome = false; q.drumKit = def.id;
             auto& r = q.riffs[0];
             r.bars = 1; resizePattern (r.drums, 16);
             for (auto& lane : r.drums.pattern) std::fill (lane.begin(), lane.end(), (uint8_t) 0);
@@ -1122,7 +1122,7 @@ int main (int argc, char** argv)
         AudioEngine eng;
         FakeDevice dev;
         Project proj = Project::createDemo();
-        proj.countIn = false; proj.metronome = false;
+        proj.countInBars = 0; proj.metronome = false;
         for (auto& r : proj.riffs) { r.bars = 1; r.drums.enabled = false; }
         proj.riffs[0].rack.amp.gain = 2.0f;
         proj.riffs[1].rack.amp.gain = 9.0f;
@@ -1150,7 +1150,7 @@ int main (int argc, char** argv)
         AudioEngine eng;
         FakeDevice dev;
         Project proj = Project::createDemo();
-        proj.countIn = false; proj.metronome = false;
+        proj.countInBars = 0; proj.metronome = false;
         proj.riffs[0].bars = 1;                       // 2 s at 120 BPM
         proj.riffs[0].drums.enabled = false;
         for (auto& r : proj.riffs) r.rack = factoryPresets().back().second;   // DI: input passes through unchanged
@@ -1205,6 +1205,129 @@ int main (int argc, char** argv)
         }
         eng.audioDeviceStopped();
         eng.shutdown();
+    }
+
+    // ---- loop recording: pass after pass until stop, each a take; and a longer lead-in
+    for (const int leadBars : { 0, 2 })
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = leadBars; proj.metronome = false;
+        proj.riffs[0].bars = 1;                       // 2 s at 120 BPM = 96000 samples
+        proj.riffs[0].drums.enabled = false;
+        for (auto& r : proj.riffs) r.rack = factoryPresets().back().second;
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        eng.setInputEnabled (true);
+        eng.setMonitor (false);
+        struct Got { int track, pass; juce::String id; };
+        std::vector<Got> got;
+        int finished = -1;
+        bool singleCalled = false;
+        eng.onTakeRecorded = [&] (juce::String, int, juce::String, juce::String) { singleCalled = true; };
+        eng.onLoopTake = [&] (juce::String, int t, int pass, juce::String id) { got.push_back ({ t, pass, id }); };
+        eng.onLoopFinished = [&] (juce::String, int, int n) { finished = n; };
+        juce::String err;
+        CHECK (eng.record (1, proj.riffs[0].id, err, true), "loop recording starts " + err);
+        CHECK (eng.isLoopRecording() && eng.isRecording(), "loop recording: the engine says it's loop recording");
+        const juce::int64 preroll = (juce::int64) leadBars * 96000;
+        const juce::int64 lat = dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();
+        // the player hits beat 2 of every pass, a little louder each time; stop 3.5 passes in
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        const juce::int64 stopAt = preroll + 96000 * 3 + 48000;
+        for (juce::int64 clock = 0; clock < stopAt; clock += 256)
+        {
+            inBuf.clear();
+            for (int pass = 0; pass < 4; ++pass)
+            {
+                const juce::int64 hit = preroll + pass * 96000 + 24000 + lat;
+                if (hit >= clock && hit < clock + 256)
+                    for (int ch = 0; ch < 2; ++ch) inBuf.setSample (ch, (int) (hit - clock), 0.2f + 0.2f * (float) pass);
+            }
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            if ((clock / 256) % 16 == 0) eng.tickForTesting();
+        }
+        const auto tag = " (" + juce::String (leadBars) + "-bar lead-in)";
+        CHECK (got.size() == 3, "loop recording: a take for each whole pass, handed over while recording" + tag + " got " + juce::String ((int) got.size()));
+        eng.stop();
+        CHECK (got.size() == 3 && finished == 3, "loop recording: stop drops the unfinished pass and reports 3 takes" + tag);
+        CHECK (! singleCalled && ! eng.isRecording(), "loop recording: no single-take callback, and it's stopped" + tag);
+        bool ok = got.size() == 3;
+        for (int k = 0; k < (int) got.size(); ++k)
+        {
+            ok = ok && got[(size_t) k].pass == k && got[(size_t) k].track == 1;
+            auto it = proj.takes.find (got[(size_t) k].id);
+            if (it == proj.takes.end()) { ok = false; continue; }
+            auto& take = *it->second.audio;
+            int peakIdx = 0; float pk = 0;
+            for (int i = 0; i < take.getNumSamples(); ++i) if (std::abs (take.getSample (0, i)) > pk) { pk = std::abs (take.getSample (0, i)); peakIdx = i; }
+            const bool good = take.getNumSamples() == 96000 && std::abs (peakIdx - 24000) <= 2 && std::abs (pk - (0.2f + 0.2f * k)) < 0.02f;
+            if (! good) std::cout << "  take " << k << ": " << take.getNumSamples() << " samples, peak " << pk << " at " << peakIdx << "\n";
+            ok = ok && good;
+        }
+        CHECK (ok, "loop recording: each take is one riff long, latency compensated, and holds its own pass" + tag);
+
+        // stopping just after a pass ends, before its last few ms came back in, keeps that pass
+        got.clear(); finished = -1;
+        CHECK (eng.record (0, proj.riffs[0].id, err, true), "loop recording starts again");
+        for (juce::int64 clock = 0; clock < preroll + 96000 + 64; clock += 64)
+        {
+            inBuf.clear();
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 64, {});
+        }
+        eng.stop();
+        CHECK (got.size() == 1 && finished == 1 && proj.takes[got[0].id].audio->getNumSamples() == 96000,
+               "loop recording: a pass that finished playing right before stop is kept" + tag);
+        eng.audioDeviceStopped();
+        eng.shutdown();
+    }
+
+    // ---- loop recording: extra takes on new layers; LEAD IN bars saved
+    {
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int before = p.numTracks();
+        r.mix[1].volume = 0.6f; r.mix[1].pan = -0.3f;
+        const int a = p.addTakeLayer (r, 1, 2, "t2");
+        const int b = p.addTakeLayer (r, 1, 3, "t3");
+        CHECK (a == before && b == before + 1 && p.tracks[(size_t) a].name == p.tracks[1].name + " Take 2"
+               && p.tracks[(size_t) b].name == p.tracks[1].name + " Take 3", "take layers: added at the end, named after the layer and take");
+        CHECK (r.takes[(size_t) a] == "t2" && r.mix[(size_t) a].mute && std::abs (r.mix[(size_t) a].volume - 0.6f) < 1e-6f
+               && std::abs (r.mix[(size_t) a].pan + 0.3f) < 1e-6f && p.riffs[1].takes[(size_t) a].isEmpty(),
+               "take layers: hold the take, muted, with the layer's volume and pan; empty in other riffs");
+        const int c = p.addTakeLayer (r, 1, 2, "t2b");
+        CHECK (c > b && p.tracks[(size_t) c].name != p.tracks[(size_t) a].name, "take layers: names stay unique");
+        while (p.numTracks() < kMaxTracks) p.addTrack ({});
+        CHECK (p.addTakeLayer (r, 1, 9, "x") == -1, "take layers: none past the layer limit");
+
+        Project q = Project::createDemo();
+        q.countInBars = 3; q.loopTakes = true;
+        auto f = juce::File::createTempFile (".riffforge");
+        juce::String err;
+        Project back;
+        CHECK (saveProjectFile (q, f, err) && loadProjectFile (back, f, err) && back.countInBars == 3 && back.loopTakes,
+               "lead-in: 3 bars and loop takes are saved with the project " + err);
+        // a project from before 2.1 only has countIn (on/off)
+        auto legacy = [&] (bool on)
+        {
+            juce::var v;
+            { juce::ZipFile zip (f); std::unique_ptr<juce::InputStream> js (zip.createStreamForEntry (zip.getIndexOfFileName ("project.json"))); v = juce::JSON::parse (js->readEntireStreamAsString()); }
+            v.getDynamicObject()->removeProperty ("countInBars");
+            v.getDynamicObject()->setProperty ("countIn", on);
+            auto g = juce::File::createTempFile (".riffforge");
+            juce::ZipFile::Builder zb;
+            zb.addEntry (new juce::MemoryInputStream (juce::JSON::toString (v).toRawUTF8(), juce::JSON::toString (v).getNumBytesAsUTF8(), true), 9, "project.json", juce::Time::getCurrentTime());
+            { juce::FileOutputStream out (g); zb.writeToStream (out, nullptr); }
+            Project o; juce::String e;
+            loadProjectFile (o, g, e);
+            g.deleteFile();
+            return o.countInBars;
+        };
+        CHECK (legacy (false) == 0, "lead-in: an older project with the count-in off opens with none");
+        CHECK (legacy (true) == 1, "lead-in: an older project with the count-in on opens with 1 bar");
+        f.deleteFile();
     }
 
    #ifdef RF_TEST_VST3

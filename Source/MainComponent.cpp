@@ -252,9 +252,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     length.onChange = [this] (double v) { st.riff().bars = (int) v; st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
     signature.setTooltip ("Beats per bar");
     signature.onChange = [this] (double v) { setMeter ((int) v); };
-    for (auto* cb : { &leadIn, &armSel }) cb->getProperties().set ("lcd", true);
-    leadIn.addItem ("NONE", 1); leadIn.addItem ("1 BAR COUNT-IN", 2);
-    leadIn.onChange = [this] { st.project.countIn = leadIn.getSelectedId() == 2; st.changed (0, false); };
+    for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
+    leadIn.addItem ("NONE", 1);
+    for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
+    leadIn.setTooltip ("Clicks to count you in before recording starts");
+    leadIn.onChange = [this] { st.project.countInBars = leadIn.getSelectedId() - 1; st.changed (0, false); };
+    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2);
+    takesSel.setTooltip ("SINGLE: record one pass of the riff.\n"
+                         "LOOP: keep recording pass after pass until you press stop. The first take goes on the armed layer "
+                         "and each extra take on a new layer (muted, so solo one to hear it).");
+    takesSel.onChange = [this] { st.project.loopTakes = takesSel.getSelectedId() == 2; st.changed (0, false); };
+    engine.onLoopTake = [this] (juce::String riffId, int track, int pass, juce::String id) { loopTake (riffId, track, pass, id); };
+    engine.onLoopFinished = [this] (juce::String riffId, int track, int takes) { loopFinished (riffId, track, takes); };
     armSel.onChange = [this] { st.armed = armSel.getSelectedId() - 1; refresh (R_EDITOR); };
     ledKey (tMetro, Theme::ok);
     tMetro.setClickingTogglesState (false);
@@ -415,7 +424,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         for (auto& r : st.project.riffs) { for (auto& m : r.mix) m.solo = false; r.drumSolo = false; }
         st.changed (R_EDITOR);
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel,
+    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll })
         addAndMakeVisible (c);
 
@@ -477,6 +486,7 @@ MainComponent::~MainComponent()
     if (auto* w = kitWindow.getComponent()) delete w;
     engine.onKitMessage = nullptr;
     engine.onTransportChanged = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
+    engine.onLoopTake = nullptr; engine.onLoopFinished = nullptr;
     engine.stop();
     pluginPanel->closeAllEditors();
     for (auto* p : tabPanels) removeChildComponent (p);
@@ -522,7 +532,8 @@ void MainComponent::applyRefresh (int f)
         tMetro.setToggleState (p.metronome, juce::dontSendNotification);
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
-        leadIn.setSelectedId (p.countIn ? 2 : 1, juce::dontSendNotification);
+        leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
+        takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
         bInput.setToggleState (engine.isInputEnabled(), juce::dontSendNotification);
         bMonitor.setToggleState (engine.getMonitor(), juce::dontSendNotification);
     }
@@ -686,23 +697,36 @@ void MainComponent::resized()
             }
         }
         left.removeFromTop (8);
-        leftPanelB = left.removeFromTop (150);
+        // short windows: tighter rows, METRONOME and TAP TEMPO side by side, and the notes only if there's room
+        const bool roomy = left.getHeight() >= 8 + 180 + 8 + 90;
+        const int rowH = roomy ? 24 : 22, gap = roomy ? 6 : 3, pad = roomy ? 8 : 6, btnH = roomy ? 26 : 24;
+        leftPanelB = left.removeFromTop (roomy ? 2 * pad + 3 * rowH + 2 * gap + 2 * (8 + btnH) : 2 * pad + 3 * rowH + 2 * gap + 6 + btnH);
         {
-            auto pb = leftPanelB.reduced (10, 8);
-            auto row = pb.removeFromTop (24);
-            engraving (row.removeFromLeft (64), "LEAD IN", 12.0f, true);
-            leadIn.setBounds (row);
-            pb.removeFromTop (6);
-            row = pb.removeFromTop (24);
-            engraving (row.removeFromLeft (64), "ARM", 12.0f, true);
-            armSel.setBounds (row);
-            pb.removeFromTop (8);
-            tMetro.setBounds (pb.removeFromTop (26));
-            pb.removeFromTop (8);
-            tTap.setBounds (pb.removeFromTop (26));
+            auto pb = leftPanelB.reduced (10, pad);
+            for (auto [cb, label] : { std::pair<juce::ComboBox*, const char*> { &leadIn, "LEAD IN" }, { &armSel, "ARM" }, { &takesSel, "TAKES" } })
+            {
+                auto row = pb.removeFromTop (rowH);
+                engraving (row.removeFromLeft (64), label, 12.0f, true);
+                cb->setBounds (row);
+                pb.removeFromTop (gap);
+            }
+            pb.removeFromTop (roomy ? 8 - gap : 6 - gap);
+            if (roomy)
+            {
+                tMetro.setBounds (pb.removeFromTop (btnH));
+                pb.removeFromTop (8);
+                tTap.setBounds (pb.removeFromTop (btnH));
+            }
+            else
+            {
+                auto bt = pb.removeFromTop (btnH);
+                tMetro.setBounds (bt.removeFromLeft ((bt.getWidth() - 6) / 2));
+                tTap.setBounds (bt.withTrimmedLeft (6));
+            }
         }
         left.removeFromTop (8);
-        notesBox = left;
+        notesBox = left.getHeight() >= 70 ? left : juce::Rectangle<int>();
+        notes.setVisible (! notesBox.isEmpty());
         notes.setBounds (notesBox.reduced (10).withTrimmedTop (18));
 
         auto right = a.removeFromRight (110);
@@ -820,7 +844,7 @@ void MainComponent::paint (juce::Graphics& g)
         if (! Theme::glassy()) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (nb.translated (0, 1.5f), 8); }
         g.setColour (Theme::modern() ? Theme::panel : juce::Colour (0xff1a1d2e)); g.fillRoundedRectangle (nb, Theme::modern() ? 10.0f : 8.0f);
         if (Theme::modern()) { g.setColour (Theme::line); g.drawRoundedRectangle (nb.reduced (0.5f), 10, 1); }
-        Skin::engrave (g, "RIFF NOTES", notesBox.reduced (12, 6).withHeight (14), juce::Justification::centredLeft, 12.0f, Theme::text);
+        if (! notesBox.isEmpty()) Skin::engrave (g, "RIFF NOTES", notesBox.reduced (12, 6).withHeight (14), juce::Justification::centredLeft, 12.0f, Theme::text);
     }
     // vent grille
     {
@@ -1020,7 +1044,62 @@ void MainComponent::toggleRecord()
     if (! engine.isInputEnabled()) return;
     juce::String err;
     st.mode = PlayMode::loop;
-    if (! engine.record (st.armed, st.selRiff, err)) st.say (err);
+    if (st.project.loopTakes) loopSession = {};
+    if (! engine.record (st.armed, st.selRiff, err, st.project.loopTakes)) st.say (err);
+}
+
+// Loop recording: the first take replaces the armed layer's, each one after it gets a new layer.
+void MainComponent::loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId)
+{
+    auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || track < 0 || track >= st.project.numTracks()) return;
+    const auto layer = st.project.tracks[(size_t) track].name;
+    if (pass == 0)
+    {
+        loopSession = { riffId, r->takes[(size_t) track], layer, track, {} };
+        r->takes[(size_t) track] = takeId;
+    }
+    else
+    {
+        const int i = st.project.addTakeLayer (*r, track, pass + 1, takeId);
+        if (i < 0)
+        {   // out of layers: end the session (stop() can't be called from inside the engine's hand-over)
+            juce::MessageManager::callAsync ([this] { if (engine.isLoopRecording()) engine.stop(); });
+            st.say ("Stopped: RiffForge supports up to " + juce::String (kMaxTracks) + " layers");
+            return;
+        }
+        loopSession.newLayers.push_back (st.project.tracks[(size_t) i].name);
+        if (st.project.numTracks() >= kMaxTracks)
+            juce::MessageManager::callAsync ([this] { if (engine.isLoopRecording()) engine.stop(); });
+    }
+    st.changed (R_EDITOR | R_RIFFS);
+    if (engine.isLoopRecording())
+        toast.show ("Take " + juce::String (pass + 1) + " recorded" + (pass == 0 ? " on " + layer : juce::String())
+                    + " - keep playing, or press stop when you're done");
+}
+
+void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
+{
+    auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || takes == 0 || loopSession.riffId != riffId) return;
+    const auto session = loopSession;
+    takes = 1 + (int) session.newLayers.size();     // passes after the layer limit weren't kept
+    const auto msg = takes == 1 ? "Recorded " + session.takeName + " on " + r->name
+                                : "Recorded " + juce::String (takes) + " takes on " + r->name + ": take 1 on " + session.takeName
+                                  + ", the others on new muted layers - solo one to hear it";
+    toast.show (msg, "Undo", [this, session]
+    {
+        engine.stop();
+        auto* rr = st.project.findRiff (session.riffId);
+        if (rr == nullptr) return;
+        for (auto it = session.newLayers.rbegin(); it != session.newLayers.rend(); ++it)
+            for (int i = st.project.numTracks(); --i >= 0;)
+                if (st.project.tracks[(size_t) i].name == *it) { st.project.removeTrack (i); break; }
+        for (int i = 0; i < st.project.numTracks(); ++i)
+            if (st.project.tracks[(size_t) i].name == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
+        st.armed = juce::jlimit (0, st.project.numTracks() - 1, st.armed);
+        st.changed (R_EDITOR | R_RIFFS);
+    });
 }
 
 juce::Image MainComponent::appIcon()

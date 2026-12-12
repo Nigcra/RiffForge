@@ -154,7 +154,12 @@ public:
     // ---- transport
     bool play (PlayMode mode, const juce::String& riffId, int startSegment = 0);
     void stop();
-    bool record (int track, const juce::String& riffId, juce::String& error);
+    // loop=false: one pass, the take replaces the armed layer's (onTakeRecorded).
+    // loop=true: the riff loops until stop(); each finished pass is a take (onLoopTake, pass 0 first),
+    // and stop() ends with onLoopFinished. A pass cut short by stop() is dropped.
+    bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false);
+    bool isLoopRecording() const { return recLoop && recActive.load(); }
+    int loopTakesSoFar() const { return recLoopPasses; }
     void setLoopRiff (const juce::String& id);
     bool isPlaying() const { return playing.load(); }
     bool isRecording() const { return recActive.load() || recDone.load(); }
@@ -224,6 +229,9 @@ public:
 
     // ---- notifications (message thread)
     std::function<void (juce::String riffId, int track, juce::String newId, juce::String oldId)> onTakeRecorded;
+    // loop recording (message thread): pass = 0, 1, 2...; takeId is already in project->takes
+    std::function<void (juce::String riffId, int track, int pass, juce::String takeId)> onLoopTake;
+    std::function<void (juce::String riffId, int track, int takes)> onLoopFinished;
     std::function<void()> onTransportChanged;
 
     // AudioIODeviceCallback
@@ -292,6 +300,12 @@ private:
     void applyRackFor (const juce::String& riffId, bool force);
     juce::String recRiffId;
     juce::int64 recOffset = 0, recLength = 0;
+    // loop recording: the input goes round a ring buffer; the message thread copies out each pass
+    bool recLoop = false;                          // set before recActive, while stopped
+    std::atomic<juce::int64> recWritten { 0 };     // samples written to the ring so far
+    juce::int64 recLat = 0;
+    int recLoopPasses = 0;                         // message thread: passes handed over
+    void harvestLoop (bool final);
 
     // audio state
     std::atomic<double> sampleRate { 48000.0 };
