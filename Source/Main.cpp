@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Diagnostics.h"
+#include "CompEditor.h"
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
@@ -250,6 +251,39 @@ public:
                 km->setLookAndFeel (nullptr);
                 km.reset();
                 lib.setRoot (lib.getRoot());   // back to what's really there
+            }
+            {
+                // COMP TAKES on the first layer, with two more takes of it (made-up variations)
+                auto& st = window->main->stateForTesting();
+                auto* r = st.project.findRiff (st.selRiff);
+                if (r != nullptr && ! r->takes.empty() && st.project.takes.count (r->takes[0]))
+                {
+                    const auto src = st.project.takes[r->takes[0]];
+                    std::vector<int> added;
+                    for (int k = 2; k <= 3; ++k)
+                    {
+                        auto buf = std::make_shared<juce::AudioBuffer<float>> (src.audio->getNumChannels(), src.audio->getNumSamples());
+                        const int n = buf->getNumSamples(), shift = k * 1500;
+                        for (int ch = 0; ch < buf->getNumChannels(); ++ch)
+                            for (int i = 0; i < n; ++i)
+                                buf->setSample (ch, i, src.audio->getSample (ch, (i + shift) % n) * (k == 2 ? 0.8f : 1.15f) * (0.75f + 0.25f * std::sin (i * 0.00004f * k)));
+                        const auto id = newId();
+                        st.project.takes[id] = { buf, src.sampleRate, src.dry };
+                        if (const int i = st.project.addTakeLayer (*r, 0, k, id); i >= 0) added.push_back (i);
+                    }
+                    {
+                        CompEditor ed (st, st.selRiff, 0);
+                        ed.setLookAndFeel (&window->main->getLookAndFeel());
+                        const double secs = st.project.riffSeconds (*r), bar = secs / juce::jmax (1, r->bars);
+                        ed.chooseForTesting (1, bar, bar * 2);
+                        if (ed.numSources() > 2) ed.chooseForTesting (2, bar * 3 + bar / 2, secs);
+                        save (ed, "comp.png");
+                        ed.cancelForTesting();
+                        ed.setLookAndFeel (nullptr);
+                    }
+                    for (auto it = added.rbegin(); it != added.rend(); ++it) st.project.removeTrack (*it);
+                    st.changed (R_EDITOR | R_RIFFS);
+                }
             }
             if (aiDrummerForScreenshots.isNotEmpty())
             {

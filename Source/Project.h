@@ -4,6 +4,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <set>
 #include "AmpRack.h"
 #include "SfzKit.h"
 
@@ -93,6 +94,14 @@ struct Take
     std::shared_ptr<const juce::AudioBuffer<float>> dry;
 };
 
+// Take comping (Comp.h): [start, end) of a layer's comp comes from `take` (samples at the take's rate).
+struct CompPiece
+{
+    juce::String take;
+    juce::int64 start = 0, end = 0;
+    bool operator== (const CompPiece& o) const { return take == o.take && start == o.start && end == o.end; }
+};
+
 struct PluginSlotState
 {
     juce::String descriptionXml;   // PluginDescription as XML
@@ -126,6 +135,11 @@ struct Project
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
     std::map<juce::String, Take> takes;
+    // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
+    // takes are saved with the song even when no layer plays them.
+    std::map<juce::String, std::vector<CompPiece>> comps;
+    // The takes a song (or just the riffs in `only`) needs: what its layers play, and what their comps are made of.
+    std::set<juce::String> takesUsed (const juce::StringArray* only = nullptr) const;
 
     Riff* findRiff (const juce::String& id);
     const Riff* findRiff (const juce::String& id) const;

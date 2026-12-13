@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Lanes.h"
+#include "CompEditor.h"
 #include "Drums.h"
 
 static constexpr int kPeakBin = 256;
@@ -292,6 +293,9 @@ struct TrackRow : RowBase
         m.addSubMenu ("Copy to layer", toLayer, has);
         m.addSubMenu ("Copy to riff (same layer)", toRiff, has && st.project.riffs.size() > 1);
         m.addSeparator();
+        const bool canComp = has && CompEditor::candidateCount (st, st.selRiff, index) >= 2;
+        m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
+        m.addSeparator();
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), st.project.numTracks() > 1);
         m.addItem (5, "Add new layer", st.project.numTracks() < kMaxTracks);
@@ -307,6 +311,8 @@ struct TrackRow : RowBase
             }
             else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index].name);
             else if (r == 3) clear.triggerClick();
+            else if (r == 6)
+                juce::CallOutBox::launchAsynchronously (std::make_unique<CompEditor> (st, riffId, index), getScreenBounds(), nullptr);
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())

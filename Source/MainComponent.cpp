@@ -1108,7 +1108,8 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
     takes = 1 + (int) session.newLayers.size();     // passes after the layer limit weren't kept
     const auto msg = takes == 1 ? "Recorded " + session.takeName + " on " + r->name
                                 : "Recorded " + juce::String (takes) + " takes on " + r->name + ": take 1 on " + session.takeName
-                                  + (session.mute ? ", the others on new muted layers - solo one to hear it" : ", the others on new layers");
+                                  + (session.mute ? ", the others on new muted layers - right-click " + session.takeName + " > Comp takes... to pick the best parts"
+                                                 : ", the others on new layers");
     toast.show (msg, "Undo", [this, session]
     {
         engine.stop();
@@ -1858,6 +1859,24 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
     {
         if (result != 1) { dialogContent.reset(); return; }
         int n = 0;
+        // a take comes in under a new id; a comped take brings its pieces' takes too
+        std::map<juce::String, juce::String> remap;
+        std::function<juce::String (const juce::String&)> bring = [&] (const juce::String& old) -> juce::String
+        {
+            auto it = src->takes.find (old);
+            if (it == src->takes.end()) return {};
+            if (auto m = remap.find (old); m != remap.end()) return m->second;
+            const auto nid = newId();
+            remap[old] = nid;
+            st.project.takes[nid] = it->second;
+            if (auto c = src->comps.find (old); c != src->comps.end())
+            {
+                auto pieces = c->second;
+                for (auto& pc : pieces) pc.take = bring (pc.take);
+                st.project.comps[nid] = pieces;
+            }
+            return nid;
+        };
         for (int i = 0; i < list->boxes.size(); ++i)
         {
             if (! list->boxes[i]->getToggleState()) continue;
@@ -1866,14 +1885,7 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
             Riff r = *from;
             r.id = newId();
             for (auto& t : r.takes)
-            {
-                if (t.isEmpty()) continue;
-                auto it = src->takes.find (t);
-                if (it == src->takes.end()) { t = {}; continue; }
-                const auto nid = newId();
-                st.project.takes[nid] = it->second;
-                t = nid;
-            }
+                if (t.isNotEmpty()) t = bring (t);
             if (st.project.findRiff (r.id) == nullptr && std::any_of (st.project.riffs.begin(), st.project.riffs.end(), [&] (auto& x) { return x.name == r.name; }))
                 r.name += " (" + src->name + ")";
             st.project.riffs.push_back (r);

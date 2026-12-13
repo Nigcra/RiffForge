@@ -26,6 +26,7 @@
 #include "VirtualBassist.h"
 #include "Bass.h"
 #include "Diagnostics.h"
+#include "Comp.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -1429,6 +1430,67 @@ int main (int argc, char** argv)
             eng.audioDeviceStopped();
             eng.shutdown();
         }
+    }
+
+    // ---- take comping
+    {
+        using P = std::vector<CompPiece>;
+        auto pieces = Comp::assign ({}, "a", 0, 1000);
+        CHECK ((pieces == P { { "a", 0, 1000 } }), "comp: one take for the whole riff");
+        pieces = Comp::assign (pieces, "b", 250, 500);
+        CHECK ((pieces == P { { "a", 0, 250 }, { "b", 250, 500 }, { "a", 500, 1000 } }), "comp: a range from another take splits the piece around it");
+        pieces = Comp::assign (pieces, "b", 500, 750);
+        CHECK ((pieces == P { { "a", 0, 250 }, { "b", 250, 750 }, { "a", 750, 1000 } }), "comp: neighbouring ranges from the same take merge");
+        pieces = Comp::assign (pieces, "a", 200, 800);
+        CHECK ((pieces == P { { "a", 0, 1000 } }), "comp: giving the range back merges it all again");
+        pieces = Comp::assign (pieces, "c", 0, 100);
+        CHECK (Comp::takeAt (pieces, 50) == "c" && Comp::takeAt (pieces, 100) == "a" && Comp::takeAt (pieces, 2000).isEmpty(), "comp: which take plays where");
+
+        // render: steady tones from two takes, joined with an equal-power crossfade
+        const int len = 48000;
+        auto tone = [&] (float level, bool withDry)
+        {
+            auto w = std::make_shared<juce::AudioBuffer<float>> (2, len);
+            for (int i = 0; i < len; ++i) { w->setSample (0, i, level); w->setSample (1, i, level); }
+            std::shared_ptr<juce::AudioBuffer<float>> d;
+            if (withDry) { d = std::make_shared<juce::AudioBuffer<float>> (1, len); for (int i = 0; i < len; ++i) d->setSample (0, i, level * 0.5f); }
+            return Take { w, 48000.0, d };
+        };
+        std::map<juce::String, Take> takes { { "a", tone (0.2f, true) }, { "b", tone (0.6f, true) } };
+        Take out; juce::String err;
+        const P comp { { "a", 0, 24000 }, { "b", 24000, len } };
+        CHECK (Comp::render (takes, comp, len, out, err), "comp: renders " + err);
+        const int f = Comp::fadeSamples (48000.0);
+        CHECK (std::abs (out.audio->getSample (0, 1000) - 0.2f) < 1e-5f && std::abs (out.audio->getSample (1, 40000) - 0.6f) < 1e-5f,
+               "comp: each piece plays its own take");
+        // halfway through the join both are at cos/sin(45°) = 0.707
+        CHECK (std::abs (out.audio->getSample (0, 24000) - (0.2f + 0.6f) * 0.7071f) < 0.01f
+               && std::abs (out.audio->getSample (0, 24000 - f / 2 - 1) - 0.2f) < 1e-5f && std::abs (out.audio->getSample (0, 24000 + f / 2 + 1) - 0.6f) < 1e-5f,
+               "comp: a 10 ms equal-power crossfade at the join, and nowhere else");
+        CHECK (out.dry != nullptr && std::abs (out.dry->getSample (0, 1000) - 0.1f) < 1e-5f && std::abs (out.dry->getSample (0, 40000) - 0.3f) < 1e-5f,
+               "comp: the dry guitar is joined the same way, so a comp can be re-amped");
+        takes["c"] = tone (0.4f, false);
+        CHECK (Comp::render (takes, P { { "a", 0, 24000 }, { "c", 24000, len } }, len, out, err) && out.dry == nullptr,
+               "comp: no dry guitar when a take used has none");
+        CHECK (! Comp::render (takes, P { { "zz", 0, len } }, len, out, err), "comp: a missing take is an error");
+
+        // saved with the song, with the takes it uses even when no layer plays them
+        Project q = Project::createDemo();
+        for (auto& [id, t] : takes) q.takes[id] = t;
+        Take comped; Comp::render (q.takes, comp, len, comped, err);
+        q.takes["comp1"] = comped;
+        q.comps["comp1"] = comp;
+        for (auto& r : q.riffs) for (auto& t : r.takes) t = {};
+        q.riffs[0].takes[0] = "comp1";
+        const auto used = q.takesUsed();
+        CHECK (used.count ("comp1") && used.count ("a") && used.count ("b") && ! used.count ("c"), "comp: a song needs the comp's takes too");
+        auto file = juce::File::createTempFile (".riffforge");
+        Project back;
+        err.clear();
+        CHECK (saveProjectFile (q, file, err) && loadProjectFile (back, file, err), "comp: saves and opens " + err);
+        CHECK (back.comps["comp1"] == comp && back.takes.count ("a") && back.takes.count ("b") && ! back.takes.count ("c"),
+               "comp: the pieces and their takes come back with the song");
+        file.deleteFile();
     }
 
     // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent

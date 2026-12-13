@@ -14,6 +14,23 @@ juce::String newId()
     return juce::String::toHexString (rng.nextInt64()).substring (0, 10);
 }
 
+std::set<juce::String> Project::takesUsed (const juce::StringArray* only) const
+{
+    std::set<juce::String> used;
+    std::vector<juce::String> todo;
+    for (auto& r : riffs)
+        if (only == nullptr || only->contains (r.id))
+            for (auto& id : r.takes) if (id.isNotEmpty()) todo.push_back (id);
+    while (! todo.empty())
+    {
+        const auto id = todo.back(); todo.pop_back();
+        if (! used.insert (id).second) continue;
+        if (auto c = comps.find (id); c != comps.end())
+            for (auto& pc : c->second) todo.push_back (pc.take);
+    }
+    return used;
+}
+
 Riff* Project::findRiff (const juce::String& id)
 {
     for (auto& r : riffs) if (r.id == id) return &r;
@@ -229,6 +246,19 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
+    {   // comped takes' pieces
+        auto* comps = new juce::DynamicObject();
+        const auto used = p.takesUsed (only);
+        for (auto& [id, pieces] : p.comps)
+        {
+            if (! used.count (id)) continue;
+            juce::Array<juce::var> arr;
+            for (auto& pc : pieces) arr.add (juce::Array<juce::var> { pc.take, (juce::int64) pc.start, (juce::int64) pc.end });
+            comps->setProperty (id, arr);
+        }
+        if (comps->getProperties().size() > 0) o->setProperty ("comps", juce::var (comps));
+        else delete comps;
+    }
     o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("loopMuteTakes", p.loopMuteTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
     // Mix, drum lane and tone are kept per riff. The song-level copies (from the first riff) are
     // only there so versions before 1.8.8 can still open the file.
@@ -328,6 +358,17 @@ static void projectFromVar (Project& p, const juce::var& v)
                                                   : ((bool) v.getProperty ("countIn", true) ? 1 : 0);   // before 2.1: on/off
     p.loopTakes = v.getProperty ("loopTakes", false);
     p.loopMuteTakes = v.getProperty ("loopMuteTakes", true);
+    p.comps.clear();
+    if (auto* comps = v["comps"].getDynamicObject())
+        for (auto& prop : comps->getProperties())
+            if (auto* arr = prop.value.getArray())
+            {
+                std::vector<CompPiece> pieces;
+                for (auto& e : *arr)
+                    if (auto* a = e.getArray(); a != nullptr && a->size() == 3)
+                        pieces.push_back ({ (*a)[0].toString(), (juce::int64) (*a)[1], (juce::int64) (*a)[2] });
+                p.comps[prop.name.toString()] = pieces;
+            }
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
     if (auto* a = v["tracks"].getArray(); a && ! a->isEmpty())
         p.tracks.assign ((size_t) juce::jmin (kMaxTracks, a->size()), Track());
@@ -404,10 +445,8 @@ bool saveProjectFile (const Project& p, const juce::File& file, juce::String& er
 
     juce::FlacAudioFormat flac;
     std::set<juce::String> written;
-    for (auto& r : p.riffs)
+    for (auto& id : p.takesUsed (only))
     {
-        if (only && ! only->contains (r.id)) continue;
-        for (auto& id : r.takes)
         {
             if (id.isEmpty() || written.count (id)) continue;
             auto it = p.takes.find (id);
