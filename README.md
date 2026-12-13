@@ -93,7 +93,9 @@ Turn the launch check on or off under **SETTINGS → App updates**, or in the up
 RiffForge has to be able to write to the folder it's installed in. On macOS, keep RiffForge.app in your Applications folder; when it runs from Downloads or a disk image, macOS gives it a read-only copy. If RiffForge can't replace itself, the update window says why and offers the download page instead. On Linux, updates work for the AppImage and the zip build, and use `curl` or `wget`.
 
 ## Features
-- **Riff workflow:** each riff loops over up to 16 layers. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), undo, and notes per riff.
+- **Riff workflow:** each riff loops over up to 16 layers. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), **take comping** (build one layer from the best parts of several takes), **punch-in** (re-record just a few beats), undo, and notes per riff. See [Comping and punch-in](#comping-and-punch-in).
+- **Re-amping:** every take keeps your dry guitar, so you can change its tone after recording: hear the take through a new amp, capture or plugin while it loops, then print it. See [Re-amping](#re-amping).
+- **Foot switch:** record, play and switch riffs hands-free with a MIDI foot switch or controller (or a keyboard's sustain pedal). Page-turner pedals that act like a keyboard work too. See [Foot switch](#foot-switch).
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
 - **Your plugins:** hosts VST3 (and Audio Units on macOS) after the built-in rack. Plugin settings are saved inside the project.
 - **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (4 types), compressor, chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 7 factory presets, your own presets, and A/B tone slots. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000).
@@ -168,6 +170,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
 - **ARM:** which layer records next. Click an armed layer's **R** button again (or press its number again) to disarm it, or pick **NONE**.
 - **TAKES:** **SINGLE** records one pass of the riff. **LOOP** keeps the riff going and records pass after pass until you press stop. Take 1 goes on the armed layer, and each take after it gets a new layer ("Rhythm Take 2", "Rhythm Take 3"...) with the same volume and pan. The extra layers start muted so they don't all play at once: solo one to hear it, and keep or delete whichever you like. **LOOP (NO MUTE)** is the same, but nothing is muted: you hear every take so far while you record the next, which is handy for stacking parts. A pass you stop partway through is dropped, and **Undo** removes the whole session.
+- **Punch-in:** drag across the tape above the layers to choose some beats (they turn red), then record: only those beats of the armed layer are replaced. Click the tape to clear it. See [Comping and punch-in](#comping-and-punch-in).
 - METRONOME, and a yellow **riff notes** pad saved with each riff.
 - **TAP TEMPO** opens a window: click or tap the pad (or press Space) in time with the beat, at least 4 times. It shows the tempo as you go and starts over if you pause for 2 seconds. Choose **USE** to apply it or **KEEP CURRENT** to leave the tempo as it was. Tempo is shared by the whole song.
 
@@ -176,10 +179,10 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - Tabs:
   - **LAYERS:** the recorded layers, with mute, solo, volume and pan for this riff.
   - **VIRTUAL DRUMMER:** RiffForge's built-in drums. Pick a **KIT** (Black Pearl, Red Zeppelin, Classic, or a kit you've downloaded) for the whole song, then a **PATTERN** (by genre) and the step grid for each riff. **MORE KITS...** opens the Drum Kits window, where you download, use and delete the optional kits. To play your own drum plugin instead (Kontakt, EZdrummer, Superior Drummer, Addictive Drums...), see [Drum plugins](#drum-plugins). New songs start with Black Pearl; songs made before 1.8.0 keep the Classic kit until you change it.
-  - **AMP RACK:** this riff's guitar tone: a classic amp or a NAM capture, a classic cab or an IR, and effects, with presets and A/B tone slots. **BROWSE TONE3000** and **MY TONES...** open the Tones window.
+  - **AMP RACK:** this riff's guitar tone: a classic amp or a NAM capture, a classic cab or an IR, and effects, with presets and A/B tone slots. **BROWSE TONE3000** and **MY TONES...** open the Tones window. The **RE-AMP** strip along the bottom changes the tone of takes you've already recorded (see [Re-amping](#re-amping)).
   - **PLUGINS:** your VST3/AU chain.
   - **TUNER**
-  - **SETTINGS:** audio device, guitar input, latency compensation, app updates, and a **Diagnostic log** for troubleshooting. When it's on, RiffForge writes `RiffForge diagnostic log.txt` to your Desktop. The log contains your OS and hardware, the audio devices your computer lists, the device setup each time it changes, your theme, panel and glow settings and window size, and when recording starts and stops. It contains no audio, songs or song names, and nothing is sent anywhere. Turning it on shows exactly what it collects first.
+  - **SETTINGS:** audio device, guitar input, latency compensation, app updates, the **Foot switch** (see [Foot switch](#foot-switch)), and a **Diagnostic log** for troubleshooting. When it's on, RiffForge writes `RiffForge diagnostic log.txt` to your Desktop. The log contains your OS and hardware, the audio devices your computer lists, the device setup each time it changes, your theme, panel and glow settings and window size, and when recording starts and stops. It contains no audio, songs or song names, and nothing is sent anywhere. Turning it on shows exactly what it collects first.
 - Each tab has a status light, lit when that part is in use and grey when it isn't:
   - LAYERS: the riff has recordings (red while recording)
   - VIRTUAL DRUMMER: the built-in drums play in this riff
@@ -203,9 +206,38 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
-**Keyboard:** Space = play/stop · R = record · M = metronome · 1–9 = arm layer · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
+**Keyboard:** Space = play/stop · R = record · M = metronome · 1–9 = arm layer · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
 
 **If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
+
+### Re-amping
+Every take you record keeps your **dry guitar**: the signal as it came in, before the AMP RACK and PLUGINS. So a take's tone isn't final; you can change it any time, like re-amping in a studio.
+
+On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
+1. Pick a layer of this riff (or all of them).
+2. Press **HEAR IT**. The riff loops, and that layer plays its dry guitar through the AMP RACK and PLUGINS live, instead of its take. Change amps, captures, IRs and effects while it plays.
+3. Press **PRINT TONE** to make that the take's tone. **+ PLUGINS** decides whether the PLUGINS chain is included. The riff's end runs into its start, so reverb and delay tails loop round as they do when it plays. **Undo** brings back the take before.
+
+The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
+
+### Comping and punch-in
+**Take comping** builds one layer from the best parts of several takes. Record a few takes, for example with **TAKES: LOOP**. Then right-click the layer and choose **Comp takes...**. Its takes appear stacked: the layer's own, then its loop takes, then the riff's other layers.
+- Click or drag across a take to use it there, snapped to **bars**, **beats** or **8ths**. The **COMP** lane at the top shows which take plays where.
+- You hear the comp on the layer straight away. **PLAY** loops the riff.
+- **KEEP** keeps the comp (clicking outside does too), and **CANCEL** puts the layer back. **Undo** works afterwards too.
+- Where one take hands over to the next, RiffForge crossfades them over 10 ms, so there are no clicks. The dry guitars are joined the same way, so a comp can be re-amped.
+- The comp remembers its pieces and the song keeps the takes they come from, so you can open **Comp takes...** again later and change it, even after deleting the extra take layers.
+
+**Punch-in** re-records just part of a layer. Drag across the tape above the layers to mark the beats (they turn red), arm the layer and record. RiffForge plays the riff from the start (after your LEAD IN). You hear the layer's take until the red beats, then only yourself, then the take again. Only the red beats are replaced, with the same crossfades. The whole pass is kept, so **Comp takes...** can move or widen the punch afterwards. Click the tape to clear the punch-in. On an empty layer, recording takes the whole riff.
+
+### Foot switch
+Record and play hands-free. Under **SETTINGS → Foot switch**, **SET UP...** opens the foot switch window:
+- **MIDI input:** the pedal or controller to listen to (all MIDI inputs at first).
+- **LEARN:** press it next to an action, then press the pedal. The actions are record/stop, play/stop, stop, next riff, previous riff, arm the next layer, and metronome. Pedals can send CCs, notes or program changes. **X** forgets a pedal.
+- **Latching pedal:** for pedals that send "on" with one press and "off" with the next, so both count.
+- Out of the box, a keyboard's **sustain pedal** (CC 64) records and its **soft pedal** (CC 67) plays and stops. The window shows the last message it heard, to help with setup.
+
+Your pedals are remembered for every song. Pedals that act like a **computer keyboard** (page turners and the like) need no setup: Space plays and stops, R records, and the arrow keys or Page Up/Down switch riffs.
 
 ### Amp Rack: NAM captures, IRs and TONE3000
 The **AMP RACK** tab plays your guitar through a **NAM capture** ([Neural Amp Modeler](https://www.neuralampmodeler.com)): a trained model of a real amp, pedal or full rig. Both kinds play: **NAM** (A1, the original) and **NAM2** (A2, newer and lighter on your computer). The cab can be a **cab impulse response** (IR, a .wav). You don't need plugins for a great tone.
@@ -313,7 +345,7 @@ The Virtual Drummer can play an instrument plugin over MIDI instead of its own k
 The plugin and its settings are saved with the song, and exports include it. If a song's drum plugin isn't installed on the computer you open it on, Black Pearl plays instead.
 
 ## Project files
-`.riffforge` files are zip archives containing `project.json` plus each take as 24-bit stereo FLAC, so they're small and portable. Plugin settings are saved inside the project. If a project uses a plugin that isn't installed on the current computer, RiffForge tells you which one is missing and keeps going without it.
+`.riffforge` files are zip archives containing `project.json` plus each take as 24-bit stereo FLAC (and its dry guitar, for re-amping, as mono FLAC), so they're small and portable. A comped take's pieces are listed in `project.json`, and the takes they come from are kept in the file. Plugin settings are saved inside the project. If a project uses a plugin that isn't installed on the current computer, RiffForge tells you which one is missing and keeps going without it.
 
 ## Tests
 ```bash
@@ -321,7 +353,7 @@ cmake -S . -B build -DRIFFFORGE_TESTS=ON
 cmake --build build --config Release --target RiffForgeTests
 build/RiffForgeTests_artefacts/Release/RiffForgeTests
 ```
-The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat, including in every take of a loop recording. They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
+The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat, including in every take of a loop recording, and that each take's dry guitar lines up with it. They check re-amping (HEAR IT live and in time, PRINT TONE lined up, with tails carried round the loop), comping (splitting and merging pieces, equal-power crossfades, saving the takes a comp uses), punch-in (the take plays on outside the punch range), and foot switch presses, latching pedals and learning. They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
 
 ## Code layout
 ```
@@ -329,6 +361,9 @@ Source/Main.cpp           App + window
 Source/MainComponent.*    SONG / RIFFS / RIFF RECORDER / INPUT-MONITOR layout, file commands, export
 Source/Panels.*           Amp Rack, Plugins, Virtual Drummer, Tuner, Settings
 Source/Lanes.*            Layer lanes, waveforms, playhead
+Source/Comp*.*            Take comping: building a take from pieces of others, and the COMP TAKES window
+Source/FootSwitch.*       MIDI foot switches: learning pedals and firing actions
+Source/Diagnostics.*      The diagnostic log (SETTINGS > Troubleshooting)
 Source/SongViews.*        Song timeline (drag & drop), riff bank grid, riff tape, chrome transport buttons
 Source/Engine.*           Audio device callback, plugin graph, transport, recorder, offline renderer
 Source/AmpRack.*          The Amp Rack processor (classic amps, NAM captures, IR cabs, effects) and presets
@@ -394,4 +429,4 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 - VST2 plugins aren't supported (Steinberg no longer distributes the VST2 SDK). Most current plugins ship as VST3.
 - The PLUGINS chain is for audio effects, and is the same for the whole song. Instrument plugins can play the Virtual Drummer's drums (see [Drum plugins](#drum-plugins)).
 - Takes don't time-stretch when you change tempo.
-- Possible additions: re-amping (record dry, change the tone later), per-track plugin inserts, MIDI foot-switch control.
+- Possible additions: per-layer plugin inserts, importing audio files onto a layer, time-stretching takes.
