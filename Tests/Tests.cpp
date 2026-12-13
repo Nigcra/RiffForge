@@ -25,6 +25,7 @@
 #include "AiDrummer.h"
 #include "VirtualBassist.h"
 #include "Bass.h"
+#include "Diagnostics.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -1335,6 +1336,44 @@ int main (int argc, char** argv)
         }
         eng.audioDeviceStopped();
         eng.shutdown();
+    }
+
+    // ---- diagnostic log
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-diag-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        Diagnostics::setFolderForTesting (dir);
+        juce::PropertiesFile::Options po; po.applicationName = "rf-diag-test"; po.folderName = dir.getFullPathName(); po.filenameSuffix = ".xml";
+        juce::PropertiesFile props (dir.getChildFile ("settings.xml"), po);
+        Diagnostics::log ("should not be written");
+        CHECK (! Diagnostics::isOn() && ! Diagnostics::logFile().existsAsFile(), "diagnostic log: off by default, writes nothing");
+        Diagnostics::setOn (true, &props);
+        juce::AudioDeviceManager dm;
+        Diagnostics::log ("Test event\n" + Diagnostics::audioReport (dm));
+        const auto text = Diagnostics::logFile().loadFileAsString();
+        CHECK (text.contains ("diagnostic logging on") && text.contains ("Operating system: " + juce::SystemStats::getOperatingSystemName())
+               && text.contains ("Processor: ") && text.contains ("Memory: ") && text.contains ("Test event") && text.contains ("Device in use: none"),
+               "diagnostic log: on writes the system report, events and the audio report");
+        CHECK (props.getBoolValue ("diagnosticLog", false), "diagnostic log: the choice is remembered");
+        Diagnostics::setOn (false, &props);
+        const auto size = Diagnostics::logFile().getSize();
+        Diagnostics::log ("after off");
+        CHECK (! props.getBoolValue ("diagnosticLog", true) && Diagnostics::logFile().getSize() == size
+               && Diagnostics::logFile().loadFileAsString().contains ("switched off"), "diagnostic log: off stops writing and keeps the file");
+        Diagnostics::restore (&props);
+        CHECK (! Diagnostics::isOn(), "diagnostic log: stays off after a restart when it was off");
+        CHECK (Diagnostics::whatItCollects().contains ("does not record any audio") && Diagnostics::whatItCollects().contains (Diagnostics::logFile().getFileName()),
+               "diagnostic log: the explanation names the file and what isn't collected");
+        // the SETTINGS page report reads the device boxes
+        juce::Component page; juce::ComboBox box; juce::Label label ({}, "Output:");
+        page.addAndMakeVisible (box); page.addAndMakeVisible (label); label.attachToComponent (&box, true);
+        box.addItem ("Mac mini Speakers", 1); box.addItem ("Volt 4", 2); box.setSelectedId (2, juce::dontSendNotification);
+        auto rep = Diagnostics::settingsPageReport (page);
+        CHECK (rep.contains ("Output box shows \"Volt 4\", ticked in its list: \"Volt 4\""), "diagnostic log: reports what a device box shows and ticks");
+        box.setText ("Volt 4 ", juce::dontSendNotification);
+        CHECK (Diagnostics::settingsPageReport (page).contains ("ticked in its list: nothing"), "diagnostic log: notices a box whose text no longer matches its list");
+        Diagnostics::setFolderForTesting ({});
+        dir.deleteRecursively();
     }
 
     // ---- loop recording: extra takes on new layers; LEAD IN bars saved

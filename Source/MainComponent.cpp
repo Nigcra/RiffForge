@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "MainComponent.h"
+#include "Diagnostics.h"
 #include "ToneBrowser.h"
 #include "KitManager.h"
 #include "PluginScanner.h"
@@ -1048,7 +1049,7 @@ void MainComponent::playSong (int fromBlock)
 
 void MainComponent::toggleRecord()
 {
-    if (engine.isRecording()) { engine.stop(); return; }
+    if (engine.isRecording()) { Diagnostics::log ("Recording stopped"); engine.stop(); return; }
     if (st.armed < 0 || st.armed >= st.project.numTracks())
     {
         st.say ("No layer is armed - click a layer's arm button (or press 1-9) to choose where to record");
@@ -1059,7 +1060,12 @@ void MainComponent::toggleRecord()
     juce::String err;
     st.mode = PlayMode::loop;
     if (st.project.loopTakes) { loopSession = {}; loopSession.mute = st.project.loopMuteTakes; }
-    if (! engine.record (st.armed, st.selRiff, err, st.project.loopTakes, ! st.project.loopMuteTakes)) st.say (err);
+    const bool ok = engine.record (st.armed, st.selRiff, err, st.project.loopTakes, ! st.project.loopMuteTakes);
+    Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)
+                      + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
+                      + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
+                      + (ok ? juce::String() : " - " + err));
+    if (! ok) st.say (err);
 }
 
 // Loop recording: the first take replaces the armed layer's, each one after it gets a new layer.

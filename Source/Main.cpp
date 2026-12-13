@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "Diagnostics.h"
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
@@ -54,6 +55,7 @@ public:
 
         engine = std::make_unique<AudioEngine>();
         engine->loadSettings (props.getUserSettings());
+        Diagnostics::restore (props.getUserSettings());
         window = std::make_unique<MainWindow> (*engine, props);
         const bool openedFile = openFromCommandLine (commandLine);
         const bool screenshotMode = commandLine.contains ("--screenshot=");
@@ -153,6 +155,7 @@ public:
     void startAudio (bool micGranted)
     {
         if (! engine) return;
+        Diagnostics::log (juce::String ("Opening audio. Microphone access: ") + (micGranted ? "allowed" : "not allowed"));
         engine->openAudio();
         if (window && window->main) window->main->audioStarted (micGranted);
     }

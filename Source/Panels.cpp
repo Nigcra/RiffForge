@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Panels.h"
+#include "Diagnostics.h"
 #include "AiDrummerBox.h"
 #include "KitLibrary.h"
 #include "Drums.h"
@@ -1464,19 +1465,76 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     autoUpdate.onClick = [this] { st.props.getUserSettings()->setValue ("autoCheckUpdates", autoUpdate.getToggleState()); };
     checkNow.setTooltip ("Look for a newer version of RiffForge now");
     checkNow.onClick = [this] { if (onCheckForUpdates) onCheckForUpdates(); };
+    styleHeading (diagHead, "Troubleshooting");
+    diagToggle.setTooltip ("Keep a log of your computer and audio devices in a text file on your Desktop, to help track down problems");
+    diagToggle.onClick = [this] { setDiagnostics (diagToggle.getToggleState()); };
+    diagInfo.setColour (juce::Label::textColourId, Theme::muted);
+    diagInfo.setFont (juce::FontOptions (12.5f));
+    diagInfo.setJustificationType (juce::Justification::topLeft);
+    diagShow.setTooltip ("Show the diagnostic log file in " + juce::String (juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? "Finder" : "your file manager"));
+    diagShow.onClick = [] { auto f = Diagnostics::logFile(); if (f.existsAsFile()) f.revealToUser(); else f.getParentDirectory().revealToUser(); };
+    updateDiagnostics();
     styleHeading (communityHead, "Community");
     communityText.setText ("Share riffs, get help, suggest ideas.", juce::dontSendNotification);
     communityText.setColour (juce::Label::textColourId, Theme::muted);
     discord.setTooltip ("Opens the RiffForge Discord server in your web browser");
     discord.onClick = [] { juce::URL ("https://discord.gg/MGCbetZPn8").launchInDefaultBrowser(); };
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
-                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &communityText, &discord })
+                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &communityText, &discord,
+                                                             &diagHead, &diagToggle, &diagInfo, &diagShow })
         addAndMakeVisible (c);
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
 }
 
 SetupPanel::~SetupPanel() { st.engine.deviceManager.removeChangeListener (this); }
+
+void SetupPanel::updateDiagnostics()
+{
+    const bool on = Diagnostics::isOn();
+    diagToggle.setToggleState (on, juce::dontSendNotification);
+    diagInfo.setText (on ? "On: writing to \"" + Diagnostics::logFile().getFileName() + "\" on your " + Diagnostics::logFile().getParentDirectory().getFileName()
+                               + ". Share it on the Discord if you report a problem, then switch it off."
+                         : juce::String ("Off. Switch it on if you're reporting a problem with your audio device or setup."),
+                      juce::dontSendNotification);
+    diagShow.setVisible (on || Diagnostics::logFile().existsAsFile());
+}
+
+void SetupPanel::setDiagnostics (bool on)
+{
+    if (! on)
+    {
+        Diagnostics::setOn (false, st.props.getUserSettings());
+        updateDiagnostics();
+        st.say ("Diagnostic log switched off - the file is still on your " + Diagnostics::logFile().getParentDirectory().getFileName());
+        return;
+    }
+    diagToggle.setToggleState (false, juce::dontSendNotification);    // until they agree
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::InfoIcon, "Turn on the diagnostic log?",
+                                                                                Diagnostics::whatItCollects(), "Start logging", "Cancel", this),
+                                  [safe = juce::Component::SafePointer<SetupPanel> (this)] (int result)
+                                  {
+                                      if (safe == nullptr || result != 1) return;
+                                      Diagnostics::setOn (true, safe->st.props.getUserSettings());
+                                      safe->updateDiagnostics();
+                                      safe->logDeviceSoon ("Diagnostic logging switched on");
+                                      safe->st.say ("Diagnostic log started: \"" + Diagnostics::logFile().getFileName() + "\" on your "
+                                                    + Diagnostics::logFile().getParentDirectory().getFileName());
+                                  });
+}
+
+void SetupPanel::logDeviceSoon (const juce::String& why)
+{
+    if (! Diagnostics::isOn()) return;
+    juce::Timer::callAfterDelay (300, [safe = juce::Component::SafePointer<SetupPanel> (this), why]
+    {
+        if (safe == nullptr || ! Diagnostics::isOn()) return;
+        Diagnostics::log (why + "\n" + Diagnostics::audioReport (safe->st.engine.deviceManager)
+                          + "SETTINGS page:\n" + Diagnostics::settingsPageReport (*safe->selector)
+                          + "  RiffForge input channel: " + safe->channel.getText()
+                          + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)");
+    });
+}
 
 void SetupPanel::rebuild()
 {
@@ -1539,5 +1597,10 @@ void SetupPanel::resized()
     offsetLabel.setBounds (orow.removeFromLeft (90));
     offset.setBounds (orow.removeFromLeft (260));
     r.removeFromTop (8);
-    help.setBounds (r);
+    help.setBounds (r.removeFromTop (juce::jmin (r.getHeight(), 130)));
+    r.removeFromTop (14);
+    diagHead.setBounds (r.removeFromTop (22));
+    diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));
+    diagInfo.setBounds (r.removeFromTop (48));
+    diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
 }

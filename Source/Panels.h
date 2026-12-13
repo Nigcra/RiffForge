@@ -151,7 +151,18 @@ public:
     void paint (juce::Graphics&) override;
 private:
     // the audio device opened, closed or changed: the INPUT strip at the bottom needs its channel list too
-    void changeListenerCallback (juce::ChangeBroadcaster*) override { if (st.refresh) st.refresh (R_SETUP); else rebuild(); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (st.refresh) st.refresh (R_SETUP); else rebuild();
+        logDeviceSoon ("Audio device opened or changed");
+    }
+    // diagnostic log: the device state and what this page shows, once the device boxes have caught up
+    void logDeviceSoon (const juce::String& why);
+    void setDiagnostics (bool on);
+    void updateDiagnostics();
+    juce::Label diagHead, diagInfo;
+    juce::ToggleButton diagToggle { "Diagnostic log" };
+    juce::TextButton diagShow { "SHOW LOG FILE" };
     AppState& st;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     juce::Viewport selView;
