@@ -154,6 +154,9 @@ private:
 // ---------------------------------------------------------------- audio setup
 juce::String lookOfWindow (juce::Component&);   // window size and screen scale, for the diagnostic log
 
+// The foot switch pop-up (SETTINGS > Foot switch > SET UP...), also for screenshots
+std::unique_ptr<juce::Component> makeFootSwitchBox (FootSwitch&);
+
 class SetupPanel : public juce::Component, private juce::ChangeListener
 {
 public:
@@ -190,6 +193,10 @@ private:
     juce::TextButton checkNow { "CHECK NOW" };
     juce::Label communityHead, communityText;
     juce::TextButton discord { "JOIN THE DISCORD" };
+    // foot switch (MIDI pedals)
+    juce::Label footHead, footStatus;
+    juce::TextButton footSetup { "SET UP..." };
+    void updateFootStatus();
 public:
     std::function<void()> onCheckForUpdates;
 };

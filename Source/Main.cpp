@@ -252,6 +252,14 @@ public:
                 km.reset();
                 lib.setRoot (lib.getRoot());   // back to what's really there
             }
+            if (auto* fs = window->main->stateForTesting().footSwitch)
+            {
+                // the foot switch pop-up
+                auto box = makeFootSwitchBox (*fs);
+                box->setLookAndFeel (&window->main->getLookAndFeel());
+                save (*box, "foot_switch.png");
+                box->setLookAndFeel (nullptr);
+            }
             {
                 // a punch-in range on the riff tape
                 auto& st = window->main->stateForTesting();

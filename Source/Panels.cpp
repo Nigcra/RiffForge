@@ -1575,6 +1575,119 @@ void TunerPanel::paint (juce::Graphics& g)
 void TunerPanel::resized() { muteOut.setBounds (getLocalBounds().removeFromBottom (40).withSizeKeepingCentre (230, 24)); }
 
 // ================================================================ SetupPanel
+
+// ---------------------------------------------------------------- the foot switch pop-up
+namespace
+{
+struct FootSwitchBox : juce::Component
+{
+    explicit FootSwitchBox (FootSwitch& f) : fs (f)
+    {
+        title.setText ("FOOT SWITCH", juce::dontSendNotification);
+        title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        title.setColour (juce::Label::textColourId, Theme::text);
+        inputLabel.setText ("MIDI input", juce::dontSendNotification);
+        inputLabel.setColour (juce::Label::textColourId, Theme::text);
+        input.addItem ("Off", 1);
+        input.addItem ("All MIDI inputs", 2);
+        int id = 10;
+        for (auto& d : juce::MidiInput::getAvailableDevices()) { input.addItem (d.name, id); ids.set (id, d.identifier); ++id; }
+        input.setSelectedId (fs.input().isEmpty() ? 1 : fs.input() == FootSwitch::allInputs ? 2 : 1, juce::dontSendNotification);
+        for (auto it = ids.begin(); it != ids.end(); ++it) if (it.getValue() == fs.input()) input.setSelectedId (it.getKey(), juce::dontSendNotification);
+        input.onChange = [this]
+        {
+            const int sel = input.getSelectedId();
+            fs.setInput (sel == 1 ? juce::String() : sel == 2 ? juce::String (FootSwitch::allInputs) : ids[sel]);
+        };
+        latching.setButtonText ("Latching pedal (each press switches between on and off)");
+        latching.setToggleState (fs.latching(), juce::dontSendNotification);
+        latching.onClick = [this] { fs.setLatching (latching.getToggleState()); };
+        for (auto* c : std::initializer_list<juce::Component*> { &title, &inputLabel, &input, &latching, &last, &hint }) addAndMakeVisible (c);
+        for (int a = 0; a < (int) FootSwitch::Action::count; ++a)
+        {
+            auto* row = rows.add (new Row());
+            row->name.setText (FootSwitch::actionName ((FootSwitch::Action) a), juce::dontSendNotification);
+            row->name.setColour (juce::Label::textColourId, Theme::text);
+            row->binding.setColour (juce::Label::textColourId, Theme::accent);
+            row->learn.setClickingTogglesState (true);
+            row->learn.setTooltip ("Then press the pedal (or key, or button) to use for this");
+            row->learn.onClick = [this, a]
+            {
+                const bool on = rows[a]->learn.getToggleState();
+                for (int k = 0; k < rows.size(); ++k) if (k != a) rows[k]->learn.setToggleState (false, juce::dontSendNotification);
+                fs.learn (on ? (FootSwitch::Action) a : FootSwitch::Action::count);
+                update();
+            };
+            row->clear.setTooltip ("Forget this pedal");
+            row->clear.onClick = [this, a] { fs.setBinding ((FootSwitch::Action) a, {}); update(); };
+            for (auto* c : std::initializer_list<juce::Component*> { &row->name, &row->binding, &row->learn, &row->clear }) addAndMakeVisible (c);
+        }
+        last.setColour (juce::Label::textColourId, Theme::muted);
+        last.setFont (juce::FontOptions (12.5f));
+        hint.setText ("Pedals that work like a keyboard need no setup: Space plays and stops, R records, and the arrow or Page Up/Down keys switch riffs.",
+                      juce::dontSendNotification);
+        hint.setColour (juce::Label::textColourId, Theme::muted);
+        hint.setFont (juce::FontOptions (12.5f));
+        hint.setJustificationType (juce::Justification::topLeft);
+        hint.setMinimumHorizontalScale (1.0f);   // wrap, don't squeeze
+        fs.onLearned = [this] { for (auto* r : rows) r->learn.setToggleState (false, juce::dontSendNotification); update(); };
+        fs.onMessage = [this] { last.setText ("Last from the pedal: " + fs.lastMessage(), juce::dontSendNotification); };
+        update();
+        setSize (520, 160 + (int) FootSwitch::Action::count * 32 + 60);
+    }
+    ~FootSwitchBox() override
+    {
+        fs.learn (FootSwitch::Action::count);
+        fs.onLearned = nullptr; fs.onMessage = nullptr;
+        if (onClose) onClose();
+    }
+    void update()
+    {
+        for (int a = 0; a < rows.size(); ++a)
+        {
+            const auto b = fs.binding ((FootSwitch::Action) a);
+            const bool learning = fs.learningAction() == (FootSwitch::Action) a;
+            rows[a]->binding.setText (learning ? juce::String ("Press the pedal...") : FootSwitch::describe (b), juce::dontSendNotification);
+            rows[a]->binding.setColour (juce::Label::textColourId, learning ? Theme::rec : b.type == FootSwitch::Binding::none ? Theme::muted : Theme::accent);
+            rows[a]->clear.setEnabled (b.type != FootSwitch::Binding::none);
+        }
+    }
+    void paint (juce::Graphics& g) override { g.fillAll (Theme::panel); }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (16, 12);
+        title.setBounds (r.removeFromTop (24));
+        r.removeFromTop (6);
+        auto in = r.removeFromTop (28);
+        inputLabel.setBounds (in.removeFromLeft (90));
+        input.setBounds (in.removeFromLeft (260));
+        latching.setBounds (r.removeFromTop (28));
+        r.removeFromTop (8);
+        for (auto* row : rows)
+        {
+            auto line = r.removeFromTop (32).reduced (0, 2);
+            row->clear.setBounds (line.removeFromRight (30)); line.removeFromRight (6);
+            row->learn.setBounds (line.removeFromRight (80)); line.removeFromRight (10);
+            row->name.setBounds (line.removeFromLeft (200));
+            row->binding.setBounds (line);
+        }
+        r.removeFromTop (6);
+        last.setBounds (r.removeFromTop (22));
+        hint.setBounds (r);
+    }
+    struct Row { juce::Label name, binding; juce::TextButton learn { "LEARN" }, clear { "X" }; };
+    FootSwitch& fs;
+    juce::Label title, inputLabel, last, hint;
+    juce::ComboBox input;
+    juce::ToggleButton latching;
+    juce::OwnedArray<Row> rows;
+    juce::HashMap<int, juce::String> ids;
+    std::function<void()> onClose;
+};
+}
+
+std::unique_ptr<juce::Component> makeFootSwitchBox (FootSwitch& f) { return std::make_unique<FootSwitchBox> (f); }
+
 SetupPanel::SetupPanel (AppState& s) : st (s)
 {
     selector = std::make_unique<juce::AudioDeviceSelectorComponent> (st.engine.deviceManager, 1, 16, 2, 2, false, false, false, false);
@@ -1609,7 +1722,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
                   + latencyTip(),
                   juce::dontSendNotification);
     styleHeading (updHead, "App updates");
-    updVersion.setText ("You have RiffForge " + (juce::JUCEApplicationBase::getInstance() != nullptr ? juce::JUCEApplicationBase::getInstance()->getApplicationVersion() : juce::String()),
+    updVersion.setText ("Version " + (juce::JUCEApplicationBase::getInstance() != nullptr ? juce::JUCEApplicationBase::getInstance()->getApplicationVersion() : juce::String()),
                         juce::dontSendNotification);
     updVersion.setColour (juce::Label::textColourId, Theme::text);
     autoUpdate.setTooltip ("When on, RiffForge looks for a newer version on GitHub each time it starts and offers to install it");
@@ -1628,10 +1741,22 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     styleHeading (communityHead, "Community");
     communityText.setText ("Share riffs, get help, suggest ideas.", juce::dontSendNotification);
     communityText.setColour (juce::Label::textColourId, Theme::muted);
-    discord.setTooltip ("Opens the RiffForge Discord server in your web browser");
+    discord.setTooltip ("Share riffs, get help and suggest ideas: opens the RiffForge Discord in your web browser");
+    styleHeading (footHead, "Foot switch");
+    footStatus.setColour (juce::Label::textColourId, Theme::muted);
+    footStatus.setFont (juce::FontOptions (12.5f));
+    footStatus.setMinimumHorizontalScale (0.8f);
+    footSetup.setTooltip ("Record, play and switch riffs with a MIDI foot switch or controller: choose its input and teach RiffForge its pedals");
+    footSetup.onClick = [this]
+    {
+        if (st.footSwitch == nullptr) return;
+        auto box = std::make_unique<FootSwitchBox> (*st.footSwitch);
+        box->onClose = [safe = juce::Component::SafePointer<SetupPanel> (this)] { if (safe) safe->updateFootStatus(); };
+        juce::CallOutBox::launchAsynchronously (std::move (box), footSetup.getScreenBounds(), nullptr);
+    };
     discord.onClick = [] { juce::URL ("https://discord.gg/MGCbetZPn8").launchInDefaultBrowser(); };
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
-                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &communityText, &discord,
+                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow })
         addAndMakeVisible (c);
     updateDiagnostics();     // after addAndMakeVisible: SHOW LOG FILE only appears once there's a file
@@ -1702,6 +1827,8 @@ void SetupPanel::logDeviceSoon (const juce::String& why)
 
 void SetupPanel::rebuild()
 {
+    if (st.footSwitch != nullptr) st.footSwitch->setInput (st.footSwitch->input());   // a pedal plugged in since
+    updateFootStatus();
     channel.clear (juce::dontSendNotification);
     auto names = st.engine.activeInputNames();
     for (int i = 0; i < names.size(); ++i) channel.addItem (names[i], i + 1);
@@ -1743,17 +1870,20 @@ void SetupPanel::resized()
     col1.removeFromTop (6);
     gain->setBounds (col1.removeFromTop (76).removeFromLeft (80));
     monitor.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (22);
+    col1.removeFromTop (18);
     updHead.setBounds (col1.removeFromTop (22));
-    updVersion.setBounds (col1.removeFromTop (24));
+    auto urow = col1.removeFromTop (28);
+    checkNow.setBounds (urow.removeFromRight (120).reduced (0, 1));
+    updVersion.setBounds (urow);
     autoUpdate.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (6);
-    checkNow.setBounds (col1.removeFromTop (28).removeFromLeft (130));
-    col1.removeFromTop (22);
+    col1.removeFromTop (14);
     communityHead.setBounds (col1.removeFromTop (22));
-    communityText.setBounds (col1.removeFromTop (22));
-    col1.removeFromTop (4);
     discord.setBounds (col1.removeFromTop (28).removeFromLeft (170));
+    col1.removeFromTop (14);
+    footHead.setBounds (col1.removeFromTop (22));
+    auto frow = col1.removeFromTop (28);
+    footSetup.setBounds (frow.removeFromRight (100).reduced (0, 1));
+    footStatus.setBounds (frow);
     r.removeFromLeft (20);
     latHead.setBounds (r.removeFromTop (22));
     latInfo.setBounds (r.removeFromTop (40));
@@ -1767,4 +1897,14 @@ void SetupPanel::resized()
     diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));
     diagInfo.setBounds (r.removeFromTop (48));
     diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
+}
+
+void SetupPanel::updateFootStatus()
+{
+    auto* fs = st.footSwitch;
+    if (fs == nullptr) { footStatus.setText ({}, juce::dontSendNotification); return; }
+    int set = 0;
+    for (int a = 0; a < (int) FootSwitch::Action::count; ++a) set += fs->binding ((FootSwitch::Action) a).type != FootSwitch::Binding::none;
+    footStatus.setText (fs->input().isEmpty() ? juce::String ("Off") : juce::String (set) + (set == 1 ? " pedal set" : " pedals set"), juce::dontSendNotification);
+    footStatus.setTooltip (fs->input().isEmpty() ? juce::String ("Not listening to any MIDI input") : "Listening to: " + fs->inputName());
 }

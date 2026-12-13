@@ -152,6 +152,9 @@ private:
 // ================================================================ construction
 MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props) : engine (e), st (e, props)
 {
+    footSwitch = std::make_unique<FootSwitch> (engine.deviceManager, props.getUserSettings());
+    footSwitch->onAction = [this] (FootSwitch::Action a) { footAction (a); };
+    st.footSwitch = footSwitch.get();
     {
         const int saved = props.getUserSettings()->getIntValue ("theme", (int) Theme::Style::og);
         Theme::panelStyle = (Theme::PanelStyle) juce::jlimit (0, 2, props.getUserSettings()->getIntValue ("panelStyle", 0));
@@ -1622,6 +1625,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         return true;
     }
     if (k == juce::KeyPress::escapeKey) { engine.stop(); return true; }
+    // page-turner foot pedals send these
+    if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
+    if (k == juce::KeyPress::leftKey || k == juce::KeyPress::pageUpKey) { stepRiff (-1); return true; }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
@@ -2042,4 +2048,41 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
     toast.show ("Punched in " + st.project.tracks[(size_t) track].name + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
                 "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
+}
+
+void MainComponent::stepRiff (int delta)
+{
+    const auto& riffs = st.project.riffs;
+    if (riffs.empty()) return;
+    int i = 0;
+    for (int k = 0; k < (int) riffs.size(); ++k) if (riffs[(size_t) k].id == st.selRiff) i = k;
+    i = (i + delta + (int) riffs.size()) % (int) riffs.size();
+    selectRiff (riffs[(size_t) i].id);
+}
+
+void MainComponent::footAction (FootSwitch::Action a)
+{
+    using A = FootSwitch::Action;
+    switch (a)
+    {
+        case A::record:   toggleRecord(); break;
+        case A::playStop:
+            if (engine.isPlaying()) engine.stop();
+            else if (st.mode == PlayMode::song) playSong (0);
+            else playRiff();
+            break;
+        case A::stop:     engine.stop(); break;
+        case A::nextRiff: stepRiff (1); break;
+        case A::prevRiff: stepRiff (-1); break;
+        case A::armNext:
+            if (st.project.numTracks() > 0)
+            {
+                st.armed = (st.armed + 1) % st.project.numTracks();
+                refresh (R_EDITOR);
+                toast.show ("Armed " + st.project.tracks[(size_t) st.armed].name);
+            }
+            break;
+        case A::metronome: st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); break;
+        case A::count: break;
+    }
 }

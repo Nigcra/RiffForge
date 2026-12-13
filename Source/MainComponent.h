@@ -93,6 +93,9 @@ private:
 
     void playRiff();
     void toggleRecord();
+    void stepRiff (int delta);                   // next / previous riff in the riff bank
+    void footAction (FootSwitch::Action);
+    std::unique_ptr<FootSwitch> footSwitch;
     void toggleInput();
     void selectRiff (const juce::String& id);
     void playSong (int fromBlock);

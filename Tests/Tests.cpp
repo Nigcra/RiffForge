@@ -27,6 +27,7 @@
 #include "Bass.h"
 #include "Diagnostics.h"
 #include "Comp.h"
+#include "FootSwitch.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -1547,6 +1548,57 @@ int main (int argc, char** argv)
         CHECK (heard.getMagnitude (0, 0, 96000) < 0.001f, "punch-in: without one, the armed layer is silent while recording");
         eng.audioDeviceStopped();
         eng.shutdown();
+    }
+
+    // ---- foot switch (MIDI pedals)
+    {
+        using A = FootSwitch::Action;
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-foot-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        juce::PropertiesFile::Options po; po.applicationName = "rf-foot"; po.folderName = dir.getFullPathName(); po.filenameSuffix = ".xml";
+        juce::PropertiesFile props (dir.getChildFile ("settings.xml"), po);
+        juce::AudioDeviceManager dm;
+        std::vector<A> fired;
+        {
+            FootSwitch fs (dm, &props);
+            fs.onAction = [&] (A a) { fired.push_back (a); };
+            CHECK (fs.input() == FootSwitch::allInputs && fs.binding (A::record).type == FootSwitch::Binding::cc && fs.binding (A::record).number == 64,
+                   "foot switch: out of the box it listens to every MIDI input, and the sustain pedal records");
+            auto cc = [] (int n, int v) { return juce::MidiMessage::controllerEvent (1, n, v); };
+            fs.handle (cc (64, 127)); fs.handle (cc (64, 0)); fs.handle (cc (64, 127)); fs.handle (cc (64, 127));
+            CHECK ((fired == std::vector<A> { A::record, A::record }), "foot switch: a pedal fires when pressed, not when let go or held");
+            fired.clear();
+            fs.setLatching (true);
+            fs.handle (cc (64, 0)); fs.handle (cc (64, 127));
+            CHECK ((fired == std::vector<A> { A::record, A::record }), "foot switch: a latching pedal fires on every press, on and off");
+            fs.setLatching (false);
+            fired.clear();
+            fs.learn (A::nextRiff);
+            fs.handle (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            CHECK (fired.empty() && fs.binding (A::nextRiff).type == FootSwitch::Binding::note && fs.learningAction() == A::count,
+                   "foot switch: LEARN takes the next press, without firing anything");
+            fs.handle (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            fs.handle (juce::MidiMessage::noteOff (1, 60));
+            CHECK (fired == std::vector<A> { A::nextRiff }, "foot switch: the learned note fires its action");
+            fs.learn (A::stop);
+            fs.handle (cc (64, 0)); fs.handle (cc (64, 127));
+            CHECK (fs.binding (A::stop).number == 64 && fs.binding (A::record).type == FootSwitch::Binding::none,
+                   "foot switch: learning a pedal another action used moves it");
+            fired.clear();
+            fs.handle (juce::MidiMessage::programChange (1, 4));
+            fs.learn (A::metronome);
+            fs.handle (juce::MidiMessage::programChange (1, 4));
+            fs.handle (juce::MidiMessage::programChange (1, 4));
+            CHECK (fired == std::vector<A> { A::metronome } && FootSwitch::describe (fs.binding (A::metronome)) == "Program 5",
+                   "foot switch: program changes can be pedals too");
+            fs.setInput ({});
+        }
+        {
+            FootSwitch again (dm, &props);
+            CHECK (again.input().isEmpty() && again.binding (A::nextRiff).type == FootSwitch::Binding::note && again.binding (A::stop).number == 64,
+                   "foot switch: the input and pedals are remembered");
+        }
+        dir.deleteRecursively();
     }
 
     // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent

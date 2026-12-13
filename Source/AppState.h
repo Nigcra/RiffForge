@@ -4,6 +4,7 @@
 
 #pragma once
 #include "Engine.h"
+#include "FootSwitch.h"
 #include "Widgets.h"
 
 enum RefreshFlags
@@ -33,6 +34,8 @@ struct AppState
         double fromBeat = 0, toBeat = 0;
         bool activeFor (const juce::String& id) const { return id == riffId && toBeat > fromBeat; }
     } punch;
+
+    FootSwitch* footSwitch = nullptr;   // MIDI pedals (owned by MainComponent)
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
