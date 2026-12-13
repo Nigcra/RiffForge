@@ -466,7 +466,9 @@ public:
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff1a1a1a));
         setColour (juce::Slider::textBoxBackgroundColourId, lcd);
         setColour (juce::ToggleButton::textColourId, text);
-        setColour (juce::ToggleButton::tickColourId, lcd);
+        // ticks (e.g. SETTINGS' active input channels): the modern themes' "LCD" is the dark field colour,
+        // which made them invisible, so those use the accent
+        setColour (juce::ToggleButton::tickColourId, modern() ? accent : lcd);
         setColour (juce::ToggleButton::tickDisabledColourId, line2);
         setColour (juce::ListBox::backgroundColourId, panel.withAlpha (1.0f));
         setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff6d6a66));
