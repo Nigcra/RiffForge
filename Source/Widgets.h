@@ -468,7 +468,13 @@ public:
         setColour (juce::ToggleButton::textColourId, text);
         // ticks (e.g. SETTINGS' active input channels): the modern themes' "LCD" is the dark field colour,
         // which made them invisible, so those use the accent
-        setColour (juce::ToggleButton::tickColourId, modern() ? accent : lcd);
+        // (and an accent too close to the list's background, like a dark purple on dark purple, uses the text colour)
+        {
+            const auto listBg = panel.withAlpha (1.0f);
+            const bool accentShows = std::abs (accent.getPerceivedBrightness() - listBg.getPerceivedBrightness()) > 0.5f;
+            setColour (juce::ToggleButton::tickColourId, ! modern() ? lcd : accentShows ? accent : text);
+        }
+        setColour (juce::ListBox::textColourId, text);   // the light themes' lists were white on white
         setColour (juce::ToggleButton::tickDisabledColourId, line2);
         setColour (juce::ListBox::backgroundColourId, panel.withAlpha (1.0f));
         setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff6d6a66));
