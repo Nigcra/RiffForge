@@ -1493,6 +1493,62 @@ int main (int argc, char** argv)
         file.deleteFile();
     }
 
+    // ---- punch-in: the layer's take plays on outside the punch range while the pass records
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        proj.riffs[0].bars = 1;
+        proj.riffs[0].drums.enabled = false;
+        proj.riffs[0].bassVolume = 0.0f;
+        for (auto& r : proj.riffs) r.rack = factoryPresets().back().second;
+        for (auto& m : proj.riffs[0].mix) { m.mute = false; m.solo = false; m.volume = 1.0f; m.pan = 0.0f; }
+        for (auto& id : proj.riffs[0].takes) id = {};
+        auto old = std::make_shared<juce::AudioBuffer<float>> (2, 96000);
+        for (int i = 0; i < 96000; ++i) { old->setSample (0, i, 0.3f); old->setSample (1, i, 0.3f); }
+        proj.takes["old"] = { old, 48000.0, nullptr };
+        proj.riffs[0].takes[1] = "old";
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        eng.setInputEnabled (true);
+        eng.setMonitor (false);
+        juce::String got, prev;
+        eng.onTakeRecorded = [&] (juce::String, int, juce::String id, juce::String o) { got = id; prev = o; };
+        juce::String err;
+        CHECK (eng.record (1, proj.riffs[0].id, err, false, false, 24000, 48000), "punch-in: recording starts " + err);
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256), heard (1, 96000);
+        inBuf.clear(); heard.clear();
+        for (int clock = 0; clock < 96000 + 4096; clock += 256)
+        {
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            if (clock < 96000) heard.copyFrom (0, clock, outBuf, 0, 0, std::min (256, 96000 - clock));
+            eng.tickForTesting();
+        }
+        CHECK (heard.getMagnitude (0, 1000, 20000) > 0.25f && heard.getMagnitude (0, 24100, 23800) < 0.001f && heard.getMagnitude (0, 48100, 40000) > 0.25f,
+               "punch-in: you hear the layer's take before and after the punch range, and only yourself inside it");
+        CHECK (got.isNotEmpty() && prev == "old" && proj.takes[got].audio->getNumSamples() == 96000, "punch-in: the whole pass is recorded");
+        // the pass then replaces just the range (as MainComponent::punchIn does)
+        Take comped;
+        CHECK (Comp::render (proj.takes, Comp::assign ({ { "old", 0, 96000 } }, got, 24000, 48000), 96000, comped, err)
+               && std::abs (comped.audio->getSample (0, 10000) - 0.3f) < 1e-5f && std::abs (comped.audio->getSample (0, 36000)) < 1e-5f
+               && std::abs (comped.audio->getSample (0, 70000) - 0.3f) < 1e-5f,
+               "punch-in: the new pass replaces only the punch range");
+        // without a punch range, the layer is silent all the way through, as before
+        CHECK (eng.record (1, proj.riffs[0].id, err), "punch-in: a normal take starts");
+        heard.clear();
+        for (int clock = 0; clock < 96000; clock += 256)
+        {
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            heard.copyFrom (0, clock, outBuf, 0, 0, std::min (256, 96000 - clock));
+        }
+        eng.stop();
+        CHECK (heard.getMagnitude (0, 0, 96000) < 0.001f, "punch-in: without one, the armed layer is silent while recording");
+        eng.audioDeviceStopped();
+        eng.shutdown();
+    }
+
     // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent
     for (const bool hear : { false, true })
     {

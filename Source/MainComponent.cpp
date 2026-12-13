@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "MainComponent.h"
+#include "Comp.h"
 #include "Diagnostics.h"
 #include "ToneBrowser.h"
 #include "KitManager.h"
@@ -181,9 +182,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
 
     engine.onTransportChanged = [this] { refresh (R_TRANSPORT); };
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
-    engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String, juce::String old)
+    engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)
     {
         st.dirty = true; updateTitle();
+        if (pendingPunch.from < pendingPunch.to && pendingPunch.riffId == riffId && old.isNotEmpty())
+        {
+            punchIn (riffId, track, id, old);
+            return;
+        }
         refresh (R_EDITOR | R_RIFFS);
         auto* r = st.project.findRiff (riffId);
         const auto msg = "Recorded " + st.project.tracks[(size_t) track].name + " on " + (r ? r->name : juce::String());
@@ -1061,12 +1067,27 @@ void MainComponent::toggleRecord()
     juce::String err;
     st.mode = PlayMode::loop;
     if (st.project.loopTakes) { loopSession = {}; loopSession.mute = st.project.loopMuteTakes; }
-    const bool ok = engine.record (st.armed, st.selRiff, err, st.project.loopTakes, ! st.project.loopMuteTakes);
+    pendingPunch = {};
+    // punch-in: one pass, keeping the layer's take outside the punch range
+    juce::int64 punchFrom = -1, punchTo = -1;
+    const bool punching = st.punch.activeFor (st.selRiff) && st.riff().takes[(size_t) st.armed].isNotEmpty();
+    if (punching)
+    {
+        const double beat = engine.getSampleRate() * 60.0 / st.riff().bpm;
+        punchFrom = (juce::int64) std::llround (st.punch.fromBeat * beat);
+        punchTo = (juce::int64) std::llround (st.punch.toBeat * beat);
+    }
+    else if (st.punch.activeFor (st.selRiff))
+        st.say ("Punch-in needs a take to punch into - recording the whole riff on this empty layer");
+    const bool loopTakes = st.project.loopTakes && ! punching;
+    if (punching && st.project.loopTakes) st.say ("Punch-in records one pass (TAKES: LOOP is for whole takes)");
+    const bool ok = engine.record (st.armed, st.selRiff, err, loopTakes, ! st.project.loopMuteTakes, punchFrom, punchTo);
     Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
                       + (ok ? juce::String() : " - " + err));
     if (! ok) st.say (err);
+    else if (punching) pendingPunch = { st.selRiff, punchFrom, punchTo };
 }
 
 // Loop recording: the first take replaces the armed layer's, each one after it gets a new layer.
@@ -1988,4 +2009,37 @@ void MainComponent::sizeLanes()
     lanes.setSize (lanesView.getWidth() - lanesView.getScrollBarThickness(), lanes.preferredHeight());
     const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
     lanesView.setViewPosition (0, (int) std::lround (laneScroll.getValue() * maxY));
+}
+
+// Punch-in: the new pass replaces only the punch range of the layer's take (or of its comp), joined
+// with the comp crossfades. The whole pass is kept, so COMP TAKES can move or widen the punch later.
+void MainComponent::punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old)
+{
+    const auto punch = pendingPunch;
+    pendingPunch = {};
+    auto* r = st.project.findRiff (riffId);
+    auto pass = st.project.takes.find (passId);
+    if (r == nullptr || pass == st.project.takes.end()) return;
+    std::vector<CompPiece> pieces;
+    if (auto c = st.project.comps.find (old); c != st.project.comps.end()) pieces = c->second;
+    else pieces = { { old, 0, pass->second.audio->getNumSamples() } };
+    pieces = Comp::assign (pieces, passId, punch.from, juce::jmin (punch.to, (juce::int64) pass->second.audio->getNumSamples()));
+    Take comped; juce::String err;
+    if (! Comp::render (st.project.takes, pieces, pass->second.audio->getNumSamples(), comped, err))
+    {   // e.g. the old take was recorded at another sample rate: keep the whole pass instead
+        st.say ("Couldn't punch in (" + err + ") - kept the whole new take");
+        refresh (R_EDITOR | R_RIFFS);
+        return;
+    }
+    const auto cid = newId();
+    st.project.takes[cid] = comped;
+    st.project.comps[cid] = pieces;
+    r->takes[(size_t) track] = cid;
+    engine.projectChanged();
+    refresh (R_EDITOR | R_RIFFS);
+    const auto& rf = *r;
+    const double beat = comped.sampleRate * 60.0 / rf.bpm;
+    auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
+    toast.show ("Punched in " + st.project.tracks[(size_t) track].name + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
+                "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
 }

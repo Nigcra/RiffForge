@@ -457,6 +457,16 @@ void RiffProgress::paint (juce::Graphics& g)
         g.setColour (rec ? Theme::rec : (Theme::modern() ? Theme::accent : juce::Colour (0xff111111)));
         g.fillRect (x - 1, tape.getY() - 2, 2.0f, tape.getHeight() + 4);
     }
+    if (st.punch.activeFor (st.selRiff))
+    {   // the punch-in range
+        const float x0 = tape.getX() + tape.getWidth() * (float) (st.punch.fromBeat / beats);
+        const float x1 = tape.getX() + tape.getWidth() * (float) (juce::jmin ((double) beats, st.punch.toBeat) / beats);
+        const auto pr = juce::Rectangle<float> (x0, tape.getY(), x1 - x0, tape.getHeight());
+        g.setColour (Theme::rec.withAlpha (0.22f)); g.fillRect (pr);
+        g.setColour (Theme::rec); g.drawRect (pr, 1.5f);
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        if (pr.getWidth() > 46) g.drawText ("PUNCH", pr.reduced (4, 0), juce::Justification::centredRight);
+    }
     if (count)
     {
         g.setColour (Theme::rec);
@@ -464,4 +474,55 @@ void RiffProgress::paint (juce::Graphics& g)
         g.drawText ("COUNT-IN", tape, juce::Justification::centred);
     }
     g.setColour (juce::Colours::black.withAlpha (0.25f)); g.drawRect (tape, 1.0f);
+}
+
+double RiffProgress::beatAt (float x, bool roundUp) const
+{
+    const auto& rf = st.riff();
+    const int beats = rf.bars * rf.beatsPerBar;
+    const auto tape = tapeArea();
+    const double b = juce::jlimit (0.0, (double) beats, (double) (x - tape.getX()) / tape.getWidth() * beats);
+    return roundUp ? std::ceil (b) : std::floor (b);
+}
+
+void RiffProgress::mouseDown (const juce::MouseEvent& e)
+{
+    if (st.engine.isRecording()) return;
+    dragging = false;
+    dragStart = beatAt ((float) e.x, false);
+}
+
+void RiffProgress::mouseDrag (const juce::MouseEvent& e)
+{
+    if (st.engine.isRecording() || e.getDistanceFromDragStart() < 4) return;
+    dragging = true;
+    const double here = beatAt ((float) e.x, e.x > e.getMouseDownX());
+    st.punch = { st.selRiff, juce::jmin (dragStart, here), juce::jmax (dragStart + (here > dragStart ? 0 : 1), here) };
+    if (st.punch.toBeat <= st.punch.fromBeat) st.punch.toBeat = st.punch.fromBeat + 1;
+    repaint();
+}
+
+void RiffProgress::mouseUp (const juce::MouseEvent&)
+{
+    if (st.engine.isRecording()) return;
+    if (! dragging && st.punch.activeFor (st.selRiff))
+    {   // a click clears the punch-in
+        st.punch = {};
+        st.say ("Punch-in cleared: recording replaces the whole riff again");
+    }
+    else if (dragging)
+    {
+        const auto& rf = st.riff();
+        auto beatName = [&] (double b) { return juce::String ((int) b / rf.beatsPerBar + 1) + "." + juce::String ((int) b % rf.beatsPerBar + 1); };
+        st.say ("Punch-in set: recording replaces beats " + beatName (st.punch.fromBeat) + " to " + beatName (st.punch.toBeat - 1)
+                + " only (click the tape to clear it)");
+    }
+    dragging = false;
+    repaint();
+}
+
+juce::String RiffProgress::getTooltip()
+{
+    return st.punch.activeFor (st.selRiff) ? "Recording replaces the red beats only (punch-in). Click to clear, or drag to choose other beats."
+                                           : "Drag across the tape to set a punch-in: recording then replaces just those beats of the armed layer";
 }

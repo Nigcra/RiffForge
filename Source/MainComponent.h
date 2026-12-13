@@ -132,6 +132,8 @@ private:
     // loop recording: what this session changed, for its Undo
     struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
+    struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
+    void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
     juce::TextEditor notes;

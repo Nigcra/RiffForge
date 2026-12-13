@@ -26,6 +26,14 @@ struct AppState
     bool dirty = false;
     juce::File file;
 
+    // Punch-in: drag across the riff tape to record only these beats of a riff (the rest of the take stays)
+    struct Punch
+    {
+        juce::String riffId;
+        double fromBeat = 0, toBeat = 0;
+        bool activeFor (const juce::String& id) const { return id == riffId && toBeat > fromBeat; }
+    } punch;
+
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
 

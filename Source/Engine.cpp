@@ -247,7 +247,22 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     for (int i = 0; i < (int) r.takes.size() && i < (int) r.gainL.size(); ++i)
     {
         const auto& take = r.takes[(size_t) i];
-        if (! take || i == muteTrack) continue;
+        if (! take) continue;
+        if (i == muteTrack)
+        {
+            // punch-in: the take plays on outside the punch range
+            if (punchTo <= punchFrom) continue;
+            const float gl = r.gainL[(size_t) i], gr = r.gainR[(size_t) i];
+            const int m = (int) std::min<juce::int64> (n, take->getNumSamples() - t.pos);
+            for (int k = 0; k < m; ++k)
+            {
+                const juce::int64 at = t.pos + k;
+                if (at >= punchFrom && at < punchTo) continue;
+                L[k] += take->getSample (0, (int) at) * gl;
+                R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr;
+            }
+            continue;
+        }
         if (i == previewTrack && t.mode == PlayMode::loop)
         {   // re-amp preview (looping a riff): the dry guitar goes to the rack instead, dryLead samples ahead
             const auto& dry = i < (int) r.dries.size() ? r.dries[(size_t) i] : nullptr;
@@ -828,7 +843,8 @@ void AudioEngine::setLoopRiff (const juce::String& id)
     transport.loopRiff = juce::jmax (0, s->indexOf (id));
 }
 
-bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop, bool hearTakes)
+bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop, bool hearTakes,
+                          juce::int64 punchFrom, juce::int64 punchTo)
 {
     if (! project) return false;
     if (! inputOn.load()) { error = "Turn on your guitar input first"; return false; }
@@ -862,6 +878,9 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
         transport.loopRiff = idx;
         transport.preroll = transport.prerollTotal = preroll;
         renderer.reset();
+        const bool punch = ! loop && punchTo > punchFrom && punchFrom >= 0;
+        renderer.punchFrom = punch ? punchFrom : -1;
+        renderer.punchTo = punch ? juce::jmin (punchTo, length) : -1;
         recPos = 0; recTarget = preroll + lat + length;
         recActive.store (true);
         playing.store (true);

@@ -74,12 +74,20 @@ private:
 };
 
 // The riff "tape": bar/beat ruler for the selected riff with a moving playhead.
-class RiffProgress : public juce::Component
+class RiffProgress : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit RiffProgress (AppState& s) : st (s) {}
     void set (double progress, bool recording, bool countIn) { if (progress != prog || recording != rec || countIn != count) { prog = progress; rec = recording; count = countIn; repaint(); } }
     void paint (juce::Graphics&) override;
+    // Punch-in: drag across the tape to choose the beats to record; click it to clear them.
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 private:
+    double beatAt (float x, bool roundUp) const;
+    juce::Rectangle<float> tapeArea() const { return getLocalBounds().toFloat().reduced (6, 5); }
     AppState& st; double prog = -1; bool rec = false, count = false;
+    bool dragging = false; double dragStart = 0;
 };

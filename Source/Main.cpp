@@ -253,6 +253,16 @@ public:
                 lib.setRoot (lib.getRoot());   // back to what's really there
             }
             {
+                // a punch-in range on the riff tape
+                auto& st = window->main->stateForTesting();
+                st.punch = { st.selRiff, 5, 7 };
+                std::function<void (juce::Component&)> redraw = [&] (juce::Component& c)
+                { if (dynamic_cast<RiffProgress*> (&c)) c.repaint(); for (auto* ch : c.getChildren()) redraw (*ch); };
+                redraw (*window->main);
+                save (*window->main, "punch.png");
+                st.punch = {};
+            }
+            {
                 // COMP TAKES on the first layer, with two more takes of it (made-up variations)
                 auto& st = window->main->stateForTesting();
                 auto* r = st.project.findRiff (st.selRiff);

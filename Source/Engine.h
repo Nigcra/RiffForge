@@ -88,6 +88,8 @@ public:
     // guitar goes to dryOut instead (dryLead samples early, to make up for the rack's latency).
     int previewTrack = -1, dryLead = 0;
     float* dryOut = nullptr;
+    // Punch-in: the muted layer is only silent in [punchFrom, punchTo) of the riff (-1: all of it)
+    juce::int64 punchFrom = -1, punchTo = -1;
     void allNotesOff();     // next render() starts with all notes off (after stopping)
     void idle (int n);      // a block without playback: just sends the note-offs that are due
     // Plays one drum through the plugin now (the TEST button), at the start of the next block.
@@ -163,7 +165,10 @@ public:
     // loop=true: the riff loops until stop(); each finished pass is a take (onLoopTake, pass 0 first),
     // and stop() ends with onLoopFinished. A pass cut short by stop() is dropped.
     // hearTakes (loop only): earlier takes play back while the next ones record, instead of the armed layer staying silent.
-    bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false);
+    // punchFrom/punchTo (samples into the riff, single takes only): the armed layer's take keeps
+    // playing outside [punchFrom, punchTo) while you record; the whole pass is still recorded.
+    bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false,
+                 juce::int64 punchFrom = -1, juce::int64 punchTo = -1);
     bool isLoopRecording() const { return recLoop && recActive.load(); }
 
     // ---- re-amping
