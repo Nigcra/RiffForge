@@ -572,6 +572,7 @@ void MainComponent::applyRefresh (int f)
         grid.repaint();
     }
     if (f & R_AMP) ampPanel->rebuild();
+    if (f & (R_AMP | R_EDITOR | R_RIFFS | R_PLUGINS)) ampPanel->updateReamp();
     if (f & R_DRUMS) drumPanel->rebuild();
     if (f & (R_DRUMS | R_EDITOR | R_RIFFS)) bassPanel->rebuild();
     if (f & R_PLUGINS) pluginPanel->rebuild();

@@ -158,7 +158,25 @@ void AmpPanel::addToneFile (bool cab)
 
 AmpPanel::AmpPanel (AppState& s) : st (s)
 {
-    for (auto* c : std::initializer_list<juce::Component*> { &presets, &savePresetBtn, &reloadBtn, &storeA, &loadA, &storeB, &loadB, &toAll, &browseBtn, &myTonesBtn, &view }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &presets, &savePresetBtn, &reloadBtn, &storeA, &loadA, &storeB, &loadB, &toAll, &browseBtn, &myTonesBtn, &view,
+                                                             &reampLayer, &hearIt, &printBtn, &withPlugins, &reampInfo }) addAndMakeVisible (c);
+    // ---- RE-AMP
+    reampLayer.getProperties().set ("lcd", true);
+    reampLayer.setTooltip ("The layer to re-amp. Takes recorded with RiffForge 2.2 or later keep your dry guitar.");
+    reampLayer.onChange = [this] { if (hearIt.getToggleState()) setHearIt (true); };
+    hearIt.setClickingTogglesState (true);
+    hearIt.setTooltip ("Loop this riff with the layer's dry guitar going through the AMP RACK (and PLUGINS) live, "
+                       "instead of its take. Change the tone while it plays, then PRINT TONE to keep it.");
+    hearIt.onClick = [this] { setHearIt (hearIt.getToggleState()); };
+    printBtn.getProperties().set ("bold", true);
+    printBtn.setTooltip ("Make the layer's take this tone: its dry guitar through the AMP RACK (and PLUGINS, if ticked). "
+                         "The dry guitar is kept, so you can re-amp again any time.");
+    printBtn.onClick = [this] { printTone(); };
+    withPlugins.setTooltip ("Include the PLUGINS chain when re-amping, as when you play");
+    withPlugins.setToggleState (true, juce::dontSendNotification);
+    reampInfo.setColour (juce::Label::textColourId, Theme::muted);
+    reampInfo.setFont (juce::FontOptions (12.0f));
+    reampInfo.setMinimumHorizontalScale (0.8f);
     browseBtn.getProperties().set ("bold", true);
     browseBtn.setTooltip ("Find NAM and NAM2 amp captures and cab IRs on TONE3000, by genre");
     browseBtn.onClick = [this] { if (onBrowseTones) onBrowseTones ("t3k-trending"); };
@@ -407,6 +425,130 @@ void AmpPanel::rebuild()
 void AmpPanel::paint (juce::Graphics& g)
 {
     paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "AMP RACK PRESETS");
+    if (! reampStrip.isEmpty())
+    {
+        g.setColour (Theme::text.withAlpha (0.08f));
+        g.fillRect (reampStrip.withHeight (1).translated (0, -6));
+        g.setColour (Theme::text.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        g.drawText ("RE-AMP", reampStrip.withWidth (64), juce::Justification::centredLeft);
+    }
+}
+
+// ---- RE-AMP
+void AmpPanel::updateReamp()
+{
+    const auto& r = st.riff();
+    const int prev = reampLayer.getSelectedId();
+    reampLayer.clear (juce::dontSendNotification);
+    int withDry = 0, withoutDry = 0;
+    for (int i = 0; i < st.project.numTracks() && i < (int) r.takes.size(); ++i)
+    {
+        const auto& id = r.takes[(size_t) i];
+        if (id.isEmpty()) continue;
+        auto it = st.project.takes.find (id);
+        if (it == st.project.takes.end()) continue;
+        if (it->second.dry != nullptr) { reampLayer.addItem (juce::String (i + 1) + "  " + st.project.tracks[(size_t) i].name.toUpperCase(), i + 1); ++withDry; }
+        else ++withoutDry;
+    }
+    if (withDry > 1) reampLayer.addItem ("ALL " + juce::String (withDry) + " LAYERS", kAllLayers);
+    const bool any = withDry > 0;
+    if (any) reampLayer.setSelectedId (reampLayer.indexOfItemId (prev) >= 0 ? prev : reampLayer.getItemId (0), juce::dontSendNotification);
+    else reampLayer.setText ("NO DRY TAKES", juce::dontSendNotification);
+    reampLayer.setEnabled (any && ! printing);
+    hearIt.setEnabled (any && ! printing && reampLayer.getSelectedId() != kAllLayers);
+    printBtn.setEnabled (any && ! printing);
+    withPlugins.setEnabled (any && ! printing && st.engine.numPlugins() > 0);
+    if (hearIt.getToggleState() && (! hearIt.isEnabled() || st.engine.reampPreview() < 0))   // recording ends HEAR IT too
+    { hearIt.setToggleState (false, juce::dontSendNotification); st.engine.setReampPreview (-1); }
+    reampInfo.setText (printing ? juce::String ("Printing the tone...")
+                       : any ? juce::String ("HEAR IT to try tones on a take, PRINT TONE to keep one")
+                       : withoutDry > 0 ? juce::String ("These takes were recorded before RiffForge 2.2, without a dry guitar to re-amp")
+                       : juce::String ("Record a layer: RiffForge keeps your dry guitar, so you can change its tone later"),
+                       juce::dontSendNotification);
+}
+
+void AmpPanel::setHearIt (bool on)
+{
+    const int id = reampLayer.getSelectedId();
+    if (! on || id <= 0 || id == kAllLayers)
+    {
+        st.engine.setReampPreview (-1);
+        hearIt.setToggleState (false, juce::dontSendNotification);
+        return;
+    }
+    st.engine.setReampPreview (id - 1);
+    if (! st.engine.isPlaying()) st.engine.play (PlayMode::loop, st.selRiff);
+    st.say ("Hearing " + st.project.tracks[(size_t) (id - 1)].name + " through this tone - change it while it plays, then PRINT TONE to keep it");
+}
+
+void AmpPanel::printTone()
+{
+    auto* riff = st.project.findRiff (st.selRiff);
+    if (riff == nullptr || printing) return;
+    const int sel = reampLayer.getSelectedId();
+    struct Job { int track; juce::String oldId; Take in, out; };
+    auto jobs = std::make_shared<std::vector<Job>>();
+    for (int i = 0; i < (int) riff->takes.size(); ++i)
+    {
+        if (sel != kAllLayers && i != sel - 1) continue;
+        auto it = st.project.takes.find (riff->takes[(size_t) i]);
+        if (it != st.project.takes.end() && it->second.dry != nullptr) jobs->push_back ({ i, it->first, it->second, {} });
+    }
+    if (jobs->empty()) return;
+    // the plugins are copied here (on the message thread), at the take's rate, and used on the background thread
+    juce::String pluginError;
+    auto plugins = std::make_shared<std::vector<std::unique_ptr<juce::AudioPluginInstance>>>();
+    if (withPlugins.getToggleState() && withPlugins.isEnabled())
+        *plugins = st.engine.copyPluginChain (jobs->front().in.sampleRate, 512, pluginError);
+    const auto rack = riff->rack;
+    const double bpm = riff->bpm;
+    const auto riffId = riff->id, riffName = riff->name;
+    setHearIt (false);
+    printing = true;
+    updateReamp();
+    juce::Thread::launch ([safe = juce::Component::SafePointer<AmpPanel> (this), jobs, plugins, rack, bpm, riffId, riffName, pluginError]
+    {
+        std::vector<juce::AudioPluginInstance*> chain;
+        for (auto& p : *plugins) chain.push_back (p.get());
+        juce::String err;
+        bool ok = true;
+        for (auto& j : *jobs) ok = ok && AudioEngine::reamp (j.in, rack, bpm, chain, j.out, err);
+        juce::MessageManager::callAsync ([safe, jobs, plugins, ok, err, riffId, riffName, pluginError]
+        {
+            plugins->clear();   // plugin instances go on the message thread
+            if (safe == nullptr) return;
+            auto& self = *safe;
+            self.printing = false;
+            auto* r = self.st.project.findRiff (riffId);
+            if (! ok || r == nullptr) { self.updateReamp(); self.st.say ("Couldn't print the tone: " + err); return; }
+            std::vector<std::pair<int, juce::String>> undo;
+            juce::StringArray names;
+            for (auto& j : *jobs)
+            {
+                if (j.track >= (int) r->takes.size() || r->takes[(size_t) j.track] != j.oldId) continue;   // changed meanwhile
+                const auto id = newId();
+                self.st.project.takes[id] = j.out;
+                r->takes[(size_t) j.track] = id;
+                undo.push_back ({ j.track, j.oldId });
+                names.add (self.st.project.tracks[(size_t) j.track].name);
+            }
+            self.st.changed (R_EDITOR | R_RIFFS);
+            self.updateReamp();
+            if (undo.empty()) return;
+            auto& st = self.st;
+            const auto msg = "Re-amped " + names.joinIntoString (", ") + " in " + riffName + (pluginError.isNotEmpty() ? " (" + pluginError + ")" : juce::String());
+            if (st.toast)
+                st.toast (msg, "Undo", [&st, riffId, undo]
+                {
+                    if (auto* rr = st.project.findRiff (riffId))
+                    {
+                        for (auto& [track, old] : undo) if (track < (int) rr->takes.size()) rr->takes[(size_t) track] = old;
+                        st.changed (R_EDITOR | R_RIFFS);
+                    }
+                });
+        });
+    });
 }
 
 void AmpPanel::resized()
@@ -428,6 +570,15 @@ void AmpPanel::resized()
     browseBtn.setBounds (col.removeFromTop (28)); col.removeFromTop (6);
     myTonesBtn.setBounds (col.removeFromTop (24));
 
+    // RE-AMP strip along the bottom
+    auto strip = r.removeFromBottom (40).reduced (12, 6);
+    reampStrip = strip;
+    strip.removeFromLeft (70);
+    reampLayer.setBounds (strip.removeFromLeft (170)); strip.removeFromLeft (8);
+    hearIt.setBounds (strip.removeFromLeft (90)); strip.removeFromLeft (6);
+    printBtn.setBounds (strip.removeFromLeft (110)); strip.removeFromLeft (8);
+    withPlugins.setBounds (strip.removeFromLeft (100)); strip.removeFromLeft (8);
+    reampInfo.setBounds (strip);
     view.setBounds (r.reduced (12, 10));
     const int avail = view.getWidth() - view.getScrollBarThickness() - 4;
     int x = 0, y = 0;

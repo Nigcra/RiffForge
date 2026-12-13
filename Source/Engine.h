@@ -18,6 +18,7 @@ struct RiffSnap
     int bpm = 120, beatsPerBar = 4;
     DrumPart drums;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
+    std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one
     std::vector<float> gainL, gainR;   // this riff's layer mix
     float drumGain = 0.8f;
     BassPart bass;                     // the Virtual Bassist's part
@@ -83,6 +84,10 @@ public:
     // and pluginGain is the drum volume to apply to the plugin's output.
     juce::MidiBuffer* midiOut = nullptr;
     float pluginGain = 0.0f;
+    // Re-amp preview (HEAR IT): layer previewTrack of the riff playing doesn't play its take; its dry
+    // guitar goes to dryOut instead (dryLead samples early, to make up for the rack's latency).
+    int previewTrack = -1, dryLead = 0;
+    float* dryOut = nullptr;
     void allNotesOff();     // next render() starts with all notes off (after stopping)
     void idle (int n);      // a block without playback: just sends the note-offs that are due
     // Plays one drum through the plugin now (the TEST button), at the start of the next block.
@@ -160,6 +165,20 @@ public:
     // hearTakes (loop only): earlier takes play back while the next ones record, instead of the armed layer staying silent.
     bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false);
     bool isLoopRecording() const { return recLoop && recActive.load(); }
+
+    // ---- re-amping
+    // HEAR IT: while the riff loops, layer `track` plays its dry guitar through the AMP RACK and
+    // PLUGINS, live, in place of your guitar (-1 turns it off). Recording turns it off.
+    void setReampPreview (int track) { reampTrack.store (track); }
+    int reampPreview() const { return reampTrack.load(); }
+    // PRINT TONE (message thread): copies of the PLUGINS chain as it is now (active plugins only, with
+    // their settings), for an offline re-amp. Empty if there are none; error says which couldn't load.
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> copyPluginChain (double sampleRate, int blockSize, juce::String& error);
+    // PRINT TONE (any thread): plays a take's dry guitar through `rack` (and then `plugins`, already
+    // prepared at the take's rate) into a new take that keeps the same dry guitar. The riff loops, so
+    // the end's reverb and delay tails carry round into the start, as when it plays.
+    static bool reamp (const Take& in, const RackSettings& rack, double bpm, const std::vector<juce::AudioPluginInstance*>& plugins,
+                       Take& out, juce::String& error);
     int loopTakesSoFar() const { return recLoopPasses; }
     void setLoopRiff (const juce::String& id);
     bool isPlaying() const { return playing.load(); }
@@ -301,6 +320,11 @@ private:
     void applyRackFor (const juce::String& riffId, bool force);
     juce::String recRiffId;
     juce::int64 recOffset = 0, recLength = 0;
+    juce::int64 recDryOffset = 0;                  // the dry guitar (recBuffer channel 2) skips the rack's latency
+    std::atomic<int> reampTrack { -1 };
+    std::atomic<int> rackLatencyNow { 0 };          // processingLatency(), for the audio thread (updated by the timer)
+    int processingLatency() const { return juce::jmax (0, roundTripLatency() - deviceLatency.load()); }   // rack + plugins
+    juce::AudioBuffer<float> dryIn, previewIn;     // audio thread: the guitar before the rack; HEAR IT's dry guitar
     // loop recording: the input goes round a ring buffer; the message thread copies out each pass
     bool recLoop = false;                          // set before recActive, while stopped
     std::atomic<juce::int64> recWritten { 0 };     // samples written to the ring so far

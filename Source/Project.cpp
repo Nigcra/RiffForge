@@ -423,6 +423,18 @@ bool saveProjectFile (const Project& p, const juce::File& file, juce::String& er
                 writer->writeFromAudioSampleBuffer (*it->second.audio, 0, it->second.audio->getNumSamples());
             }
             zip.addEntry (new juce::MemoryInputStream (mb, true), 0, "takes/" + id + ".flac", juce::Time::getCurrentTime());
+            if (auto& dry = it->second.dry; dry != nullptr && dry->getNumSamples() > 0)
+            {   // the dry guitar, for re-amping
+                juce::MemoryBlock db;
+                {
+                    std::unique_ptr<juce::OutputStream> mos = std::make_unique<juce::MemoryOutputStream> (db, false);
+                    auto opts = juce::AudioFormatWriterOptions().withSampleRate (it->second.sampleRate).withNumChannels (1).withBitsPerSample (24);
+                    auto writer = flac.createWriterFor (mos, opts);
+                    if (! writer) { error = "Couldn't encode audio"; return false; }
+                    writer->writeFromAudioSampleBuffer (*dry, 0, dry->getNumSamples());
+                }
+                zip.addEntry (new juce::MemoryInputStream (db, true), 0, "dry/" + id + ".flac", juce::Time::getCurrentTime());
+            }
             written.insert (id);
         }
     }
@@ -489,7 +501,24 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
         auto buf = std::make_shared<juce::AudioBuffer<float>> (2, (int) reader->lengthInSamples);
         reader->read (buf.get(), 0, (int) reader->lengthInSamples, 0, true, true);
         if (reader->numChannels == 1) buf->copyFrom (1, 0, *buf, 0, 0, buf->getNumSamples());
-        p.takes[id] = { buf, reader->sampleRate };
+        p.takes[id].audio = buf;
+        p.takes[id].sampleRate = reader->sampleRate;
+    }
+    // the dry guitar recorded with each take (2.2 on), for re-amping
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+    {
+        auto* e = zip.getEntry (i);
+        if (! e->filename.startsWith ("dry/") || ! e->filename.endsWith (".flac")) continue;
+        const auto id = e->filename.fromFirstOccurrenceOf ("dry/", false, false).upToLastOccurrenceOf (".flac", false, false);
+        auto t = p.takes.find (id);
+        if (t == p.takes.end()) continue;
+        std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (i));
+        juce::MemoryBlock mb; s->readIntoMemoryBlock (mb);
+        std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (new juce::MemoryInputStream (mb, true), true));
+        if (! reader) continue;
+        auto buf = std::make_shared<juce::AudioBuffer<float>> (1, (int) reader->lengthInSamples);
+        reader->read (buf.get(), 0, (int) reader->lengthInSamples, 0, true, false);
+        t->second.dry = buf;
     }
     if (p.riffs.empty()) p.riffs.push_back (p.makeRiff ("Untitled Riff"));
     p.normalise();

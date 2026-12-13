@@ -8,18 +8,20 @@
 using Graph = juce::AudioProcessorGraph;
 
 // ============================================================ snapshot
-static std::shared_ptr<const juce::AudioBuffer<float>> resampleTake (const Take& t, double sr)
+static std::shared_ptr<const juce::AudioBuffer<float>> resampleBuffer (const juce::AudioBuffer<float>& in, double fromSr, double sr, int channels)
 {
-    const double ratio = t.sampleRate / sr;
-    const int outLen = (int) std::floor (t.audio->getNumSamples() / ratio);
-    auto out = std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (1, outLen));
-    for (int ch = 0; ch < 2; ++ch)
+    const double ratio = fromSr / sr;
+    const int outLen = (int) std::floor (in.getNumSamples() / ratio);
+    auto out = std::make_shared<juce::AudioBuffer<float>> (channels, juce::jmax (1, outLen));
+    for (int ch = 0; ch < channels; ++ch)
     {
         juce::LagrangeInterpolator li;
-        li.process (ratio, t.audio->getReadPointer (juce::jmin (ch, t.audio->getNumChannels() - 1)), out->getWritePointer (ch), outLen);
+        li.process (ratio, in.getReadPointer (juce::jmin (ch, in.getNumChannels() - 1)), out->getWritePointer (ch), outLen);
     }
     return out;
 }
+
+static std::shared_ptr<const juce::AudioBuffer<float>> resampleTake (const Take& t, double sr) { return resampleBuffer (*t.audio, t.sampleRate, sr, 2); }
 
 std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std::vector<juce::String>& segs, int only, ResampleCache* cache,
                                          std::shared_ptr<SfzKitPlayer> player, bool drumPluginReady, std::shared_ptr<BassPlayer> bass)
@@ -67,12 +69,29 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
                     : only == -1 ? ((r.bassMute || (anySolo && ! r.bassSolo)) ? 0.0f : r.bassVolume)
                     : only == -3 ? r.bassVolume : 0.0f;
         rs.takes.resize ((size_t) nt);
+        rs.dries.resize ((size_t) nt);
         for (int i = 0; i < nt && i < (int) r.takes.size(); ++i)
         {
             const auto& id = r.takes[(size_t) i];
             if (id.isEmpty()) continue;
             auto it = p.takes.find (id);
             if (it == p.takes.end() || ! it->second.audio) continue;
+            if (const auto& dry = it->second.dry; dry != nullptr)
+            {   // the dry guitar, for re-amping (HEAR IT)
+                if (std::abs (it->second.sampleRate - sr) < 0.5) rs.dries[(size_t) i] = dry;
+                else
+                {
+                    const auto key = id + "#dry";
+                    auto c = cache != nullptr ? cache->find (key) : ResampleCache::iterator();
+                    if (cache != nullptr && c != cache->end() && std::abs (c->second.first - sr) < 0.5) rs.dries[(size_t) i] = c->second.second;
+                    else
+                    {
+                        auto res = resampleBuffer (*dry, it->second.sampleRate, sr, 1);
+                        if (cache) (*cache)[key] = { sr, res };
+                        rs.dries[(size_t) i] = res;
+                    }
+                }
+            }
             if (std::abs (it->second.sampleRate - sr) < 0.5) { rs.takes[(size_t) i] = it->second.audio; continue; }
             if (cache)
             {
@@ -229,6 +248,17 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         const auto& take = r.takes[(size_t) i];
         if (! take || i == muteTrack) continue;
+        if (i == previewTrack && t.mode == PlayMode::loop)
+        {   // re-amp preview (looping a riff): the dry guitar goes to the rack instead, dryLead samples ahead
+            const auto& dry = i < (int) r.dries.size() ? r.dries[(size_t) i] : nullptr;
+            if (dryOut != nullptr && dry != nullptr && dry->getNumSamples() > 0)
+            {
+                const juce::int64 len = dry->getNumSamples();
+                const float* d = dry->getReadPointer (0);
+                for (int k = 0; k < n; ++k) dryOut[chunkBase + k] += d[(t.pos + k + dryLead) % len];
+            }
+            continue;
+        }
         const float gl = r.gainL[(size_t) i], gr = r.gainR[(size_t) i];
         if (gl == 0 && gr == 0) continue;
         const int m = (int) std::min<juce::int64> (n, take->getNumSamples() - t.pos);
@@ -475,7 +505,7 @@ AudioEngine::AudioEngine()
     rackProc = rp.get();
     rackNode = graph->addNode (std::move (rp));
     rewire();
-    fx.setSize (2, 8192); mix.setSize (2, 8192);
+    fx.setSize (2, 8192); mix.setSize (2, 8192); dryIn.setSize (1, 8192); previewIn.setSize (1, 8192);
     renderer.prepare (48000.0);
     snap = std::make_shared<Snapshot>();
     startTimerHz (30);
@@ -766,17 +796,22 @@ void AudioEngine::harvestLoop (bool final)
         if (! whole && ! (final && written >= end - recLat)) return;
         if (written - start > cap) { ++recLoopPasses; continue; }     // fell too far behind: that pass is lost
         const int have = (int) std::min<juce::int64> (recLength, written - start);
-        juce::AudioBuffer<float> copy (2, (int) recLength);
-        copy.clear();
-        for (int ch = 0; ch < 2; ++ch)
+        juce::AudioBuffer<float> copy (2, (int) recLength), dry (1, (int) recLength);
+        copy.clear(); dry.clear();
+        auto ringCopy = [&] (juce::AudioBuffer<float>& to, int toCh, int ch, juce::int64 at, int count)
         {
-            const int from = (int) (start % cap);
-            const int first = std::min (have, cap - from);
-            copy.copyFrom (ch, 0, recBuffer, ch, from, first);
-            if (have > first) copy.copyFrom (ch, first, recBuffer, ch, 0, have - first);
-        }
+            const int from = (int) (at % cap);
+            const int first = std::min (count, cap - from);
+            to.copyFrom (toCh, 0, recBuffer, ch, from, first);
+            if (count > first) to.copyFrom (toCh, first, recBuffer, ch, 0, count - first);
+        };
+        for (int ch = 0; ch < 2; ++ch) ringCopy (copy, ch, ch, start, have);
+        // the dry guitar of the same pass, without the rack's latency
+        const juce::int64 dryStart = start - (recOffset - recDryOffset);
+        ringCopy (dry, 0, 2, dryStart, (int) std::min<juce::int64> (recLength, written - dryStart));
         const auto id = newId();
-        project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load() };
+        project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load(),
+                               std::make_shared<juce::AudioBuffer<float>> (std::move (dry)) };
         const int pass = recLoopPasses++;
         if (onLoopTake) onLoopTake (recRiffId, recTrack, pass, id);
         if (pass == 0 && recHearTakes) recMuted.store (-1);    // LOOP (NO MUTE): play take 1 back under the next ones
@@ -810,9 +845,12 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     if (length <= 0) { error = "This riff has no length"; return false; }
     // loop: a ring holding a few passes (the message thread empties it 30 times a second)
     const juce::int64 size = loop ? 3 * length + (juce::int64) s->sr : preroll + lat + length + maxBlock + 16;
-    recBuffer.setSize (2, (int) size, false, true, false);
+    recBuffer.setSize (3, (int) size, false, true, false);   // wet left, wet right, dry
     recBuffer.clear();
     recRiffId = riffId; recTrack = track; recOffset = preroll + lat; recLength = length;
+    // the dry guitar is taken before the rack and plugins, so it doesn't have their latency
+    recDryOffset = std::max<juce::int64> (0, recOffset - processingLatency());
+    reampTrack.store (-1);   // recording ends HEAR IT
     recLoop = loop; recLat = lat; recLoopPasses = 0; recWritten.store (0);
     recHearTakes = loop && hearTakes; recMuted.store (track);
     loopRiffId = riffId;
@@ -866,10 +904,11 @@ AudioEngine::Position AudioEngine::getPosition()
 void AudioEngine::timerCallback()
 {
     rackProc->collectGarbage();
+    rackLatencyNow.store (processingLatency());
     if (recLoop && recActive.load()) harvestLoop (false);
     if (recDone.load())
     {
-        juce::AudioBuffer<float> copy;
+        juce::AudioBuffer<float> copy, dry;
         {
             const juce::SpinLock::ScopedLockType tl (transportLock);
             recDone.store (false);
@@ -879,6 +918,10 @@ void AudioEngine::timerCallback()
                 copy.setSize (2, (int) recLength);
                 copy.clear();
                 for (int ch = 0; ch < 2; ++ch) copy.copyFrom (ch, 0, recBuffer, ch, (int) recOffset, len);
+                dry.setSize (1, (int) recLength);
+                dry.clear();
+                const int dlen = (int) std::min<juce::int64> (recLength, recBuffer.getNumSamples() - recDryOffset);
+                if (dlen > 0) dry.copyFrom (0, 0, recBuffer, 2, (int) recDryOffset, dlen);
             }
         }
         if (copy.getNumSamples() > 0 && project)
@@ -886,7 +929,8 @@ void AudioEngine::timerCallback()
             {
                 const auto id = newId();
                 const auto old = r->takes[(size_t) recTrack];
-                project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load() };
+                project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load(),
+                                       std::make_shared<juce::AudioBuffer<float>> (std::move (dry)) };
                 r->takes[(size_t) recTrack] = id;
                 projectChanged();
                 if (onTakeRecorded) onTakeRecorded (recRiffId, recTrack, id, old);
@@ -994,42 +1038,17 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
     }
     else juce::FloatVectorOperations::clear (f0, n);
     if (pk > inPeak.load()) inPeak.store (pk);
-    juce::FloatVectorOperations::copy (f1, f0, n);
-
-    // ---- amp rack + plugins
-    juce::AudioBuffer<float> view (fx.getArrayOfWritePointers(), 2, n);
-    midi.clear();
-    graph->processBlock (view, midi);
-
-    // ---- mix
+    // ---- playback (first, so HEAR IT can feed a layer's dry guitar to the rack in place of the input)
     drumMidi.clear();
     float* L = mix.getWritePointer (0);
     float* R = mix.getWritePointer (1);
     juce::FloatVectorOperations::clear (L, n);
     juce::FloatVectorOperations::clear (R, n);
-    if (monitor.load() && inputOn.load())
-    {
-        juce::FloatVectorOperations::copy (L, f0, n);
-        juce::FloatVectorOperations::copy (R, f1, n);
-    }
+    float* pv = previewIn.getWritePointer (0);
+    juce::FloatVectorOperations::clear (pv, n);
+    const int preview = recActive.load() ? -1 : reampTrack.load();
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
-        if (recActive.load() && recLoop)
-        {
-            const int cap = recBuffer.getNumSamples();
-            const juce::int64 at = recWritten.load();
-            const int from = (int) (at % cap), first = std::min (n, cap - from);
-            recBuffer.copyFrom (0, from, f0, first); recBuffer.copyFrom (1, from, f1, first);
-            if (n > first) { recBuffer.copyFrom (0, 0, f0 + first, n - first); recBuffer.copyFrom (1, 0, f1 + first, n - first); }
-            recWritten.store (at + n);
-        }
-        else if (recActive.load())
-        {
-            const int m = (int) std::min<juce::int64> (n, recBuffer.getNumSamples() - recPos);
-            if (m > 0) { recBuffer.copyFrom (0, (int) recPos, f0, m); recBuffer.copyFrom (1, (int) recPos, f1, m); }
-            recPos += n;
-            if (recPos >= recTarget) { recActive.store (false); recDone.store (true); playing.store (false); transportEnded.store (true); }
-        }
         if (playing.load())
         {
             std::shared_ptr<Snapshot> s;
@@ -1037,7 +1056,11 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
             if (s)
             {
                 renderer.clickGain = clickLevel.load();
+                renderer.previewTrack = preview;
+                renderer.dryOut = pv;
+                renderer.dryLead = rackLatencyNow.load();
                 renderer.render (*s, transport, L, R, n, recActive.load() ? recMuted.load() : -1, true);
+                renderer.previewTrack = -1; renderer.dryOut = nullptr;
                 // tempo-synced effects follow the riff that's playing
                 const int cur = transport.curRiff >= 0 ? transport.curRiff : transport.prevRiff;
                 if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].bpm != rackTempo)
@@ -1047,6 +1070,48 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 { rackRiffIdx = cur; rackProc->setSettings (s->riffs[(size_t) cur].rack); rackFollowsPlayback.store (true); }
                 if (transport.ended && transport.mode != PlayMode::recordOnce) { playing.store (false); transportEnded.store (true); }
             }
+        }
+    }
+    const bool previewing = preview >= 0 && playing.load();
+    if (previewing) juce::FloatVectorOperations::copy (f0, pv, n);   // the layer's dry guitar, not the input
+    juce::FloatVectorOperations::copy (dryIn.getWritePointer (0), f0, n);
+    juce::FloatVectorOperations::copy (f1, f0, n);
+
+    // ---- amp rack + plugins
+    juce::AudioBuffer<float> view (fx.getArrayOfWritePointers(), 2, n);
+    midi.clear();
+    graph->processBlock (view, midi);
+
+    // ---- monitoring (HEAR IT is heard whether or not the input is monitored)
+    if ((monitor.load() && inputOn.load()) || previewing)
+    {
+        juce::FloatVectorOperations::add (L, f0, n);
+        juce::FloatVectorOperations::add (R, f1, n);
+    }
+
+    // ---- recording: the guitar after the rack and plugins (channels 0-1), and before them (channel 2)
+    {
+        const juce::SpinLock::ScopedLockType tl (transportLock);
+        const float* d = dryIn.getReadPointer (0);
+        if (recActive.load() && recLoop)
+        {
+            const int cap = recBuffer.getNumSamples();
+            const juce::int64 at = recWritten.load();
+            const int from = (int) (at % cap), first = std::min (n, cap - from);
+            recBuffer.copyFrom (0, from, f0, first); recBuffer.copyFrom (1, from, f1, first); recBuffer.copyFrom (2, from, d, first);
+            if (n > first)
+            {
+                recBuffer.copyFrom (0, 0, f0 + first, n - first); recBuffer.copyFrom (1, 0, f1 + first, n - first);
+                recBuffer.copyFrom (2, 0, d + first, n - first);
+            }
+            recWritten.store (at + n);
+        }
+        else if (recActive.load())
+        {
+            const int m = (int) std::min<juce::int64> (n, recBuffer.getNumSamples() - recPos);
+            if (m > 0) { recBuffer.copyFrom (0, (int) recPos, f0, m); recBuffer.copyFrom (1, (int) recPos, f1, m); recBuffer.copyFrom (2, (int) recPos, d, m); }
+            recPos += n;
+            if (recPos >= recTarget) { recActive.store (false); recDone.store (true); playing.store (false); transportEnded.store (true); }
         }
     }
     // ---- drum instrument plugin (the renderer put the drum hits into drumMidi)
@@ -1327,4 +1392,84 @@ bool AudioEngine::renderSong (const Project& p, const std::vector<juce::String>&
     drumInst->prepareToPlay (sampleRate.load(), maxBlock);
     drumInst->reset();
     return ok;
+}
+
+// ============================================================ re-amping (PRINT TONE)
+std::vector<std::unique_ptr<juce::AudioPluginInstance>> AudioEngine::copyPluginChain (double sr, int blockSize, juce::String& error)
+{
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> out;
+    juce::StringArray failed;
+    for (auto& slot : slots)
+    {
+        if (slot.bypassed || slot.node == nullptr) continue;
+        auto* live = dynamic_cast<juce::AudioPluginInstance*> (slot.node->getProcessor());
+        if (live == nullptr || live->getTotalNumInputChannels() == 0) continue;
+        juce::String err;
+        auto copy = formatManager.createPluginInstance (slot.desc, sr, blockSize, err);
+        if (copy == nullptr) { failed.add (slot.desc.name); continue; }
+        juce::MemoryBlock state;
+        live->getStateInformation (state);
+        if (state.getSize() > 0) copy->setStateInformation (state.getData(), (int) state.getSize());
+        copy->setPlayConfigDetails (2, 2, sr, blockSize);
+        copy->prepareToPlay (sr, blockSize);
+        out.push_back (std::move (copy));
+    }
+    if (! failed.isEmpty()) error = "Couldn't load " + failed.joinIntoString (", ") + " to print the tone";
+    return out;
+}
+
+bool AudioEngine::reamp (const Take& in, const RackSettings& rack, double bpm, const std::vector<juce::AudioPluginInstance*>& plugins,
+                         Take& out, juce::String& error)
+{
+    if (in.dry == nullptr || in.dry->getNumSamples() <= 0) { error = "This take has no dry guitar to re-amp"; return false; }
+    const double sr = in.sampleRate;
+    const int len = in.dry->getNumSamples(), block = 512;
+
+    AmpRackProcessor rp;
+    rp.setSettings (rack);
+    rp.setTempo (bpm);
+    rp.useTones ({ rack });
+    if (! rp.waitForTones (20000)) { error = "Couldn't load the tone's capture or IR"; return false; }
+    rp.setPlayConfigDetails (2, 2, sr, block);
+    rp.prepareToPlay (sr, block);
+
+    int latency = 0;
+    // a first block sets the rack up (and its latency, which depends on the capture's rate)
+    {
+        juce::AudioBuffer<float> warm (2, block); warm.clear(); juce::MidiBuffer m;
+        rp.processBlock (warm, m);
+        latency = rp.getLatencySamples();
+        for (auto* p : plugins) { p->processBlock (warm, m); latency += p->getLatencySamples(); }
+        rp.reset();
+        for (auto* p : plugins) p->reset();
+    }
+
+    // The riff loops: play the dry guitar round twice (plus the latency) and keep the second time
+    // round, so the end's tails run into the start just as they do when the riff repeats.
+    const juce::int64 total = 2 * (juce::int64) len + latency;
+    juce::AudioBuffer<float> wet (2, len);
+    wet.clear();
+    juce::AudioBuffer<float> buf (2, block);
+    juce::MidiBuffer midi;
+    const float* d = in.dry->getReadPointer (0);
+    for (juce::int64 at = 0; at < total; at += block)
+    {
+        const int n = (int) std::min<juce::int64> (block, total - at);
+        buf.setSize (2, n, false, false, true);
+        for (int i = 0; i < n; ++i) buf.setSample (0, i, d[(at + i) % len]);
+        buf.copyFrom (1, 0, buf, 0, 0, n);
+        midi.clear();
+        rp.processBlock (buf, midi);
+        for (auto* p : plugins) { midi.clear(); p->processBlock (buf, midi); }
+        // keep the output that lines up with the second time round
+        for (int i = 0; i < n; ++i)
+        {
+            const juce::int64 pos = at + i - latency - len;
+            if (pos >= 0 && pos < len) { wet.setSample (0, (int) pos, buf.getSample (0, i)); wet.setSample (1, (int) pos, buf.getSample (1, i)); }
+        }
+    }
+    out.audio = std::make_shared<juce::AudioBuffer<float>> (std::move (wet));
+    out.sampleRate = sr;
+    out.dry = in.dry;
+    return true;
 }

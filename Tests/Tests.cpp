@@ -1285,6 +1285,152 @@ int main (int argc, char** argv)
         eng.shutdown();
     }
 
+    // ---- re-amping: every take keeps the dry guitar, in time with the take
+    {
+        auto peakAt = [] (const juce::AudioBuffer<float>& b, int ch)
+        {
+            int at = 0; float pk = 0;
+            for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (ch, i)) > pk) { pk = std::abs (b.getSample (ch, i)); at = i; }
+            return std::pair<int, float> (at, pk);
+        };
+        RackSettings amped;                              // a classic amp: 4x oversampled, so the rack has latency
+        amped.amp.on = true; amped.amp.model = "crunch"; amped.amp.gain = 2;
+        for (const bool loop : { false, true })
+        {
+            AudioEngine eng;
+            FakeDevice dev;
+            Project proj = Project::createDemo();
+            proj.countInBars = 0; proj.metronome = false;
+            proj.riffs[0].bars = 1;
+            proj.riffs[0].drums.enabled = false;
+            for (auto& r : proj.riffs) r.rack = amped;
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            eng.projectChanged();
+            eng.setInputEnabled (true);
+            eng.setMonitor (false);
+            std::vector<juce::String> ids;
+            eng.onTakeRecorded = [&] (juce::String, int, juce::String id, juce::String) { ids.push_back (id); };
+            eng.onLoopTake = [&] (juce::String, int, int, juce::String id) { ids.push_back (id); };
+            juce::String err;
+            CHECK (eng.record (1, proj.riffs[0].id, err, loop), "re-amp: recording starts " + err);
+            const juce::int64 lat = dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();
+            juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+            for (juce::int64 clock = 0; clock < 96000 * 2 + 4096; clock += 256)
+            {
+                inBuf.clear();
+                for (int pass = 0; pass < 2; ++pass)
+                    if (const juce::int64 hit = pass * 96000 + 24000 + lat; hit >= clock && hit < clock + 256)
+                        for (int ch = 0; ch < 2; ++ch) inBuf.setSample (ch, (int) (hit - clock), 0.5f);
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+                eng.tickForTesting();
+            }
+            eng.stop();
+            const auto tag = juce::String (loop ? " (loop)" : " (single)");
+            bool ok = ! ids.empty();
+            for (auto& id : ids)
+            {
+                const auto& t = proj.takes[id];
+                if (t.dry == nullptr) { ok = false; continue; }
+                const auto [dAt, dPk] = peakAt (*t.dry, 0);
+                const auto [wAt, wPk] = peakAt (*t.audio, 0);
+                const bool good = t.dry->getNumSamples() == t.audio->getNumSamples() && dAt == 24000 && std::abs (dPk - 0.5f) < 0.01f
+                                  && std::abs (wAt - 24000) <= 8;
+                if (! good) std::cout << "  dry peak " << dPk << " at " << dAt << ", wet at " << wAt << "\n";
+                ok = ok && good;
+            }
+            CHECK (ok, "re-amp: the take's dry guitar is the input as played, lined up with the take" + tag);
+            eng.audioDeviceStopped();
+            eng.shutdown();
+        }
+
+        // saved and opened again with the song
+        {
+            Project q = Project::createDemo();
+            auto dry = std::make_shared<juce::AudioBuffer<float>> (1, 4800);
+            dry->clear(); dry->setSample (0, 1200, 0.75f);
+            auto wet = std::make_shared<juce::AudioBuffer<float>> (2, 4800);
+            wet->clear();
+            q.takes["t1"] = { wet, 48000.0, dry };
+            q.riffs[0].takes[0] = "t1";
+            auto f = juce::File::createTempFile (".riffforge");
+            juce::String err;
+            Project back;
+            CHECK (saveProjectFile (q, f, err) && loadProjectFile (back, f, err), "re-amp: song with a dry guitar saves and opens " + err);
+            const auto& t = back.takes["t1"];
+            CHECK (t.dry != nullptr && t.dry->getNumChannels() == 1 && t.dry->getNumSamples() == 4800 && std::abs (t.dry->getSample (0, 1200) - 0.75f) < 0.001f,
+                   "re-amp: the dry guitar is saved with the song");
+            f.deleteFile();
+        }
+
+        // PRINT TONE: lined up with the take, and the end's tail carries round to the start
+        {
+            auto dry = std::make_shared<juce::AudioBuffer<float>> (1, 96000);
+            dry->clear(); dry->setSample (0, 24000, 0.5f);
+            Take in { std::make_shared<juce::AudioBuffer<float>> (2, 96000), 48000.0, dry };
+            Take out; juce::String err;
+            CHECK (AudioEngine::reamp (in, amped, 120.0, {}, out, err), "re-amp: PRINT TONE renders " + err);
+            const auto [at, pk] = peakAt (*out.audio, 0);
+            CHECK (out.audio->getNumSamples() == 96000 && std::abs (at - 24000) <= 8 && pk > 0.05f && out.dry == dry,
+                   "re-amp: the printed take lines up with the dry guitar (" + juce::String (at) + ") and keeps it");
+            RackSettings verb = factoryPresets().back().second;
+            verb.reverb.on = true; verb.reverb.size = 8; verb.reverb.mix = 6;
+            dry->clear(); dry->setSample (0, 95000, 0.8f);   // a hit just before the riff ends
+            Take tail; 
+            CHECK (AudioEngine::reamp (in, verb, 120.0, {}, tail, err), "re-amp: PRINT TONE with reverb renders " + err);
+            CHECK (tail.audio->getMagnitude (0, 0, 4000) > 0.001f, "re-amp: a reverb tail from the end of the riff carries round into its start");
+            Take none { in.audio, 48000.0, nullptr };
+            CHECK (! AudioEngine::reamp (none, amped, 120.0, {}, out, err), "re-amp: a take without a dry guitar can't be re-amped");
+        }
+
+        // HEAR IT: the layer's dry guitar goes through the rack, live and in time, instead of its take
+        {
+            AudioEngine eng;
+            FakeDevice dev;
+            Project proj = Project::createDemo();
+            proj.countInBars = 0; proj.metronome = false;
+            proj.riffs[0].bars = 1;
+            proj.riffs[0].drums.enabled = false;
+            proj.riffs[0].bassVolume = 0.0f;
+            for (auto& r : proj.riffs) r.rack = amped;
+            for (auto& m : proj.riffs[0].mix) { m.mute = false; m.solo = false; m.volume = 1.0f; m.pan = 0.0f; }
+            for (auto& id : proj.riffs[0].takes) id = {};
+            auto dry = std::make_shared<juce::AudioBuffer<float>> (1, 96000);
+            dry->clear(); dry->setSample (0, 24000, 0.5f);
+            auto wet = std::make_shared<juce::AudioBuffer<float>> (2, 96000);
+            wet->clear(); wet->setSample (0, 60000, 0.9f); wet->setSample (1, 60000, 0.9f);   // the take: a hit somewhere else
+            proj.takes["t1"] = { wet, 48000.0, dry };
+            proj.riffs[0].takes[1] = "t1";
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            eng.projectChanged();
+            eng.setMonitor (false);
+            for (const bool hear : { false, true })
+            {
+                eng.setReampPreview (hear ? 1 : -1);
+                eng.tickForTesting();
+                eng.play (PlayMode::loop, proj.riffs[0].id);
+                juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256), got (1, 96000);
+                inBuf.clear(); got.clear();
+                for (int clock = 0; clock < 96000; clock += 256)
+                {
+                    eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+                    got.copyFrom (0, clock, outBuf, 0, 0, std::min (256, 96000 - clock));
+                }
+                eng.stop();
+                const float atDry = got.getMagnitude (0, 23990, 40), atTake = got.getMagnitude (0, 59990, 40);
+                const auto [at, pk] = peakAt (got, 0);
+                if (hear)
+                    CHECK (atTake < 0.01f && atDry > 0.05f && std::abs (at - 24000) <= 16,
+                           "re-amp: HEAR IT plays the dry guitar through the rack in time (" + juce::String (at) + "), not the take");
+                else
+                    CHECK (atTake > 0.5f && atDry < 0.01f, "re-amp: without HEAR IT the layer plays its take");
+            }
+            eng.audioDeviceStopped();
+            eng.shutdown();
+        }
+    }
+
     // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent
     for (const bool hear : { false, true })
     {

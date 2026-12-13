@@ -88,6 +88,9 @@ struct Take
 {
     std::shared_ptr<const juce::AudioBuffer<float>> audio;   // stereo
     double sampleRate = 48000.0;
+    // Re-amping: the guitar as it came in, before the AMP RACK and PLUGINS (mono, same length and
+    // timing as audio). Takes recorded before 2.2 don't have one.
+    std::shared_ptr<const juce::AudioBuffer<float>> dry;
 };
 
 struct PluginSlotState

@@ -14,6 +14,7 @@ public:
     ~AmpPanel() override;
     std::function<void (const juce::String& tab)> onBrowseTones;   // opens the Tones window on a tab
     void rebuild();
+    void updateReamp();   // the RE-AMP strip: which of this riff's layers have a dry guitar
     void resized() override;
     void paint (juce::Graphics&) override;
 private:
@@ -21,7 +22,17 @@ private:
     void savePreset();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void addToneFile (bool cab);
+    void printTone();
+    void setHearIt (bool on);
     AppState& st;
+    // RE-AMP: play a layer's dry guitar through this tone (HEAR IT), then make it the take (PRINT TONE)
+    juce::ComboBox reampLayer;
+    juce::TextButton hearIt { "HEAR IT" }, printBtn { "PRINT TONE" };
+    juce::ToggleButton withPlugins { "+ PLUGINS" };
+    juce::Label reampInfo;
+    juce::Rectangle<int> reampStrip;
+    bool printing = false;
+    static constexpr int kAllLayers = 999;
     juce::ComboBox presets;
     juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "RELOAD PREVIOUS" }, storeA { "STORE A" }, loadA { "LOAD A" }, storeB { "STORE B" }, loadB { "LOAD B" };
     juce::TextButton toAll { "COPY TO ALL RIFFS" }, browseBtn { "BROWSE TONE3000" }, myTonesBtn { "MY TONES..." };
