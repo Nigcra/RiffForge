@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RiffForge: the free riff-based guitar recorder | User guide</title>
+<meta name="description" content="RiffForge is a free, open-source riff-based guitar recorder for Windows, macOS and Linux. Learn how to record riffs, use the Virtual Drummer and Virtual Bassist, dial in tones and build songs.">
+<meta property="og:title" content="RiffForge: the free riff-based guitar recorder">
+<meta property="og:description" content="Record riffs over real sampled drums, play through NAM captures, and build songs. Free and open source for Windows, macOS and Linux.">
+<meta property="og:image" content="https://webdevhero2010.github.io/RiffForge/screenshots/layers.png">
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+  :root {
+    --bg: #111113; --panel: #18181b; --panel2: #1f1f23; --line: #2b2b31; --line2: #3a3a42;
+    --text: #ecebe8; --muted: #9a99a0; --accent: #ffb020; --cream: #f2d48a; --ok: #4ade80; --rec: #ff4f4f;
+    --radius: 12px; --max: 1120px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  code, kbd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .88em; }
+  kbd { background: var(--panel2); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 7px; white-space: nowrap; }
+  strong { color: #fff; font-weight: 600; }
+
+  /* ---- top bar ---- */
+  header.bar { position: sticky; top: 0; z-index: 20; background: rgba(17,17,19,.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  .bar-inner { max-width: var(--max); margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+  .brand img { width: 30px; height: 30px; border-radius: 7px; }
+  .brand:hover { text-decoration: none; }
+  nav.links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1; }
+  nav.links::-webkit-scrollbar { display: none; }
+  nav.links a { color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; padding: 6px 8px; border-radius: 7px; white-space: nowrap; }
+  nav.links a:hover, nav.links a.on { color: var(--text); background: var(--panel2); text-decoration: none; }
+  nav.links a.on { box-shadow: inset 0 -2px 0 var(--accent); }
+  .bar .dl { white-space: nowrap; }
+
+  /* ---- buttons ---- */
+  .btn { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: .4px; padding: 11px 18px; border-radius: 9px; border: 1px solid var(--line2); color: var(--text); background: var(--panel2); }
+  .btn:hover { text-decoration: none; border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.small { padding: 7px 12px; font-size: 13px; }
+
+  /* ---- hero ---- */
+  .hero { max-width: var(--max); margin: 0 auto; padding: 64px 20px 24px; text-align: center; }
+  .hero .icon { width: 96px; height: 96px; margin: 0 auto 18px; border-radius: 22px; box-shadow: 0 10px 40px rgba(255,176,32,.25); }
+  .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.05; margin: 0 0 14px; letter-spacing: -1px; }
+  .hero h1 span { color: var(--accent); }
+  .hero p.lead { font-size: clamp(17px, 2.2vw, 20px); color: #cfcdc8; max-width: 760px; margin: 0 auto 26px; }
+  .hero .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .hero .meta { margin-top: 16px; color: var(--muted); font-size: 14px; }
+  .shot-hero { max-width: var(--max); margin: 34px auto 0; padding: 0 20px; }
+  .shot-hero img { border-radius: var(--radius); border: 1px solid var(--line2); box-shadow: 0 30px 90px rgba(0,0,0,.6), 0 0 0 1px rgba(255,176,32,.06), 0 0 120px rgba(255,176,32,.08); }
+
+  /* ---- sections ---- */
+  main { max-width: var(--max); margin: 0 auto; padding: 0 20px 40px; }
+  section { padding: 64px 0 8px; border-top: 1px solid var(--line); margin-top: 56px; }
+  section:first-of-type { border-top: 0; }
+  .eyebrow { color: var(--accent); font-size: 12.5px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; margin: 0 0 8px; }
+  h2 { font-size: clamp(28px, 3.6vw, 38px); line-height: 1.15; margin: 0 0 14px; letter-spacing: -.4px; }
+  h3 { font-size: 20px; margin: 34px 0 10px; }
+  h4 { font-size: 15px; margin: 22px 0 6px; color: var(--cream); letter-spacing: .3px; }
+  section > p.intro { font-size: 18px; color: #cfcdc8; max-width: 820px; }
+  p { margin: 0 0 14px; }
+  ul, ol { padding-left: 22px; margin: 0 0 16px; }
+  li { margin: 5px 0; }
+  li::marker { color: var(--accent); }
+
+  .split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 36px; align-items: start; margin-top: 22px; }
+  .split.flip { grid-template-columns: 1.25fr 1fr; }
+  .split.flip > .media { order: -1; }
+  @media (max-width: 880px) { .split, .split.flip { grid-template-columns: 1fr; } .split.flip > .media { order: 0; } }
+
+  figure { margin: 0; }
+  figure img { border-radius: 10px; border: 1px solid var(--line2); cursor: zoom-in; transition: transform .15s ease, box-shadow .15s ease; }
+  figure img:hover { transform: translateY(-2px); box-shadow: 0 14px 40px rgba(0,0,0,.5); }
+  figcaption { color: var(--muted); font-size: 13.5px; margin-top: 8px; }
+  .media { position: sticky; top: 84px; }
+  @media (max-width: 880px) { .media { position: static; } }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 26px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 18px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 9px; }
+  .card p { color: #c9c7c2; font-size: 15px; margin: 0; }
+  .card .ic { width: 30px; height: 30px; flex: none; border-radius: 8px; display: grid; place-items: center; background: rgba(255,176,32,.12); color: var(--accent); font-size: 16px; }
+
+  .steps { counter-reset: step; list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 12px; }
+  .steps li { counter-increment: step; position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 14px 62px; margin: 0; }
+  .steps li::before { content: counter(step); position: absolute; left: 16px; top: 14px; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: #1a1205; font-weight: 800; display: grid; place-items: center; }
+  .steps li .t { display: block; margin-bottom: 2px; font-weight: 700; color: #fff; }
+
+  .note { background: linear-gradient(0deg, rgba(255,176,32,.07), rgba(255,176,32,.07)), var(--panel); border: 1px solid rgba(255,176,32,.35); border-radius: var(--radius); padding: 14px 16px; margin: 18px 0; font-size: 15px; }
+  .note strong:first-child { color: var(--accent); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 15px; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--cream); font-size: 12.5px; letter-spacing: 1px; text-transform: uppercase; background: var(--panel2); }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { white-space: nowrap; font-weight: 600; color: #fff; }
+
+  .os { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 20px; }
+  .os .card h3 { font-size: 18px; }
+  .os .card p { margin-bottom: 8px; }
+
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 18px; margin-top: 18px; }
+
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 16px; margin: 10px 0; }
+  details[open] { padding-bottom: 12px; }
+  summary { cursor: pointer; font-weight: 600; padding: 14px 0; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--accent); font-size: 20px; line-height: 1; }
+  details[open] summary::after { content: "\2212"; }
+  details p:last-child, details ul:last-child { margin-bottom: 0; }
+
+  footer { border-top: 1px solid var(--line); margin-top: 70px; padding: 34px 20px 48px; color: var(--muted); font-size: 14px; }
+  footer .in { max-width: var(--max); margin: 0 auto; display: grid; gap: 10px; }
+  footer .row { display: flex; gap: 18px; flex-wrap: wrap; }
+
+  /* ---- lightbox ---- */
+  .lb { position: fixed; inset: 0; background: rgba(5,5,7,.92); display: none; align-items: center; justify-content: center; z-index: 50; padding: 24px; cursor: zoom-out; }
+  .lb.open { display: flex; }
+  .lb img { max-height: 92vh; width: auto; border-radius: 10px; box-shadow: 0 30px 120px rgba(0,0,0,.8); }
+  .lb p { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: #cfcdc8; font-size: 14px; margin: 0; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="#top"><img src="icon.png" alt="">RiffForge</a>
+    <nav class="links" aria-label="Sections">
+      <a href="#start">Get started</a>
+      <a href="#tour">The window</a>
+      <a href="#recording">Recording</a>
+      <a href="#drummer">Drummer</a>
+      <a href="#bassist">Bassist</a>
+      <a href="#tone">Tone</a>
+      <a href="#songs">Songs</a>
+      <a href="#themes">Themes</a>
+      <a href="#settings">Settings</a>
+      <a href="#help">Help</a>
+    </nav>
+    <a class="btn primary small dl" href="https://github.com/WebDevHero2010/RiffForge/releases/latest">Download</a>
+  </div>
+</header>
+
+<div class="hero" id="top">
+  <img class="icon" src="icon.png" alt="RiffForge icon">
+  <h1>Riff<span>Forge</span></h1>
+  <p class="lead">A free, open-source guitar recorder built around riffs. Plug in, play through an amp, a NAM capture or your own plugins, record riffs over a real sampled drummer and a bass player who follows you, then drag them into a song and export it.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/WebDevHero2010/RiffForge/releases/latest">&#11015; Download the latest version</a>
+    <a class="btn" href="#start">Get started</a>
+    <a class="btn" href="https://discord.gg/MGCbetZPn8">Join the Discord</a>
+  </div>
+  <p class="meta">Windows &middot; macOS &middot; Linux &nbsp;|&nbsp; Free and open source (AGPL-3.0) &nbsp;|&nbsp; <a href="https://github.com/WebDevHero2010/RiffForge">Source on GitHub</a></p>
+</div>
+
+<div class="shot-hero">
+  <figure><img src="screenshots/layers.png" alt="RiffForge's main window: the song timeline, the riff bank, and the riff recorder showing a riff's layers"></figure>
+</div>
+
+<main>
+
+<section id="features" style="border-top:0">
+  <p class="eyebrow">What it does</p>
+  <h2>Everything you need to get a riff down before it gets away</h2>
+  <p class="intro">RiffForge is inspired by the classic riff-based recording workflow of RiffWorks, rebuilt from scratch as a modern native app. You record short riffs, stack layers on each one, then arrange them into a song.</p>
+  <div class="cards">
+    <div class="card"><h3><span class="ic">&#9679;</span>Riffs and layers</h3><p>Each riff loops with up to 16 layers. Each riff has its own tempo, length, time signature, mix and tone.</p></div>
+    <div class="card"><h3><span class="ic">&#9835;</span>Virtual Drummer</h3><p>Real sampled kits, over 240 patterns sorted by genre, rooms to play in, your own MIDI grooves, and an AI Drummer that follows your riff.</p></div>
+    <div class="card"><h3><span class="ic">&#119074;</span>Virtual Bassist</h3><p>Listens to your riff, hears its notes and chords, and writes a bass line in the style you pick, played on a real sampled bass.</p></div>
+    <div class="card"><h3><span class="ic">&#9889;</span>Amp Rack</h3><p>NAM and NAM2 amp captures, cab IRs, four classic amps, and effects. Browse and download tones from TONE3000 without leaving the app.</p></div>
+    <div class="card"><h3><span class="ic">&#9776;</span>Song timeline</h3><p>Drag riffs onto the timeline, set repeats, and export to WAV, FLAC, MP3, Opus, OGG or AAC, with stems if you want them.</p></div>
+    <div class="card"><h3><span class="ic">&#10024;</span>Make it yours</h3><p>Seventeen themes (nine animated), glass and frosted panels, an adjustable glow, VST3 and AU plugins, and a built-in tuner.</p></div>
+  </div>
+</section>
+
+<section id="start">
+  <p class="eyebrow">Get started</p>
+  <h2>Install RiffForge</h2>
+  <p class="intro">Download the file for your computer from the <a href="https://github.com/WebDevHero2010/RiffForge/releases/latest">latest release</a>. After that, RiffForge keeps itself up to date: it checks for a new version when it starts and installs it with one click.</p>
+  <div class="os">
+    <div class="card"><h3>Windows</h3><p>Download the Windows zip, unzip it and run <code>RiffForge.exe</code>.</p><p>If SmartScreen warns you, click <strong>More info</strong>, then <strong>Run anyway</strong>. The builds aren't code-signed.</p></div>
+    <div class="card"><h3>macOS</h3><p>Download the macOS zip and move <strong>RiffForge.app</strong> to your <strong>Applications</strong> folder. That way it can update itself.</p><p>The first time, right-click the app and choose <strong>Open</strong>, then allow microphone access so RiffForge can hear your guitar.</p></div>
+    <div class="card"><h3>Linux</h3><p>The <strong>AppImage</strong> is easiest. Make it executable (<code>chmod +x RiffForge-*.AppImage</code>, or right-click &rarr; Properties &rarr; <em>Allow executing</em>) and double-click it.</p><p>ALSA and JACK are both supported.</p></div>
+  </div>
+
+  <h3>Your first riff in six steps</h3>
+  <ol class="steps">
+    <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong>, pick your audio interface and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
+    <li><span class="t">Dial in a tone</span>On <strong>AMP RACK</strong>, choose a classic amp, the example NAM capture, or captures from TONE3000. Or add your own amp plugins on <strong>PLUGINS</strong>.</li>
+    <li><span class="t">Pick a beat</span>On <strong>VIRTUAL DRUMMER</strong>, open <strong>PATTERN</strong> and choose a genre and a groove. Set the tempo and length on the left.</li>
+    <li><span class="t">Record</span>Choose a layer with <strong>ARM</strong> (or press <kbd>1</kbd>&ndash;<kbd>9</kbd>) and press the red record button (or <kbd>R</kbd>). RiffForge counts you in, then records one pass of the riff.</li>
+    <li><span class="t">Build a song</span>Make more riffs (a verse, a chorus&hellip;), then drag them from the riff bank onto the song timeline at the top and press the song play button.</li>
+    <li><span class="t">Export</span>Press <strong>MIX DOWN</strong> to export the song as WAV, FLAC, MP3, Opus, OGG or AAC.</li>
+  </ol>
+</section>
+
+<section id="tour">
+  <p class="eyebrow">The window</p>
+  <h2>A quick tour</h2>
+  <p class="intro">The window has three sections, top to bottom, like a hardware rack, plus an input strip along the bottom. The layout is the same in every theme.</p>
+  <div class="split">
+    <div>
+      <h4>SONG (top)</h4>
+      <ul>
+        <li>The transport (back to start, stop, play song, next block) and the file keys: <strong>NEW</strong>, <strong>OPEN</strong>, <strong>SAVE</strong>, <strong>SAVE AS&hellip;</strong> and <strong>MIX DOWN</strong>.</li>
+        <li>The <strong>song timeline</strong>: your arrangement as a row of riff blocks.</li>
+        <li><strong>GAIN</strong> is the master volume, with VU meters.</li>
+      </ul>
+      <h4>RIFFS (middle)</h4>
+      <ul>
+        <li>The <strong>riff bank</strong>: every riff in the song as a coloured tile. Click one to work on it, and double-click an empty slot to create one.</li>
+        <li><strong>IMPORT</strong>, <strong>CREATE</strong>, <strong>DELETE</strong>, <strong>EXPORT</strong> (share one riff as a file) and <strong>DUPLICATE</strong>.</li>
+      </ul>
+      <h4>RIFF RECORDER (main area)</h4>
+      <ul>
+        <li>Stop, loop and record, the riff's name, and its <strong>TEMPO</strong>, <strong>LENGTH</strong> and <strong>SIGNATURE</strong>. Drag a readout, scroll it, or double-click it to type.</li>
+        <li>The recording options (<strong>LEAD IN</strong>, <strong>ARM</strong>, <strong>TAKES</strong>), the metronome, tap tempo, and a notes pad for each riff.</li>
+        <li>The tabs: <strong>LAYERS</strong>, <strong>VIRTUAL DRUMMER</strong>, <strong>VIRTUAL BASSIST</strong>, <strong>AMP RACK</strong>, <strong>PLUGINS</strong>, <strong>TUNER</strong> and <strong>SETTINGS</strong>. Each tab has a light that's lit when that part is in use.</li>
+      </ul>
+      <h4>INPUT (bottom)</h4>
+      <ul>
+        <li>Input on or off, which input your guitar is plugged into, an input meter, and the monitor button (the guitar icon).</li>
+        <li><strong>CLICK</strong> sets the metronome volume, and <strong>GAIN</strong> the input gain.</li>
+      </ul>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/layers.png" alt="The LAYERS tab"><figcaption>LAYERS: each layer has mute, solo, volume and pan, and its own lane. The drums and the bass have lanes too.</figcaption></figure>
+    </div>
+  </div>
+  <div class="note"><strong>Each riff is self-contained.</strong> Every riff has its own tempo, length, time signature, layer mix, drum pattern, bass line and amp tone. So a song can go from a 4/4 verse at 120 BPM to a 3/4 bridge at 150, with the guitar panned left in one and right in the other. <strong>MIX TO ALL RIFFS</strong> and <strong>COPY TO ALL RIFFS</strong> copy a riff's settings to every riff when you want them the same.</div>
+</section>
+
+<section id="recording">
+  <p class="eyebrow">Recording</p>
+  <h2>Recording riffs and takes</h2>
+  <div class="split">
+    <div>
+      <h4>LEAD IN</h4>
+      <p>No count-in, or 1 to 4 bars of clicks before recording starts, in the riff's own tempo and time signature.</p>
+      <h4>ARM</h4>
+      <p>The layer that records next. Pick it from the <strong>ARM</strong> list, click a layer's <strong>R</strong> button, or press its number (<kbd>1</kbd>&ndash;<kbd>9</kbd>). Click the <strong>R</strong> button or press the number again to disarm it, or choose <strong>NONE</strong>.</p>
+      <h4>TAKES</h4>
+      <ul>
+        <li><strong>SINGLE</strong> records one pass of the riff.</li>
+        <li><strong>LOOP</strong> keeps the riff going and records pass after pass until you press stop. Take 1 goes on the armed layer, and each later take gets its own new layer (&ldquo;Rhythm Take 2&rdquo;, &ldquo;Rhythm Take 3&rdquo;&hellip;). The extra layers start muted, so solo one to hear it, then keep or delete whichever you like.</li>
+        <li><strong>LOOP (NO MUTE)</strong> works the same, but nothing is muted: you hear every take so far while you record the next. It's handy for stacking parts.</li>
+      </ul>
+      <p>A pass you stop partway through is dropped, and one <strong>Undo</strong> removes the whole loop session.</p>
+      <h4>Tempo</h4>
+      <p><strong>TAP TEMPO</strong> opens a pad: tap it (or press <kbd>Space</kbd>) in time at least four times, then choose <strong>USE</strong>. A stray tap is ignored.</p>
+      <div class="note"><strong>Takes sound late or early?</strong> RiffForge shifts every take to make up for the latency your audio driver reports, plus any plugin latency. If takes still sit a little off the drums, adjust <strong>Extra offset</strong> in SETTINGS: raise it if they're late, lower it if they're early.</div>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/tap-tempo.png" alt="The Tap Tempo window" style="max-width:380px"><figcaption>The Tap Tempo window.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="drummer">
+  <p class="eyebrow">Virtual Drummer</p>
+  <h2>A drummer who never gets tired</h2>
+  <div class="split flip">
+    <div>
+      <p>Pick a <strong>KIT</strong> for the whole song, then a <strong>PATTERN</strong> for each riff. Two real sampled acoustic kits come built in (Black Pearl and Red Zeppelin), plus the synthesized Classic kit.</p>
+      <h4>Patterns</h4>
+      <ul>
+        <li><strong>Over 240 patterns sorted by genre:</strong> Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul &amp; R&amp;B, Hip-Hop, Reggae, Latin, World and Dance. The list only shows patterns that fit the riff's time signature.</li>
+        <li>About 180 are grooves played by real drummers (from Google Magenta's Groove MIDI Dataset). The rest are RiffForge's own, including all 32 Metal ones: gallops, thrash beats, blasts, breakdowns, djent and more.</li>
+        <li><strong>IMPORT MIDI&hellip;</strong> brings in your own <code>.mid</code> drum grooves, such as MIDI packs or files exported from drum plugins and DAWs. They're saved under <strong>My Patterns</strong>.</li>
+      </ul>
+      <h4>Shape the performance</h4>
+      <ul>
+        <li><strong>INTENSITY</strong>: softer and simpler, or harder and busier, without changing the pattern.</li>
+        <li><strong>ROOM</strong>: dry, booth, bedroom, studio live room, garage, basement, club, concert hall or arena.</li>
+        <li><strong>The step grid:</strong> click for a hit, again for an accent, again to clear. Right-click for a ghost note. Patterns can be 1, 2 or 4 bars long.</li>
+        <li>Swing, a crash on beat one, and a fill on the last bar.</li>
+      </ul>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/drums.png" alt="The VIRTUAL DRUMMER tab with a Metal pattern"><figcaption>The VIRTUAL DRUMMER tab, with a thrash pattern in the garage.</figcaption></figure>
+    </div>
+  </div>
+
+  <h3>AI Drummer</h3>
+  <p>Record a riff, then press <strong>AI DRUMMER&hellip;</strong>. The drummer listens to what you played and writes a drum part that follows it: kicks on your accents, a backbeat, and hats or ride keeping time.</p>
+  <ul>
+    <li><strong>LISTEN TO</strong> picks the layer it follows. <strong>VARIATION</strong> goes from <strong>STEADY</strong> to <strong>ADVENTUROUS</strong>.</li>
+    <li>Press <strong>WRITE DRUMS</strong>, then <strong>TRY ANOTHER</strong> for a different idea. <strong>Undo</strong> brings the last one back.</li>
+    <li>The result is a normal pattern you can edit, save or export as MIDI.</li>
+    <li>It runs on your computer, with no account needed. The first time, it downloads a 16 MB model from Google Magenta.</li>
+  </ul>
+
+  <h3>More kits, free to download</h3>
+  <div class="split">
+    <div>
+      <p><strong>MORE KITS&hellip;</strong> opens the Drum Kits window, where you can download five bigger multi-sampled kits: the <strong>Muldjord Kit</strong>, the <strong>Salamander Drumkit</strong>, the <strong>DRS Kit</strong>, and two metal kits, the <strong>Black Freitag Kit</strong> and the <strong>Crocell Kit</strong>.</p>
+      <p>You can keep working while a kit downloads, and <strong>DELETE</strong> frees the space again. If a song uses a kit that isn't installed, Black Pearl plays instead and RiffForge tells you which kit to get.</p>
+      <div class="note"><strong>Releasing music?</strong> The Black Freitag and Crocell kits ask for credit, for example: &ldquo;Drum samples: The Black Freitag Rock and Metal Kit by The Maledict (CC BY 4.0)&rdquo; or &ldquo;Drum samples: CrocellKit by DrumGizmo.org (CC BY 4.0)&rdquo;. The built-in kits need no credit.</div>
+      <h4>Your own drum plugin</h4>
+      <p>Prefer Kontakt, EZdrummer, Superior Drummer or Addictive Drums? Choose <strong>Drum plugin</strong> in the KIT list and the Virtual Drummer plays it over MIDI. <strong>NOTES&hellip;</strong> lets you map each drum to the plugin's notes.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/drum-kits.png" alt="The Drum Kits window" style="max-width:520px"><figcaption>The Drum Kits window.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="bassist">
+  <p class="eyebrow">Virtual Bassist</p>
+  <h2>A bass player who listens</h2>
+  <div class="split flip">
+    <div>
+      <p>Record a riff, open <strong>VIRTUAL BASSIST</strong> and press <strong>WRITE BASS LINE</strong>. The bassist hears your notes and chords (single notes, power chords and open chords, clean or distorted) and writes a line to match. Press <strong>TRY ANOTHER</strong> for a new idea.</p>
+      <table>
+        <tr><th>Style</th><th>What it plays</th></tr>
+        <tr><td>Follow the riff</td><td>Your riff an octave down, on its rhythm: classic rock and metal</td></tr>
+        <tr><td>Root eighths</td><td>Driving 8ths on each chord's root: punk and hard rock</td></tr>
+        <tr><td>Lock to the kick</td><td>The root on every kick drum, so bass and drums hit as one</td></tr>
+        <tr><td>Long notes</td><td>One held note per chord: ballads and slow parts</td></tr>
+        <tr><td>Groove</td><td>Octaves, fifths and passing notes: funk, disco and blues</td></tr>
+      </table>
+      <ul>
+        <li><strong>OCTAVE</strong> moves the line down (to a 5-string's low B) or up. <strong>VARIATION</strong> makes it plainer or busier.</li>
+        <li>Edit the line in the note roll: click to add or remove a note, and right-click to change a note's length. <strong>EXPORT MIDI&hellip;</strong> saves it for your DAW.</li>
+        <li>The bass has its own lane in LAYERS, with mute, solo and volume.</li>
+        <li><strong>Growlybass Lite</strong> is built in. The full Growlybass and <strong>Black And Blue Basses</strong> (with a 5-string for drop tunings) are free downloads under <strong>MORE BASSES</strong>.</li>
+      </ul>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/bassist.png" alt="The VIRTUAL BASSIST tab"><figcaption>The VIRTUAL BASSIST tab: style, options and the note roll.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="tone">
+  <p class="eyebrow">Amp Rack &amp; plugins</p>
+  <h2>Your tone</h2>
+  <div class="split">
+    <div>
+      <p><strong>AMP RACK</strong> is a full guitar rig built into RiffForge, so you don't need any plugins for a great tone. Each riff keeps its own settings.</p>
+      <ul>
+        <li><strong>Amp:</strong> one of four classic amps (Clean, Crunch, Lead, Hi-Gain), or a <strong>NAM capture</strong> (Neural Amp Modeler, both NAM and NAM2), a trained model of a real amp, pedal or rig.</li>
+        <li><strong>Cab:</strong> one of three classic cabs, or a <strong>cab impulse response</strong> (a <code>.wav</code> IR).</li>
+        <li><strong>Effects:</strong> a gate, a compressor, a chorus (chorus, ensemble, stereo, vibrato or flanger), a tempo-synced delay (digital, ping-pong, tape or doubler) and a reverb (room, plate, hall, chamber, spring or Cloud).</li>
+        <li>Seven factory presets, your own presets, and <strong>A/B</strong> slots to compare two tones.</li>
+      </ul>
+      <h4>TONE3000</h4>
+      <p><a href="https://www.tone3000.com">TONE3000</a> is a free community library of NAM captures and IRs. <strong>BROWSE TONE3000</strong> lets you sign in with a free account, browse trending and new tones, and <strong>GET</strong> one straight into your library. <strong>GET STARTER TONES</strong> grabs a handful in one click. Every tone keeps its creator's name and licence.</p>
+      <h4>Your own captures and plugins</h4>
+      <p>Add your own <code>.nam</code> captures and IRs with <strong>ADD FILES&hellip;</strong>. On <strong>PLUGINS</strong>, click <strong>Scan for plugins&hellip;</strong> once, then add VST3 plugins (and Audio Units on macOS) after the rack. Plugin settings are saved with your song.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/effects.png" alt="The AMP RACK tab"><figcaption>AMP RACK, playing the example NAM capture.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/tones.png" alt="The Tones window"><figcaption>The Tones window: your captures and IRs, and TONE3000.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="songs">
+  <p class="eyebrow">Songs</p>
+  <h2>From riffs to a finished song</h2>
+  <div class="split flip">
+    <div>
+      <h4>The song timeline</h4>
+      <ul>
+        <li><strong>Drag a riff</strong> from the riff bank onto the timeline to add it, and drag blocks to reorder them.</li>
+        <li><strong>Right-click</strong> a block to set its repeats, duplicate it or remove it.</li>
+        <li><strong>Double-click</strong> a block to play the song from there.</li>
+      </ul>
+      <h4>Export</h4>
+      <p><strong>MIX DOWN</strong> exports the whole song, or a single riff, as WAV (24 or 16-bit), FLAC, MP3, Opus, OGG Vorbis or AAC/M4A. You can also export stems: one file per layer, plus the drums.</p>
+      <h4>Share a riff with your band</h4>
+      <p><strong>EXPORT</strong> in the riff bank saves one riff as a file. A bandmate imports it, adds a part, and sends it back for you to <strong>IMPORT</strong>.</p>
+      <h4>Project files</h4>
+      <p>A <code>.riffforge</code> file holds the whole song, with every take stored as 24-bit FLAC, so it's small and easy to move between computers.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px"><figcaption>Every launch opens the start window: a new project, Open, or your 10 most recent songs.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="themes">
+  <p class="eyebrow">Themes</p>
+  <h2>Seventeen looks, one layout</h2>
+  <p class="intro">Pick a look from the <strong>THEME</strong> menu under the logo. Nine themes are animated: Snow, Fire, Garden of Words, God of Thunder!, 5cm per Second, Wake me Up When September Ends, I really want to stay at your house, The Edgerunner and Starry Night. <strong>PANELS</strong> switches between solid, glass and frosted panels, and <strong>GLOW</strong> adds a soft light to the meters and the riff bank (1 to 10).</p>
+  <div class="gallery">
+    <figure><img src="screenshots/themes.png" alt="Eight of the still themes"><figcaption>THE OG THEME, Modern Dark, Dracula, Neon Tide, Neon Arcade, Night, Cherry Blossom and Light.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes.png" alt="Snow and Fire with glass and frosted panels"><figcaption>Snow and Fire, with glass and frosted panels.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes-2.png" alt="Four animated themes"><figcaption>Garden of Words, God of Thunder!, 5cm per Second and Wake me Up When September Ends.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes-3.png" alt="Three animated themes"><figcaption>I really want to stay at your house, The Edgerunner and Starry Night.</figcaption></figure>
+  </div>
+  <p style="margin-top:18px;color:var(--muted);font-size:15px">The animations pause while RiffForge is minimised. On an older computer, if recording ever stutters, a still theme saves processing power.</p>
+</section>
+
+<section id="settings">
+  <p class="eyebrow">Settings &amp; tuner</p>
+  <h2>Settings, tuner and updates</h2>
+  <div class="split">
+    <div>
+      <h4>Audio device</h4>
+      <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>Windows Audio (Exclusive Mode)</strong> for the lowest latency, or ASIO if your build has it.</p>
+      <h4>Guitar input</h4>
+      <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
+      <h4>Updates</h4>
+      <p>RiffForge checks for a new version when it starts (you can switch this off). <strong>CHECK NOW</strong> checks any time. Updates are checked against GitHub's checksum before they're installed.</p>
+      <h4>Diagnostic log</h4>
+      <p>If you're reporting a problem with your audio device or setup, switch on <strong>Diagnostic log</strong> under Troubleshooting. RiffForge shows you exactly what it collects before it starts. It then writes <code>RiffForge diagnostic log.txt</code> to your Desktop, with your OS and hardware, your audio devices and settings, your theme settings, and when recording starts and stops. It never records audio, songs or anything you type, and nothing is sent anywhere. Attach the file to your report on Discord, then switch it off.</p>
+      <h4>Tuner</h4>
+      <p>The <strong>TUNER</strong> tab is a chromatic tuner. Tick <strong>Mute output while tuning</strong> to tune silently.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/settings.png" alt="The SETTINGS tab"><figcaption>SETTINGS: audio device, guitar input, latency, updates and troubleshooting.</figcaption></figure>
+    </div>
+  </div>
+
+  <h3>Keyboard shortcuts</h3>
+  <table>
+    <tr><th>Key</th><th>What it does</th></tr>
+    <tr><td><kbd>Space</kbd></td><td>Play or stop the selected riff</td></tr>
+    <tr><td><kbd>R</kbd></td><td>Record on the armed layer (press again to stop)</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>Stop</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Metronome on or off</td></tr>
+    <tr><td><kbd>1</kbd> &ndash; <kbd>9</kbd></td><td>Arm a layer (press its number again to disarm it)</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>Delete the armed layer (on the LAYERS tab)</td></tr>
+    <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>N</kbd> / <kbd>O</kbd> / <kbd>S</kbd></td><td>New, open, save</td></tr>
+    <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></td><td>Save as</td></tr>
+    <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>E</kbd></td><td>Export (MIX DOWN)</td></tr>
+  </table>
+</section>
+
+<section id="help">
+  <p class="eyebrow">Help</p>
+  <h2>Questions and fixes</h2>
+  <details><summary>I can't hear my guitar</summary>
+    <ul>
+      <li>Check that <strong>INPUT</strong> is on at the bottom left, and that the input list there shows the input your guitar is plugged into.</li>
+      <li>In <strong>SETTINGS</strong>, check that your interface is chosen for the input and its inputs are ticked under <em>Active input channels</em>.</li>
+      <li>On macOS, RiffForge needs microphone access: <em>System Settings &rarr; Privacy &amp; Security &rarr; Microphone</em>.</li>
+      <li>Check that monitoring is on (the guitar button) and the input meter moves when you play.</li>
+    </ul>
+  </details>
+  <details><summary>My takes sound late or early against the drums</summary>
+    <p>RiffForge already corrects for the latency your driver reports. If takes are still off, adjust <strong>Extra offset</strong> in SETTINGS: raise it if takes are late, lower it if they're early. A smaller buffer also lowers the delay you hear while playing.</p>
+  </details>
+  <details><summary>macOS says RiffForge can't be opened</summary>
+    <p>The builds aren't code-signed. Right-click RiffForge.app and choose <strong>Open</strong> the first time, then confirm. Keep it in your Applications folder so it can update itself.</p>
+  </details>
+  <details><summary>Windows SmartScreen warns me</summary>
+    <p>Click <strong>More info</strong>, then <strong>Run anyway</strong>. This happens because the builds aren't code-signed.</p>
+  </details>
+  <details><summary>I opened a song and a kit, tone or plugin is missing</summary>
+    <p>Songs remember which kit, captures, IRs and plugins they use. If one isn't on this computer, RiffForge plays a stand-in (Black Pearl, or a classic amp or cab) and tells you which one is missing, so you can download or install it.</p>
+  </details>
+  <details><summary>Recording stutters</summary>
+    <p>Try a slightly bigger buffer (256 samples), switch to a still theme, or bypass heavy plugins while you record.</p>
+  </details>
+  <details><summary>How do I report a bug?</summary>
+    <p>Come to the <a href="https://discord.gg/MGCbetZPn8">RiffForge Discord</a> or open an issue on <a href="https://github.com/WebDevHero2010/RiffForge/issues">GitHub</a>. For audio device problems, switch on the <a href="#settings">diagnostic log</a> first, reproduce the problem, and attach the log file.</p>
+  </details>
+</section>
+
+</main>
+
+<footer>
+  <div class="in">
+    <div class="row">
+      <a href="https://github.com/WebDevHero2010/RiffForge/releases/latest">Download</a>
+      <a href="https://github.com/WebDevHero2010/RiffForge">GitHub</a>
+      <a href="https://discord.gg/MGCbetZPn8">Discord</a>
+      <a href="https://github.com/WebDevHero2010/RiffForge#license">Licence and credits</a>
+    </div>
+    <p style="margin:0">RiffForge is free software under the GNU Affero General Public License v3.0 or later, built with JUCE. The drum kits, basses, AI Drummer model, effects and tones it uses are by their own authors under their own licences; see the <a href="https://github.com/WebDevHero2010/RiffForge#license">README</a> for full credits.</p>
+    <p style="margin:0">RiffForge is an independent project, not affiliated with Sonoma Wire Works. RiffWorks is a trademark of its owner. VST is a trademark of Steinberg Media Technologies GmbH, and Audio Units of Apple Inc.</p>
+  </div>
+</footer>
+
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Screenshot"><img alt=""><p></p></div>
+
+<script>
+  // click a screenshot to see it full size
+  const lb = document.getElementById('lb'), lbImg = lb.querySelector('img'), lbCap = lb.querySelector('p');
+  document.querySelectorAll('figure img').forEach(img => img.addEventListener('click', () => {
+    lbImg.src = img.src; lbImg.alt = img.alt;
+    const cap = img.closest('figure').querySelector('figcaption');
+    lbCap.textContent = cap ? cap.textContent : img.alt;
+    lb.classList.add('open');
+  }));
+  lb.addEventListener('click', () => lb.classList.remove('open'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+
+  // highlight the section you're reading in the top bar
+  const links = [...document.querySelectorAll('nav.links a')];
+  const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
+  const seen = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (! en.isIntersecting) return;
+      links.forEach(a => a.classList.remove('on'));
+      const a = byId.get(en.target.id);
+      if (a) { a.classList.add('on'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    });
+  }, { rootMargin: '-40% 0px -55% 0px' });
+  document.querySelectorAll('section[id]').forEach(s => seen.observe(s));
+</script>
+</body>
+</html>

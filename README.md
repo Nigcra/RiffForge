@@ -9,7 +9,10 @@
 <p align="center">
   <a href="https://discord.gg/MGCbetZPn8"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the RiffForge Discord"></a>
   <a href="https://github.com/WebDevHero2010/RiffForge/releases/latest"><img src="https://img.shields.io/github/v/release/WebDevHero2010/RiffForge?label=Download" alt="Latest release"></a>
+  <a href="https://webdevhero2010.github.io/RiffForge/"><img src="https://img.shields.io/badge/User%20guide-Read%20it-ffb020" alt="User guide"></a>
 </p>
+
+<p align="center"><strong>New to RiffForge? Read the <a href="https://webdevhero2010.github.io/RiffForge/">illustrated user guide</a>.</strong></p>
 
 Plug in your guitar, play through a modeled amp, a NAM capture or your own VST3/AU plugins, record riffs over a virtual drummer playing real sampled drum kits, drag them onto a song timeline, and export the mix.
 
@@ -391,4 +394,4 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 - VST2 plugins aren't supported (Steinberg no longer distributes the VST2 SDK). Most current plugins ship as VST3.
 - The PLUGINS chain is for audio effects, and is the same for the whole song. Instrument plugins can play the Virtual Drummer's drums (see [Drum plugins](#drum-plugins)).
 - Takes don't time-stretch when you change tempo.
-- Possible additions: loop recording with multiple takes, re-amping (record dry, change the tone later), per-track plugin inserts, MIDI foot-switch control.
+- Possible additions: re-amping (record dry, change the tone later), per-track plugin inserts, MIDI foot-switch control.

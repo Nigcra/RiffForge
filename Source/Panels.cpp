@@ -1483,6 +1483,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &communityText, &discord,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow })
         addAndMakeVisible (c);
+    updateDiagnostics();     // after addAndMakeVisible: SHOW LOG FILE only appears once there's a file
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
 }
