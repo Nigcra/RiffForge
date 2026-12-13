@@ -141,6 +141,8 @@ private:
 };
 
 // ---------------------------------------------------------------- audio setup
+juce::String lookOfWindow (juce::Component&);   // window size and screen scale, for the diagnostic log
+
 class SetupPanel : public juce::Component, private juce::ChangeListener
 {
 public:

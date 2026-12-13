@@ -1523,6 +1523,17 @@ void SetupPanel::setDiagnostics (bool on)
                                   });
 }
 
+// the window's size and the scale of the screen it's on, for the diagnostic log
+juce::String lookOfWindow (juce::Component& c)
+{
+    auto* top = c.getTopLevelComponent();
+    if (top == nullptr) return {};
+    juce::String r = "\nWindow: " + juce::String (top->getWidth()) + " x " + juce::String (top->getHeight());
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (top->getScreenBounds()))
+        r << " on a screen at scale " << d->scale;
+    return r;
+}
+
 void SetupPanel::logDeviceSoon (const juce::String& why)
 {
     if (! Diagnostics::isOn()) return;
@@ -1532,7 +1543,8 @@ void SetupPanel::logDeviceSoon (const juce::String& why)
         Diagnostics::log (why + "\n" + Diagnostics::audioReport (safe->st.engine.deviceManager)
                           + "SETTINGS page:\n" + Diagnostics::settingsPageReport (*safe->selector)
                           + "  RiffForge input channel: " + safe->channel.getText()
-                          + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)");
+                          + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)"
+                          + "\nLook: " + Theme::describe() + lookOfWindow (*safe));
     });
 }
 

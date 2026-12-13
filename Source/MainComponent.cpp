@@ -1301,6 +1301,7 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
     Theme::apply (s);
     refreshAmbient();
     look.refresh();
+    if (save) Diagnostics::log ("Theme changed: " + Theme::describe());
     if (save) { st.props.getUserSettings()->setValue ("theme", (int) s); st.props.saveIfNeeded(); }
     riffName.setColour (juce::TextEditor::textColourId, Theme::lcdText);
     notes.setColour (juce::TextEditor::textColourId, Theme::notesText);

@@ -86,7 +86,7 @@ juce::String whatItCollects()
            "  - The audio drivers and every audio device your computer lists, by the names your system gives them "
            "(these can include your name, like \"Alex's AirPods\")\n"
            "  - The audio device RiffForge is using: sample rate, buffer size, channels and latency, each time it opens or changes\n"
-           "  - What the audio device settings on this page show\n"
+           "  - What the audio device settings on this page show, and RiffForge's theme, panel and glow settings and window size\n"
            "  - When recording starts and stops, with the TAKES, LEAD IN and input settings, and any error\n\n"
            "It does not record any audio, your songs or their names, or anything you type. "
            "Nothing is sent anywhere: the file stays on your computer until you choose to share it, for example on the RiffForge Discord.\n\n"

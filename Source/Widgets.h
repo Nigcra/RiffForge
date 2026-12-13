@@ -36,6 +36,15 @@ namespace Theme
     inline int glowLevel = 5;
     inline float glow() { return glowOn ? juce::jlimit (1, 10, glowLevel) / 10.0f : 0.0f; }
     inline int glowReach() { return 4 + juce::jlimit (1, 10, glowLevel) * 2; }   // halo size in px
+    // For the diagnostic log: the theme, panels and glow, e.g. "Modern Dark, frosted panels (55% see-through), glow 5"
+    inline juce::String nameOf (Style s);
+    inline juce::String describe()
+    {
+        const auto panels = ! modern() ? juce::String ("solid panels")
+                          : panelStyle == PanelStyle::solid ? juce::String ("solid panels")
+                          : (panelStyle == PanelStyle::glass ? "glass" : "frosted") + juce::String (" panels (") + juce::String (seeThrough) + "% see-through)";
+        return nameOf (style) + ", " + panels + ", glow " + (glowOn ? juce::String (glowLevel) : juce::String ("off"));
+    }
     inline juce::String nameOf (Style s)
     {
         switch (s)

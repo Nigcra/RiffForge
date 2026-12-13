@@ -176,7 +176,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   - **AMP RACK:** this riff's guitar tone: a classic amp or a NAM capture, a classic cab or an IR, and effects, with presets and A/B tone slots. **BROWSE TONE3000** and **MY TONES...** open the Tones window.
   - **PLUGINS:** your VST3/AU chain.
   - **TUNER**
-  - **SETTINGS:** audio device, guitar input, latency compensation, app updates, and a **Diagnostic log** for troubleshooting. When it's on, RiffForge writes `RiffForge diagnostic log.txt` to your Desktop. The log contains your OS and hardware, the audio devices your computer lists, the device setup each time it changes, and when recording starts and stops. It contains no audio, songs or song names, and nothing is sent anywhere. Turning it on shows exactly what it collects first.
+  - **SETTINGS:** audio device, guitar input, latency compensation, app updates, and a **Diagnostic log** for troubleshooting. When it's on, RiffForge writes `RiffForge diagnostic log.txt` to your Desktop. The log contains your OS and hardware, the audio devices your computer lists, the device setup each time it changes, your theme, panel and glow settings and window size, and when recording starts and stops. It contains no audio, songs or song names, and nothing is sent anywhere. Turning it on shows exactly what it collects first.
 - Each tab has a status light, lit when that part is in use and grey when it isn't:
   - LAYERS: the riff has recordings (red while recording)
   - VIRTUAL DRUMMER: the built-in drums play in this riff
