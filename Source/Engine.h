@@ -157,7 +157,8 @@ public:
     // loop=false: one pass, the take replaces the armed layer's (onTakeRecorded).
     // loop=true: the riff loops until stop(); each finished pass is a take (onLoopTake, pass 0 first),
     // and stop() ends with onLoopFinished. A pass cut short by stop() is dropped.
-    bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false);
+    // hearTakes (loop only): earlier takes play back while the next ones record, instead of the armed layer staying silent.
+    bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false);
     bool isLoopRecording() const { return recLoop && recActive.load(); }
     int loopTakesSoFar() const { return recLoopPasses; }
     void setLoopRiff (const juce::String& id);
@@ -305,6 +306,8 @@ private:
     std::atomic<juce::int64> recWritten { 0 };     // samples written to the ring so far
     juce::int64 recLat = 0;
     int recLoopPasses = 0;                         // message thread: passes handed over
+    bool recHearTakes = false;
+    std::atomic<int> recMuted { -1 };              // the layer kept silent while recording (-1: none)
     void harvestLoop (bool final);
 
     // audio state

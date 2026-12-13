@@ -257,11 +257,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
     leadIn.setTooltip ("Clicks to count you in before recording starts");
     leadIn.onChange = [this] { st.project.countInBars = leadIn.getSelectedId() - 1; st.changed (0, false); };
-    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2);
+    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2); takesSel.addItem ("LOOP (NO MUTE)", 3);
     takesSel.setTooltip ("SINGLE: record one pass of the riff.\n"
                          "LOOP: keep recording pass after pass until you press stop. The first take goes on the armed layer "
-                         "and each extra take on a new layer (muted, so solo one to hear it).");
-    takesSel.onChange = [this] { st.project.loopTakes = takesSel.getSelectedId() == 2; st.changed (0, false); };
+                         "and each extra take on a new layer (muted, so solo one to hear it).\n"
+                         "LOOP (NO MUTE): the same, but the takes aren't muted: you hear each one while you record the next.");
+    takesSel.onChange = [this]
+    {
+        const int id = takesSel.getSelectedId();
+        st.project.loopTakes = id >= 2;
+        st.project.loopMuteTakes = id != 3;
+        st.changed (0, false);
+    };
     engine.onLoopTake = [this] (juce::String riffId, int track, int pass, juce::String id) { loopTake (riffId, track, pass, id); };
     engine.onLoopFinished = [this] (juce::String riffId, int track, int takes) { loopFinished (riffId, track, takes); };
     armSel.onChange = [this] { st.armed = armSel.getSelectedId() - 1; refresh (R_EDITOR); };
@@ -533,7 +540,7 @@ void MainComponent::applyRefresh (int f)
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
         leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
-        takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
+        takesSel.setSelectedId (! p.loopTakes ? 1 : p.loopMuteTakes ? 2 : 3, juce::dontSendNotification);
         bInput.setToggleState (engine.isInputEnabled(), juce::dontSendNotification);
         bMonitor.setToggleState (engine.getMonitor(), juce::dontSendNotification);
     }
@@ -1044,8 +1051,8 @@ void MainComponent::toggleRecord()
     if (! engine.isInputEnabled()) return;
     juce::String err;
     st.mode = PlayMode::loop;
-    if (st.project.loopTakes) loopSession = {};
-    if (! engine.record (st.armed, st.selRiff, err, st.project.loopTakes)) st.say (err);
+    if (st.project.loopTakes) { loopSession = {}; loopSession.mute = st.project.loopMuteTakes; }
+    if (! engine.record (st.armed, st.selRiff, err, st.project.loopTakes, ! st.project.loopMuteTakes)) st.say (err);
 }
 
 // Loop recording: the first take replaces the armed layer's, each one after it gets a new layer.
@@ -1056,12 +1063,13 @@ void MainComponent::loopTake (const juce::String& riffId, int track, int pass, c
     const auto layer = st.project.tracks[(size_t) track].name;
     if (pass == 0)
     {
-        loopSession = { riffId, r->takes[(size_t) track], layer, track, {} };
+        loopSession.riffId = riffId; loopSession.oldTake = r->takes[(size_t) track]; loopSession.takeName = layer;
+        loopSession.track = track; loopSession.newLayers.clear();
         r->takes[(size_t) track] = takeId;
     }
     else
     {
-        const int i = st.project.addTakeLayer (*r, track, pass + 1, takeId);
+        const int i = st.project.addTakeLayer (*r, track, pass + 1, takeId, loopSession.mute);
         if (i < 0)
         {   // out of layers: end the session (stop() can't be called from inside the engine's hand-over)
             juce::MessageManager::callAsync ([this] { if (engine.isLoopRecording()) engine.stop(); });
@@ -1086,7 +1094,7 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
     takes = 1 + (int) session.newLayers.size();     // passes after the layer limit weren't kept
     const auto msg = takes == 1 ? "Recorded " + session.takeName + " on " + r->name
                                 : "Recorded " + juce::String (takes) + " takes on " + r->name + ": take 1 on " + session.takeName
-                                  + ", the others on new muted layers - solo one to hear it";
+                                  + (session.mute ? ", the others on new muted layers - solo one to hear it" : ", the others on new layers");
     toast.show (msg, "Undo", [this, session]
     {
         engine.stop();

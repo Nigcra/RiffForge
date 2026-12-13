@@ -107,6 +107,7 @@ struct Project
     bool metronome = true;
     int countInBars = 1;         // LEAD IN: 0 (none) to 4 bars of count-in before recording
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
+    bool loopMuteTakes = true;   // LOOP mutes the extra take layers; LOOP (NO MUTE) leaves them playing
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
     std::vector<Track> tracks;            // the layers (shared by every riff)
     std::vector<Riff> riffs;
@@ -136,8 +137,8 @@ struct Project
     int addTrack (const juce::String& name);           // returns the new index, -1 if at the limit
     // Loop recording: a new layer for take number `takeNumber` (2, 3...) of layer `fromTrack` in `riff`,
     // named "<layer> Take N", with that layer's volume and pan, muted in this riff so the takes don't
-    // all play at once. Returns its index, -1 at the layer limit.
-    int addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId);
+    // all play at once (unless mute is false). Returns its index, -1 at the layer limit.
+    int addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId, bool mute = true);
     void removeTrack (int index);                      // removes the layer from every riff
     juce::String nextTrackName() const;
 

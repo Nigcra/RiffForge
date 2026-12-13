@@ -81,7 +81,7 @@ int Project::addTrack (const juce::String& name)
     return (int) tracks.size() - 1;
 }
 
-int Project::addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId)
+int Project::addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId, bool mute)
 {
     if (fromTrack < 0 || fromTrack >= numTracks()) return -1;
     const auto base = tracks[(size_t) fromTrack].name;
@@ -93,7 +93,7 @@ int Project::addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce
     riff.takes[(size_t) i] = takeId;
     auto& m = riff.mix[(size_t) i];
     m = riff.mix[(size_t) fromTrack];
-    m.mute = true; m.solo = false;
+    m.mute = mute; m.solo = false;
     return i;
 }
 
@@ -229,7 +229,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
-    o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
+    o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("loopMuteTakes", p.loopMuteTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
     // Mix, drum lane and tone are kept per riff. The song-level copies (from the first riff) are
     // only there so versions before 1.8.8 can still open the file.
     const Riff* first = p.riffs.empty() ? nullptr : &p.riffs.front();
@@ -327,6 +327,7 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.countInBars = v.hasProperty ("countInBars") ? juce::jlimit (0, 4, (int) v.getProperty ("countInBars", 1))
                                                   : ((bool) v.getProperty ("countIn", true) ? 1 : 0);   // before 2.1: on/off
     p.loopTakes = v.getProperty ("loopTakes", false);
+    p.loopMuteTakes = v.getProperty ("loopMuteTakes", true);
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
     if (auto* a = v["tracks"].getArray(); a && ! a->isEmpty())
         p.tracks.assign ((size_t) juce::jmin (kMaxTracks, a->size()), Track());

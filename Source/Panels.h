@@ -150,7 +150,8 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
 private:
-    void changeListenerCallback (juce::ChangeBroadcaster*) override { rebuild(); }
+    // the audio device opened, closed or changed: the INPUT strip at the bottom needs its channel list too
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { if (st.refresh) st.refresh (R_SETUP); else rebuild(); }
     AppState& st;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     juce::Viewport selView;

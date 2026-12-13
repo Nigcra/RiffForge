@@ -490,7 +490,13 @@ public:
         {
             if (p["tab"])
             {
-                if (on) { g.setColour (Theme::panel2); g.fillRoundedRectangle (r, 7); g.setColour (Theme::accent); g.fillRect (r.withHeight (2).reduced (6, 0)); }
+                if (on)
+                {   // the selected tab: tinted, outlined and underlined in the accent colour, so it can't be missed
+                    g.setColour (Theme::panel2); g.fillRoundedRectangle (r, 7);
+                    g.setColour (Theme::accent.withAlpha (0.16f)); g.fillRoundedRectangle (r, 7);
+                    g.setColour (Theme::accent); g.drawRoundedRectangle (r.reduced (0.75f), 7, 1.5f);
+                    g.fillRoundedRectangle (r.withTop (r.getBottom() - 4).reduced (5, 0), 2);
+                }
                 else if (over) { g.setColour (Theme::hover.withAlpha (0.6f)); g.fillRoundedRectangle (r, 7); }
                 tabLight (g, b, r);
                 return;
@@ -508,11 +514,16 @@ public:
         }
         if (p["tab"])
         {
-            g.setGradientFill (juce::ColourGradient (on ? juce::Colour (0xff4a4c55) : juce::Colour (0xff35363d), 0, r.getY(),
-                                                     on ? juce::Colour (0xff2d2e34) : juce::Colour (0xff222328), 0, r.getBottom(), false));
+            g.setGradientFill (juce::ColourGradient (on ? juce::Colour (0xff5c5f6a) : over ? juce::Colour (0xff3d3e46) : juce::Colour (0xff35363d), 0, r.getY(),
+                                                     on ? juce::Colour (0xff3a3c44) : juce::Colour (0xff222328), 0, r.getBottom(), false));
             g.fillRoundedRectangle (r, 3);
             g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, 3, 1);
-            g.setColour (juce::Colours::white.withAlpha (0.15f)); g.fillRect (r.reduced (2, 1).withHeight (1));
+            g.setColour (juce::Colours::white.withAlpha (on ? 0.3f : 0.15f)); g.fillRect (r.reduced (2, 1).withHeight (1));
+            if (on)
+            {   // the selected tab: lit outline and a thick amber bar along the bottom
+                g.setColour (Theme::lcd); g.drawRoundedRectangle (r.reduced (1.0f), 3, 1.5f);
+                g.fillRoundedRectangle (r.withTop (r.getBottom() - 5).reduced (4, 1), 1.5f);
+            }
             tabLight (g, b, r);
             return;
         }
@@ -547,11 +558,12 @@ public:
     {
         auto& p = b.getProperties();
         const bool tab = p["tab"];
-        auto col = tab ? (engaged (b) || b.getToggleState() ? Theme::text : Theme::text.withAlpha (0.38f)) : (p["dark"] ? Theme::text : Theme::keyText);
+        // tabs: the selected one is bright, the rest are dimmed (their status lights show what's in use)
+        auto col = tab ? (b.getToggleState() ? juce::Colours::white : Theme::text.withAlpha (engaged (b) ? 0.62f : 0.4f)) : (p["dark"] ? Theme::text : Theme::keyText);
         if (Theme::modern())
         {
             const bool on = b.getToggleState();
-            col = tab ? (engaged (b) || on ? Theme::text : Theme::muted.withAlpha (0.6f)) : on ? (p["led"] ? Theme::accent : Theme::onAccent) : Theme::text;
+            col = tab ? (on ? Theme::text : Theme::muted.withAlpha (engaged (b) ? 0.95f : 0.6f)) : on ? (p["led"] ? Theme::accent : Theme::onAccent) : Theme::text;
             if (on && p.contains ("onColour") && ! p["led"]) col = Theme::textOn (juce::Colour ((juce::uint32) (juce::int64) p["onColour"]));
             if (p.contains ("textColour") && ! on) col = juce::Colour ((juce::uint32) (juce::int64) p["textColour"]);
             if (! b.isEnabled()) col = col.withAlpha (0.35f);

@@ -130,7 +130,7 @@ private:
     LcdNumber tempo { 40, 300, 1 }, length { 1, 32, 1 }, signature { 2, 7, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
     juce::ComboBox leadIn, armSel, takesSel;
     // loop recording: what this session changed, for its Undo
-    struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; } loopSession;
+    struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };

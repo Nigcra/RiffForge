@@ -779,6 +779,7 @@ void AudioEngine::harvestLoop (bool final)
         project->takes[id] = { std::make_shared<juce::AudioBuffer<float>> (std::move (copy)), sampleRate.load() };
         const int pass = recLoopPasses++;
         if (onLoopTake) onLoopTake (recRiffId, recTrack, pass, id);
+        if (pass == 0 && recHearTakes) recMuted.store (-1);    // LOOP (NO MUTE): play take 1 back under the next ones
         if (! whole) return;
     }
 }
@@ -792,7 +793,7 @@ void AudioEngine::setLoopRiff (const juce::String& id)
     transport.loopRiff = juce::jmax (0, s->indexOf (id));
 }
 
-bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop)
+bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop, bool hearTakes)
 {
     if (! project) return false;
     if (! inputOn.load()) { error = "Turn on your guitar input first"; return false; }
@@ -813,6 +814,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     recBuffer.clear();
     recRiffId = riffId; recTrack = track; recOffset = preroll + lat; recLength = length;
     recLoop = loop; recLat = lat; recLoopPasses = 0; recWritten.store (0);
+    recHearTakes = loop && hearTakes; recMuted.store (track);
     loopRiffId = riffId;
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
@@ -1035,7 +1037,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
             if (s)
             {
                 renderer.clickGain = clickLevel.load();
-                renderer.render (*s, transport, L, R, n, recActive.load() ? recTrack : -1, true);
+                renderer.render (*s, transport, L, R, n, recActive.load() ? recMuted.load() : -1, true);
                 // tempo-synced effects follow the riff that's playing
                 const int cur = transport.curRiff >= 0 ? transport.curRiff : transport.prevRiff;
                 if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].bpm != rackTempo)

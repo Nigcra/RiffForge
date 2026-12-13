@@ -1284,6 +1284,59 @@ int main (int argc, char** argv)
         eng.shutdown();
     }
 
+    // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent
+    for (const bool hear : { false, true })
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        proj.riffs[0].bars = 1;
+        proj.riffs[0].drums.enabled = false;
+        proj.riffs[0].bassVolume = 0.0f;
+        for (auto& r : proj.riffs) r.rack = factoryPresets().back().second;
+        for (auto& m : proj.riffs[0].mix) { m.mute = false; m.solo = false; m.volume = 1.0f; }
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        eng.setInputEnabled (true);
+        eng.setMonitor (false);
+        eng.onLoopTake = [&] (juce::String, int t, int pass, juce::String id)
+        {
+            if (pass == 0) proj.riffs[0].takes[(size_t) t] = id;
+            else proj.addTakeLayer (proj.riffs[0], t, pass + 1, id, ! hear);
+            eng.projectChanged();
+        };
+        // silence the other layers so only the takes can sound
+        for (int t = 0; t < proj.numTracks(); ++t) if (t != 1) proj.riffs[0].takes[(size_t) t] = {};
+        eng.projectChanged();
+        juce::String err;
+        CHECK (eng.record (1, proj.riffs[0].id, err, true, hear), "loop (no mute) recording starts " + err);
+        const juce::int64 lat = dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        float pass2Peak = 0;
+        for (juce::int64 clock = 0; clock < 96000 * 2 + 30000; clock += 256)
+        {
+            inBuf.clear();
+            const juce::int64 hit = 24000 + lat;                // only pass 1 has a note
+            if (hit >= clock && hit < clock + 256) for (int ch = 0; ch < 2; ++ch) inBuf.setSample (ch, (int) (hit - clock), 0.8f);
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            if ((clock / 256) % 16 == 0) eng.tickForTesting();
+            if (clock >= 96000 && clock < 96000 * 2) pass2Peak = std::max (pass2Peak, outBuf.getMagnitude (0, 0, 256));
+        }
+        eng.stop();
+        CHECK (hear ? pass2Peak > 0.1f : pass2Peak < 0.01f,
+               juce::String (hear ? "loop (no mute): take 1 plays while take 2 records" : "loop: take 1 stays silent while take 2 records")
+               + " (" + juce::String (pass2Peak, 3) + ")");
+        if (hear)
+        {
+            const int last = proj.numTracks() - 1;
+            CHECK (! proj.riffs[0].mix[(size_t) last].mute, "loop (no mute): the new take layer isn't muted");
+        }
+        eng.audioDeviceStopped();
+        eng.shutdown();
+    }
+
     // ---- loop recording: extra takes on new layers; LEAD IN bars saved
     {
         Project p = Project::createDemo();
@@ -1303,11 +1356,11 @@ int main (int argc, char** argv)
         CHECK (p.addTakeLayer (r, 1, 9, "x") == -1, "take layers: none past the layer limit");
 
         Project q = Project::createDemo();
-        q.countInBars = 3; q.loopTakes = true;
+        q.countInBars = 3; q.loopTakes = true; q.loopMuteTakes = false;
         auto f = juce::File::createTempFile (".riffforge");
         juce::String err;
         Project back;
-        CHECK (saveProjectFile (q, f, err) && loadProjectFile (back, f, err) && back.countInBars == 3 && back.loopTakes,
+        CHECK (saveProjectFile (q, f, err) && loadProjectFile (back, f, err) && back.countInBars == 3 && back.loopTakes && ! back.loopMuteTakes,
                "lead-in: 3 bars and loop takes are saved with the project " + err);
         // a project from before 2.1 only has countIn (on/off)
         auto legacy = [&] (bool on)
