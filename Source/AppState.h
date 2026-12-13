@@ -21,7 +21,7 @@ struct AppState
     juce::ApplicationProperties& props;
     Project project;
     juce::String selRiff;
-    int armed = 0;
+    int armed = 0;                 // the layer that records next; -1 when none is armed
     PlayMode mode = PlayMode::loop;
     bool dirty = false;
     juce::File file;
@@ -92,7 +92,7 @@ struct AppState
         std::map<juce::String, juce::String> column;
         for (auto& r : project.riffs) column[r.id] = r.takes[(size_t) index];
         project.removeTrack (index);
-        armed = juce::jlimit (0, project.numTracks() - 1, armed > index ? armed - 1 : armed);
+        if (armed >= 0) armed = juce::jlimit (0, project.numTracks() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
         if (toast) toast ("Deleted layer " + name, "Undo", [this, index, track, column]
         {

@@ -178,12 +178,12 @@ struct TrackRow : RowBase
         accent = Theme::trackColour (i);
         takeId = st.riff().takes[(size_t) i];
         if (st.armed == i) tint = Theme::rec.withAlpha (0.05f);
-        miniButton (arm, "R", "Arm this track for recording (or press 1-8)");
+        miniButton (arm, "R", "Arm this layer for recording (or press 1-9). Click again to disarm it.");
         arm.getProperties().set ("round", true);
         arm.getProperties().set ("onColour", (juce::int64) Theme::rec.getARGB());
         arm.getProperties().set ("textColour", (juce::int64) Theme::rec.getARGB());
         arm.setToggleState (st.armed == i, juce::dontSendNotification);
-        arm.onClick = [this] { st.armed = index; st.refresh (R_EDITOR); };
+        arm.onClick = [this] { st.armed = st.armed == index ? -1 : index; st.refresh (R_EDITOR); };   // click again to disarm
         name.setText (t.name, juce::dontSendNotification);
         name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         name.setJustification (juce::Justification::centredLeft);

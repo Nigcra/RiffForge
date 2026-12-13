@@ -68,6 +68,7 @@ static void applyThemeText (juce::Component& c)
     }
 }
 
+static constexpr int kNoArm = 999;                     // ARM: NONE
 static constexpr double kDefaultMasterGain = 0.5623;   // -5 dB: headroom for drums + click + guitar
 
 static void ledKey (juce::TextButton& b, juce::Colour c = Theme::rec)
@@ -271,7 +272,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
     engine.onLoopTake = [this] (juce::String riffId, int track, int pass, juce::String id) { loopTake (riffId, track, pass, id); };
     engine.onLoopFinished = [this] (juce::String riffId, int track, int takes) { loopFinished (riffId, track, takes); };
-    armSel.onChange = [this] { st.armed = armSel.getSelectedId() - 1; refresh (R_EDITOR); };
+    armSel.onChange = [this] { const int id = armSel.getSelectedId(); st.armed = id == kNoArm ? -1 : id - 1; refresh (R_EDITOR); };
     ledKey (tMetro, Theme::ok);
     tMetro.setClickingTogglesState (false);
     tMetro.onClick = [this] { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); };
@@ -558,9 +559,10 @@ void MainComponent::applyRefresh (int f)
         if (! notes.hasKeyboardFocus (false)) notes.setText (r.notes, false);
         length.setValue (r.bars);
         armSel.clear (juce::dontSendNotification);
-        st.armed = juce::jlimit (0, p.numTracks() - 1, st.armed);
+        if (st.armed >= 0) st.armed = juce::jlimit (0, p.numTracks() - 1, st.armed);
         for (int i = 0; i < p.numTracks(); ++i) armSel.addItem (juce::String (i + 1) + "  " + p.tracks[(size_t) i].name.toUpperCase(), i + 1);
-        armSel.setSelectedId (st.armed + 1, juce::dontSendNotification);
+        armSel.addItem ("NONE", kNoArm);
+        armSel.setSelectedId (st.armed < 0 ? kNoArm : st.armed + 1, juce::dontSendNotification);
         const int before = lanes.getNumLayers();
         lanes.rebuild();
         sizeLanes();
@@ -1047,6 +1049,11 @@ void MainComponent::playSong (int fromBlock)
 void MainComponent::toggleRecord()
 {
     if (engine.isRecording()) { engine.stop(); return; }
+    if (st.armed < 0 || st.armed >= st.project.numTracks())
+    {
+        st.say ("No layer is armed - click a layer's arm button (or press 1-9) to choose where to record");
+        return;
+    }
     if (! engine.isInputEnabled()) toggleInput();
     if (! engine.isInputEnabled()) return;
     juce::String err;
@@ -1105,7 +1112,7 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
                 if (st.project.tracks[(size_t) i].name == *it) { st.project.removeTrack (i); break; }
         for (int i = 0; i < st.project.numTracks(); ++i)
             if (st.project.tracks[(size_t) i].name == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
-        st.armed = juce::jlimit (0, st.project.numTracks() - 1, st.armed);
+        if (st.armed >= 0) st.armed = juce::jlimit (0, st.project.numTracks() - 1, st.armed);
         st.changed (R_EDITOR | R_RIFFS);
     });
 }
@@ -1585,11 +1592,16 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         return true;
     }
     if (k == juce::KeyPress::escapeKey) { engine.stop(); return true; }
-    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0) { st.deleteLayer (st.armed); return true; }
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
     if (ch == 'm') { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); return true; }
-    if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.project.numTracks()) { st.armed = (int) (ch - '1'); refresh (R_EDITOR); return true; }
+    if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.project.numTracks())
+    {   // the armed layer's number again disarms it
+        st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');
+        refresh (R_EDITOR);
+        return true;
+    }
     return false;
 }
 

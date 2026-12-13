@@ -163,7 +163,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - **Every riff has its own tempo, length and time signature,** so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the settings of the riff you had selected.
 - **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) and **COPY TO ALL RIFFS** (on AMP RACK) copy this riff's settings to every riff when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
 - **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
-- **ARM:** which layer records next.
+- **ARM:** which layer records next. Click an armed layer's **R** button again (or press its number again) to disarm it, or pick **NONE**.
 - **TAKES:** **SINGLE** records one pass of the riff. **LOOP** keeps the riff going and records pass after pass until you press stop. Take 1 goes on the armed layer, and each take after it gets a new layer ("Rhythm Take 2", "Rhythm Take 3"...) with the same volume and pan. The extra layers start muted so they don't all play at once: solo one to hear it, and keep or delete whichever you like. **LOOP (NO MUTE)** is the same, but nothing is muted: you hear every take so far while you record the next, which is handy for stacking parts. A pass you stop partway through is dropped, and **Undo** removes the whole session.
 - METRONOME, and a yellow **riff notes** pad saved with each riff.
 - **TAP TEMPO** opens a window: click or tap the pad (or press Space) in time with the beat, at least 4 times. It shows the tempo as you go and starts over if you pause for 2 seconds. Choose **USE** to apply it or **KEEP CURRENT** to leave the tempo as it was. Tempo is shared by the whole song.
@@ -196,7 +196,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 1. **Settings:** pick your interface and a buffer of 64–256 samples, then turn **INPUT** on (use headphones).
 2. Dial in a tone on **AMP RACK** (pick a classic amp, the example NAM capture, or get captures from TONE3000), or add plugin amps on **PLUGINS**. Click **Scan for plugins...** once first.
 3. Pick a drum pattern on **VIRTUAL DRUMMER** (open **PATTERN** and choose a genre).
-4. Choose a layer with **ARM** (or keys 1–8) and press the red record button. Set **TAKES** to **LOOP** to keep recording takes until you press stop.
+4. Choose a layer with **ARM** (or keys 1–9) and press the red record button. Set **TAKES** to **LOOP** to keep recording takes until you press stop.
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
