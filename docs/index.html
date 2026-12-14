@@ -20,7 +20,7 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  img { max-width: 100%; display: block; }
+  img { max-width: 100%; height: auto; display: block; }
   code, kbd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .88em; }
   kbd { background: var(--panel2); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 7px; white-space: nowrap; }
   strong { color: #fff; font-weight: 600; }
@@ -31,6 +31,7 @@
   .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
   .brand img { width: 30px; height: 30px; border-radius: 7px; }
   .brand:hover { text-decoration: none; }
+  @media (max-width: 880px), (hover: none) { header.bar { background: #141416; backdrop-filter: none; -webkit-backdrop-filter: none; } }
   nav.links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1; }
   nav.links::-webkit-scrollbar { display: none; }
   nav.links a { color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; padding: 6px 8px; border-radius: 7px; white-space: nowrap; }
@@ -77,7 +78,7 @@
 
   figure { margin: 0; }
   figure img { border-radius: 10px; border: 1px solid var(--line2); cursor: zoom-in; transition: transform .15s ease, box-shadow .15s ease; }
-  figure img:hover { transform: translateY(-2px); box-shadow: 0 14px 40px rgba(0,0,0,.5); }
+  @media (hover: hover) { figure img:hover { transform: translateY(-2px); box-shadow: 0 14px 40px rgba(0,0,0,.5); } }
   figcaption { color: var(--muted); font-size: 13.5px; margin-top: 8px; }
   .media { position: sticky; top: 84px; }
   @media (max-width: 880px) { .media { position: static; } }
@@ -161,7 +162,7 @@
 </div>
 
 <div class="shot-hero">
-  <figure><img src="screenshots/layers.png" alt="RiffForge's main window: the song timeline, the riff bank, and the riff recorder showing a riff's layers"></figure>
+  <figure><img src="screenshots/layers.png" alt="RiffForge's main window: the song timeline, the riff bank, and the riff recorder showing a riff's layers" width="1440" height="900" decoding="async"></figure>
 </div>
 
 <main>
@@ -233,7 +234,7 @@
       </ul>
     </div>
     <div class="media">
-      <figure><img src="screenshots/layers.png" alt="The LAYERS tab"><figcaption>LAYERS: each layer has mute, solo, volume and pan, and its own lane. The drums and the bass have lanes too.</figcaption></figure>
+      <figure><img src="screenshots/layers.png" alt="The LAYERS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>LAYERS: each layer has mute, solo, volume and pan, and its own lane. The drums and the bass have lanes too.</figcaption></figure>
     </div>
   </div>
   <div class="note"><strong>Each riff is self-contained.</strong> Every riff has its own tempo, length, time signature, layer mix, drum pattern, bass line and amp tone. So a song can go from a 4/4 verse at 120 BPM to a 3/4 bridge at 150, with the guitar panned left in one and right in the other. <strong>MIX TO ALL RIFFS</strong> and <strong>COPY TO ALL RIFFS</strong> copy a riff's settings to every riff when you want them the same.</div>
@@ -262,8 +263,8 @@
       <div class="note"><strong>Takes sound late or early?</strong> RiffForge shifts every take to make up for the latency your audio driver reports, plus any plugin latency. If takes still sit a little off the drums, adjust <strong>Extra offset</strong> in SETTINGS: raise it if they're late, lower it if they're early.</div>
     </div>
     <div class="media">
-      <figure><img src="screenshots/punch-in.png" alt="A punch-in range marked in red on the riff tape"><figcaption>A punch-in over beats 2.2 and 2.3 of the riff: only these beats are re-recorded.</figcaption></figure>
-      <figure style="margin-top:16px"><img src="screenshots/tap-tempo.png" alt="The Tap Tempo window" style="max-width:380px"><figcaption>The Tap Tempo window.</figcaption></figure>
+      <figure><img src="screenshots/punch-in.png" alt="A punch-in range marked in red on the riff tape" width="1044" height="46" decoding="async" loading="lazy"><figcaption>A punch-in over beats 2.2 and 2.3 of the riff: only these beats are re-recorded.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/tap-tempo.png" alt="The Tap Tempo window" style="max-width:380px" width="520" height="520" decoding="async" loading="lazy"><figcaption>The Tap Tempo window.</figcaption></figure>
     </div>
   </div>
 
@@ -281,7 +282,7 @@
       <div class="note"><strong>Tip:</strong> set <strong>TAKES</strong> to <strong>LOOP</strong>, play the riff five or six times without stopping, then comp the best bars together. After a punch-in, Comp takes&hellip; can also move or widen the punch.</div>
     </div>
     <div class="media">
-      <figure><img src="screenshots/comp.png" alt="The COMP TAKES window"><figcaption>COMP TAKES: bar 2 from Take 2 and the end of bar 4 from Take 3, the rest from the first take.</figcaption></figure>
+      <figure><img src="screenshots/comp.png" alt="The COMP TAKES window" width="900" height="402" decoding="async" loading="lazy"><figcaption>COMP TAKES: bar 2 from Take 2 and the end of bar 4 from Take 3, the rest from the first take.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -307,7 +308,7 @@
       </ul>
     </div>
     <div class="media">
-      <figure><img src="screenshots/drums.png" alt="The VIRTUAL DRUMMER tab with a Metal pattern"><figcaption>The VIRTUAL DRUMMER tab, with a thrash pattern in the garage.</figcaption></figure>
+      <figure><img src="screenshots/drums.png" alt="The VIRTUAL DRUMMER tab with a Metal pattern" width="1440" height="900" decoding="async" loading="lazy"><figcaption>The VIRTUAL DRUMMER tab, with a thrash pattern in the garage.</figcaption></figure>
     </div>
   </div>
 
@@ -330,7 +331,7 @@
       <p>Prefer Kontakt, EZdrummer, Superior Drummer or Addictive Drums? Choose <strong>Drum plugin</strong> in the KIT list and the Virtual Drummer plays it over MIDI. <strong>NOTES&hellip;</strong> lets you map each drum to the plugin's notes.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/drum-kits.png" alt="The Drum Kits window" style="max-width:520px"><figcaption>The Drum Kits window.</figcaption></figure>
+      <figure><img src="screenshots/drum-kits.png" alt="The Drum Kits window" style="max-width:520px" width="720" height="1028" decoding="async" loading="lazy"><figcaption>The Drum Kits window.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -357,7 +358,7 @@
       </ul>
     </div>
     <div class="media">
-      <figure><img src="screenshots/bassist.png" alt="The VIRTUAL BASSIST tab"><figcaption>The VIRTUAL BASSIST tab: style, options and the note roll.</figcaption></figure>
+      <figure><img src="screenshots/bassist.png" alt="The VIRTUAL BASSIST tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>The VIRTUAL BASSIST tab: style, options and the note roll.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -387,8 +388,8 @@
       <p>Add your own <code>.nam</code> captures and IRs with <strong>ADD FILES&hellip;</strong>. On <strong>PLUGINS</strong>, click <strong>Scan for plugins&hellip;</strong> once, then add VST3 plugins (and Audio Units on macOS) after the rack. Plugin settings are saved with your song.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/effects.png" alt="The AMP RACK tab"><figcaption>AMP RACK, with the RE-AMP strip along the bottom.</figcaption></figure>
-      <figure style="margin-top:16px"><img src="screenshots/tones.png" alt="The Tones window"><figcaption>The Tones window: your captures and IRs, and TONE3000.</figcaption></figure>
+      <figure><img src="screenshots/effects.png" alt="The AMP RACK tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>AMP RACK, with the RE-AMP strip along the bottom.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/tones.png" alt="The Tones window" width="980" height="720" decoding="async" loading="lazy"><figcaption>The Tones window: your captures and IRs, and TONE3000.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -412,7 +413,7 @@
       <p>A <code>.riffforge</code> file holds the whole song, with every take stored as 24-bit FLAC, so it's small and easy to move between computers.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px"><figcaption>Every launch opens the start window: a new project, Open, or your 10 most recent songs.</figcaption></figure>
+      <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px" width="620" height="500" decoding="async" loading="lazy"><figcaption>Every launch opens the start window: a new project, Open, or your 10 most recent songs.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -422,10 +423,10 @@
   <h2>Seventeen looks, one layout</h2>
   <p class="intro">Pick a look from the <strong>THEME</strong> menu under the logo. Nine themes are animated: Snow, Fire, Garden of Words, God of Thunder!, 5cm per Second, Wake me Up When September Ends, I really want to stay at your house, The Edgerunner and Starry Night. <strong>PANELS</strong> switches between solid, glass and frosted panels, and <strong>GLOW</strong> adds a soft light to the meters and the riff bank (1 to 10).</p>
   <div class="gallery">
-    <figure><img src="screenshots/themes.png" alt="Eight of the still themes"><figcaption>THE OG THEME, Modern Dark, Dracula, Neon Tide, Neon Arcade, Night, Cherry Blossom and Light.</figcaption></figure>
-    <figure><img src="screenshots/animated-themes.png" alt="Snow and Fire with glass and frosted panels"><figcaption>Snow and Fire, with glass and frosted panels.</figcaption></figure>
-    <figure><img src="screenshots/animated-themes-2.png" alt="Four animated themes"><figcaption>Garden of Words, God of Thunder!, 5cm per Second and Wake me Up When September Ends.</figcaption></figure>
-    <figure><img src="screenshots/animated-themes-3.png" alt="Three animated themes"><figcaption>I really want to stay at your house, The Edgerunner and Starry Night.</figcaption></figure>
+    <figure><img src="screenshots/themes.png" alt="Eight of the still themes" width="1440" height="1800" decoding="async" loading="lazy"><figcaption>THE OG THEME, Modern Dark, Dracula, Neon Tide, Neon Arcade, Night, Cherry Blossom and Light.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes.png" alt="Snow and Fire with glass and frosted panels" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Snow and Fire, with glass and frosted panels.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes-2.png" alt="Four animated themes" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Garden of Words, God of Thunder!, 5cm per Second and Wake me Up When September Ends.</figcaption></figure>
+    <figure><img src="screenshots/animated-themes-3.png" alt="Three animated themes" width="1440" height="900" decoding="async" loading="lazy"><figcaption>I really want to stay at your house, The Edgerunner and Starry Night.</figcaption></figure>
   </div>
   <p style="margin-top:18px;color:var(--muted);font-size:15px">The animations pause while RiffForge is minimised. On an older computer, if recording ever stutters, a still theme saves processing power.</p>
 </section>
@@ -449,8 +450,8 @@
       <p>The <strong>TUNER</strong> tab is a chromatic tuner. Tick <strong>Mute output while tuning</strong> to tune silently.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/settings.png" alt="The SETTINGS tab"><figcaption>SETTINGS: audio device, guitar input, latency, updates, foot switch and troubleshooting.</figcaption></figure>
-      <figure style="margin-top:16px"><img src="screenshots/foot-switch.png" alt="The foot switch window" style="max-width:520px"><figcaption>The foot switch window: teach RiffForge your pedals.</figcaption></figure>
+      <figure><img src="screenshots/settings.png" alt="The SETTINGS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>SETTINGS: audio device, guitar input, latency, updates, foot switch and troubleshooting.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/foot-switch.png" alt="The foot switch window" style="max-width:520px" width="520" height="444" decoding="async" loading="lazy"><figcaption>The foot switch window: teach RiffForge your pedals.</figcaption></figure>
     </div>
   </div>
 
@@ -533,6 +534,16 @@
   lb.addEventListener('click', () => lb.classList.remove('open'));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
 
+  // keep the highlighted link visible in the menu strip by scrolling the strip sideways only
+  // (scrollIntoView also moved the page, which made phones jerk mid-swipe)
+  const menu = document.querySelector('nav.links');
+  function showInMenu (a)
+  {
+    const left = a.offsetLeft - menu.offsetLeft, right = left + a.offsetWidth;
+    if (left < menu.scrollLeft) menu.scrollLeft = left - 8;
+    else if (right > menu.scrollLeft + menu.clientWidth) menu.scrollLeft = right - menu.clientWidth + 8;
+  }
+
   // highlight the section you're reading in the top bar
   const links = [...document.querySelectorAll('nav.links a')];
   const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
@@ -541,7 +552,7 @@
       if (! en.isIntersecting) return;
       links.forEach(a => a.classList.remove('on'));
       const a = byId.get(en.target.id);
-      if (a) { a.classList.add('on'); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+      if (a) { a.classList.add('on'); showInMenu (a); }
     });
   }, { rootMargin: '-40% 0px -55% 0px' });
   document.querySelectorAll('section[id]').forEach(s => seen.observe(s));
