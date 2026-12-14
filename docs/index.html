@@ -37,6 +37,8 @@
   nav.links a { color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; padding: 6px 8px; border-radius: 7px; white-space: nowrap; }
   nav.links a:hover, nav.links a.on { color: var(--text); background: var(--panel2); text-decoration: none; }
   nav.links a.on { box-shadow: inset 0 -2px 0 var(--accent); }
+  @media (min-width: 881px) and (max-width: 1600px) { nav.links a { font-size: 12px; letter-spacing: .2px; padding: 6px 6px; } }
+  @media (min-width: 881px) and (max-width: 1120px) { nav.links { gap: 2px; } nav.links a { font-size: 11px; letter-spacing: 0; padding: 6px 5px; } }
   .bar .dl { white-space: nowrap; }
   .menu-btn { display: none; align-items: center; gap: 8px; margin-left: auto; background: var(--panel2); color: var(--text); border: 1px solid var(--line2);
               border-radius: 9px; padding: 7px 12px; font: 700 13px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .4px; cursor: pointer; }
@@ -155,12 +157,13 @@
     <a class="brand" href="#top"><img src="icon.png" alt="">RiffForge</a>
     <nav class="links" id="sections" aria-label="Sections">
       <a href="#start">Get started</a>
-      <a href="#tour">The window</a>
+      <a href="#tour">Window</a>
       <a href="#recording">Recording</a>
       <a href="#drummer">Drummer</a>
       <a href="#bassist">Bassist</a>
       <a href="#tone">Tone</a>
       <a href="#songs">Songs</a>
+      <a href="#riffworks">RiffWorks</a>
       <a href="#themes">Themes</a>
       <a href="#settings">Settings</a>
       <a href="#help">Help</a>
@@ -437,6 +440,35 @@
     </div>
     <div class="media">
       <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px" width="620" height="500" decoding="async" loading="lazy"><figcaption>Every launch opens the start window: a new project, Open, or your 10 most recent songs.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="riffworks">
+  <p class="eyebrow">Coming from RiffWorks</p>
+  <h2>Bring your old RiffWorks songs with you</h2>
+  <p class="intro">RiffWorks stopped being sold in 2022. RiffForge opens its songs, so the riffs you recorded there keep working.</p>
+  <div class="split">
+    <div>
+      <h4>One step</h4>
+      <p><strong>OPEN</strong> a <code>.rws</code> file, or drag it onto the RiffForge window. It opens as a new RiffForge song. Your RiffWorks file isn't changed; save to keep the RiffForge version. <strong>IMPORT</strong> takes <code>.rws</code> files too, for just some of a song's riffs.</p>
+      <h4>What comes across</h4>
+      <ul>
+        <li><strong>Riffs:</strong> names, tempo, length, time signature and notes.</li>
+        <li><strong>Layers:</strong> every take, with its volume, pan, mute and solo.</li>
+        <li><strong>The song:</strong> the timeline, as song blocks with repeats.</li>
+      </ul>
+      <p>RiffWorks' effect settings aren't saved in its files, but your takes were recorded with the tone you heard, so they sound as they did.</p>
+    </div>
+    <div>
+      <h4>The drums</h4>
+      <p>RiffWorks songs don't contain InstantDrummer's audio, only which drummer and part played. So:</p>
+      <ul>
+        <li><strong>If the song has a bounce</strong> (Mix To Riff of the whole song), the drums are in it. RiffForge takes your guitars out of the bounce and transcribes the drums into each riff's Virtual Drummer part, as they were played.</li>
+        <li><strong>Otherwise</strong> each riff gets a RiffForge pattern in the same style and intensity, ready to change.</li>
+      </ul>
+      <h4>Something not right?</h4>
+      <p>When the import finishes, <strong>SAVE IMPORT LOG</strong> puts a text file on your Desktop with what RiffForge read from the song (settings and file names, no audio). Send it with a bug report on <a href="https://discord.gg/MGCbetZPn8">Discord</a>.</p>
     </div>
   </div>
 </section>

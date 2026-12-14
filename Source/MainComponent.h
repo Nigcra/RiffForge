@@ -4,6 +4,7 @@
 
 #pragma once
 #include "AppState.h"
+#include "RiffWorks.h"
 #include "Panels.h"
 #include "BassPanel.h"
 #include "Lanes.h"
@@ -22,7 +23,7 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
-class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::AsyncUpdater
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, public juce::FileDragAndDropTarget, private juce::Timer, private juce::AsyncUpdater
 {
 public:
     MainComponent (AudioEngine&, juce::ApplicationProperties&);
@@ -33,6 +34,9 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void openFile (const juce::File&);
+    // Songs and RiffWorks songs dropped on the window open (after asking about unsaved changes).
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
     void requestQuit (std::function<void()> quit);
     void showTab (const juce::String& name);
     void setThemeForTesting (Theme::Style s) { applyTheme (s, false); }
@@ -86,6 +90,10 @@ private:
     void showImport (std::shared_ptr<Project> src);
     void cmdExport();
     void runExport (const juce::File& target, int what, int fmt, bool stems);
+    // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
+    void importRiffWorks (const juce::File&, bool asRiffs);
+    void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
+    bool importing = false;
     void loadProject (Project&& p, const juce::File& f);
     void createRiff();
     void deleteRiff();

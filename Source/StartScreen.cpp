@@ -15,7 +15,7 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     newBtn.getProperties().set ("bold", true);
     newBtn.setToggleState (true, juce::dontSendNotification);   // highlighted as the main action
     newBtn.setTooltip ("Start a new song with one empty riff");
-    openBtn.setTooltip ("Browse for a .riffforge project");
+    openBtn.setTooltip ("Browse for a .riffforge project or a RiffWorks song (.rws)");
     newBtn.onClick = [this] { if (onNew) onNew(); };
     openBtn.onClick = [this] { if (onBrowse) onBrowse(); };
     promptRemove.getProperties().set ("bold", true);

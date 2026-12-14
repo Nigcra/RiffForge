@@ -104,6 +104,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Low latency:** ASIO (optional), WASAPI exclusive mode, CoreAudio and ALSA/JACK. Takes are automatically shifted to make up for driver, amp and plugin latency.
 - **Export:** WAV (24/16-bit), FLAC, MP3, Opus, OGG Vorbis and AAC/M4A (AAC on Windows and macOS), for full songs or single riffs, with optional per-layer stems.
 - **Sharing:** export a single riff file for a bandmate to add a part to, then import it back.
+- **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
 - **Built-in updater:** checks for new versions at launch (you can turn this off), verifies the download, and installs it with one click.
 - **Status lights** on the LAYERS, VIRTUAL DRUMMER, AMP RACK, PLUGINS, TUNER and SETTINGS tabs show at a glance which ones are in use.
@@ -344,6 +345,28 @@ The Virtual Drummer can play an instrument plugin over MIDI instead of its own k
 
 The plugin and its settings are saved with the song, and exports include it. If a song's drum plugin isn't installed on the computer you open it on, Black Pearl plays instead.
 
+## Coming from RiffWorks
+RiffWorks (by Sonoma Wire Works) stopped being sold in 2022. RiffForge opens RiffWorks songs, so your old riffs aren't stuck in software that's no longer supported.
+
+**OPEN** a `.rws` file, or drag one onto the RiffForge window. It opens as a new, unsaved RiffForge song, and your RiffWorks file isn't changed. **IMPORT** also takes a `.rws` file, if you want just some of its riffs in the song you have open.
+
+What comes across exactly:
+- every riff, with its name, tempo, length in bars, time signature and notes (riffs at different tempos in one song too)
+- every layer's take (16-bit and 32-bit), with its volume, pan, mute and solo. Layer 1 of each riff becomes RiffForge's layer 1, and so on, named from RiffWorks' layer icons ("Rhythm Guitar")
+- duplicated riffs, and the song timeline (a block that plays a riff twice becomes a block with 2 repeats)
+
+**The drums.** RiffWorks doesn't save InstantDrummer's audio in a song, only which drummer and part played and how hard. So:
+- If the song has a **bounce of the whole song** (made with Mix To Riff), the drums are in it. RiffForge rebuilds the guitars from the layers, takes them out of the bounce, and transcribes what's left (kick, snare, toms, hi-hats, ride and crashes) into each riff's Virtual Drummer part, as it was played. The riff's groove is its most typical 1, 2 or 4 bars.
+- Otherwise each riff gets a RiffForge pattern in the same style (a metal drummer gets a metal pattern; a chorus part plays harder than a verse), at the same intensity. A count-in part leaves the drummer off.
+
+Each riff's notes say which InstantDrummer part it had, so you can pick another pattern or use the AI Drummer.
+
+Some things work a little differently. RiffWorks' own effect settings aren't in the file, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts, and song blocks that started partway into a riff start at its beginning. A list of anything like this appears when the import finishes.
+
+**If something doesn't import right,** click **SAVE IMPORT LOG** when the import finishes. It puts a text file on your Desktop with everything RiffForge read from the song (settings and file names, no audio). Send it with a bug report on Discord or GitHub. With the diagnostic log on (**SETTINGS**), imports are written to it too.
+
+RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.
+
 ## Project files
 `.riffforge` files are zip archives containing `project.json` plus each take as 24-bit stereo FLAC (and its dry guitar, for re-amping, as mono FLAC), so they're small and portable. A comped take's pieces are listed in `project.json`, and the takes they come from are kept in the file. Plugin settings are saved inside the project. If a project uses a plugin that isn't installed on the current computer, RiffForge tells you which one is missing and keeps going without it.
 
@@ -353,7 +376,7 @@ cmake -S . -B build -DRIFFFORGE_TESTS=ON
 cmake --build build --config Release --target RiffForgeTests
 build/RiffForgeTests_artefacts/Release/RiffForgeTests
 ```
-The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat, including in every take of a loop recording, and that each take's dry guitar lines up with it. They check re-amping (HEAR IT live and in time, PRINT TONE lined up, with tails carried round the loop), comping (splitting and merging pieces, equal-power crossfades, saving the takes a comp uses), punch-in (the take plays on outside the punch range), and foot switch presses, latching pedals and learning. They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
+The tests are headless. They cover song and stem rendering, every one of RiffForge's own drum patterns, the pattern library, importing MIDI drum grooves (played, swung, too long, and files that can't be used), odd time signatures, every amp preset staying within full scale, and save/load (including Share Riff files and Electron-version files). They play NAM and NAM2 captures at 48 and 44.1 kHz, run the Amp Rack with a capture into an IR cab, check every path through the rack has the same latency, and read canned TONE3000 answers (sign-in links, PKCE, tone lists, model choice). They also check the live record path against a simulated audio device, to confirm latency compensation lands a note exactly on the beat, including in every take of a loop recording, and that each take's dry guitar lines up with it. They check re-amping (HEAR IT live and in time, PRINT TONE lined up, with tails carried round the loop), comping (splitting and merging pieces, equal-power crossfades, saving the takes a comp uses), punch-in (the take plays on outside the punch range), foot switch presses, latching pedals and learning, and RiffWorks imports (made-up .rws songs: takes read sample for sample, mix, long riffs split, the timeline, InstantDrummer styles, and drums transcribed exactly from a bounce with guitars in it). They install a small SFZ drum kit to check downloadable kits (unpacking, playing, choke groups, deleting, and falling back to Black Pearl). Finally, they build a small real VST3 plugin and use it to check that RiffForge can scan, load, process audio through, bypass, and save and restore a plugin.
 
 ## Code layout
 ```
@@ -391,6 +414,8 @@ Source/KitManager.*       The Drum Kits window
 Source/PluginScanner.*    Scans plugins in a separate helper process
 Source/Ambient*.*         The animated theme backgrounds
 Source/Project.*          Data model and .riffforge file format
+Source/RiffWorks.*        Opening RiffWorks songs (.rws)
+Source/DrumTranscriber.*  Drum audio to Virtual Drummer hits (for RiffWorks bounces)
 Source/Widgets.h          Hardware skin: brushed panels, screws, chrome knobs, keycaps, LCDs, VU + LED meters
 Tests/                    Headless engine tests + a tiny VST3 used to test hosting
 ```

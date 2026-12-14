@@ -1,0 +1,656 @@
+// RiffForge - a riff-based guitar recorder
+// Copyright (C) 2026 Marcus Elliott
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "RiffWorks.h"
+#include "DrumPatterns.h"
+#include "DrumTranscriber.h"
+
+namespace RiffWorks
+{
+bool isSongFile (const juce::File& f) { return f.hasFileExtension ("rws"); }
+
+static juce::File& logFolderOverride() { static juce::File f; return f; }
+void setLogFolderForTesting (const juce::File& f) { logFolderOverride() = f; }
+
+juce::File saveLog (const Import& im, const juce::File& songFile, const juce::String& appVersion)
+{
+    auto folder = logFolderOverride();
+    if (folder == juce::File())
+    {
+        folder = juce::File::getSpecialLocation (juce::File::userDesktopDirectory);
+        if (! folder.isDirectory()) folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+        if (! folder.isDirectory()) folder = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    }
+    auto f = folder.getNonexistentChildFile (juce::File::createLegalFileName ("RiffForge import log - " + songFile.getFileNameWithoutExtension()), ".txt", false);
+    juce::String text;
+    text << "RiffForge " << appVersion << " - RiffWorks import log\n"
+         << juce::Time::getCurrentTime().toString (true, true) << ", " << juce::SystemStats::getOperatingSystemName() << "\n"
+         << "Settings and file names only: no audio from the song is in this file.\n\n"
+         << im.log.joinIntoString ("\n") << "\n";
+    return f.replaceWithText (text) ? f : juce::File();
+}
+
+juce::String Import::summary() const
+{
+    auto plural = [] (int n, const char* one, const char* many) { return juce::String (n) + " " + (n == 1 ? one : many); };
+    juce::String s = plural (riffs, "riff", "riffs") + ", " + plural (layers, "layer", "layers") + ", " + plural (blocks, "song block", "song blocks") + ".";
+    if (drumsFromBounce > 0) s << " Drums for " << plural (drumsFromBounce, "riff", "riffs") << " transcribed from the song's bounce.";
+    if (drumsMatched > 0) s << " InstantDrummer in " << plural (drumsMatched, "riff", "riffs") << " replaced with a similar RiffForge pattern.";
+    return s;
+}
+
+std::map<juce::String, juce::String> readKeys (const juce::String& text)
+{
+    std::map<juce::String, juce::String> keys;
+    for (auto line : juce::StringArray::fromLines (text))
+    {
+        line = line.trim();
+        if (! line.startsWithChar ('"')) continue;
+        const int close = line.indexOfChar (1, '"');
+        if (close < 0 || line[close + 1] != ':') continue;
+        auto value = line.substring (close + 2).trim();
+        if (value.startsWithChar ('"') && value.endsWithChar ('"') && value.length() >= 2) value = value.substring (1, value.length() - 1);
+        keys[line.substring (1, close)] = value;
+    }
+    return keys;
+}
+
+juce::String layerName (const juce::String& icon)
+{
+    auto words = juce::StringArray::fromTokens (icon.upToLastOccurrenceOf (".", false, false).replaceCharacter ('-', '_'), "_", {});
+    words.removeEmptyStrings();
+    if (words.isEmpty()) return {};
+    if (words.size() == 2) words.move (1, 0);   // Guitar_Rhythm -> Rhythm Guitar
+    return words.joinIntoString (" ");
+}
+
+juce::String matchPattern (const juce::String& drummer, const juce::String& part, int beats)
+{
+    const auto d = drummer.toLowerCase(), p = part.toLowerCase(), all = d + " " + p;
+    auto has = [&] (std::initializer_list<const char*> words) { for (auto w : words) if (all.contains (w)) return true; return false; };
+    auto partHas = [&] (std::initializer_list<const char*> words) { for (auto w : words) if (p.contains (w)) return true; return false; };
+
+    juce::String genre = "Rock";
+    if (has ({ "metal", "thrash", "death", "djent", "doom", "grind" })) genre = "Metal";
+    else if (has ({ "punk", "hardcore" })) genre = "Punk";
+    else if (has ({ "blues" })) genre = "Blues";
+    else if (has ({ "jazz", "swing", "bebop" })) genre = "Jazz";
+    else if (has ({ "country", "bluegrass", "train", "western" })) genre = "Country";
+    else if (has ({ "funk" })) genre = "Funk";
+    else if (has ({ "reggae", "ska", "dub" })) genre = "Reggae";
+    else if (has ({ "hip", "hop", "rap", "boom bap" })) genre = "Hip-Hop";
+    else if (has ({ "latin", "bossa", "samba", "salsa", "mambo", "rumba" })) genre = "Latin";
+    else if (has ({ "disco", "dance", "house", "techno" })) genre = "Dance";
+    else if (has ({ "soul", "motown", "r&b", "rnb" })) genre = "Soul";
+    else if (has ({ "pop" })) genre = "Pop";
+
+    if (beats == 3)
+        return genre == "Jazz" ? "rf:jazz-waltz" : genre == "Country" ? "rf:country-waltz" : "rf:pop-waltz";
+    if (genre == "Metal")
+    {
+        if (partHas ({ "half" })) return "rf:half-time-metal";
+        if (has ({ "blast" })) return "rf:blast-beat";
+        if (has ({ "skank" })) return "rf:thrash-skank";
+        if (has ({ "gallop" })) return "rf:gallop";
+        if (has ({ "double" })) return "rf:double-kick-crash";
+        if (partHas ({ "chorus" })) return "rf:heavy-metal-rock";
+        return "rf:metal";
+    }
+    if (genre == "Punk")    return partHas ({ "half" }) ? "rf:hardcore-half-time" : has ({ "pop" }) ? "rf:pop-punk" : "rf:punk";
+    if (genre == "Blues")   return has ({ "slow" }) ? "rf:slow-blues" : "rf:blues-shuffle";
+    if (genre == "Jazz")    return has ({ "ballad" }) ? "rf:jazz-ballad" : "rf:swing-ride";
+    if (genre == "Country") return has ({ "shuffle" }) ? "rf:country-shuffle" : has ({ "two" }) ? "rf:two-step" : "rf:country-train";
+    if (genre == "Funk")    return "rf:funk";
+    if (genre == "Reggae")  return has ({ "step" }) ? "rf:steppers" : "rf:reggae";
+    if (genre == "Hip-Hop") return has ({ "trap" }) ? "rf:trap" : "rf:boom-bap";
+    if (genre == "Latin")   return "rf:bossa-nova";
+    if (genre == "Dance")   return has ({ "break" }) ? "rf:breakbeat" : "rf:disco";
+    if (genre == "Soul")    return "rf:motown";
+    if (genre == "Pop")     return has ({ "ballad" }) ? "rf:ballad" : "rf:pop-rock";
+    if (partHas ({ "half" })) return "rf:half-time";
+    if (has ({ "ballad" })) return "rf:ballad";
+    if (has ({ "hard", "heavy" }) || partHas ({ "chorus" })) return "rf:hard-rock";
+    return "rf:rock";
+}
+
+namespace
+{
+struct Layer
+{
+    int index = 0;
+    juce::String path, icon;
+    float gain = 1, pan = 0;
+    bool mute = false, solo = false;
+    juce::int64 startOffset = 0;
+};
+
+struct RwRiff
+{
+    juce::String id, title, notes;
+    double tempo = 120;          // BPM
+    int bars = 4, beats = 4;
+    double sampleRate = 44100;
+    float riffGain = 1;
+    std::vector<Layer> layers;
+    bool drumsOn = false;
+    juce::String drummer, part;
+    float intensity = 0.5f;
+    double samplesPerBar() const { return beats * 60.0 / tempo * sampleRate; }
+    double lengthSamples() const { return bars * samplesPerBar(); }
+    bool isBounce() const
+    {
+        return layers.size() == 1 && juce::File::createFileWithoutCheckingPath (layers[0].path).getFileNameWithoutExtension().startsWithIgnoreCase ("MixToRiff");
+    }
+};
+
+struct Edit { juce::String riff; juce::int64 start = 0, length = 0, offset = 0; };
+
+struct Reader
+{
+    juce::ZipFile& zip;
+    explicit Reader (juce::ZipFile& z) : zip (z) {}
+
+    int find (const juce::String& path) const
+    {
+        auto p = path.replaceCharacter ('\\', '/');
+        if (const int i = zip.getIndexOfFileName (p, true); i >= 0) return i;
+        // an absolute path from the computer it was made on: the same file name anywhere in the song
+        const auto name = p.fromLastOccurrenceOf ("/", false, false);
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+            if (zip.getEntry (i)->filename.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).equalsIgnoreCase (name)) return i;
+        return -1;
+    }
+    bool read (int index, juce::MemoryBlock& out) const
+    {
+        std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (index));
+        if (in == nullptr) return false;
+        out.reset();
+        in->readIntoMemoryBlock (out);
+        return true;
+    }
+    juce::String text (int index) const
+    {
+        juce::MemoryBlock mb;
+        return read (index, mb) ? mb.toString() : juce::String();
+    }
+};
+
+// A take's audio: 16-bit (.psi) or 32-bit float (.psf), stereo unless its length says mono.
+std::shared_ptr<juce::AudioBuffer<float>> decode (const juce::MemoryBlock& mb, const juce::String& name, double expectedFrames, juce::String& found)
+{
+    const bool isFloat = name.endsWithIgnoreCase (".psf");
+    if (! isFloat && ! name.endsWithIgnoreCase (".psi")) return nullptr;
+    const int bytesPerSample = isFloat ? 4 : 2;
+    const auto total = (juce::int64) mb.getSize() / bytesPerSample;
+    const bool mono = expectedFrames > 0 && std::abs ((double) total - expectedFrames) < std::abs ((double) total / 2 - expectedFrames);
+    const int channels = mono ? 1 : 2;
+    const auto frames = total / channels;
+    found = juce::String (isFloat ? "32-bit float" : "16-bit") + (mono ? " mono, " : " stereo, ") + juce::String (frames) + " frames"
+          + (expectedFrames > 0 ? " (riff length " + juce::String ((juce::int64) std::llround (expectedFrames)) + ")" : juce::String());
+    if (frames <= 0 || frames > std::numeric_limits<int>::max()) return nullptr;
+    auto buf = std::make_shared<juce::AudioBuffer<float>> (2, (int) frames);
+    auto* L = buf->getWritePointer (0);
+    auto* R = buf->getWritePointer (1);
+    const auto* bytes = static_cast<const char*> (mb.getData());
+    for (juce::int64 i = 0; i < frames; ++i)
+        for (int c = 0; c < channels; ++c)
+        {
+            const auto at = (size_t) ((i * channels + c) * bytesPerSample);
+            float v;
+            if (isFloat) { uint32_t u = juce::ByteOrder::littleEndianInt (bytes + at); std::memcpy (&v, &u, 4); }
+            else v = (float) (int16_t) juce::ByteOrder::littleEndianShort (bytes + at) / 32768.0f;
+            if (! std::isfinite (v)) v = 0;
+            (c == 0 ? L : R)[i] = v;
+            if (mono) R[i] = v;
+        }
+    return buf;
+}
+
+RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::String>& k)
+{
+    const auto pre = "." + id + ".";
+    auto get = [&] (const juce::String& key, const juce::String& def = {}) { auto it = k.find (pre + key); return it == k.end() ? def : it->second; };
+    RwRiff r;
+    r.id = id;
+    r.title = get ("title", id);
+    r.notes = get ("notes");
+    if (const double t = get ("transport.tempo").getDoubleValue(); t > 0) r.tempo = t / 1000.0;
+    r.bars = juce::jmax (1, get ("transport.length", "4").getIntValue());
+    r.beats = juce::jlimit (1, 16, get ("transport.timesignumerator", "4").getIntValue());
+    if (const double sr = get ("transport.samplerate").getDoubleValue(); sr > 1000) r.sampleRate = sr;
+    if (auto g = get ("riffgain.riffgain"); g.isNotEmpty()) r.riffGain = (float) g.getDoubleValue();
+
+    std::set<int> indices;
+    for (auto& [key, v] : k)
+        if (key.startsWith (pre + "recorder.layer"))
+        {
+            auto rest = key.substring ((pre + "recorder.layer").length());
+            const auto digits = rest.initialSectionContainingOnly ("0123456789");
+            if (digits.isNotEmpty()) indices.insert (digits.getIntValue());
+        }
+    for (int i : indices)
+    {
+        const auto L = "layer" + juce::String (i);
+        Layer l;
+        l.index = i;
+        l.path = get ("recorder." + L + ".fullpath");
+        if (l.path.isEmpty())
+            if (auto file = get ("recorder." + L); file.isNotEmpty()) l.path = "riffs/" + id + "/" + file;
+        if (l.path.isEmpty()) continue;
+        l.icon = get (L + ".icon");
+        if (auto g = get (L + ".gain.gain"); g.isNotEmpty()) l.gain = (float) g.getDoubleValue();
+        if (get (L + ".Panner.power", "on") != "off") l.pan = juce::jlimit (-1.0f, 1.0f, (float) get (L + ".Panner.pan.pan").getDoubleValue());
+        l.mute = get (L + ".mute") == "on";
+        l.solo = get (L + ".solo") == "on";
+        l.startOffset = get ("recorder." + L + ".startoffset").getLargeIntValue();
+        r.layers.push_back (l);
+    }
+    r.drumsOn = get ("drumbay.drummer.power") == "on";
+    r.drummer = get ("drumbay.Drummer");
+    r.part = get ("drumbay.Part");
+    if (auto i = get ("drumbay.drummer.Intensity"); i.isNotEmpty()) r.intensity = juce::jlimit (0.0f, 1.0f, (float) i.getDoubleValue() / 100.0f);
+    if (r.drummer == "None" || r.drummer.isEmpty()) r.drumsOn = false;
+    return r;
+}
+
+juce::String drummerLabel (const RwRiff& r)
+{
+    auto name = r.drummer.fromFirstOccurrenceOf (".", false, false);   // "DrumsOnDemand.HabaneroGroove" -> "HabaneroGroove"
+    if (name.isEmpty()) name = r.drummer;
+    return r.part.isNotEmpty() && r.part != "None" ? name + " - " + r.part : name;
+}
+}
+
+std::optional<Import> importSong (const juce::File& f, juce::String& error, std::function<void (float, const juce::String&)> progress)
+{
+    juce::FileInputStream in (f);
+    if (! in.openedOk()) { error = "Couldn't open " + f.getFileName(); return std::nullopt; }
+    return importSong (in, f.getFileName(), error, std::move (progress));
+}
+
+std::optional<Import> importSong (juce::InputStream& in, const juce::String& fileName, juce::String& error,
+                                  std::function<void (float, const juce::String&)> progress)
+{
+    auto say = [&] (float p, const juce::String& what) { if (progress) progress (p, what); };
+    juce::ZipFile zip (in);
+    Reader rd (zip);
+    const int songIndex = rd.find ("song.sng");
+    if (zip.getNumEntries() == 0 || songIndex < 0) { error = fileName + " isn't a RiffWorks song (no song.sng inside)."; return std::nullopt; }
+    const auto song = readKeys (rd.text (songIndex));
+
+    Import im;
+    auto& p = im.project;
+    auto log = [&] (const juce::String& s) { im.log.add (s); };
+    auto note = [&] (const juce::String& s) { if (im.notes.addIfNotAlreadyThere (s)) log ("NOTE: " + s); };
+    {
+        auto get = [&] (const char* k) { auto it = song.find (k); return it == song.end() ? juce::String ("?") : it->second; };
+        log ("File: " + fileName + " (" + juce::String (zip.getNumEntries()) + " files inside)");
+        log ("RiffWorks version: " + get ("productversion") + " " + get ("productname"));
+        log ("Song: " + get (".app.currentsongname") + ", master gain " + get (".app.lb.mastergain.mastergain"));
+    }
+
+    // ---------------------------------------------------------------- riffs
+    std::map<juce::String, RwRiff> riffs;
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+    {
+        const auto name = zip.getEntry (i)->filename.replaceCharacter ('\\', '/');
+        if (! name.endsWithIgnoreCase (".rif")) continue;
+        const auto id = name.fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false);
+        if (id.equalsIgnoreCase ("TAPERIFF"))   // the song's own layers (across the whole song)
+        {
+            if (! parseRiff (id, readKeys (rd.text (i))).layers.empty())
+                note ("Song layers (recorded across the whole song rather than in a riff) aren't imported.");
+            continue;
+        }
+        riffs[id] = parseRiff (id, readKeys (rd.text (i)));
+        auto& r = riffs[id];
+        log ("Riff " + id + " \"" + r.title + "\": " + juce::String (r.tempo, 3) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beats)
+             + ", " + juce::String (r.sampleRate, 0) + " Hz, riff gain " + juce::String (r.riffGain, 3) + (r.isBounce() ? ", a Mix To Riff bounce" : ""));
+        for (auto& l : r.layers)
+            log ("  layer " + juce::String (l.index) + ": " + l.path.fromLastOccurrenceOf ("/", false, false) + ", gain " + juce::String (l.gain, 3) + ", pan " + juce::String (l.pan, 2)
+                 + (l.mute ? ", muted" : "") + (l.solo ? ", solo" : "") + (l.startOffset != 0 ? ", starts at " + juce::String (l.startOffset) : juce::String())
+                 + (l.icon.isNotEmpty() ? ", icon " + l.icon : juce::String()));
+        log ("  InstantDrummer: " + juce::String (r.drumsOn ? "on" : "off") + ", " + (r.drummer.isEmpty() ? juce::String ("none") : r.drummer)
+             + (r.part.isNotEmpty() ? ", part " + r.part : juce::String()) + ", intensity " + juce::String (r.intensity * 100.0f, 0));
+    }
+    if (riffs.empty()) { error = fileName + " has no riffs in it."; return std::nullopt; }
+
+    // ---------------------------------------------------------------- the timeline
+    std::vector<Edit> edits;
+    {
+        std::set<int> numbers;
+        for (auto& [key, v] : song)
+            if (key.startsWith (".app.lb.rs.edit"))
+                numbers.insert (key.substring (15).initialSectionContainingOnly ("0123456789").getIntValue());
+        for (int n : numbers)
+        {
+            const auto pre = ".app.lb.rs.edit" + juce::String (n) + ".";
+            auto get = [&] (const char* k) { auto it = song.find (pre + k); return it == song.end() ? juce::String() : it->second; };
+            Edit e { get ("riff"), get ("start").getLargeIntValue(), get ("length").getLargeIntValue(), get ("offset").getLargeIntValue() };
+            if (riffs.count (e.riff) && e.length > 0) edits.push_back (e);
+        }
+        std::sort (edits.begin(), edits.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+        log ("Timeline: " + juce::String ((int) edits.size()) + " blocks (of " + juce::String ((int) numbers.size()) + " in the file)");
+        for (auto& e : edits)
+            log ("  " + e.riff + " at " + juce::String (e.start) + " for " + juce::String (e.length) + (e.offset != 0 ? ", offset " + juce::String (e.offset) : juce::String()));
+    }
+    const float masterGain = [&] { auto it = song.find (".app.lb.mastergain.mastergain"); return it == song.end() ? 1.0f : (float) it->second.getDoubleValue(); }();
+    juce::int64 songLength = 0;
+    for (auto& e : edits) songLength = juce::jmax (songLength, e.start + e.length);
+
+    // A bounce of the whole song (Mix To Riff) has the drums in it. It's used for them, and isn't a
+    // riff of its own unless the song plays it.
+    std::set<juce::String> usedInSong;
+    for (auto& e : edits) usedInSong.insert (e.riff);
+    juce::String bounceId;
+    for (auto& [id, r] : riffs)
+        if (r.isBounce() && ! usedInSong.count (id) && songLength > 0 && std::abs (r.lengthSamples() - (double) songLength) < r.samplesPerBar())
+            bounceId = id;
+    log (bounceId.isNotEmpty() ? "Bounce of the whole song: " + bounceId : juce::String ("No bounce of the whole song"));
+
+    // ---------------------------------------------------------------- audio
+    say (0.05f, "Reading the takes");
+    std::map<juce::String, std::shared_ptr<juce::AudioBuffer<float>>> audio;   // by path in the zip
+    int numFiles = 0, done = 0;
+    for (auto& [id, r] : riffs) numFiles += (int) r.layers.size();
+    for (auto& [id, r] : riffs)
+        for (auto& l : r.layers)
+        {
+            say (0.05f + 0.35f * (float) done++ / (float) juce::jmax (1, numFiles), "Reading the takes");
+            if (audio.count (l.path)) continue;
+            const int idx = rd.find (l.path);
+            juce::MemoryBlock mb;
+            if (idx < 0 || ! rd.read (idx, mb)) { note ("A take in " + r.title + " is missing from the file (" + l.path.fromLastOccurrenceOf ("/", false, false) + ")."); audio[l.path] = nullptr; continue; }
+            juce::String found;
+            auto buf = decode (mb, l.path, r.lengthSamples(), found);
+            log ("Read " + l.path + ": " + (buf != nullptr ? found : juce::String ("unknown format, ") + juce::String ((juce::int64) mb.getSize()) + " bytes"));
+            if (buf == nullptr) note ("A take in " + r.title + " is in a format RiffForge doesn't know (" + l.path.fromLastOccurrenceOf ("/", false, false) + ").");
+            audio[l.path] = buf;
+        }
+
+    // A riff's layers as RiffWorks mixed them (for taking the guitars out of a bounce), mono.
+    auto riffMix = [&] (const RwRiff& r)
+    {
+        std::vector<float> mix ((size_t) std::llround (r.lengthSamples()), 0.0f);
+        const bool anySolo = std::any_of (r.layers.begin(), r.layers.end(), [] (auto& l) { return l.solo; });
+        for (auto& l : r.layers)
+        {
+            const auto& a = audio[l.path];
+            if (a == nullptr || l.mute || (anySolo && ! l.solo)) continue;
+            const float g = l.gain * r.riffGain, gl = g * juce::jmin (1.0f, 1.0f - l.pan), gr = g * juce::jmin (1.0f, 1.0f + l.pan);
+            const auto* L = a->getReadPointer (0); const auto* R = a->getReadPointer (1);
+            for (juce::int64 i = 0; i < (juce::int64) mix.size(); ++i)
+            {
+                const auto s = i - l.startOffset;
+                if (s >= 0 && s < a->getNumSamples()) mix[(size_t) i] += 0.5f * (gl * L[s] + gr * R[s]);
+            }
+        }
+        return mix;
+    };
+
+    // ---------------------------------------------------------------- drums from the bounce
+    std::map<juce::String, DrumPattern> transcribed;
+    if (bounceId.isNotEmpty() && audio[riffs[bounceId].layers[0].path] != nullptr)
+    {
+        say (0.45f, "Finding the drums in the song's bounce");
+        const auto& b = *audio[riffs[bounceId].layers[0].path];
+        const auto n = (juce::int64) juce::jmin ((juce::int64) b.getNumSamples(), songLength);
+        std::vector<float> residual ((size_t) n);
+        for (juce::int64 i = 0; i < n; ++i) residual[(size_t) i] = 0.5f * (b.getSample (0, (int) i) + b.getSample (1, (int) i));
+        double bounceEnergy = 0, leftEnergy = 0;
+        for (auto v : residual) bounceEnergy += (double) v * v;
+        std::map<juce::String, std::vector<float>> mixes;
+        std::vector<float> gains;
+        for (auto& e : edits)
+        {
+            auto& r = riffs[e.riff];
+            if (! mixes.count (e.riff)) mixes[e.riff] = riffMix (r);
+            const auto& m = mixes[e.riff];
+            if (m.empty()) continue;
+            // how loud the guitars are in the bounce here (least squares), then take them away
+            double gb = 0, gg = 0;
+            for (juce::int64 i = 0; i < e.length && e.start + i < n; ++i)
+            {
+                const double g = m[(size_t) ((i + e.offset) % (juce::int64) m.size())] * masterGain;
+                gb += g * residual[(size_t) (e.start + i)]; gg += g * g;
+            }
+            const double k = gg > 1e-9 ? gb / gg : 1.0;
+            if (gg > 1e-9) gains.push_back ((float) k);
+            for (juce::int64 i = 0; i < e.length && e.start + i < n; ++i)
+                residual[(size_t) (e.start + i)] -= (float) (k * m[(size_t) ((i + e.offset) % (juce::int64) m.size())] * masterGain);
+        }
+        for (auto v : residual) leftEnergy += (double) v * v;
+        std::sort (gains.begin(), gains.end());
+        const float typicalGain = gains.empty() ? 0.0f : gains[gains.size() / 2];
+        // Only when the bounce really is this song: the guitars line up and account for much of it.
+        const bool matches = typicalGain > 0.7f && typicalGain < 1.4f && leftEnergy < 0.6 * bounceEnergy;
+        log ("Bounce check: guitars at " + juce::String (typicalGain, 3) + "x in the bounce, " + juce::String (100.0 * leftEnergy / juce::jmax (1e-12, bounceEnergy), 1)
+             + "% of its energy left once they're taken away -> " + (matches ? "used for the drums" : "not used"));
+        if (! matches)
+            note ("The song has a bounce (" + riffs[bounceId].title + ") that doesn't match its riffs, so the drums couldn't be taken from it.");
+        else
+        {
+            float peak = 0;
+            for (auto v : residual) peak = juce::jmax (peak, std::abs (v));
+            if (peak > 1e-6f) for (auto& v : residual) v *= 0.8f / peak;
+            int count = 0, total = 0;
+            for (auto& [id, r] : riffs) total += r.drumsOn && usedInSong.count (id);
+            for (auto& [id, r] : riffs)
+            {
+                if (! r.drumsOn || ! usedInSong.count (id)) continue;
+                say (0.5f + 0.4f * (float) count++ / (float) juce::jmax (1, total), "Transcribing the drums in " + r.title);
+                std::vector<DrumTranscriber::Segment> segs;
+                const auto preroll = (juce::int64) (0.2 * r.sampleRate);
+                for (auto& e : edits)
+                {
+                    if (e.riff != id || e.start >= n || e.offset != 0) continue;
+                    const auto from = juce::jmax ((juce::int64) 0, e.start - preroll), to = juce::jmin (n, e.start + e.length);
+                    DrumTranscriber::Segment s;
+                    s.audio = residual.data() + from;
+                    s.numSamples = (int) (to - from);
+                    s.riffStart = (double) (e.start - from) / r.sampleRate;
+                    s.bars = (int) std::floor ((double) (to - e.start) / r.samplesPerBar() + 0.01);
+                    if (s.bars > 0) segs.push_back (s);
+                }
+                const auto perf = DrumTranscriber::transcribe (segs, r.sampleRate, r.tempo, r.beats);
+                std::array<int, Lane::count> perLane {};
+                for (auto& h : perf.hits) ++perLane[(size_t) h.lane];
+                static const char* laneNames[] = { "crash", "ride", "open hat", "closed hat", "tom", "snare", "kick" };
+                juce::String counts;
+                for (int l = Lane::count - 1; l >= 0; --l) counts << laneNames[l] << " " << perLane[(size_t) l] << (l > 0 ? ", " : "");
+                log ("Drums in " + id + ": " + juce::String ((int) segs.size()) + " passes, " + juce::String ((int) perf.hits.size()) + " hits (" + counts + ")");
+                if (auto pat = DrumTranscriber::toPattern (perf, r.beats))
+                {
+                    transcribed[id] = *pat;
+                    log ("  groove: " + juce::String (pat->bars) + (pat->bars == 1 ? " bar" : " bars") + (pat->swing > 0 ? ", swing " + juce::String (pat->swing, 2) : juce::String()));
+                    for (int l = Lane::count - 1; l >= 0; --l)
+                        log ("    " + juce::String (laneNames[l]).paddedRight (' ', 10) + PatternText::encode (pat->steps[(size_t) l]));
+                }
+                else log ("  too few hits for a groove: a matching pattern is used instead");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the RiffForge song
+    say (0.92f, "Building the song");
+    {
+        auto it = song.find (".app.currentsongname");
+        p.name = it != song.end() && it->second.isNotEmpty() ? it->second : fileName.upToLastOccurrenceOf (".", false, false);
+    }
+    // riffs in the order the song first plays them, then the rest
+    std::vector<juce::String> order;
+    for (auto& e : edits) if (std::find (order.begin(), order.end(), e.riff) == order.end()) order.push_back (e.riff);
+    {
+        std::vector<juce::String> rest;
+        for (auto& [id, r] : riffs) if (id != bounceId && std::find (order.begin(), order.end(), id) == order.end()) rest.push_back (id);
+        std::sort (rest.begin(), rest.end(), [] (auto& a, auto& b) { return a.compareNatural (b) < 0; });
+        order.insert (order.end(), rest.begin(), rest.end());
+    }
+    if (bounceId.isNotEmpty())
+        note (riffs[bounceId].title + " was a bounce of the whole song (Mix To Riff). It was used for the drums, not imported as a riff.");
+
+    // layers: RiffWorks layer N of every riff is RiffForge layer N
+    int numLayers = 0;
+    for (auto& id : order) for (auto& l : riffs[id].layers) numLayers = juce::jmax (numLayers, l.index + 1);
+    if (numLayers > kMaxTracks) note ("Only the first " + juce::String (kMaxTracks) + " layers of each riff were imported (RiffForge's limit).");
+    numLayers = juce::jlimit (1, kMaxTracks, numLayers);
+    p.tracks.clear();
+    for (int t = 0; t < numLayers; ++t)
+    {
+        juce::String name;
+        for (auto& id : order)
+        {
+            for (auto& l : riffs[id].layers) if (l.index == t && l.icon.isNotEmpty()) { name = layerName (l.icon); break; }
+            if (name.isNotEmpty()) break;
+        }
+        if (name.isEmpty()) name = "Layer " + juce::String (t + 1);
+        juce::String unique = name;
+        for (int k = 2; std::any_of (p.tracks.begin(), p.tracks.end(), [&] (auto& tr) { return tr.name == unique; }); ++k) unique = name + " " + juce::String (k);
+        p.tracks.push_back ({ unique });
+    }
+
+    // takes: one per file (and part of it, for long riffs split up, and level when baked in)
+    std::map<juce::String, juce::String> takeIds;
+    auto takeFor = [&] (const Layer& l, juce::int64 from, juce::int64 length, float level) -> juce::String
+    {
+        const auto& a = audio[l.path];
+        if (a == nullptr) return {};
+        const auto key = l.path + "|" + juce::String (from) + "|" + juce::String (length) + "|" + juce::String (level, 4) + "|" + juce::String (l.startOffset);
+        if (auto it = takeIds.find (key); it != takeIds.end()) return it->second;
+        const auto total = (juce::int64) a->getNumSamples() + l.startOffset;
+        const auto len = length < 0 ? total - from : juce::jmin (length, total - from);
+        if (len <= 0) return {};
+        auto buf = std::make_shared<juce::AudioBuffer<float>> (2, (int) len);
+        buf->clear();
+        for (int c = 0; c < 2; ++c)
+            for (juce::int64 i = 0; i < len; ++i)
+                if (const auto s = from + i - l.startOffset; s >= 0 && s < a->getNumSamples())
+                    buf->setSample (c, (int) i, a->getSample (c, (int) s) * level);
+        Take t;
+        t.audio = buf;
+        t.sampleRate = 0;   // set by the caller (the riff's rate)
+        const auto id = newId();
+        p.takes[id] = t;
+        takeIds[key] = id;
+        return id;
+    };
+
+    std::map<juce::String, std::vector<juce::String>> riffIds;   // RiffWorks riff -> RiffForge riff(s)
+    constexpr int maxBars = 64;
+    bool first = true;
+    for (auto& id : order)
+    {
+        auto& rw = riffs[id];
+        const int bpm = juce::jlimit (40, 300, (int) std::lround (rw.tempo));
+        if (std::abs (rw.tempo - bpm) > 0.01)
+            note (rw.title + ": tempo " + juce::String (rw.tempo, 2) + " BPM became " + juce::String (bpm) + " (RiffForge tempos are whole numbers), so it may loop slightly off.");
+        if (first) { p.bpm = bpm; p.beatsPerBar = rw.beats; first = false; }
+        const int pieces = (rw.bars + maxBars - 1) / maxBars;
+        if (pieces > 1) note (rw.title + " is " + juce::String (rw.bars) + " bars long, so it's split into " + juce::String (pieces) + " riffs of up to " + juce::String (maxBars) + " bars.");
+        for (int piece = 0; piece < pieces; ++piece)
+        {
+            const int bars = juce::jmin (maxBars, rw.bars - piece * maxBars);
+            Riff r = p.makeRiff (pieces > 1 ? rw.title + " (" + juce::String (piece + 1) + "/" + juce::String (pieces) + ")" : rw.title);
+            r.bars = bars; r.bpm = bpm; r.beatsPerBar = rw.beats;
+            r.notes = rw.notes;
+            const auto from = pieces > 1 ? (juce::int64) std::llround (piece * maxBars * rw.samplesPerBar()) : 0;
+            const auto length = pieces > 1 ? (juce::int64) std::llround (bars * rw.samplesPerBar()) : -1;
+            for (auto& l : rw.layers)
+            {
+                if (l.index >= numLayers) continue;
+                const float g = l.gain * rw.riffGain * masterGain;
+                // RiffForge's volume goes to 1.2; louder than that is put into the take itself
+                const float level = g > 1.2f ? g : 1.0f;
+                auto take = takeFor (l, from, length, level);
+                if (take.isEmpty()) continue;
+                p.takes[take].sampleRate = rw.sampleRate;
+                r.takes[(size_t) l.index] = take;
+                auto& m = r.mix[(size_t) l.index];
+                m.volume = g > 1.2f ? 1.0f : g;
+                m.pan = l.pan;
+                m.mute = l.mute;
+                m.solo = l.solo;
+                ++im.layers;
+            }
+
+            // drums
+            auto& d = r.drums;
+            const bool countIn = rw.part.containsIgnoreCase ("count");
+            juce::String drumNote;
+            if (auto it = transcribed.find (id); it != transcribed.end() && ! countIn)
+            {
+                auto pat = it->second;
+                const auto matched = DrumPatterns::get().find (matchPattern (rw.drummer, rw.part, rw.beats));
+                pat.name = "From RiffWorks";
+                pat.id = "riffworks:drums";
+                pat.genre = matched ? matched->genre : juce::String ("Rock");
+                pat.applyTo (d, rw.beats);
+                d.intensity = 0.5f;   // as it was played
+                drumNote = "Drums: transcribed from the song's bounce (InstantDrummer " + drummerLabel (rw) + ").";
+                if (piece == 0) ++im.drumsFromBounce;
+            }
+            else if (rw.drummer.isNotEmpty() && rw.drummer != "None")
+            {
+                if (auto pat = DrumPatterns::get().find (matchPattern (rw.drummer, rw.part, rw.beats)))
+                {
+                    pat->applyTo (d, rw.beats);
+                    d.intensity = rw.intensity;
+                    d.fill = rw.part.containsIgnoreCase ("fill");
+                    if (rw.drumsOn)
+                        drumNote = countIn ? "Drums: InstantDrummer played a count-in here (" + drummerLabel (rw) + "), so the Virtual Drummer is off."
+                                           : "Drums: " + pat->name + ", a RiffForge pattern close to InstantDrummer's " + drummerLabel (rw) + ".";
+                    if (rw.drumsOn && ! countIn && piece == 0) ++im.drumsMatched;
+                }
+            }
+            d.enabled = rw.drumsOn && ! countIn;
+            if (drumNote.isNotEmpty()) r.notes = r.notes.isEmpty() ? drumNote : r.notes + "\n" + drumNote;
+            log ("RiffForge riff \"" + r.name + "\": " + juce::String (r.bpm) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beatsPerBar) + ", "
+                 + juce::String (r.numTakes()) + (r.numTakes() == 1 ? " take" : " takes") + ", drums " + (d.enabled ? d.style + " (" + d.patternId + ")" : juce::String ("off")));
+            riffIds[id].push_back (r.id);
+            p.riffs.push_back (std::move (r));
+        }
+        ++im.riffs;
+    }
+    if (p.riffs.empty()) { error = fileName + " has no riffs RiffForge can use."; return std::nullopt; }
+
+    // song blocks: each RiffWorks block is a riff played some number of times
+    juce::int64 prevEnd = 0;
+    bool gaps = false, cut = false, offsets = false;
+    for (auto& e : edits)
+    {
+        auto& rw = riffs[e.riff];
+        const auto& ids = riffIds[e.riff];
+        if (ids.empty()) continue;
+        gaps |= e.start - prevEnd > (juce::int64) (rw.samplesPerBar() / rw.beats);
+        prevEnd = e.start + e.length;
+        offsets |= e.offset != 0;
+        const double times = (double) e.length / rw.lengthSamples();
+        const int repeats = juce::jmax (1, (int) std::lround (times));
+        cut |= std::abs (times - repeats) * rw.lengthSamples() > rw.samplesPerBar() / rw.beats;
+        for (int k = 0; k < repeats; ++k)
+            for (auto& rid : ids)
+            {
+                if (! p.song.empty() && p.song.back().riffId == rid && ids.size() == 1) ++p.song.back().repeats;
+                else p.song.push_back ({ rid, 1 });
+            }
+        ++im.blocks;
+    }
+    if (gaps) note ("Gaps of silence between song blocks were closed up.");
+    if (cut) note ("Some song blocks played part of a riff; they play the whole riff now.");
+    if (offsets) note ("Some song blocks started partway into their riff; they start at the riff's beginning now.");
+    if (p.song.empty()) p.song.push_back ({ p.riffs.front().id, 1 });
+    p.normalise();
+    {
+        juce::StringArray names;
+        for (auto& t : p.tracks) names.add (t.name);
+        log ("Layers: " + names.joinIntoString (", "));
+        juce::StringArray blocks;
+        for (auto& b : p.song) if (auto* r = p.findRiff (b.riffId)) blocks.add (r->name + (b.repeats > 1 ? " x" + juce::String (b.repeats) : juce::String()));
+        log ("Song: " + blocks.joinIntoString (", "));
+        log ("Summary: " + im.summary());
+    }
+    say (1.0f, "Done");
+    return im;
+}
+}
