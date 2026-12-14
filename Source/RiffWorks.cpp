@@ -140,7 +140,8 @@ struct RwRiff
     double lengthSamples() const { return bars * samplesPerBar(); }
     bool isBounce() const
     {
-        return layers.size() == 1 && juce::File::createFileWithoutCheckingPath (layers[0].path).getFileNameWithoutExtension().startsWithIgnoreCase ("MixToRiff");
+        // (paths in the song are zip paths, with / on every system)
+        return layers.size() == 1 && layers[0].path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).startsWithIgnoreCase ("MixToRiff");
     }
 };
 
