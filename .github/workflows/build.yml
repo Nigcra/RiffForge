@@ -1,9 +1,9 @@
 name: Build RiffForge
 
+# Builds run when a release is published (and attach its downloads), or by hand from the
+# Actions tab (Run workflow). Not on every push: a commit, including a docs-only one for the
+# user guide, doesn't start a 30-minute build on three systems.
 on:
-  push:
-    branches: [ '**' ]
-  pull_request:
   workflow_dispatch:
     inputs:
       release_tag:
