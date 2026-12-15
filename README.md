@@ -348,7 +348,18 @@ The plugin and its settings are saved with the song, and exports include it. If 
 ## Coming from RiffWorks
 RiffWorks (by Sonoma Wire Works) stopped being sold in 2022. RiffForge opens RiffWorks songs, so your old riffs aren't stuck in software that's no longer supported.
 
-**OPEN** a `.rws` file, or drag one onto the RiffForge window. It opens as a new, unsaved RiffForge song, and your RiffWorks file isn't changed. **IMPORT** also takes a `.rws` file, if you want just some of its riffs in the song you have open.
+**How to import a song:**
+1. Find your RiffWorks song. It's a `.rws` file, wherever RiffWorks saved your songs.
+2. In RiffForge, click **OPEN** (or **Open project...** in the start window) and choose the `.rws` file. You can also drag it onto the RiffForge window.
+3. Wait a moment while RiffForge reads the takes. A song with a bounce takes a few seconds more while its drums are worked out.
+4. A summary shows what came across and anything that works a little differently. Click **Save now** to keep it as a RiffForge song (your RiffWorks file isn't changed), or **Later** to look around first.
+5. Press play. Check each riff's **RIFF NOTES** to see where its drums came from, and the **VIRTUAL DRUMMER** tab to change them.
+
+To bring just some riffs from a RiffWorks song into the song you have open, click **IMPORT** in the riff bank and choose the `.rws` file.
+
+![The summary after importing a RiffWorks song](docs/screenshots/riffworks-import.png)
+
+![An imported RiffWorks song: its riffs, layers and timeline, with notes saying where the drums came from](docs/screenshots/riffworks-song.png)
 
 What comes across exactly:
 - every riff, with its name, tempo, length in bars, time signature and notes (riffs at different tempos in one song too)
@@ -361,9 +372,11 @@ What comes across exactly:
 
 Each riff's notes say which InstantDrummer part it had, so you can pick another pattern or use the AI Drummer.
 
+![Drums transcribed from a RiffWorks bounce in the Virtual Drummer](docs/screenshots/riffworks-drums.png)
+
 Some things work a little differently. RiffWorks' own effect settings aren't in the file, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts, and song blocks that started partway into a riff start at its beginning. A list of anything like this appears when the import finishes.
 
-**If something doesn't import right,** click **SAVE IMPORT LOG** when the import finishes. It puts a text file on your Desktop with everything RiffForge read from the song (settings and file names, no audio). Send it with a bug report on Discord or GitHub. With the diagnostic log on (**SETTINGS**), imports are written to it too.
+**If something doesn't import right,** click **Save import log** in the summary when the import finishes. It puts a text file on your Desktop with everything RiffForge read from the song (settings and file names, no audio). Send it with a bug report on Discord or GitHub. With the diagnostic log on (**SETTINGS**), imports are written to it too.
 
 RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.
 

@@ -447,19 +447,38 @@
 <section id="riffworks">
   <p class="eyebrow">Coming from RiffWorks</p>
   <h2>Bring your old RiffWorks songs with you</h2>
-  <p class="intro">RiffWorks stopped being sold in 2022. RiffForge opens its songs, so the riffs you recorded there keep working.</p>
+  <p class="intro">RiffWorks stopped being sold in 2022. RiffForge opens its songs, so the riffs you recorded there keep working: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer.</p>
   <div class="split">
     <div>
-      <h4>One step</h4>
-      <p><strong>OPEN</strong> a <code>.rws</code> file, or drag it onto the RiffForge window. It opens as a new RiffForge song. Your RiffWorks file isn't changed; save to keep the RiffForge version. <strong>IMPORT</strong> takes <code>.rws</code> files too, for just some of a song's riffs.</p>
+      <h4>Import a song</h4>
+      <ol>
+        <li><strong>Find your RiffWorks song.</strong> It's a <code>.rws</code> file, wherever RiffWorks saved your songs.</li>
+        <li><strong>Open it.</strong> Click <strong>OPEN</strong> (or <strong>Open project&hellip;</strong> in the start window) and choose the <code>.rws</code> file, or drag it onto the RiffForge window.</li>
+        <li><strong>Wait a moment</strong> while RiffForge reads the takes. A song with a bounce takes a few seconds more while its drums are worked out.</li>
+        <li><strong>Read the summary.</strong> It shows what came across and anything that works a little differently. Click <strong>Save now</strong> to keep it as a RiffForge song, or <strong>Later</strong> to look around first. Your RiffWorks file isn't changed.</li>
+        <li><strong>Press play.</strong> Each riff's <strong>RIFF NOTES</strong> say where its drums came from, and the <strong>VIRTUAL DRUMMER</strong> tab lets you change them.</li>
+      </ol>
+      <p>Just want some of its riffs? Click <strong>IMPORT</strong> in the riff bank and choose the <code>.rws</code> file.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/riffworks-import.png" alt="The Imported from RiffWorks summary" style="max-width:486px" width="486" height="392" decoding="async" loading="lazy"><figcaption>The summary after an import: what came across, and anything to know.</figcaption></figure>
+    </div>
+  </div>
+  <div class="split flip">
+    <div>
       <h4>What comes across</h4>
       <ul>
         <li><strong>Riffs:</strong> names, tempo, length, time signature and notes.</li>
-        <li><strong>Layers:</strong> every take, with its volume, pan, mute and solo.</li>
+        <li><strong>Layers:</strong> every take, with its volume, pan, mute and solo, named from RiffWorks' layer icons.</li>
         <li><strong>The song:</strong> the timeline, as song blocks with repeats.</li>
       </ul>
-      <p>RiffWorks' effect settings aren't saved in its files, but your takes were recorded with the tone you heard, so they sound as they did.</p>
+      <p>RiffWorks' effect settings aren't saved in its files, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts.</p>
     </div>
+    <div class="media">
+      <figure><img src="screenshots/riffworks-song.png" alt="An imported RiffWorks song in RiffForge" width="1440" height="900" decoding="async" loading="lazy"><figcaption>An imported song: its riffs, layers and timeline. The riff's notes say where its drums came from.</figcaption></figure>
+    </div>
+  </div>
+  <div class="split">
     <div>
       <h4>The drums</h4>
       <p>RiffWorks songs don't contain InstantDrummer's audio, only which drummer and part played. So:</p>
@@ -467,8 +486,12 @@
         <li><strong>If the song has a bounce</strong> (Mix To Riff of the whole song), the drums are in it. RiffForge takes your guitars out of the bounce and transcribes the drums into each riff's Virtual Drummer part, as they were played.</li>
         <li><strong>Otherwise</strong> each riff gets a RiffForge pattern in the same style and intensity, ready to change.</li>
       </ul>
+      <p>RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.</p>
       <h4>Something not right?</h4>
-      <p>When the import finishes, <strong>SAVE IMPORT LOG</strong> puts a text file on your Desktop with what RiffForge read from the song (settings and file names, no audio). Send it with a bug report on <a href="https://discord.gg/MGCbetZPn8">Discord</a>.</p>
+      <p>This is the first version of the import, and it will keep improving. In the summary, <strong>Save import log</strong> puts a text file on your Desktop with what RiffForge read from the song (settings and file names, no audio). Send it with a bug report on <a href="https://discord.gg/MGCbetZPn8">Discord</a>.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/riffworks-drums.png" alt="Drums transcribed from a RiffWorks bounce in the Virtual Drummer" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Drums transcribed from the song's bounce: the pattern is <em>From RiffWorks</em>, and edits like any other.</figcaption></figure>
     </div>
   </div>
 </section>
