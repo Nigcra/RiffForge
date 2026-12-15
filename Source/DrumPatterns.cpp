@@ -68,7 +68,7 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
     p.source = v.getProperty ("source", "riffforge").toString();
     p.credit = v["credit"].toString();
     p.beats = juce::jlimit (1, 16, (int) v.getProperty ("beats", 4));
-    p.bars = juce::jlimit (1, 8, (int) v.getProperty ("bars", 1));
+    p.bars = juce::jlimit (1, 64, (int) v.getProperty ("bars", 1));   // (a whole riff, saved as one of yours)
     p.bpm = (int) v.getProperty ("bpm", 0);
     p.swing = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("swing", 0.0));
     p.unit = (int) v.getProperty ("unit", 16) == 8 ? 8 : 16;
@@ -94,6 +94,7 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
     d.swing = swing;
     d.unit = unit;
     d.bars = bars;
+    d.wholeRiff = false;   // a pattern loops (the RiffWorks import makes whole-riff parts itself)
     const int spb = stepsPerBar(), riffSpb = riffBeats * 4;
     for (int l = 0; l < Lane::count; ++l)
     {

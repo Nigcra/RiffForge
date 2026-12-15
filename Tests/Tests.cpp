@@ -3422,7 +3422,13 @@ int main (int argc, char** argv)
             CHECK (RiffWorks::matchPattern ("Drummerheads.BrandNu-MetalII", "ghost notes too", 4) == "rf:metal"
                    && RiffWorks::matchPattern ("DrumsOnDemand.HabaneroGroove", "Chorus B", 4) == "rf:hard-rock"
                    && RiffWorks::matchPattern ("DrumsOnDemand.HabaneroGroove", "Verse B", 4) == "rf:rock"
-                   && RiffWorks::matchPattern ("Somebody.JazzBrushes", "A", 3) == "rf:jazz-waltz",
+                   && RiffWorks::matchPattern ("Somebody.JazzBrushes", "A", 3) == "rf:jazz-waltz"
+                   && RiffWorks::matchPattern ("DrumsOnDemand.HeavyCoreToo", "Verse", 4) == "rf:metal"
+                   && RiffWorks::matchPattern ("SubmersibleMusic.LonnieWilson-Basic", "A", 4) == "rf:country-train"
+                   && RiffWorks::matchPattern ("DrumsOnDemand.SnappyShuffle", "A", 4) == "rf:blues-shuffle"
+                   && RiffWorks::matchPattern ("SubmersibleMusic.MattSorum-Snakefoot", "Verse", 4) == "rf:hard-rock"
+                   && RiffWorks::matchPattern ("SubmersibleMusic.MattSorum-MetalHead", "170bpm-B", 4) == "rf:metal"
+                   && RiffWorks::matchPattern ("DiscreteDrums.HalfTrip", "A", 4) == "rf:half-time-metal",
                    "riffworks: InstantDrummer's drummer and part pick a RiffForge pattern in the same style");
             for (auto id : { "rf:metal", "rf:hard-rock", "rf:rock", "rf:jazz-waltz", "rf:half-time-metal", "rf:blues-shuffle", "rf:country-train", "rf:pop-waltz", "rf:bossa-nova" })
                 if (! DrumPatterns::get().find (id)) CHECK (false, juce::String ("riffworks: matched pattern exists: ") + id);
@@ -3528,6 +3534,18 @@ int main (int argc, char** argv)
                 RiffWorks::setLogFolderForTesting ({});
                 folder.deleteRecursively();
             }
+            {
+                // a riff exported on its own (.rwr): its .rif and takes, no song.sng; its path points into the song it came from
+                RwSong r;
+                r.data["g.psi"] = s.data["riffs/riffA/a0.psi"];
+                r.text["My Riff.rif"] = riffText ("My Riff", 120, 2, 4, "@recorder.layer0\":\"g.psi\"\r\n@recorder.layer0.fullpath\":\"riffs/riff7/g.psi\"\r\n@layer0.gain.gain\":0.700000\r\n");
+                const auto rb = r.zip();
+                juce::MemoryInputStream rin (rb, false);
+                auto rim = RiffWorks::importSong (rin, "My Riff.rwr", err);
+                CHECK (rim && rim->project.riffs.size() == 1 && rim->project.name == "My Riff" && rim->project.riffs[0].takes[0].isNotEmpty()
+                       && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
+                       "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
+            }
             juce::MemoryBlock junk ("not a zip", 9);
             juce::MemoryInputStream bad (junk, false);
             CHECK (! RiffWorks::importSong (bad, "junk.rws", err) && err.isNotEmpty(), "riffworks: a file that isn't a RiffWorks song says so");
@@ -3580,6 +3598,7 @@ int main (int argc, char** argv)
                           << " hats " << PatternText::encode (d.pattern[Lane::chh]) << " ride " << PatternText::encode (d.pattern[Lane::ride]) << "\n";
                 CHECK (std::abs (20.0f * std::log10 (im->project.riffs[0].drumVolume / 0.4f)) < 1.5f,
                        "riffworks: transcribed drums play about as loud as they were in the bounce (" + juce::String (im->project.riffs[0].drumVolume, 3) + ", played at 0.4)");
+                CHECK (d.wholeRiff && d.bars == 4 && d.length() == 64, "riffworks: transcribed drums are the whole riff as played (WHOLE RIFF)");
                 CHECK (d.enabled && d.patternId == "riffworks:drums" && agree (Lane::kick, Lane::kick) >= 0.99f && agree (Lane::snare, Lane::snare) >= 0.99f,
                        "riffworks: the bounce's kick and snare are transcribed exactly, with the guitars taken away");
                 const float hats = juce::jmax (agree (Lane::chh, Lane::chh), agree (Lane::chh, Lane::ride));
@@ -3593,6 +3612,37 @@ int main (int argc, char** argv)
             CHECK (im2 && im2->drumsFromBounce == 0 && im2->drumsMatched == 1 && im2->project.riffs[0].drums.patternId == "rf:rock",
                    "riffworks: a bounce that isn't of this song isn't used; the drummer's style is");
         }
+    }
+
+    // 2.3.1: WHOLE RIFF drum parts
+    {
+        DrumPart d;
+        DrumPatterns::get().find ("rf:rock")->applyTo (d, 4);
+        d.wholeRiff = true;
+        // make it 6 bars, each bar marked by a kick on step (bar number)
+        d.bars = 6;
+        for (auto& lane : d.pattern) lane.assign (6 * 16, 0);
+        for (int b = 0; b < 6; ++b) d.pattern[Lane::kick][(size_t) (b * 16 + b)] = Step::hit;
+        auto markOf = [] (const DrumPart& p, int bar) { for (int i = 0; i < 16; ++i) if (p.pattern[Lane::kick][(size_t) (bar * 16 + i)]) return i; return -1; };
+        auto longer = d; fitWholeRiff (longer, 9);
+        CHECK (longer.bars == 9 && longer.length() == 144 && markOf (longer, 5) == 5 && markOf (longer, 6) == 2 && markOf (longer, 8) == 4,
+               "whole riff: a longer riff repeats the part's last 4 bars (not bar 1)");
+        auto shorter = d; fitWholeRiff (shorter, 3);
+        CHECK (shorter.bars == 3 && shorter.length() == 48 && markOf (shorter, 2) == 2, "whole riff: a shorter riff cuts the part");
+        auto looping = d; looping.wholeRiff = false; fitWholeRiff (looping, 9);
+        CHECK (looping.bars == 6, "whole riff: a looping pattern keeps its length when the riff changes");
+        // saved and read back, longer than the 8 bars older versions allowed
+        Project p = Project::createDefault();
+        p.riffs[0].bars = 12; p.riffs[0].drums = d; fitWholeRiff (p.riffs[0].drums, 12);
+        const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_whole_riff.riffforge");
+        juce::String err; Project q;
+        const bool ok = saveProjectFile (p, f, err) && loadProjectFile (q, f, err);
+        f.deleteFile();
+        CHECK (ok && q.riffs[0].drums.wholeRiff && q.riffs[0].drums.bars == 12 && q.riffs[0].drums.pattern[Lane::kick] == p.riffs[0].drums.pattern[Lane::kick],
+               "whole riff: a 12-bar part saves and loads as it was");
+        DrumPart picked = d;
+        DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
+        CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()

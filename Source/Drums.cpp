@@ -22,6 +22,25 @@ void setPatternFromStyle (DrumPart& d, const juce::String& style, int stepsPerBa
     if (p) p->applyTo (d, stepsPerBar / 4);
 }
 
+void fitWholeRiff (DrumPart& d, int riffBars)
+{
+    riffBars = juce::jlimit (1, 64, riffBars);
+    if (! d.wholeRiff || d.bars == riffBars || d.bars < 1) return;
+    const int spb = d.stepsPerBar(), old = d.bars, tail = juce::jmin (4, old);
+    for (auto& p : d.pattern)
+    {
+        std::vector<uint8_t> n ((size_t) (spb * riffBars), 0);
+        for (int b = 0; b < riffBars; ++b)
+        {
+            const int from = b < old ? b : old - tail + (b - old) % tail;
+            for (int i = 0; i < spb; ++i)
+                if (const auto at = (size_t) (from * spb + i); at < p.size()) n[(size_t) (b * spb + i)] = p[at];
+        }
+        p = std::move (n);
+    }
+    d.bars = riffBars;
+}
+
 void resizePattern (DrumPart& d, int stepsPerBar)
 {
     const int bars = juce::jmax (1, d.bars), oldSpb = d.stepsPerBar();

@@ -39,6 +39,9 @@ namespace DrumTranscriber
     // The riff's groove: the performance on the 16th grid, and its most typical 1, 2 or 4 bars.
     // Empty when too little was played to make a groove from.
     std::optional<DrumPattern> toPattern (const MidiDrums::Performance&, int beatsPerBar);
+    // The whole riff as it was played (riffBars bars): of the passes in the performance, the one
+    // most like the others (so a one-off mistake or variation in one pass isn't the one kept).
+    std::optional<DrumPattern> wholeRiff (const MidiDrums::Performance&, int beatsPerBar, int riffBars);
     // Hats or ride that keep time on a grid, put back where a snare or kick hid them.
     void fillHiddenTime (DrumPattern&);
 }

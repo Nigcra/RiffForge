@@ -92,11 +92,16 @@ private:
     void runExport (const juce::File& target, int what, int fmt, bool stems);
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
     void importRiffWorks (const juce::File&, bool asRiffs);
+    // Every RiffWorks song in a folder (and its subfolders), saved as RiffForge songs in the
+    // projects folder's "From RiffWorks".
+    void cmdImportRiffWorksFolder();
+    void importRiffWorksFolder (const juce::File& folder);
     void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
     static juce::String importMessage (const RiffWorks::Import&);
 public:
     // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
     bool importRiffWorksForTesting (const juce::File&);
+    void showDrumPageForTesting (int page) { if (drumPanel) drumPanel->showDrumPageForTesting (page); }
     std::unique_ptr<juce::Component> importSummaryForTesting();
 private:
     std::shared_ptr<const RiffWorks::Import> lastImportForTesting;

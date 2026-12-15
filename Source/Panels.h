@@ -93,6 +93,14 @@ private:
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;
         bool cellAt (juce::Point<float>, int& lane, int& step) const;
+        // Long parts (WHOLE RIFF) show 4 bars at a time: firstBar is the page, turned with the arrows
+        // in the corner (or by the playhead while it plays).
+        static constexpr int barsPerPage = 4;
+        int firstBar = 0;
+        int barsShown() const { return juce::jmin (juce::jmax (1, st.riff().drums.bars), barsPerPage); }
+        bool paged() const { return st.riff().drums.bars > barsPerPage; }
+        juce::Rectangle<float> pageArrow (bool next) const { return { next ? 38.0f : 4.0f, 0.0f, 28.0f, 13.0f }; }
+        void turnPage (int delta);
         AppState& st; int playStep = -1;
         int dragValue = -1, lastLane = -1, lastStep = -1;   // painting along a lane by dragging
         std::function<void()> onEdit;
@@ -120,6 +128,7 @@ private:
 public:
     void showAiDrummer();   // the AI DRUMMER pop-up (also used for screenshots)
     std::unique_ptr<juce::Component> aiDrummerForTesting();
+    void showDrumPageForTesting (int page) { grid.firstBar = juce::jmax (0, page - 1) * Grid::barsPerPage; grid.repaint(); }
 private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid

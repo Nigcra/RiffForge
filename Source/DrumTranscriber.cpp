@@ -360,6 +360,47 @@ void fillHiddenTime (DrumPattern& p)
     }
 }
 
+std::optional<DrumPattern> wholeRiff (const MidiDrums::Performance& perf, int beatsPerBar, int riffBars)
+{
+    if (perf.hits.size() < 4 || riffBars < 1) return std::nullopt;
+    auto grid = MidiDrums::quantise (perf);
+    const int spb = grid.stepsPerBar(), passLen = riffBars * spb;
+    const int passes = juce::jmax (1, ((int) grid.cells[0].size() + passLen - 1) / passLen);
+    for (auto& c : grid.cells) c.resize ((size_t) (passes * passLen), 0);
+    // the pass most like the others (shared hits over all hits; crashes left out, as in findLoop)
+    auto similarity = [&] (int a, int b)
+    {
+        int both = 0, either = 0;
+        for (int l = 0; l < Lane::count; ++l)
+        {
+            if (l == Lane::crash) continue;
+            for (int i = 0; i < passLen; ++i)
+            {
+                const bool x = grid.cells[(size_t) l][(size_t) (a * passLen + i)] != 0, y = grid.cells[(size_t) l][(size_t) (b * passLen + i)] != 0;
+                both += x && y; either += x || y;
+            }
+        }
+        return either == 0 ? 0.0f : (float) both / (float) either;
+    };
+    int best = 0; float bestScore = -1;
+    for (int a = 0; a < passes; ++a)
+    {
+        float s = 0;
+        int hits = 0;
+        for (int l = 0; l < Lane::count; ++l) for (int i = 0; i < passLen; ++i) hits += grid.cells[(size_t) l][(size_t) (a * passLen + i)] != 0;
+        if (hits == 0) continue;   // a pass cut short or silent
+        for (int b = 0; b < passes; ++b) if (b != a) s += similarity (a, b);
+        if (s > bestScore) { bestScore = s; best = a; }
+    }
+    DrumPattern p;
+    p.beats = beatsPerBar; p.bars = riffBars; p.unit = grid.unit; p.swing = grid.swing;
+    for (int l = 0; l < Lane::count; ++l)
+        p.steps[(size_t) l].assign (grid.cells[(size_t) l].begin() + best * passLen, grid.cells[(size_t) l].begin() + (best + 1) * passLen);
+    fillHiddenTime (p);
+    if (p.hitCount() < 2) return std::nullopt;
+    return p;
+}
+
 std::optional<DrumPattern> toPattern (const MidiDrums::Performance& perf, int beatsPerBar)
 {
     if (perf.hits.size() < 4) return std::nullopt;

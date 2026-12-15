@@ -263,7 +263,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     tempo.setTooltip ("Tempo - drag, scroll, or double-click to type");
     tempo.onChange = [this] (double v) { setBpm ((int) v); };
     length.setTooltip ("Riff length in bars");
-    length.onChange = [this] (double v) { st.riff().bars = (int) v; st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
+    length.onChange = [this] (double v) { st.riff().bars = (int) v; fitWholeRiff (st.riff().drums, (int) v); st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
     signature.setTooltip ("Beats per bar");
     signature.onChange = [this] (double v) { setMeter ((int) v); };
     for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
@@ -1184,6 +1184,7 @@ void MainComponent::showStartWindow()
     };
     screen->onNew = [finish] { finish ({}); };   // a fresh project is already loaded
     screen->onBrowse = [this, finish] { finish ([this] { cmdOpen(); }); };
+    screen->onRiffWorks = [this, finish] { finish ([this] { cmdImportRiffWorksFolder(); }); };
     screen->onOpenRecent = [this, finish] (const juce::File& f) { finish ([this, f] { openFile (f); }); };
     screen->onRemoveRecent = [this] (const juce::File& f) { recent.removeFile (f); saveRecent(); };
     screen->currentVersion = currentAppVersion();
@@ -1779,39 +1780,150 @@ void MainComponent::openFile (const juce::File& f)
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return files.size() == 1 && (juce::File (files[0]).hasFileExtension ("riffforge") || RiffWorks::isSongFile (juce::File (files[0])));
+    if (files.size() != 1) return false;
+    const juce::File f (files[0]);
+    return f.hasFileExtension ("riffforge") || RiffWorks::isSongFile (f) || f.isDirectory();   // a folder: its RiffWorks songs
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 {
     if (! isInterestedInFileDrag (files)) return;
     const juce::File f (files[0]);
+    if (f.isDirectory()) { importRiffWorksFolder (f); return; }
     confirmDiscard ([this, f] { openFile (f); });
+}
+
+namespace
+{
+// Imports RiffWorks songs on a background thread, with a progress bar and the step it's on.
+// One song opens; a folder's songs are each saved as RiffForge songs in `saveTo`.
+struct RiffWorksImportJob : juce::ThreadWithProgressWindow
+{
+    struct Result
+    {
+        juce::File file, saved;
+        std::shared_ptr<RiffWorks::Import> import;   // (project emptied once saved, to free its audio)
+        juce::String error;
+    };
+    RiffWorksImportJob (std::vector<juce::File> songs, juce::File saveFolder, juce::Component* over, std::function<void (std::vector<Result>&, bool cancelled)> whenDone)
+        : juce::ThreadWithProgressWindow ("Importing from RiffWorks", true, true, 10000, "Cancel", over),
+          files (std::move (songs)), saveTo (saveFolder), done (std::move (whenDone)) {}
+
+    void run() override
+    {
+        const int n = (int) files.size();
+        for (int k = 0; k < n && ! threadShouldExit(); ++k)
+        {
+            const auto& f = files[(size_t) k];
+            const auto who = n > 1 ? f.getFileNameWithoutExtension() + " (" + juce::String (k + 1) + " of " + juce::String (n) + "): " : juce::String();
+            Result r; r.file = f;
+            auto im = RiffWorks::importSong (f, r.error, [&] (float p, const juce::String& what)
+            {
+                setProgress ((k + p * (saveTo == juce::File() ? 1.0 : 0.85)) / n);
+                setStatusMessage (who + what);
+            });
+            if (im)
+            {
+                r.import = std::make_shared<RiffWorks::Import> (std::move (*im));
+                if (saveTo != juce::File() && ! threadShouldExit())
+                {
+                    setStatusMessage (who + "Saving");
+                    auto target = saveTo.getNonexistentChildFile (juce::File::createLegalFileName (f.getFileNameWithoutExtension()), ".riffforge", false);
+                    juce::String err;
+                    r.import->project.name = target.getFileNameWithoutExtension();
+                    if (saveProjectFile (r.import->project, target, err)) r.saved = target;
+                    else r.error = "couldn't save it: " + err;
+                    r.import->project = {};
+                }
+            }
+            results.push_back (std::move (r));
+        }
+        setProgress (1.0);
+    }
+    void threadComplete (bool userPressedCancel) override
+    {
+        if (done) done (results, userPressedCancel);
+        delete this;
+    }
+    std::vector<juce::File> files;
+    juce::File saveTo;
+    std::function<void (std::vector<Result>&, bool)> done;
+    std::vector<Result> results;
+};
+}
+
+void MainComponent::cmdImportRiffWorksFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose the folder with your RiffWorks songs", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+    {
+        if (fc.getResult().isDirectory()) importRiffWorksFolder (fc.getResult());
+    });
+}
+
+void MainComponent::importRiffWorksFolder (const juce::File& folder)
+{
+    if (importing) return;
+    auto found = folder.findChildFiles (juce::File::findFiles, true, "*.rws;*.RWS");   // its subfolders too
+    std::sort (found.begin(), found.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    if (found.isEmpty()) { st.say ("No RiffWorks songs (.rws) in " + folder.getFileName()); return; }
+    const auto saveTo = projectsFolder().getChildFile ("From RiffWorks");
+    saveTo.createDirectory();
+    importing = true;
+    std::vector<juce::File> files (found.begin(), found.end());
+    auto* job = new RiffWorksImportJob (files, saveTo, this, [sp = juce::Component::SafePointer<MainComponent> (this), saveTo, folder] (std::vector<RiffWorksImportJob::Result>& results, bool cancelled)
+    {
+        if (! sp) return;
+        sp->importing = false;
+        int ok = 0;
+        juce::String msg, log;
+        for (auto& r : results)
+        {
+            if (r.saved.existsAsFile()) { ++ok; sp->addRecent (r.saved); }
+            msg << "\n  " << r.file.getFileNameWithoutExtension() << ": "
+                << (r.saved.existsAsFile() ? r.import->summary().upToFirstOccurrenceOf (".", false, false) + (r.import->notes.isEmpty() ? "" : " (see the log)") : "not imported, " + r.error);
+            log << "======== " << r.file.getFileName() << "\n" << (r.import ? r.import->log.joinIntoString ("\n") : "Not imported: " + r.error) << "\n\n";
+        }
+        if (Diagnostics::isOn()) Diagnostics::log ("RiffWorks folder import of " + folder.getFullPathName() + ":\n" + log);
+        const auto title = juce::String (ok) + (ok == 1 ? " RiffWorks song imported" : " RiffWorks songs imported") + (cancelled ? " (stopped)" : "");
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                         .withIconType (juce::MessageBoxIconType::NoIcon)
+                                         .withTitle (title)
+                                         .withMessage ("Saved as RiffForge songs in " + saveTo.getFullPathName() + ":" + msg
+                                                       + "\n\nYour RiffWorks files haven't been changed. Open the songs from OPEN or the start window.")
+                                         .withButton ("Show folder")
+                                         .withButton ("Save import log")
+                                         .withButton ("Close")
+                                         .withAssociatedComponent (sp.getComponent()),
+                                      [sp, saveTo, folder, log] (int r)
+                                      {
+                                          if (! sp) return;
+                                          if (r == 1) saveTo.revealToUser();
+                                          else if (r == 2)
+                                          {
+                                              RiffWorks::Import combined;
+                                              combined.log.addLines (log);
+                                              const auto f = RiffWorks::saveLog (combined, folder, currentAppVersion());
+                                              if (f.existsAsFile()) sp->toast.show ("Import log saved: " + f.getFileName(), "Show", [f] { f.revealToUser(); });
+                                          }
+                                      });
+    });
+    job->launchThread();
 }
 
 void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs)
 {
     if (importing) return;
     importing = true;
-    toast.show ("Importing " + f.getFileNameWithoutExtension() + " from RiffWorks...");
-    juce::Thread::launch ([f, asRiffs, sp = juce::Component::SafePointer<MainComponent> (this)]
+    auto* job = new RiffWorksImportJob ({ f }, {}, this, [sp = juce::Component::SafePointer<MainComponent> (this), f, asRiffs] (std::vector<RiffWorksImportJob::Result>& results, bool cancelled)
     {
-        juce::String error;
-        auto lastShown = std::make_shared<int> (-1);
-        auto result = RiffWorks::importSong (f, error, [sp, lastShown] (float p, const juce::String& what)
-        {
-            const int pct = (int) (p * 100);
-            if (pct / 10 == *lastShown / 10 && pct < 100) return;   // a few updates, not hundreds
-            *lastShown = pct;
-            juce::MessageManager::callAsync ([sp, what] { if (sp) sp->toast.show (what + "..."); });
-        });
-        auto im = result ? std::make_shared<RiffWorks::Import> (std::move (*result)) : nullptr;
-        juce::MessageManager::callAsync ([sp, f, asRiffs, im, error]
         {
             if (! sp) return;
             sp->importing = false;
-            if (im == nullptr) { sp->toast.setVisible (false); sp->st.say ("Couldn't import " + f.getFileName() + ": " + error); return; }
-            sp->toast.setVisible (false);
+            if (cancelled || results.empty()) { sp->st.say ("Import stopped"); return; }
+            auto im = results.front().import;
+            const auto error = results.front().error;
+            if (im == nullptr) { sp->st.say ("Couldn't import " + f.getFileName() + ": " + error); return; }
             if (Diagnostics::isOn()) Diagnostics::log ("RiffWorks import of " + f.getFileName() + ":\n  " + im->log.joinIntoString ("\n  "));
             if (asRiffs) { sp->showImport (std::make_shared<Project> (im->project)); return; }
             auto shown = std::make_shared<RiffWorks::Import> (*im);
@@ -1822,8 +1934,9 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs)
             sp->addRecent (f);
             sp->st.say ("Imported " + sp->st.project.name + " from RiffWorks");
             sp->showImportNotes (shown, f);
-        });
+        }
     });
+    job->launchThread();
 }
 
 juce::String MainComponent::importMessage (const RiffWorks::Import& im)
@@ -1895,7 +2008,7 @@ void MainComponent::cmdOpen()
 {
     confirmDiscard ([this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Open a RiffForge project or RiffWorks song", projectsFolder(), "*.riffforge;*.rws");
+        chooser = std::make_unique<juce::FileChooser> ("Open a RiffForge project or RiffWorks song", projectsFolder(), "*.riffforge;*.rws;*.rwr");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
         {
             if (fc.getResult() != juce::File()) openFile (fc.getResult());
@@ -1948,7 +2061,7 @@ void MainComponent::cmdShareRiff()
 
 void MainComponent::cmdImport()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Import riffs from a project or RiffWorks song", projectsFolder(), "*.riffforge;*.rws");
+    chooser = std::make_unique<juce::FileChooser> ("Import riffs from a project, RiffWorks song or riff", projectsFolder(), "*.riffforge;*.rws;*.rwr");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
     {
         auto f = fc.getResult();

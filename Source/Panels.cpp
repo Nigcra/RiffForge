@@ -809,8 +809,9 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     DrumPatterns::get().addChangeListener (this);
     style.setTooltip ("Pick a pattern by genre. Real drummers' grooves (Groove MIDI Dataset) and RiffForge's own; numbers show the tempo they were played at");
     length.getProperties().set ("lcd", true);
-    length.addItem ("1 BAR", 1); length.addItem ("2 BARS", 2); length.addItem ("4 BARS", 4);
-    length.setTooltip ("How long the pattern is before it repeats");
+    length.addItem ("1 BAR", 1); length.addItem ("2 BARS", 2); length.addItem ("4 BARS", 4); length.addItem ("WHOLE RIFF", 99);
+    length.setTooltip ("How long the pattern is before it repeats. WHOLE RIFF: a part as long as the riff (up to 64 bars), "
+                       "for fills and changes anywhere in it; it follows the riff's length. Long parts show 4 bars at a time");
     length.onChange = [this] { setLength (length.getSelectedId()); };
     importBtn.setTooltip ("Add your own MIDI drum grooves (.mid). General MIDI drum notes; the main groove is found and looped");
     importBtn.onClick = [this] { importMidi(); };
@@ -939,7 +940,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     copyAll.onClick = [this]
     {
         const auto d = st.riff().drums;
-        for (auto& r : st.project.riffs) { r.drums = d; resizePattern (r.drums, r.beatsPerBar * 4); }   // each riff keeps its own metre
+        for (auto& r : st.project.riffs) { r.drums = d; resizePattern (r.drums, r.beatsPerBar * 4); fitWholeRiff (r.drums, r.bars); }   // each riff keeps its own metre (and length, for WHOLE RIFF)
         st.changed (R_EDITOR);
         st.say ("Drum part copied to all riffs");
     };
@@ -962,7 +963,9 @@ void DrumPanel::rebuild()
         if (st.project.drumRoom == DrumRoom::rooms()[(size_t) i].id) room.setSelectedId (i + 1, juce::dontSendNotification);
     roomLevel.setValue (st.project.drumRoomLevel, juce::dontSendNotification);
     roomLevel.setEnabled (st.project.drumRoom != juce::String ("dry"));
-    length.setSelectedId (d.bars == 2 || d.bars == 4 ? d.bars : 1, juce::dontSendNotification);
+    length.setSelectedId (d.wholeRiff ? 99 : d.bars == 2 || d.bars == 4 ? d.bars : 1, juce::dontSendNotification);
+    grid.firstBar = juce::jlimit (0, juce::jmax (0, d.bars - 1), grid.firstBar - grid.firstBar % Grid::barsPerPage);
+    if (! grid.paged()) grid.firstBar = 0;
     swing->setValue (d.swing);
     intensity->setValue (d.intensity);
     volume->setValue (st.riff().drumVolume);
@@ -1035,7 +1038,12 @@ void DrumPanel::choosePattern (const DrumPattern& p)
 void DrumPanel::setLength (int bars)
 {
     auto& d = st.riff().drums;
-    if (bars < 1 || bars == d.bars) return;
+    const bool whole = bars == 99;
+    if (whole) bars = juce::jlimit (1, 64, st.riff().bars);
+    if (bars < 1 || (bars == d.bars && whole == d.wholeRiff)) return;
+    d.wholeRiff = whole;
+    grid.firstBar = 0;
+    if (bars == d.bars) { st.changed (R_DRUMS | R_EDITOR); return; }
     const int spb = d.stepsPerBar();
     for (auto& lane : d.pattern)
     {
@@ -1229,7 +1237,17 @@ void DrumPanel::showNoteMap()
 
 void DrumPanel::setPlayStep (int s)
 {
-    if (s != grid.playStep) { grid.playStep = s; grid.repaint(); }
+    if (s != grid.playStep)
+    {
+        grid.playStep = s;
+        // a long part's page follows the playhead
+        if (s >= 0 && grid.paged())
+        {
+            const int bar = s / juce::jmax (1, st.riff().drums.stepsPerBar());
+            if (bar < grid.firstBar || bar >= grid.firstBar + Grid::barsPerPage) grid.firstBar = bar - bar % Grid::barsPerPage;
+        }
+        grid.repaint();
+    }
     if (st.project.drumKit == Kits::pluginKit && st.engine.drumNotesSent() != shownNotes) { shownNotes = st.engine.drumNotesSent(); repaint (screen()); }
 }
 
@@ -1423,14 +1441,23 @@ juce::Rectangle<int> DrumPanel::toolbar() const
     return getLocalBounds().withTrimmedLeft (150).reduced (18, 0).withTrimmedTop (faceplate().getBottom() + 10).withHeight (24);
 }
 
+void DrumPanel::Grid::turnPage (int delta)
+{
+    const auto& d = st.riff().drums;
+    const int pages = (d.bars + barsPerPage - 1) / barsPerPage;
+    firstBar = juce::jlimit (0, juce::jmax (0, pages - 1), firstBar / barsPerPage + delta) * barsPerPage;
+    repaint();
+}
+
 void DrumPanel::Grid::paint (juce::Graphics& g)
 {
     const auto& d = st.riff().drums;
-    const int steps = d.length(), spb = juce::jmax (1, d.stepsPerBar());
+    const int spb = juce::jmax (1, d.stepsPerBar()), first = paged() ? firstBar * spb : 0;
+    const int steps = juce::jmin (d.length() - first, barsShown() * spb);   // the steps on this page
     if (steps <= 0) return;
     auto area = cellArea();
     const float rowH = (float) area.getHeight() / Lane::count;
-    const float colW = (float) area.getWidth() / steps;
+    const float colW = (float) area.getWidth() / (barsShown() * spb);
     g.setFont (juce::FontOptions (juce::jlimit (7.5f, 11.0f, rowH * 0.85f), juce::Font::bold));   // smaller rows, smaller labels
     for (int l = 0; l < Lane::count; ++l)
     {
@@ -1440,7 +1467,7 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
         for (int i = 0; i < steps; ++i)
         {
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
-            const int v = d.pattern[(size_t) l][(size_t) i];
+            const int v = d.pattern[(size_t) l][(size_t) (first + i)];
             const bool barStart = i % spb == 0 && i > 0;
             if (barStart) cell.removeFromLeft (2.0f);   // a gap between bars
             if (v == Step::ghost)
@@ -1459,30 +1486,50 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
                 g.setColour (Theme::modern() ? (i % 4 == 0 ? Theme::stepOffBeat : Theme::stepOff) : (i % 4 == 0 ? juce::Colour (0xff2c3044) : juce::Colour (0xff22263a)));
                 g.fillRoundedRectangle (cell, 2);
             }
-            if (i == playStep) { g.setColour (Theme::isLight ? Theme::text : juce::Colours::white); g.drawRoundedRectangle (cell, 2, 1.5f); }
+            if (first + i == playStep) { g.setColour (Theme::isLight ? Theme::text : juce::Colours::white); g.drawRoundedRectangle (cell, 2, 1.5f); }
         }
     }
     // bar lines, and bar numbers when the pattern is longer than a bar
     if (d.bars > 1)
-        for (int b = 0; b < d.bars; ++b)
+        for (int b = 0; b < (steps + spb - 1) / spb; ++b)
         {
             const float x = (float) area.getX() + b * spb * colW;
             if (b > 0) { g.setColour ((Theme::modern() ? Theme::accent : juce::Colour (0xfff1e9d2)).withAlpha (0.7f)); g.fillRect (x - 1.0f, (float) area.getY(), 2.0f, (float) area.getHeight()); }
             g.setColour (Theme::muted);
             g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-            g.drawText ("BAR " + juce::String (b + 1), juce::Rectangle<float> (x + 3, (float) area.getY() - 13, 60, 12), juce::Justification::centredLeft);
+            const int bar = first / spb + b + 1;
+            g.drawText ("BAR " + juce::String (bar) + (paged() && b == 0 ? " OF " + juce::String (d.bars) : juce::String()),
+                        juce::Rectangle<float> (x + 3, (float) area.getY() - 13, 90, 12), juce::Justification::centredLeft);
         }
+    if (paged())
+    {
+        // page arrows in the corner above the lane names
+        const int pages = (d.bars + barsPerPage - 1) / barsPerPage, page = firstBar / barsPerPage;
+        for (bool next : { false, true })
+        {
+            const auto r = pageArrow (next);
+            const bool can = next ? page < pages - 1 : page > 0;
+            g.setColour ((Theme::modern() ? Theme::stepOff : juce::Colour (0xff2c3044)).withAlpha (can ? 1.0f : 0.4f));
+            g.fillRoundedRectangle (r, 3);
+            juce::Path tri;
+            const auto c = r.getCentre();
+            if (next) tri.addTriangle (c.x - 3, c.y - 4, c.x - 3, c.y + 4, c.x + 4, c.y);
+            else      tri.addTriangle (c.x + 3, c.y - 4, c.x + 3, c.y + 4, c.x - 4, c.y);
+            g.setColour ((Theme::modern() ? Theme::text : juce::Colour (0xfff1e9d2)).withAlpha (can ? 0.95f : 0.35f));
+            g.fillPath (tri);
+        }
+    }
 }
 
 bool DrumPanel::Grid::cellAt (juce::Point<float> pt, int& lane, int& step) const
 {
     const auto& d = st.riff().drums;
-    const int steps = d.length();
+    const int spb = juce::jmax (1, d.stepsPerBar()), first = paged() ? firstBar * spb : 0, shown = barsShown() * spb;
     auto area = cellArea();
-    if (steps <= 0 || ! area.toFloat().contains (pt)) return false;
+    if (d.length() <= 0 || ! area.toFloat().contains (pt)) return false;
     lane = (int) ((pt.y - (float) area.getY()) / ((float) area.getHeight() / Lane::count));
-    step = (int) ((pt.x - (float) area.getX()) / ((float) area.getWidth() / steps));
-    return lane >= 0 && lane < Lane::count && step >= 0 && step < steps;
+    step = first + (int) ((pt.x - (float) area.getX()) / ((float) area.getWidth() / shown));
+    return lane >= 0 && lane < Lane::count && step >= first && step < juce::jmin (d.length(), first + shown);
 }
 
 void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
@@ -1491,6 +1538,9 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
     // Drag along to paint the same step into the next cells.
     int lane, step;
     dragValue = -1;
+    if (paged())
+        for (bool next : { false, true })
+            if (pageArrow (next).expanded (2).contains (e.position)) { turnPage (next ? 1 : -1); return; }
     if (! cellAt (e.position, lane, step)) return;
     auto& v = st.riff().drums.pattern[(size_t) lane][(size_t) step];
     if (e.mods.isPopupMenu() || e.mods.isAltDown()) v = v == Step::ghost ? Step::off : Step::ghost;

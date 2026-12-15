@@ -15,6 +15,9 @@ const char* laneLabel (int lane);
 void setPatternFromStyle (DrumPart&, const juce::String& style, int stepsPerBar);
 // Fits a part to a new time signature, keeping its number of bars.
 void resizePattern (DrumPart&, int stepsPerBar);
+// A WHOLE RIFF part follows its riff's length: shorter cuts it, longer repeats its last 4 bars
+// (not bar 1, which often has a crash or a pickup). Other parts are left as they are.
+void fitWholeRiff (DrumPart&, int riffBars);
 // How loud each kind of step plays.
 inline float stepVelocity (int v) { return v == Step::accent ? 1.0f : v == Step::ghost ? 0.35f : 0.7f; }
 

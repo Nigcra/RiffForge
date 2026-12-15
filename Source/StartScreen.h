@@ -13,7 +13,7 @@ class StartScreen : public juce::Component
 public:
     StartScreen (const juce::StringArray& recentPaths, juce::Image icon);
 
-    std::function<void()> onNew, onBrowse;
+    std::function<void()> onNew, onBrowse, onRiffWorks;
     std::function<void (const juce::File&)> onOpenRecent;
     std::function<void (const juce::File&)> onRemoveRecent;
     std::function<void()> onUpdateButton;      // "Update available" opens the update window; otherwise checks again
@@ -49,6 +49,7 @@ private:
     juce::String updateVersion;
     juce::TextButton updateBtn;
     juce::TextButton newBtn { "NEW PROJECT" }, openBtn { "OPEN PROJECT..." };
+    juce::TextButton riffWorksBtn { "IMPORT A FOLDER OF RIFFWORKS SONGS..." };
     juce::TextButton promptRemove { "REMOVE FROM LIST" }, promptKeep { "KEEP" };
     juce::Rectangle<int> listArea;
     int hover = -1, hoverRemove = -1, asking = -1;

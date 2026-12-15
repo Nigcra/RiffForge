@@ -122,6 +122,11 @@ public:
             }
             if (arg.startsWith ("--import-rws=") && window && window->main)   // a RiffWorks song instead of the one opened
                 window->main->importRiffWorksForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()));
+            if (arg.startsWith ("--drum-page=") && window && window->main)   // a long drum part's page (after --riff)
+            {
+                const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
+                juce::Timer::callAfterDelay (300, [this, page] { if (window && window->main) window->main->showDrumPageForTesting (page); });
+            }
             if (arg.startsWith ("--riff=") && window && window->main)
             {
                 const auto name = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");

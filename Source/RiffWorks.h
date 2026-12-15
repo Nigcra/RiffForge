@@ -33,7 +33,7 @@
 // =====================================================================================
 namespace RiffWorks
 {
-    bool isSongFile (const juce::File&);   // .rws
+    bool isSongFile (const juce::File&);   // .rws songs, and .rwr riffs (exported one at a time)
 
     struct Import
     {

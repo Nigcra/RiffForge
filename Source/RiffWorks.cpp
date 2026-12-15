@@ -9,7 +9,7 @@
 
 namespace RiffWorks
 {
-bool isSongFile (const juce::File& f) { return f.hasFileExtension ("rws"); }
+bool isSongFile (const juce::File& f) { return f.hasFileExtension ("rws;rwr"); }
 
 static juce::File& logFolderOverride() { static juce::File f; return f; }
 void setLogFolderForTesting (const juce::File& f) { logFolderOverride() = f; }
@@ -66,16 +66,57 @@ juce::String layerName (const juce::String& icon)
     return words.joinIntoString (" ");
 }
 
+// InstantDrummer sessions whose style isn't in their name, from the genres Sonoma's own store
+// listed for them (and the drummers' known styles). Names as they appear in songs, squashed to
+// letters and digits. "genre:World" picks the first pattern in that genre.
+static const std::vector<std::pair<const char*, const char*>>& sessionStyles()
+{
+    static const std::vector<std::pair<const char*, const char*>> table {
+        { "awesomemetal", "rf:metal" }, { "brandnumetal", "rf:metal" }, { "68metal", "rf:metal" },           // Drummerheads
+        { "basicsrock", "rf:rock" }, { "genevieve", "rf:rock" }, { "jasonmcgerr", "rf:rock" },
+        { "heavycore", "rf:metal" }, { "punkdiddle", "rf:punk" }, { "popanarchy", "rf:pop-punk" },             // Drums On Demand
+        { "rimballad", "rf:ballad" }, { "fatsouthernshuffle", "rf:blues-shuffle" }, { "snappyshuffle", "rf:blues-shuffle" },
+        { "halftrip", "rf:half-time-metal" }, { "earthshaking", "rf:half-time-metal" }, { "drivetrain", "rf:metal" },   // Discrete Drums Heavy Mental
+        { "6cylinder", "rf:metal" }, { "heavymental", "rf:metal" }, { "funkmeister", "rf:boom-bap" }, { "ocho", "rf:rock" },
+        { "snakefoot", "rf:hard-rock" }, { "mattsorumbasic", "rf:rock" }, { "mattsorum", "rf:hard-rock" },    // DrumCore drummers
+        { "lonniewilson", "rf:country-train" }, { "slydunbar", "rf:reggae" }, { "johntempesta", "rf:metal" },
+        { "tonybraunagel", "rf:blues-shuffle" }, { "alanwhite", "rf:rock" },
+        { "rawrockbluesbeats", "rf:blues-shuffle" }, { "rawrockgrooves", "rf:rock" },                         // Sonic Reality
+        { "afroisland", "genre:World" },
+    };
+    return table;
+}
+
 juce::String matchPattern (const juce::String& drummer, const juce::String& part, int beats)
 {
     const auto d = drummer.toLowerCase(), p = part.toLowerCase(), all = d + " " + p;
+    if (beats == 4)
+    {
+        const auto squashed = d.retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789");
+        for (auto& [name, id] : sessionStyles())
+        {
+            // "MetalHead" says more than the drummer's name does, so a style word in the session wins
+            if (! squashed.contains (name) || (juce::String (name) == "mattsorum" && d.contains ("metal"))) continue;
+            juce::String pick (id);
+            if (pick.startsWith ("genre:"))
+            {
+                const auto inGenre = DrumPatterns::get().inGenre (pick.fromFirstOccurrenceOf (":", false, false), beats);
+                if (inGenre.empty()) break;
+                return inGenre.front().id;
+            }
+            if (p.contains ("half") && (pick == "rf:rock" || pick == "rf:hard-rock")) return "rf:half-time";
+            if (p.contains ("half") && pick == "rf:metal") return "rf:half-time-metal";
+            if (p.contains ("chorus") && pick == "rf:rock") return "rf:hard-rock";
+            return pick;
+        }
+    }
     auto has = [&] (std::initializer_list<const char*> words) { for (auto w : words) if (all.contains (w)) return true; return false; };
     auto partHas = [&] (std::initializer_list<const char*> words) { for (auto w : words) if (p.contains (w)) return true; return false; };
 
     juce::String genre = "Rock";
     if (has ({ "metal", "thrash", "death", "djent", "doom", "grind" })) genre = "Metal";
     else if (has ({ "punk", "hardcore" })) genre = "Punk";
-    else if (has ({ "blues" })) genre = "Blues";
+    else if (has ({ "blues", "shuffle" }) && ! has ({ "country" })) genre = "Blues";
     else if (has ({ "jazz", "swing", "bebop" })) genre = "Jazz";
     else if (has ({ "country", "bluegrass", "train", "western" })) genre = "Country";
     else if (has ({ "funk" })) genre = "Funk";
@@ -279,9 +320,13 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     auto say = [&] (float p, const juce::String& what) { if (progress) progress (p, what); };
     juce::ZipFile zip (in);
     Reader rd (zip);
+    // A song has song.sng. A riff exported on its own (.rwr) has just the riff's .rif and takes.
     const int songIndex = rd.find ("song.sng");
-    if (zip.getNumEntries() == 0 || songIndex < 0) { error = fileName + " isn't a RiffWorks song (no song.sng inside)."; return std::nullopt; }
-    const auto song = readKeys (rd.text (songIndex));
+    bool hasRiff = false;
+    for (int i = 0; i < zip.getNumEntries(); ++i) hasRiff |= zip.getEntry (i)->filename.endsWithIgnoreCase (".rif");
+    if (zip.getNumEntries() == 0 || (songIndex < 0 && ! hasRiff)) { error = fileName + " isn't a RiffWorks song or riff."; return std::nullopt; }
+    const bool riffFile = songIndex < 0;
+    const auto song = riffFile ? std::map<juce::String, juce::String>() : readKeys (rd.text (songIndex));
 
     Import im;
     auto& p = im.project;
@@ -289,9 +334,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     auto note = [&] (const juce::String& s) { if (im.notes.addIfNotAlreadyThere (s)) log ("NOTE: " + s); };
     {
         auto get = [&] (const char* k) { auto it = song.find (k); return it == song.end() ? juce::String ("?") : it->second; };
-        log ("File: " + fileName + " (" + juce::String (zip.getNumEntries()) + " files inside)");
+        log ("File: " + fileName + " (" + juce::String (zip.getNumEntries()) + " files inside" + (riffFile ? ", a single riff" : "") + ")");
         log ("RiffWorks version: " + get ("productversion") + " " + get ("productname"));
-        log ("Song: " + get (".app.currentsongname") + ", master gain " + get (".app.lb.mastergain.mastergain"));
+        if (! riffFile) log ("Song: " + get (".app.currentsongname") + ", master gain " + get (".app.lb.mastergain.mastergain"));
     }
 
     // ---------------------------------------------------------------- riffs
@@ -474,12 +519,15 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 juce::String counts;
                 for (int l = Lane::count - 1; l >= 0; --l) counts << laneNames[l] << " " << perLane[(size_t) l] << (l > 0 ? ", " : "");
                 log ("Drums in " + id + ": " + juce::String ((int) segs.size()) + " passes, " + juce::String ((int) perf.hits.size()) + " hits (" + counts + ")");
-                if (auto pat = DrumTranscriber::toPattern (perf, r.beats))
+                // the whole riff as played (a riff over 64 bars is split into parts, each with its own bars of it)
+                if (auto pat = DrumTranscriber::wholeRiff (perf, r.beats, r.bars))
                 {
                     transcribed[id] = *pat;
-                    log ("  groove: " + juce::String (pat->bars) + (pat->bars == 1 ? " bar" : " bars") + (pat->swing > 0 ? ", swing " + juce::String (pat->swing, 2) : juce::String()));
+                    log ("  whole riff: " + juce::String (pat->bars) + (pat->bars == 1 ? " bar" : " bars") + (pat->swing > 0 ? ", swing " + juce::String (pat->swing, 2) : juce::String())
+                         + " (first 4 bars below)");
                     for (int l = Lane::count - 1; l >= 0; --l)
-                        log ("    " + juce::String (laneNames[l]).paddedRight (' ', 10) + PatternText::encode (pat->steps[(size_t) l]));
+                        log ("    " + juce::String (laneNames[l]).paddedRight (' ', 10)
+                             + PatternText::encode (std::vector<uint8_t> (pat->steps[(size_t) l].begin(), pat->steps[(size_t) l].begin() + juce::jmin ((int) pat->steps[(size_t) l].size(), 4 * r.beats * 4))));
                 }
                 else log ("  too few hits for a groove: a matching pattern is used instead");
             }
@@ -491,6 +539,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     {
         auto it = song.find (".app.currentsongname");
         p.name = it != song.end() && it->second.isNotEmpty() ? it->second : fileName.upToLastOccurrenceOf (".", false, false);
+        if (fileName.endsWithIgnoreCase (".rwr")) p.name = fileName.upToLastOccurrenceOf (".", false, false);
     }
     // riffs in the order the song first plays them, then the rest
     std::vector<juce::String> order;
@@ -600,7 +649,19 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 pat.name = "From RiffWorks";
                 pat.id = "riffworks:drums";
                 pat.genre = matched ? matched->genre : juce::String ("Rock");
+                if (pieces > 1)   // this piece's bars of the whole riff
+                {
+                    const int spb = rw.beats * 4, from = piece * maxBars * spb;
+                    for (auto& lane : pat.steps)
+                    {
+                        std::vector<uint8_t> part ((size_t) (bars * spb), 0);
+                        for (int i = 0; i < (int) part.size() && from + i < (int) lane.size(); ++i) part[(size_t) i] = lane[(size_t) (from + i)];
+                        lane = std::move (part);
+                    }
+                    pat.bars = bars;
+                }
                 pat.applyTo (d, rw.beats);
+                d.wholeRiff = true;
                 d.intensity = 0.5f;          // as it was played
                 d.crashOnStart = false;      // its crashes are in the transcription, where they were played
                 drumNote = "Drums: transcribed from the song's bounce (InstantDrummer " + drummerLabel (rw) + ").";
@@ -660,7 +721,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     if (gaps) note ("Gaps of silence between song blocks were closed up.");
     if (cut) note ("Some song blocks played part of a riff; they play the whole riff now.");
     if (offsets) note ("Some song blocks started partway into their riff; they start at the riff's beginning now.");
-    if (p.song.empty()) p.song.push_back ({ p.riffs.front().id, 1 });
+    if (p.song.empty())   // no timeline (a riff on its own): every riff once, in order (a split riff's parts in turn)
+        for (auto& r : p.riffs) p.song.push_back ({ r.id, 1 });
     p.normalise();
 
     // Drums transcribed from the bounce play as loud as they were in it. Other drums keep

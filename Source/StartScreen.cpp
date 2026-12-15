@@ -18,6 +18,9 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     openBtn.setTooltip ("Browse for a .riffforge project or a RiffWorks song (.rws)");
     newBtn.onClick = [this] { if (onNew) onNew(); };
     openBtn.onClick = [this] { if (onBrowse) onBrowse(); };
+    riffWorksBtn.setTooltip ("Coming from RiffWorks? Choose the folder with your songs (.rws): each becomes a RiffForge song, saved in "
+                             "RiffForge's projects folder under \"From RiffWorks\". (One song: OPEN PROJECT...)");
+    riffWorksBtn.onClick = [this] { if (onRiffWorks) onRiffWorks(); };
     promptRemove.getProperties().set ("bold", true);
     promptRemove.onClick = [this] { if (asking >= 0) removeEntry (asking); };
     promptKeep.onClick = [this] { asking = -1; layoutPrompt(); repaint(); };
@@ -27,9 +30,10 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     setUpdateState (UpdateState::idle);
     addAndMakeVisible (newBtn);
     addAndMakeVisible (openBtn);
+    addAndMakeVisible (riffWorksBtn);
     addChildComponent (promptRemove);
     addChildComponent (promptKeep);
-    setSize (620, 230 + juce::jmax (1, entries.size()) * kRowH + 40);
+    setSize (620, 230 + 36 + juce::jmax (1, entries.size()) * kRowH + 40);
 }
 
 void StartScreen::setUpdateState (UpdateState st, const juce::String& version)
@@ -194,6 +198,8 @@ void StartScreen::resized()
     newBtn.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2 - 6));
     buttons.removeFromLeft (12);
     openBtn.setBounds (buttons);
+    r.removeFromTop (8);
+    riffWorksBtn.setBounds (r.removeFromTop (28));
     r.removeFromTop (40);
     listArea = r;
     layoutPrompt();
