@@ -329,7 +329,7 @@
       <ul>
         <li><strong>INTENSITY</strong>: softer and simpler, or harder and busier, without changing the pattern.</li>
         <li><strong>ROOM</strong>: dry, booth, bedroom, studio live room, garage, basement, club, concert hall or arena.</li>
-        <li><strong>The step grid:</strong> click for a hit, again for an accent, again to clear. Right-click for a ghost note. Patterns can be 1, 2 or 4 bars long.</li>
+        <li><strong>The step grid:</strong> click for a hit, again for an accent, again to clear. Right-click for a ghost note. Patterns can be 1, 2 or 4 bars long, or <strong>WHOLE RIFF</strong>: as long as the riff (up to 64 bars), for a fill or a change anywhere in it. Long parts show 4 bars at a time; the arrows above the drum names turn the page.</li>
         <li>Swing, a crash on beat one, and a fill on the last bar.</li>
       </ul>
     </div>
@@ -439,7 +439,7 @@
       <p>A <code>.riffforge</code> file holds the whole song, with every take stored as 24-bit FLAC, so it's small and easy to move between computers.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px" width="620" height="500" decoding="async" loading="lazy"><figcaption>Every launch opens the start window: a new project, Open, or your 10 most recent songs.</figcaption></figure>
+      <figure><img src="screenshots/start-window.png" alt="The start window" style="max-width:460px" width="620" height="536" decoding="async" loading="lazy"><figcaption>Every launch opens the start window: a new project, Open, a folder of RiffWorks songs, or your 10 most recent songs.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -458,7 +458,10 @@
         <li><strong>Read the summary.</strong> It shows what came across and anything that works a little differently. Click <strong>Save now</strong> to keep it as a RiffForge song, or <strong>Later</strong> to look around first. Your RiffWorks file isn't changed.</li>
         <li><strong>Press play.</strong> Each riff's <strong>RIFF NOTES</strong> say where its drums came from, and the <strong>VIRTUAL DRUMMER</strong> tab lets you change them.</li>
       </ol>
-      <p>Just want some of its riffs? Click <strong>IMPORT</strong> in the riff bank and choose the <code>.rws</code> file.</p>
+      <p>A progress window shows what it's doing, and <strong>Cancel</strong> stops it. Just want some of its riffs? Click <strong>IMPORT</strong> in the riff bank and choose the <code>.rws</code> file.</p>
+      <h4>Lots of songs?</h4>
+      <p>Click <strong>IMPORT A FOLDER OF RIFFWORKS SONGS&hellip;</strong> in the start window, or drop the folder onto the RiffForge window. Every song in it (and its subfolders) is saved as a RiffForge song under <em>From RiffWorks</em> in RiffForge's projects folder, with one summary at the end.</p>
+      <p>Riffs RiffWorks exported on their own (<code>.rwr</code>) open the same way.</p>
     </div>
     <div class="media">
       <figure><img src="screenshots/riffworks-import.png" alt="The Imported from RiffWorks summary" style="max-width:486px" width="486" height="392" decoding="async" loading="lazy"><figcaption>The summary after an import: what came across, and anything to know.</figcaption></figure>
@@ -483,15 +486,16 @@
       <h4>The drums</h4>
       <p>RiffWorks songs don't contain InstantDrummer's audio, only which drummer and part played. So:</p>
       <ul>
-        <li><strong>If the song has a bounce</strong> (Mix To Riff of the whole song), the drums are in it. RiffForge takes your guitars out of the bounce and transcribes the drums into each riff's Virtual Drummer part, as they were played.</li>
-        <li><strong>Otherwise</strong> each riff gets a RiffForge pattern in the same style and intensity, ready to change.</li>
+        <li><strong>If the song has a bounce</strong> (Mix To Riff of the whole song), the drums are in it. RiffForge takes your guitars out of the bounce and transcribes the drums into each riff's Virtual Drummer part, as they were played: a <strong>WHOLE RIFF</strong> part with every bar, fills included, as loud as they were.</li>
+        <li><strong>Otherwise</strong> each riff gets a RiffForge pattern in the drummer's style (from the genres Sonoma listed for each session), ready to change.</li>
       </ul>
+      <p>Imports are balanced and given headroom, so stacked takes don't clip. Want a different fill when a riff comes round again? <strong>DUPLICATE</strong> the riff, change the fill in the copy, and put the copy in the song.</p>
       <p>RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.</p>
       <h4>Something not right?</h4>
       <p>This is the first version of the import, and it will keep improving. In the summary, <strong>Save import log</strong> puts a text file on your Desktop with what RiffForge read from the song (settings and file names, no audio). Send it with a bug report on <a href="https://discord.gg/MGCbetZPn8">Discord</a>.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/riffworks-drums.png" alt="Drums transcribed from a RiffWorks bounce in the Virtual Drummer" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Drums transcribed from the song's bounce: the pattern is <em>From RiffWorks</em>, and edits like any other.</figcaption></figure>
+      <figure><img src="screenshots/riffworks-drums.png" alt="Drums transcribed from a RiffWorks bounce in the Virtual Drummer" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Drums transcribed from the song's bounce as a WHOLE RIFF part: bars 5 to 8 of the Verse, with its fill. They edit like any other pattern.</figcaption></figure>
     </div>
   </div>
 </section>
