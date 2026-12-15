@@ -664,8 +664,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     p.normalise();
 
     // Drums transcribed from the bounce play as loud as they were in it. Other drums keep
-    // InstantDrummer's volume, but never far under the guitars: in RiffWorks' own mixes they sat
-    // 4 to 14 dB under them, so a drummer more than 12 dB under is brought up to that.
+    // InstantDrummer's volume, but never far under the guitars: stacked, distorted takes sound far
+    // louder than their level says, so a drummer more than 6 dB under them is brought up to that.
     for (auto& [rwId, ids] : riffIds)
     {
         auto& rw = riffs[rwId];
@@ -704,9 +704,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             else if (guitars > 1e-6)
             {
                 const double under = 20.0 * std::log10 (guitars / (atOne * was));
-                if (under > 12.0) r->drumVolume = (float) (guitars * std::pow (10.0, -12.0 / 20.0) / atOne);
+                if (under > 6.0) r->drumVolume = (float) (guitars * std::pow (10.0, -6.0 / 20.0) / atOne);
                 log ("Drum volume in " + r->name + ": " + juce::String (r->drumVolume, 3) + " (InstantDrummer's " + juce::String (rw.drumGain, 3) + ", "
-                     + juce::String (under, 1) + " dB under the guitars" + (under > 12.0 ? ", brought up to 12 dB under)" : ")"));
+                     + juce::String (under, 1) + " dB under the guitars" + (under > 6.0 ? ", brought up to 6 dB under)" : ")"));
             }
         }
     }
@@ -728,6 +728,53 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             }
         }
         for (auto& r : p.riffs) r.drumVolume = juce::jlimit (0.0f, 1.2f, r.drumVolume);
+    }
+    // Room to breathe: RiffWorks takes are often recorded hot and stacked several deep, which
+    // drives RiffForge's meters into the red. Everything comes down together (the balance stays)
+    // until the loudest riff is at most -12 dB on average and peaks at 0 dB (before the GAIN knob).
+    {
+        float peak = 0; double loudest = -200;
+        for (auto& r : p.riffs)
+        {
+            const double sr = 44100.0;
+            const int len = (int) (p.riffSeconds (r) * sr);
+            if (len <= 0) continue;
+            juce::AudioBuffer<float> mix (2, len);
+            mix.clear();
+            if (r.drums.enabled && ! r.drumMute)
+            {
+                juce::AudioBuffer<float> d;
+                if (renderOffline (p, { r.id }, -2, sr, d))
+                    for (int c = 0; c < 2; ++c) mix.addFrom (c, 0, d, c, 0, juce::jmin (len, d.getNumSamples()));
+            }
+            const bool anySolo = std::any_of (r.mix.begin(), r.mix.end(), [] (auto& m) { return m.solo; });
+            for (int t = 0; t < (int) r.takes.size(); ++t)
+            {
+                const auto& m = r.mix[(size_t) t];
+                auto it = p.takes.find (r.takes[(size_t) t]);
+                if (it == p.takes.end() || it->second.audio == nullptr || m.mute || (anySolo && ! m.solo)) continue;
+                const auto& a = *it->second.audio;
+                const float g[2] = { m.volume * juce::jmin (1.0f, 1.0f - m.pan), m.volume * juce::jmin (1.0f, 1.0f + m.pan) };
+                for (int c = 0; c < 2; ++c) mix.addFrom (c, 0, a, juce::jmin (c, a.getNumChannels() - 1), 0, juce::jmin (len, a.getNumSamples()), g[c]);
+            }
+            double e = 0;
+            for (int c = 0; c < 2; ++c) { auto* x = mix.getReadPointer (c); for (int i = 0; i < len; ++i) e += (double) x[i] * x[i]; }
+            loudest = juce::jmax (loudest, 10.0 * std::log10 (e / (2.0 * len) + 1e-12));
+            peak = juce::jmax (peak, mix.getMagnitude (0, len));
+        }
+        const double peakDb = 20.0 * std::log10 (peak + 1e-9);
+        const double down = juce::jmax (0.0, loudest - (-12.0), peakDb);
+        log ("Levels: loudest riff " + juce::String (loudest, 1) + " dB on average, peaks " + juce::String (peakDb, 1) + " dB"
+             + (down > 0.05 ? " -> everything turned down " + juce::String (down, 1) + " dB" : juce::String()));
+        if (down > 0.05)
+        {
+            const float k = (float) std::pow (10.0, -down / 20.0);
+            for (auto& r : p.riffs)
+            {
+                r.drumVolume *= k;
+                for (int t = 0; t < (int) r.mix.size(); ++t) r.mix[(size_t) t].volume *= k;
+            }
+        }
     }
     {
         juce::StringArray names;

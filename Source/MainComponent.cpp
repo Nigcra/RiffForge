@@ -176,6 +176,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
 
     recent.setMaxNumberOfItems (10);
     recent.restoreFromString (props.getUserSettings()->getValue ("recentProjects"));
+    for (auto& name : recent.getAllFilenames())   // RiffWorks songs listed by 2.3.0
+        if (! juce::File (name).hasFileExtension ("riffforge")) recent.removeFile (juce::File (name));
 
     st.onDirty = [this] { updateTitle(); };
     st.refresh = [this] (int f) { refresh (f); };
@@ -1157,6 +1159,7 @@ juce::Image MainComponent::appIcon()
 
 void MainComponent::addRecent (const juce::File& f)
 {
+    if (! f.hasFileExtension ("riffforge")) return;   // a RiffWorks song is only listed once it's saved as a RiffForge song
     recent.addFile (f);
     saveRecent();
 }

@@ -189,7 +189,7 @@ int main (int argc, char** argv)
                 renderOffline (im->project, { r.id }, -2, 44100, d);
                 sum.setSize (2, n); sum.clear();
                 for (int t = 0; t < im->project.numTracks(); ++t)
-                    if (r.takes[(size_t) t].isNotEmpty() && renderOffline (im->project, { r.id }, t, 44100, g))
+                    if (r.takes[(size_t) t].isNotEmpty() && ! r.mix[(size_t) t].mute && renderOffline (im->project, { r.id }, t, 44100, g))
                         for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, g, c, 0, juce::jmin (n, g.getNumSamples()));
                 std::cout << "LEVELS " << r.name << ": drums " << juce::String (rms (d, juce::jmin (n, d.getNumSamples())), 1) << " dB, guitars " << juce::String (rms (sum, n), 1)
                           << " dB, drum volume " << r.drumVolume << ", intensity " << r.drums.intensity << (r.drums.enabled ? "" : " (off)") << "\n";
@@ -3496,8 +3496,9 @@ int main (int argc, char** argv)
                 const auto& a = p.riffs[0];
                 CHECK (a.name == "riffA" && a.bpm == 120 && a.bars == 2 && a.beatsPerBar == 4, "riffworks: a riff's tempo, length and time signature");
                 CHECK (p.tracks.size() == 2 && p.tracks[0].name == "Rhythm Guitar" && p.tracks[1].name == "Layer 2", "riffworks: layer N of every riff is layer N, named from its icon");
-                CHECK (std::abs (a.mix[0].volume - 0.5f) < 1e-4f && std::abs (a.mix[0].pan + 1.0f) < 1e-4f && ! a.mix[0].mute, "riffworks: a layer's volume and pan");
-                CHECK (a.mix[1].mute && std::abs (a.mix[1].volume - 1.0f) < 1e-4f, "riffworks: a muted layer stays muted; past RiffForge's loudest volume, the level goes into the take");
+                // (the whole song may be turned down for headroom, so volumes are checked against each other)
+                CHECK (a.mix[0].volume > 0 && a.mix[0].volume <= 0.5f + 1e-4f && std::abs (a.mix[0].pan + 1.0f) < 1e-4f && ! a.mix[0].mute, "riffworks: a layer's volume and pan");
+                CHECK (a.mix[1].mute && std::abs (a.mix[1].volume / a.mix[0].volume - 2.0f) < 1e-3f, "riffworks: a muted layer stays muted; past RiffForge's loudest volume, the level goes into the take");
                 bool audioOk = a.takes[0].isNotEmpty() && a.takes[1].isNotEmpty();
                 if (audioOk)
                 {
@@ -3510,7 +3511,8 @@ int main (int argc, char** argv)
                 CHECK (audioOk, "riffworks: 16-bit and 32-bit float takes read sample for sample (found by file name when the path is from another computer)");
                 CHECK (a.drums.enabled && a.drums.patternId == "rf:metal" && std::abs (a.drums.intensity - (0.35f + 0.3f * 0.8f)) < 1e-4f && a.notes.contains ("MattSorum-MetalHead"),
                        "riffworks: InstantDrummer becomes a pattern in its style (a little harder for a high intensity), and the riff's notes say so");
-                CHECK (a.drumVolume >= 1.1f * 0.75f - 1e-3f && a.drumVolume <= 1.2f, "riffworks: the drums keep InstantDrummer's volume (" + juce::String (a.drumVolume, 3) + ")");
+                CHECK (a.drumVolume / a.mix[0].volume >= 1.1f * 0.75f / 0.5f - 1e-3f, "riffworks: the drums keep InstantDrummer's volume, at least (" + juce::String (a.drumVolume / a.mix[0].volume, 3) + "x the guitar's)");
+                CHECK (im->log.joinIntoString ("\n").contains ("Levels: loudest riff"), "riffworks: the import checks the song's levels for headroom");
                 CHECK (! p.riffs[1].drums.enabled && p.riffs[1].bars == 64 && p.riffs[2].bars == 2 && p.riffs[1].name == "riffB (1/2)", "riffworks: a riff past 64 bars is split");
                 bool splitAudio = p.riffs[2].takes[0].isNotEmpty();
                 if (splitAudio) splitAudio = std::abs (p.takes.at (p.riffs[2].takes[0]).audio->getSample (0, 10) - 0.64f) < 1e-3f;
