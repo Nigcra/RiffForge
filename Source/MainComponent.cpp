@@ -1764,7 +1764,13 @@ void MainComponent::openFile (const juce::File& f)
 {
     if (RiffWorks::isSongFile (f)) { importRiffWorks (f, false); return; }
     Project p; juce::String err;
-    if (loadProjectFile (p, f, err)) { loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File()); addRecent (f); st.say ("Opened " + st.project.name); }
+    if (loadProjectFile (p, f, err))
+    {
+        // the song is called what its file is called (it may have been renamed, or saved before
+        // songs took their file's name)
+        if (f.hasFileExtension ("riffforge")) p.name = f.getFileNameWithoutExtension();
+        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File()); addRecent (f); st.say ("Opened " + st.project.name);
+    }
     else st.say ("Couldn't open " + f.getFileName() + ": " + err);
 }
 
@@ -1870,8 +1876,11 @@ void MainComponent::saveTo (const juce::File& f)
 {
     engine.storePluginStates();
     juce::String err;
+    // Saving as "test" makes the song "test": in the title bar, the start window and exported files.
+    const auto oldName = st.project.name;
+    st.project.name = f.getFileNameWithoutExtension();
     if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
-    else st.say ("Couldn't save: " + err);
+    else { st.project.name = oldName; st.say ("Couldn't save: " + err); }
 }
 
 void MainComponent::cmdSave (bool saveAs)
