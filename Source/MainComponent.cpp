@@ -271,18 +271,22 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
     leadIn.setTooltip ("Clicks to count you in before recording starts");
     leadIn.onChange = [this] { st.project.countInBars = leadIn.getSelectedId() - 1; st.changed (0, false); };
-    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2); takesSel.addItem ("LOOP (NO MUTE)", 3);
+    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2);
     takesSel.setTooltip ("SINGLE: record one pass of the riff.\n"
                          "LOOP: keep recording pass after pass until you press stop. The first take goes on the armed layer "
-                         "and each extra take on a new layer (muted, so solo one to hear it).\n"
-                         "LOOP (NO MUTE): the same, but the takes aren't muted: you hear each one while you record the next.");
+                         "and each extra take on a new layer. MUTE (next to it) mutes the takes so you only hear the riff; "
+                         "turn it off to hear each take while you record the next.");
     takesSel.onChange = [this]
     {
-        const int id = takesSel.getSelectedId();
-        st.project.loopTakes = id >= 2;
-        st.project.loopMuteTakes = id != 3;
+        st.project.loopTakes = takesSel.getSelectedId() == 2;
         st.changed (0, false);
+        resized();   // MUTE shows next to LOOP
     };
+    ledKey (tLoopMute, Theme::accent);
+    tLoopMute.setClickingTogglesState (false);
+    tLoopMute.setTooltip ("Loop recording: mute the takes (lit) so you only hear the riff, or hear each take while you record "
+                          "the next. Works while you're recording, too: it mutes or unmutes the takes so far. Key: H");
+    tLoopMute.onClick = [this] { setLoopMute (! st.project.loopMuteTakes); };
     engine.onLoopTake = [this] (juce::String riffId, int track, int pass, juce::String id) { loopTake (riffId, track, pass, id); };
     engine.onLoopFinished = [this] (juce::String riffId, int track, int takes) { loopFinished (riffId, track, takes); };
     armSel.onChange = [this] { const int id = armSel.getSelectedId(); st.armed = id == kNoArm ? -1 : id - 1; refresh (R_EDITOR); };
@@ -445,6 +449,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         for (auto& r : st.project.riffs) { for (auto& m : r.mix) m.solo = false; r.drumSolo = false; }
         st.changed (R_EDITOR);
     };
+    addChildComponent (tLoopMute);
     for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll })
         addAndMakeVisible (c);
@@ -554,7 +559,9 @@ void MainComponent::applyRefresh (int f)
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
         leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
-        takesSel.setSelectedId (! p.loopTakes ? 1 : p.loopMuteTakes ? 2 : 3, juce::dontSendNotification);
+        takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
+        tLoopMute.setToggleState (p.loopMuteTakes, juce::dontSendNotification);
+        if (tLoopMute.isVisible() != p.loopTakes) resized();
         bInput.setToggleState (engine.isInputEnabled(), juce::dontSendNotification);
         bMonitor.setToggleState (engine.getMonitor(), juce::dontSendNotification);
     }
@@ -730,6 +737,11 @@ void MainComponent::resized()
             {
                 auto row = pb.removeFromTop (rowH);
                 engraving (row.removeFromLeft (64), label, 12.0f, true);
+                if (cb == &takesSel)
+                {
+                    tLoopMute.setVisible (st.project.loopTakes);
+                    if (st.project.loopTakes) tLoopMute.setBounds (row.removeFromRight (juce::jmin (74, row.getWidth() / 2)).withTrimmedLeft (4));
+                }
                 cb->setBounds (row);
                 pb.removeFromTop (gap);
             }
@@ -1126,6 +1138,29 @@ void MainComponent::loopTake (const juce::String& riffId, int track, int pass, c
     if (engine.isLoopRecording())
         toast.show ("Take " + juce::String (pass + 1) + " recorded" + (pass == 0 ? " on " + layer : juce::String())
                     + " - keep playing, or press stop when you're done");
+}
+
+// MUTE next to TAKES: for the next loop recording, and during one, the takes recorded so far too.
+void MainComponent::setLoopMute (bool mute)
+{
+    st.project.loopMuteTakes = mute;
+    if (engine.isLoopRecording() && loopSession.riffId.isNotEmpty())
+    {
+        loopSession.mute = mute;
+        if (auto* r = st.project.findRiff (loopSession.riffId))
+            for (auto& name : loopSession.newLayers)
+                for (int i = 0; i < st.project.numTracks(); ++i)
+                    if (st.project.tracks[(size_t) i].name == name) r->mix[(size_t) i].mute = mute;
+        engine.setLoopHearTakes (! mute);
+        toast.show (mute ? "Takes muted: you hear the riff without them" : "Hearing your takes while you record the next");
+        st.changed (R_EDITOR | R_RIFFS | R_TRANSPORT);
+    }
+    else
+    {
+        toast.show (mute ? "Loop takes will be muted" : "Loop takes will play while you record the next");
+        st.changed (R_TRANSPORT, false);
+    }
+    Diagnostics::log (juce::String ("Loop takes ") + (mute ? "muted" : "unmuted") + (engine.isLoopRecording() ? " while recording" : ""));
 }
 
 void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
@@ -1638,6 +1673,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
     if (ch == 'm') { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); return true; }
+    if (ch == 'h' && st.project.loopTakes) { setLoopMute (! st.project.loopMuteTakes); return true; }
     if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.project.numTracks())
     {   // the armed layer's number again disarms it
         st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');
@@ -2321,6 +2357,7 @@ void MainComponent::footAction (FootSwitch::Action a)
             }
             break;
         case A::metronome: st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); break;
+        case A::loopMute:  if (st.project.loopTakes) setLoopMute (! st.project.loopMuteTakes); break;
         case A::count: break;
     }
 }

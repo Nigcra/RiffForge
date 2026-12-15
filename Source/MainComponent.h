@@ -159,6 +159,8 @@ private:
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
+    juce::TextButton tLoopMute { "MUTE" };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording
+    void setLoopMute (bool mute);
     juce::TextEditor notes;
     RiffProgress progress { st };
     juce::OwnedArray<juce::TextButton> tabButtons;

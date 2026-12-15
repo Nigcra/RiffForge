@@ -829,9 +829,16 @@ void AudioEngine::harvestLoop (bool final)
                                std::make_shared<juce::AudioBuffer<float>> (std::move (dry)) };
         const int pass = recLoopPasses++;
         if (onLoopTake) onLoopTake (recRiffId, recTrack, pass, id);
-        if (pass == 0 && recHearTakes) recMuted.store (-1);    // LOOP (NO MUTE): play take 1 back under the next ones
+        if (pass == 0 && recHearTakes.load()) recMuted.store (-1);    // MUTE off: play take 1 back under the next ones
         if (! whole) return;
     }
+}
+
+void AudioEngine::setLoopHearTakes (bool hear)
+{
+    recHearTakes.store (hear);
+    if (recLoop && recActive.load() && recLoopPasses > 0)
+        recMuted.store (hear ? -1 : recTrack);   // take 1 is on the armed layer, kept silent while muted
 }
 
 void AudioEngine::setLoopRiff (const juce::String& id)

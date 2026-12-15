@@ -170,6 +170,8 @@ public:
     bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false,
                  juce::int64 punchFrom = -1, juce::int64 punchTo = -1);
     bool isLoopRecording() const { return recLoop && recActive.load(); }
+    // MUTE flipped during loop recording: whether the takes already recorded play under the next.
+    void setLoopHearTakes (bool hear);
 
     // ---- re-amping
     // HEAR IT: while the riff loops, layer `track` plays its dry guitar through the AMP RACK and
@@ -338,7 +340,7 @@ private:
     std::atomic<juce::int64> recWritten { 0 };     // samples written to the ring so far
     juce::int64 recLat = 0;
     int recLoopPasses = 0;                         // message thread: passes handed over
-    bool recHearTakes = false;
+    std::atomic<bool> recHearTakes { false };
     std::atomic<int> recMuted { -1 };              // the layer kept silent while recording (-1: none)
     void harvestLoop (bool final);
 

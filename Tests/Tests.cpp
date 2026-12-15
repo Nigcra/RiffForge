@@ -1679,9 +1679,11 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     }
 
-    // ---- LOOP (NO MUTE): take 1 plays back while take 2 records; with LOOP it stays silent
-    for (const bool hear : { false, true })
+    // ---- LOOP with MUTE off: take 1 plays back while take 2 records; with MUTE it stays silent.
+    // flip: MUTE is pressed during pass 2, before take 1's note comes round again.
+    for (const auto [startHear, flip] : { std::pair<bool, bool> { false, false }, { true, false }, { false, true }, { true, true } })
     {
+        const bool hear = flip ? ! startHear : startHear;   // what pass 2 should sound like
         AudioEngine eng;
         FakeDevice dev;
         Project proj = Project::createDemo();
@@ -1699,14 +1701,14 @@ int main (int argc, char** argv)
         eng.onLoopTake = [&] (juce::String, int t, int pass, juce::String id)
         {
             if (pass == 0) proj.riffs[0].takes[(size_t) t] = id;
-            else proj.addTakeLayer (proj.riffs[0], t, pass + 1, id, ! hear);
+            else proj.addTakeLayer (proj.riffs[0], t, pass + 1, id, ! startHear);
             eng.projectChanged();
         };
         // silence the other layers so only the takes can sound
         for (int t = 0; t < proj.numTracks(); ++t) if (t != 1) proj.riffs[0].takes[(size_t) t] = {};
         eng.projectChanged();
         juce::String err;
-        CHECK (eng.record (1, proj.riffs[0].id, err, true, hear), "loop (no mute) recording starts " + err);
+        CHECK (eng.record (1, proj.riffs[0].id, err, true, startHear), "loop (no mute) recording starts " + err);
         const juce::int64 lat = dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();
         juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
         float pass2Peak = 0;
@@ -1715,15 +1717,17 @@ int main (int argc, char** argv)
             inBuf.clear();
             const juce::int64 hit = 24000 + lat;                // only pass 1 has a note
             if (hit >= clock && hit < clock + 256) for (int ch = 0; ch < 2; ++ch) inBuf.setSample (ch, (int) (hit - clock), 0.8f);
+            if (flip && clock == 110080) eng.setLoopHearTakes (hear);   // pass 1 is handed over by now; its note is at 120000
             eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
             if ((clock / 256) % 16 == 0) eng.tickForTesting();
-            if (clock >= 96000 && clock < 96000 * 2) pass2Peak = std::max (pass2Peak, outBuf.getMagnitude (0, 0, 256));
+            if (clock >= 112000 && clock < 96000 * 2) pass2Peak = std::max (pass2Peak, outBuf.getMagnitude (0, 0, 256));
         }
         eng.stop();
         CHECK (hear ? pass2Peak > 0.1f : pass2Peak < 0.01f,
-               juce::String (hear ? "loop (no mute): take 1 plays while take 2 records" : "loop: take 1 stays silent while take 2 records")
+               juce::String (flip ? (hear ? "loop: MUTE turned off while recording, take 1 plays under take 2" : "loop: MUTE turned on while recording, take 1 goes silent")
+                                  : hear ? "loop (no mute): take 1 plays while take 2 records" : "loop: take 1 stays silent while take 2 records")
                + " (" + juce::String (pass2Peak, 3) + ")");
-        if (hear)
+        if (hear && ! flip)
         {
             const int last = proj.numTracks() - 1;
             CHECK (! proj.riffs[0].mix[(size_t) last].mute, "loop (no mute): the new take layer isn't muted");
