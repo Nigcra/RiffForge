@@ -180,6 +180,20 @@ int main (int argc, char** argv)
         auto im = RiffWorks::importSong (juce::File (argv[2]), err);
         if (! im) { std::cout << err << "\n"; return 1; }
         std::cout << im->log.joinIntoString ("\n") << "\nimported in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 << " s\n";
+        if (std::getenv ("RF_LEVELS") != nullptr)   // each riff's drums and guitars, as RiffForge plays them
+            for (auto& r : im->project.riffs)
+            {
+                auto rms = [] (const juce::AudioBuffer<float>& b, int n) { double e = 0; for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) e += (double) b.getSample (c, i) * b.getSample (c, i); return 10 * std::log10 (e / (2.0 * n) + 1e-12); };
+                juce::AudioBuffer<float> d, g, sum;
+                const int n = (int) (im->project.riffSeconds (r) * 44100);
+                renderOffline (im->project, { r.id }, -2, 44100, d);
+                sum.setSize (2, n); sum.clear();
+                for (int t = 0; t < im->project.numTracks(); ++t)
+                    if (r.takes[(size_t) t].isNotEmpty() && renderOffline (im->project, { r.id }, t, 44100, g))
+                        for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, g, c, 0, juce::jmin (n, g.getNumSamples()));
+                std::cout << "LEVELS " << r.name << ": drums " << juce::String (rms (d, juce::jmin (n, d.getNumSamples())), 1) << " dB, guitars " << juce::String (rms (sum, n), 1)
+                          << " dB, drum volume " << r.drumVolume << ", intensity " << r.drums.intensity << (r.drums.enabled ? "" : " (off)") << "\n";
+            }
         juce::AudioBuffer<float> out; juce::String e;
         if (! renderOffline (im->project, im->project.songSegments(), -1, 44100, out)) { std::cout << "render failed\n"; return 1; }
         const juce::File dest (argv[3]);
@@ -3459,7 +3473,7 @@ int main (int argc, char** argv)
                 "@recorder.layer0\":\"a0.psi\"\r\n@recorder.layer0.fullpath\":\"C:\\\\Users\\\\someone\\\\RiffWorks\\\\riffs\\\\riffA\\\\a0.psi\"\r\n"
                 "@layer0.gain.gain\":0.500000\r\n@layer0.Panner.pan.pan\":-1.000000\r\n@layer0.icon\":\"Guitar_Rhythm.png\"\r\n@layer0.mute\":\"off\"\r\n"
                 "@recorder.layer1\":\"a1.psf\"\r\n@recorder.layer1.fullpath\":\"riffs/riffA/a1.psf\"\r\n@layer1.gain.gain\":1.500000\r\n@layer1.mute\":\"on\"\r\n"
-                "@drumbay.drummer.power\":\"on\"\r\n@drumbay.Drummer\":\"SubmersibleMusic.MattSorum-MetalHead\"\r\n@drumbay.Part\":\"Verse\"\r\n@drumbay.drummer.Intensity\":80.000000\r\n");
+                "@drumbay.drummer.power\":\"on\"\r\n@drumbay.Drummer\":\"SubmersibleMusic.MattSorum-MetalHead\"\r\n@drumbay.Part\":\"Verse\"\r\n@drumbay.drummer.Intensity\":80.000000\r\n@drumbay.drummer.Gain\":0.750000\r\n");
             // riff B: 300 BPM, 66 bars of 1 (longer than RiffForge's 64-bar riffs), no drums
             const int bBar = (int) (60.0 / 300 * sr), bLen = 66 * bBar;
             s.data["riffs/riffB/b0.psi"] = int16Stereo ([bBar] (int i, int) { return (float) (i / bBar) / 100.0f; }, bLen);   // each bar a different level
@@ -3494,8 +3508,9 @@ int main (int argc, char** argv)
                            && std::abs (t1.audio->getSample (0, 777) - 1.5f * 0.2f * std::sin (777 * 0.05f)) < 1e-4f;
                 }
                 CHECK (audioOk, "riffworks: 16-bit and 32-bit float takes read sample for sample (found by file name when the path is from another computer)");
-                CHECK (a.drums.enabled && a.drums.patternId == "rf:metal" && std::abs (a.drums.intensity - 0.8f) < 1e-4f && a.notes.contains ("MattSorum-MetalHead"),
-                       "riffworks: InstantDrummer becomes a pattern in its style, as hard as it played, and the riff's notes say so");
+                CHECK (a.drums.enabled && a.drums.patternId == "rf:metal" && std::abs (a.drums.intensity - (0.35f + 0.3f * 0.8f)) < 1e-4f && a.notes.contains ("MattSorum-MetalHead"),
+                       "riffworks: InstantDrummer becomes a pattern in its style (a little harder for a high intensity), and the riff's notes say so");
+                CHECK (a.drumVolume >= 1.1f * 0.75f - 1e-3f && a.drumVolume <= 1.2f, "riffworks: the drums keep InstantDrummer's volume (" + juce::String (a.drumVolume, 3) + ")");
                 CHECK (! p.riffs[1].drums.enabled && p.riffs[1].bars == 64 && p.riffs[2].bars == 2 && p.riffs[1].name == "riffB (1/2)", "riffworks: a riff past 64 bars is split");
                 bool splitAudio = p.riffs[2].takes[0].isNotEmpty();
                 if (splitAudio) splitAudio = std::abs (p.takes.at (p.riffs[2].takes[0]).audio->getSample (0, 10) - 0.64f) < 1e-3f;
@@ -3561,6 +3576,8 @@ int main (int argc, char** argv)
                 };
                 std::cout << "      transcribed: kick " << PatternText::encode (d.pattern[Lane::kick]) << " snare " << PatternText::encode (d.pattern[Lane::snare])
                           << " hats " << PatternText::encode (d.pattern[Lane::chh]) << " ride " << PatternText::encode (d.pattern[Lane::ride]) << "\n";
+                CHECK (std::abs (20.0f * std::log10 (im->project.riffs[0].drumVolume / 0.4f)) < 1.5f,
+                       "riffworks: transcribed drums play about as loud as they were in the bounce (" + juce::String (im->project.riffs[0].drumVolume, 3) + ", played at 0.4)");
                 CHECK (d.enabled && d.patternId == "riffworks:drums" && agree (Lane::kick, Lane::kick) >= 0.99f && agree (Lane::snare, Lane::snare) >= 0.99f,
                        "riffworks: the bounce's kick and snare are transcribed exactly, with the guitars taken away");
                 const float hats = juce::jmax (agree (Lane::chh, Lane::chh), agree (Lane::chh, Lane::ride));

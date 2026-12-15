@@ -5,6 +5,7 @@
 #include "RiffWorks.h"
 #include "DrumPatterns.h"
 #include "DrumTranscriber.h"
+#include "Engine.h"
 
 namespace RiffWorks
 {
@@ -136,6 +137,7 @@ struct RwRiff
     bool drumsOn = false;
     juce::String drummer, part;
     float intensity = 0.5f;
+    float drumGain = 1;          // InstantDrummer's volume
     double samplesPerBar() const { return beats * 60.0 / tempo * sampleRate; }
     double lengthSamples() const { return bars * samplesPerBar(); }
     bool isBounce() const
@@ -251,6 +253,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
     r.drummer = get ("drumbay.Drummer");
     r.part = get ("drumbay.Part");
     if (auto i = get ("drumbay.drummer.Intensity"); i.isNotEmpty()) r.intensity = juce::jlimit (0.0f, 1.0f, (float) i.getDoubleValue() / 100.0f);
+    if (auto g = get ("drumbay.drummer.Gain"); g.isNotEmpty()) r.drumGain = juce::jlimit (0.0f, 8.0f, (float) g.getDoubleValue());
     if (r.drummer == "None" || r.drummer.isEmpty()) r.drumsOn = false;
     return r;
 }
@@ -313,7 +316,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                  + (l.mute ? ", muted" : "") + (l.solo ? ", solo" : "") + (l.startOffset != 0 ? ", starts at " + juce::String (l.startOffset) : juce::String())
                  + (l.icon.isNotEmpty() ? ", icon " + l.icon : juce::String()));
         log ("  InstantDrummer: " + juce::String (r.drumsOn ? "on" : "off") + ", " + (r.drummer.isEmpty() ? juce::String ("none") : r.drummer)
-             + (r.part.isNotEmpty() ? ", part " + r.part : juce::String()) + ", intensity " + juce::String (r.intensity * 100.0f, 0));
+             + (r.part.isNotEmpty() ? ", part " + r.part : juce::String()) + ", intensity " + juce::String (r.intensity * 100.0f, 0) + ", volume " + juce::String (r.drumGain, 3));
     }
     if (riffs.empty()) { error = fileName + " has no riffs in it."; return std::nullopt; }
 
@@ -392,6 +395,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
 
     // ---------------------------------------------------------------- drums from the bounce
     std::map<juce::String, DrumPattern> transcribed;
+    std::map<juce::String, double> bounceDrumRms;   // how loud a riff's drums are in the bounce (without the master volume)
     if (bounceId.isNotEmpty() && audio[riffs[bounceId].layers[0].path] != nullptr)
     {
         say (0.45f, "Finding the drums in the song's bounce");
@@ -432,6 +436,15 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             note ("The song has a bounce (" + riffs[bounceId].title + ") that doesn't match its riffs, so the drums couldn't be taken from it.");
         else
         {
+            for (auto& [id, r] : riffs)
+            {
+                if (! r.drumsOn) continue;
+                double e = 0; juce::int64 count = 0;
+                for (auto& ed : edits)
+                    if (ed.riff == id)
+                        for (juce::int64 i = ed.start; i < juce::jmin (n, ed.start + ed.length); ++i) { e += (double) residual[(size_t) i] * residual[(size_t) i]; ++count; }
+                if (count > 0 && masterGain > 1e-6f) bounceDrumRms[id] = std::sqrt (e / (double) count) / masterGain;
+            }
             float peak = 0;
             for (auto v : residual) peak = juce::jmax (peak, std::abs (v));
             if (peak > 1e-6f) for (auto& v : residual) v *= 0.8f / peak;
@@ -560,7 +573,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             for (auto& l : rw.layers)
             {
                 if (l.index >= numLayers) continue;
-                const float g = l.gain * rw.riffGain * masterGain;
+                // (the master volume was the whole song's, drums too: it doesn't change the balance, so it's left out)
+                const float g = l.gain * rw.riffGain;
                 // RiffForge's volume goes to 1.2; louder than that is put into the take itself
                 const float level = g > 1.2f ? g : 1.0f;
                 auto take = takeFor (l, from, length, level);
@@ -587,7 +601,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 pat.id = "riffworks:drums";
                 pat.genre = matched ? matched->genre : juce::String ("Rock");
                 pat.applyTo (d, rw.beats);
-                d.intensity = 0.5f;   // as it was played
+                d.intensity = 0.5f;          // as it was played
+                d.crashOnStart = false;      // its crashes are in the transcription, where they were played
                 drumNote = "Drums: transcribed from the song's bounce (InstantDrummer " + drummerLabel (rw) + ").";
                 if (piece == 0) ++im.drumsFromBounce;
             }
@@ -596,7 +611,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 if (auto pat = DrumPatterns::get().find (matchPattern (rw.drummer, rw.part, rw.beats)))
                 {
                     pat->applyTo (d, rw.beats);
-                    d.intensity = rw.intensity;
+                    // InstantDrummer's intensity picked busier or calmer grooves, not how hard they're hit:
+                    // a little of it carries over, so a low setting doesn't leave the drummer whispering
+                    d.intensity = 0.35f + 0.3f * rw.intensity;
                     d.fill = rw.part.containsIgnoreCase ("fill");
                     if (rw.drumsOn)
                         drumNote = countIn ? "Drums: InstantDrummer played a count-in here (" + drummerLabel (rw) + "), so the Virtual Drummer is off."
@@ -605,6 +622,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 }
             }
             d.enabled = rw.drumsOn && ! countIn;
+            // InstantDrummer's volume. 1.0 there is about 1.1 here: measured on a song with a bounce, where
+            // the drums' real level is known (set from the bounce below, when there is one).
+            r.drumVolume = 1.1f * rw.drumGain * rw.riffGain;
             if (drumNote.isNotEmpty()) r.notes = r.notes.isEmpty() ? drumNote : r.notes + "\n" + drumNote;
             log ("RiffForge riff \"" + r.name + "\": " + juce::String (r.bpm) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beatsPerBar) + ", "
                  + juce::String (r.numTakes()) + (r.numTakes() == 1 ? " take" : " takes") + ", drums " + (d.enabled ? d.style + " (" + d.patternId + ")" : juce::String ("off")));
@@ -642,6 +662,73 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     if (offsets) note ("Some song blocks started partway into their riff; they start at the riff's beginning now.");
     if (p.song.empty()) p.song.push_back ({ p.riffs.front().id, 1 });
     p.normalise();
+
+    // Drums transcribed from the bounce play as loud as they were in it. Other drums keep
+    // InstantDrummer's volume, but never far under the guitars: in RiffWorks' own mixes they sat
+    // 4 to 14 dB under them, so a drummer more than 12 dB under is brought up to that.
+    for (auto& [rwId, ids] : riffIds)
+    {
+        auto& rw = riffs[rwId];
+        const auto bounced = bounceDrumRms.find (rwId);
+        const bool fromBounce = bounced != bounceDrumRms.end() && transcribed.count (rwId);
+        double guitars = 0;
+        if (! fromBounce)
+        {
+            const auto m = riffMix (rw);
+            double e = 0;
+            for (auto v : m) e += (double) v * v;
+            guitars = m.empty() ? 0.0 : std::sqrt (e / (double) m.size());
+        }
+        for (auto& rid : ids)
+        {
+            auto* r = p.findRiff (rid);
+            if (r == nullptr || ! r->drums.enabled) continue;
+            const float was = r->drumVolume;
+            r->drumVolume = 1.0f;
+            juce::AudioBuffer<float> b;
+            double atOne = 0;
+            if (renderOffline (p, { rid }, -2, rw.sampleRate, b))
+            {
+                const int len = juce::jmin (b.getNumSamples(), (int) (p.riffSeconds (*r) * rw.sampleRate));
+                double e = 0;
+                for (int i = 0; i < len; ++i) { const double m = 0.5 * (b.getSample (0, i) + b.getSample (1, i)); e += m * m; }
+                atOne = len > 0 ? std::sqrt (e / len) : 0.0;
+            }
+            r->drumVolume = was;
+            if (atOne <= 1e-6) continue;
+            if (fromBounce)
+            {
+                r->drumVolume = (float) (bounced->second / atOne);
+                log ("Drum volume in " + r->name + ": " + juce::String (r->drumVolume, 3) + " (as loud as in the bounce)");
+            }
+            else if (guitars > 1e-6)
+            {
+                const double under = 20.0 * std::log10 (guitars / (atOne * was));
+                if (under > 12.0) r->drumVolume = (float) (guitars * std::pow (10.0, -12.0 / 20.0) / atOne);
+                log ("Drum volume in " + r->name + ": " + juce::String (r->drumVolume, 3) + " (InstantDrummer's " + juce::String (rw.drumGain, 3) + ", "
+                     + juce::String (under, 1) + " dB under the guitars" + (under > 12.0 ? ", brought up to 12 dB under)" : ")"));
+            }
+        }
+    }
+    // RiffForge's volumes go to 1.2. When the drums need more, everything comes down together
+    // (the balance is what matters), and layers past 1.2 get the rest in their takes.
+    {
+        float loudest = 0;
+        for (auto& r : p.riffs) loudest = juce::jmax (loudest, r.drumVolume);
+        if (loudest > 1.2f)
+        {
+            const float k = 1.2f / loudest;
+            log ("Drums need more than RiffForge's loudest volume: everything turned down by " + juce::String (20.0 * std::log10 (k), 1) + " dB to keep the balance");
+            std::set<juce::String> scaled;
+            for (auto& r : p.riffs)
+            {
+                r.drumVolume *= k;
+                for (int t = 0; t < (int) r.mix.size(); ++t)
+                    if (r.takes[(size_t) t].isNotEmpty()) r.mix[(size_t) t].volume *= k;
+            }
+        }
+        for (auto& r : p.riffs) r.drumVolume = juce::jlimit (0.0f, 1.2f, r.drumVolume);
+    }
     {
         juce::StringArray names;
         for (auto& t : p.tracks) names.add (t.name);
