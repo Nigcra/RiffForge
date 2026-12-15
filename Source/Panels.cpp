@@ -1808,7 +1808,10 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow })
-        addAndMakeVisible (c);
+        settingsBody.addAndMakeVisible (c);
+    settingsView.setViewedComponent (&settingsBody, false);
+    settingsView.setScrollBarsShown (true, false);
+    addAndMakeVisible (settingsView);
     updateDiagnostics();     // after addAndMakeVisible: SHOW LOG FILE only appears once there's a file
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
@@ -1912,6 +1915,10 @@ void SetupPanel::resized()
     selView.setBounds (left);
     selector->setSize (left.getWidth() - 12, juce::jmax (360, selector->getHeight()));
     r.removeFromLeft (28);
+    settingsView.setBounds (r);
+    const bool scrolls = r.getHeight() < settingsHeight;
+    settingsBody.setSize (r.getWidth() - (scrolls ? settingsView.getScrollBarThickness() + 4 : 0), juce::jmax (r.getHeight(), settingsHeight));
+    r = settingsBody.getLocalBounds();
     auto col1 = r.removeFromLeft (r.getWidth() / 2 - 10);
     inHead.setBounds (col1.removeFromTop (22));
     auto row = col1.removeFromTop (30);
@@ -1941,7 +1948,7 @@ void SetupPanel::resized()
     offsetLabel.setBounds (orow.removeFromLeft (90));
     offset.setBounds (orow.removeFromLeft (260));
     r.removeFromTop (8);
-    help.setBounds (r.removeFromTop (juce::jmin (r.getHeight(), 130)));
+    help.setBounds (r.removeFromTop (130));
     r.removeFromTop (14);
     diagHead.setBounds (r.removeFromTop (22));
     diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));

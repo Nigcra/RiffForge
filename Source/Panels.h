@@ -191,6 +191,11 @@ private:
     AppState& st;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     juce::Viewport selView;
+    // Everything right of the device selector: it scrolls when the window is too short to show it
+    // all (small screens, or Windows display scaling), rather than cutting off what's at the bottom.
+    juce::Component settingsBody;
+    juce::Viewport settingsView;
+    static constexpr int settingsHeight = 410;
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;
