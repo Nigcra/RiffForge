@@ -214,6 +214,19 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    // --render <song.riffforge> <only> <out.wav>: the whole song (-1), one layer (0..), drums (-2) or bass (-3), 44.1 kHz.
+    if (argc == 5 && juce::String (argv[1]) == "--render")
+    {
+        juce::ScopedJuceInitialiser_GUI init;
+        Project p; juce::String err;
+        if (! loadProjectFile (p, juce::File (argv[2]), err)) { std::cout << err << "\n"; return 1; }
+        juce::AudioBuffer<float> out;
+        if (! renderOffline (p, p.songSegments(), juce::String (argv[3]).getIntValue(), 44100, out)) { std::cout << "render failed\n"; return 1; }
+        juce::String e;
+        Export::write (out, 44100, juce::File (argv[4]), Export::Format::wav24, e);
+        std::cout << "written " << out.getNumSamples() << " samples " << e << "\n";
+        return 0;
+    }
     // --pattern-demo <out.mp3> <id:bpm> ...: plays drum patterns one after another (4 bars each), on Black Pearl.
     if (argc >= 4 && juce::String (argv[1]) == "--pattern-demo")
     {

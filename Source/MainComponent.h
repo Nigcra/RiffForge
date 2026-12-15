@@ -93,6 +93,13 @@ private:
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
     void importRiffWorks (const juce::File&, bool asRiffs);
     void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
+    static juce::String importMessage (const RiffWorks::Import&);
+public:
+    // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
+    bool importRiffWorksForTesting (const juce::File&);
+    std::unique_ptr<juce::Component> importSummaryForTesting();
+private:
+    std::shared_ptr<const RiffWorks::Import> lastImportForTesting;
     bool importing = false;
     void loadProject (Project&& p, const juce::File& f);
     void createRiff();

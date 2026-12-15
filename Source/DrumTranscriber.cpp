@@ -329,6 +329,37 @@ MidiDrums::Performance transcribe (const std::vector<Segment>& segments, double 
     return perf;
 }
 
+void fillHiddenTime (DrumPattern& p)
+{
+    // A snare (and a kick's click) hides a hi-hat or ride played with it, so a steady 8th-note
+    // hat often comes out with gaps on the backbeat. When a cymbal clearly keeps time on a grid
+    // (most of the grid played, little off it), it's put back where another drum was hit.
+    const int n = p.length();
+    for (int lane : { (int) Lane::chh, (int) Lane::ride })
+    {
+        auto& c = p.steps[(size_t) lane];
+        if ((int) c.size() != n || n == 0) continue;
+        for (int every : { 1, 2, 4 })
+        {
+            int on = 0, slots = 0, off = 0, total = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                const bool hit = c[(size_t) i] != 0;
+                total += hit;
+                if (i % every == 0) { ++slots; on += hit; } else off += hit;
+            }
+            if (total == 0 || on * 10 < slots * 6 || off * 5 > total) continue;   // under 60% of the grid, or over 20% off it
+            for (int i = 0; i < n; i += every)
+            {
+                const bool masked = p.steps[Lane::snare][(size_t) i] != 0 || p.steps[Lane::kick][(size_t) i] != 0;
+                const bool crashed = p.steps[Lane::crash][(size_t) i] != 0;
+                if (c[(size_t) i] == 0 && masked && ! crashed) c[(size_t) i] = Step::hit;
+            }
+            break;
+        }
+    }
+}
+
 std::optional<DrumPattern> toPattern (const MidiDrums::Performance& perf, int beatsPerBar)
 {
     if (perf.hits.size() < 4) return std::nullopt;
@@ -336,6 +367,7 @@ std::optional<DrumPattern> toPattern (const MidiDrums::Performance& perf, int be
     const auto loop = MidiDrums::findLoop (grid, 4);
     auto p = MidiDrums::cut (grid, loop);
     p.beats = beatsPerBar;
+    fillHiddenTime (p);
     if (p.hitCount() < 2) return std::nullopt;
     return p;
 }

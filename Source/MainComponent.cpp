@@ -1823,19 +1823,47 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs)
     });
 }
 
-void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
+juce::String MainComponent::importMessage (const RiffWorks::Import& im)
 {
-    juce::String msg = im->summary();
-    if (! im->notes.isEmpty())
+    juce::String msg = im.summary();
+    if (! im.notes.isEmpty())
     {
         msg << "\n\nGood to know:";
-        for (auto& n : im->notes) msg << "\n  - " << n;
+        for (auto& n : im.notes) msg << "\n  - " << n;
     }
     msg << "\n\nYour RiffWorks file hasn't been changed. Save to keep this as a RiffForge song."
-        << "\n\nSomething not right? SAVE IMPORT LOG puts a text file on your Desktop with what was read from the song "
+        << "\n\nSomething not right? Save import log puts a text file on your Desktop with what was read from the song "
            "(its settings and file names, no audio) to send with a bug report.";
+    return msg;
+}
+
+bool MainComponent::importRiffWorksForTesting (const juce::File& f)
+{
+    juce::String err;
+    auto im = RiffWorks::importSong (f, err);
+    if (! im) return false;
+    auto keep = std::make_shared<RiffWorks::Import> (*im);
+    keep->project = {};
+    loadProject (std::move (im->project), {});
+    st.dirty = true;
+    updateTitle();
+    lastImportForTesting = keep;
+    return true;
+}
+
+std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
+{
+    if (lastImportForTesting == nullptr) return nullptr;
+    return std::unique_ptr<juce::Component> (getLookAndFeel().createAlertWindow ("Imported from RiffWorks", importMessage (*lastImportForTesting),
+                                                                                 "Save now", "Save import log", "Later",
+                                                                                 juce::MessageBoxIconType::NoIcon, 3, this));
+}
+
+void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
+{
+    const auto msg = importMessage (*im);
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                     .withIconType (juce::MessageBoxIconType::InfoIcon)
+                                     .withIconType (juce::MessageBoxIconType::NoIcon)
                                      .withTitle ("Imported from RiffWorks")
                                      .withMessage (msg)
                                      .withButton ("Save now")

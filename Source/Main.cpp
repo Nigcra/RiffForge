@@ -120,6 +120,8 @@ public:
                 for (auto s : Theme::allStyles()) if ((int) s == id) window->main->setThemeForTesting (s);
                 if (arg == "--theme=modern") window->main->setThemeForTesting (Theme::Style::modernDark);
             }
+            if (arg.startsWith ("--import-rws=") && window && window->main)   // a RiffWorks song instead of the one opened
+                window->main->importRiffWorksForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()));
             if (arg.startsWith ("--riff=") && window && window->main)
             {
                 const auto name = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");
@@ -260,6 +262,8 @@ public:
                 save (*box, "foot_switch.png");
                 box->setLookAndFeel (nullptr);
             }
+            if (auto summary = window->main->importSummaryForTesting())
+                save (*summary, "import_summary.png");   // after --import-rws
             {
                 // a punch-in range on the riff tape
                 auto& st = window->main->stateForTesting();
