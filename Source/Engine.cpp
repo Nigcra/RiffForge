@@ -1001,6 +1001,54 @@ int AudioEngine::roundTripLatency() const
     return lat;
 }
 
+juce::String AudioEngine::latencyReport (int extraOffsetMs, juce::AudioIODevice* device)
+{
+    juce::String r ("Latency:\n");
+    auto* dev = device != nullptr ? device : deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr) return r + "  no audio device open\n";
+    const double sr = juce::jmax (1.0, dev->getCurrentSampleRate());
+    auto ms = [sr] (int samples) { return juce::String (samples * 1000.0 / sr, 1) + " ms"; };
+    auto part = [&] (int samples) { return juce::String (samples) + " samples (" + ms (samples) + ")"; };
+    const auto type = dev->getTypeName();
+    const int in = dev->getInputLatencyInSamples(), out = dev->getOutputLatencyInSamples(), buffer = dev->getCurrentBufferSizeSamples();
+    r << "  driver (" << type << ", \"" << dev->getName() << "\"): input " << part (in) << " + output " << part (out)
+      << "; buffer " << part (buffer) << " at " << juce::String ((int) sr) << " Hz\n";
+    const int rack = rackProc != nullptr ? rackProc->getLatencySamples() : 0;
+    r << "  amp rack: " << part (rack) << "\n";
+    int plugins = 0;
+    juce::StringArray rows;
+    for (auto& s : slots)
+    {
+        if (s.node == nullptr) continue;
+        auto* p = s.node->getProcessor();
+        const bool inLine = p->getTotalNumInputChannels() > 0 && p->getTotalNumOutputChannels() > 0;
+        const int l = p->getLatencySamples();
+        if (! s.bypassed && inLine) plugins += l;
+        rows.add ("    " + s.desc.name + " (" + s.desc.pluginFormatName + "): " + part (l)
+                  + (s.bypassed ? ", bypassed (not counted)" : ! inLine ? ", not in the guitar's path (not counted)" : ""));
+    }
+    r << "  plugins: " << (rows.isEmpty() ? juce::String ("none") : part (plugins)) << "\n";
+    if (! rows.isEmpty()) r << rows.joinIntoString ("\n") << "\n";
+    const int heard = in + out + rack + plugins;
+    const int moved = juce::jmax (0, roundTripLatency() + (int) std::lround (extraOffsetMs * sr / 1000.0));
+    r << "  you hear yourself about " << ms (heard) << " after you play (driver + amp rack + plugins, as reported)\n";
+    r << "  takes are moved " << ms (moved) << " earlier: the round trip " << ms (roundTripLatency()) << ", "
+      << (extraOffsetMs >= 0 ? "+" : "") << extraOffsetMs << " ms extra offset\n";
+    // what to look at first
+    juce::StringArray hints;
+    if (type.containsIgnoreCase ("DirectSound"))
+        hints.add ("DirectSound is the slowest Windows driver: the interface's ASIO driver or Windows Audio (Exclusive Mode) is much lower");
+    else if (type.containsIgnoreCase ("Windows Audio") && ! type.containsIgnoreCase ("Exclusive") && ! type.containsIgnoreCase ("Low Latency"))
+        hints.add ("Windows Audio (shared mode) adds delay that the driver doesn't report: the interface's ASIO driver or Windows Audio (Exclusive Mode) is lower");
+    if (buffer >= 512) hints.add ("the buffer is large (" + juce::String (buffer) + " samples): 128 or 256 is usual for playing live");
+    if (std::abs (extraOffsetMs) >= 20)
+        hints.add ("the extra offset is large (" + juce::String (extraOffsetMs) + " ms): takes land that much " + (extraOffsetMs < 0 ? "later" : "earlier") + " than the driver's numbers say");
+    if (plugins + rack > (int) (0.010 * sr)) hints.add ("the amp rack and plugins add " + ms (plugins + rack) + " to what you hear");
+    if (dev->getXRunCount() > 0) hints.add (juce::String (dev->getXRunCount()) + " dropouts so far: the buffer may be too small for this computer");
+    for (auto& h : hints) r << "  ! " << h << "\n";
+    return r;
+}
+
 juce::StringArray AudioEngine::activeInputNames()
 {
     juce::StringArray out;

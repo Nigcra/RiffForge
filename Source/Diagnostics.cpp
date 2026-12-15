@@ -86,6 +86,8 @@ juce::String whatItCollects()
            "  - The audio drivers and every audio device your computer lists, by the names your system gives them "
            "(these can include your name, like \"Alex's AirPods\")\n"
            "  - The audio device RiffForge is using: sample rate, buffer size, channels and latency, each time it opens or changes\n"
+           "  - Where the delay comes from: the driver, the buffer, the amp rack and each plugin (by name), the extra offset, "
+           "and how late you hear yourself, when the device changes, when recording starts and when you set the offset\n"
            "  - What the audio device settings on this page show, and RiffForge's theme, panel and glow settings and window size\n"
            "  - When recording starts and stops, with the TAKES, LEAD IN and input settings, and any error\n\n"
            "It does not record any audio, your songs or their names, or anything you type. "

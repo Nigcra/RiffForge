@@ -1241,6 +1241,12 @@ int main (int argc, char** argv)
         CHECK (started, "record starts " + err);
         const int rt = eng.roundTripLatency();
         CHECK (rt >= 250, "round-trip latency includes driver latency (" + juce::String (rt) + " samples)");
+        {
+            const auto rep = eng.latencyReport (-50, &dev);
+            CHECK (rep.contains ("input " + juce::String (dev.getInputLatencyInSamples()) + " samples") && rep.contains ("takes are moved")
+                   && rep.contains ("you hear yourself about") && rep.contains ("extra offset is large (-50 ms): takes land that much later"),
+                   "diagnostics: the latency breakdown has the driver's numbers, how late you hear yourself, and a large offset flagged");
+        }
         // The player "hears" beat 2 (sample 24000 of the riff) and plays a click that reaches the input the
         // driver's latency later; the rack then adds its own (fixed) delay, which RiffForge also takes off.
         const juce::int64 hitAt = 24000 + dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();

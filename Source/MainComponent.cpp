@@ -1091,7 +1091,8 @@ void MainComponent::toggleRecord()
     Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
-                      + (ok ? juce::String() : " - " + err));
+                      + (ok ? juce::String() : " - " + err)
+                      + (Diagnostics::isOn() ? "\n" + engine.latencyReport (st.project.latencyOffsetMs) : juce::String()));
     if (! ok) st.say (err);
     else if (punching) pendingPunch = { st.selRiff, punchFrom, punchTo };
 }

@@ -219,6 +219,9 @@ public:
     float getInputGain() const { return inputGain.load(); }
     int readTuner (float* dest, int max);
     int roundTripLatency() const;    // samples, as reported by the driver + plugins
+    // For the diagnostic log: each part of the delay (driver, buffer, amp rack, every plugin), how
+    // late you hear yourself, how far takes are moved, and anything in that likely to cause trouble.
+    juce::String latencyReport (int extraOffsetMs, juce::AudioIODevice* device = nullptr);   // (default: the open device)
     double getSampleRate() const { return sampleRate.load(); }
     juce::StringArray activeInputNames();
 

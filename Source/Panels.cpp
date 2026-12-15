@@ -1762,6 +1762,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
     offset.setTextValueSuffix (" ms");
     offset.onValueChange = [this] { st.project.latencyOffsetMs = (int) offset.getValue(); st.changed (0, false); };
+    offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.project.latencyOffsetMs)); };
     offsetLabel.setText ("Extra offset", juce::dontSendNotification);
     latInfo.setColour (juce::Label::textColourId, Theme::text);
     help.setColour (juce::Label::textColourId, Theme::muted);
@@ -1871,6 +1872,7 @@ void SetupPanel::logDeviceSoon (const juce::String& why)
     {
         if (safe == nullptr || ! Diagnostics::isOn()) return;
         Diagnostics::log (why + "\n" + Diagnostics::audioReport (safe->st.engine.deviceManager)
+                          + safe->st.engine.latencyReport (safe->st.project.latencyOffsetMs)
                           + "SETTINGS page:\n" + Diagnostics::settingsPageReport (*safe->selector)
                           + "  RiffForge input channel: " + safe->channel.getText()
                           + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)"
