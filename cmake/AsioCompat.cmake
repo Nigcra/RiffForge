@@ -1,7 +1,8 @@
 # Steinberg's ASIO SDK 2.3.5 (December 2026) declares the driver interface (IASIO) with its own
 # ASIOInt32 type where earlier SDKs used long. JUCE's ASIO code (8.0.9 to at least 8.0.15) still
-# passes pointers to long, which MSVC refuses. On Windows both are 32-bit, so the fix is only in the
-# declarations: the variables JUCE hands to the driver become ASIOInt32. Nothing changes at runtime.
+# passes pointers to long and declares its callbacks with long, which MSVC refuses. On Windows both
+# are 32-bit, so the fix is only in the declarations: the variables JUCE hands to the driver, and its
+# three callbacks' signatures, use ASIOInt32 / ASIOBool. Nothing changes at runtime.
 #
 # riffforge_asio_compat(<JUCE source dir> <ASIO SDK dir>) adjusts the copy of JUCE this build uses, and
 # only when the SDK has ASIOInt32 and JUCE doesn't use it yet. A JUCE that already handles it is left alone.
@@ -41,6 +42,20 @@ function(riffforge_asio_compat juce_dir sdk_dir)
         endif()
         string(REPLACE "long " "ASIOInt32 " fixed "${decl}")
         string(REPLACE "${decl}" "${fixed}" src "${src}")
+    endforeach()
+    # the callbacks the driver calls (ASIOCallbacks): same change, in their signatures
+    foreach(pair
+            "static ASIOTime* JUCE_ASIOCALLBACK bufferSwitchTimeInfoCallback (ASIOTime*, long index, long)|static ASIOTime* JUCE_ASIOCALLBACK bufferSwitchTimeInfoCallback (ASIOTime*, ASIOInt32 index, ASIOBool)"
+            "static void JUCE_ASIOCALLBACK bufferSwitchCallback (long index, long)|static void JUCE_ASIOCALLBACK bufferSwitchCallback (ASIOInt32 index, ASIOBool)"
+            "static long JUCE_ASIOCALLBACK asioMessagesCallback (long selector, long value, void*, double*)|static ASIOInt32 JUCE_ASIOCALLBACK asioMessagesCallback (ASIOInt32 selector, ASIOInt32 value, void*, double*)")
+        string(REPLACE "|" ";" parts "${pair}")
+        list(GET parts 0 old)
+        list(GET parts 1 new)
+        string(FIND "${src}" "${old}" at)
+        if(at EQUAL -1)
+            message(FATAL_ERROR "RiffForge: JUCE's ASIO code has changed (no \"${old}\"). Check cmake/AsioCompat.cmake against this JUCE version.")
+        endif()
+        string(REPLACE "${old}" "${new}" src "${src}")
     endforeach()
     if(NOT src STREQUAL before)
         file(WRITE "${file}" "${src}")
