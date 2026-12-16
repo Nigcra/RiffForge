@@ -1771,6 +1771,20 @@ int main (int argc, char** argv)
         CHECK (rep.contains ("Output box shows \"Volt 4\", ticked in its list: \"Volt 4\""), "diagnostic log: reports what a device box shows and ticks");
         box.setText ("Volt 4 ", juce::dontSendNotification);
         CHECK (Diagnostics::settingsPageReport (page).contains ("ticked in its list: nothing"), "diagnostic log: notices a box whose text no longer matches its list");
+        // 2.3.3: the freeze watchdog notes when the window stops answering, and when it answers again
+        Diagnostics::setOn (true, &props);
+        Diagnostics::startWatchdog();
+        Diagnostics::uiBeat();
+        Diagnostics::uiDoing ("drawing the whole window");
+        juce::Thread::sleep (4200);                                       // the window "stuck" for 4 s
+        const auto stuck = Diagnostics::logFile().loadFileAsString();
+        for (int i = 0; i < 20; ++i) { Diagnostics::uiBeat(); juce::Thread::sleep (100); }   // answering again
+        const auto after = Diagnostics::logFile().loadFileAsString();
+        Diagnostics::stopWatchdog();
+        CHECK (stuck.contains ("The window hasn't answered for") && stuck.contains ("It was busy drawing the whole window."),
+               "diagnostic log: a window that stops answering is noted, with what it was busy with");
+        CHECK (after.contains ("The window answers again, after"), "diagnostic log: and when it answers again");
+        Diagnostics::setOn (false, &props);
         Diagnostics::setFolderForTesting ({});
         dir.deleteRecursively();
     }

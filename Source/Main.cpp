@@ -170,6 +170,112 @@ public:
                 const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
                 juce::Timer::callAfterDelay (300, [this, page] { if (window && window->main) window->main->showDrumPageForTesting (page); });
             }
+            if (arg == "--ui-probe" && window && window->main)   // developer aid: how quickly the window answers, full screen on an animated theme
+                juce::Timer::callAfterDelay (2500, [this]
+                {
+                    struct Probe : juce::Timer
+                    {
+                        MainComponent* m; double t0 = 0, last = 0, worst = 0, total = 0; int n = 0, over100 = 0, frames0 = 0;
+                        void timerCallback() override
+                        {
+                            const double now = juce::Time::getMillisecondCounterHiRes();
+                            if (last > 0) { const double late = juce::jmax (0.0, now - last - 20.0); worst = juce::jmax (worst, late); total += late; ++n; if (late > 100) ++over100; }
+                            last = now;
+                            if (now - t0 > 15000.0)
+                            {
+                                stopTimer();
+                                std::cerr << "PROBE window " << m->getWidth() << "x" << m->getHeight() << ": UI late by avg " << juce::String (total / juce::jmax (1, n), 1)
+                                          << " ms, worst " << juce::String (worst, 0) << " ms, " << over100 << " waits over 100 ms; animation "
+                                          << juce::String ((m->ambientFramesForTesting() - frames0) / 15.0, 1) << " frames/s; full frame "
+                                          << juce::String (m->fullFrameMsForTesting(), 0) << " ms" << std::endl;
+                                juce::JUCEApplicationBase::quit();
+                            }
+                        }
+                    };
+                    auto* m = window->main;
+                    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) window->setBounds (d->userArea);
+                    m->setPanelsForTesting (Theme::PanelStyle::glass, 55);
+                    m->setGlowForTesting (true, 10);
+                    m->setThemeForTesting (Theme::Style::gardenOfWords);
+                    m->playSongForTesting();
+                    static Probe probe;
+                    probe.m = m; probe.t0 = juce::Time::getMillisecondCounterHiRes(); probe.frames0 = m->ambientFramesForTesting();
+                    probe.startTimer (20);
+                });
+            if (arg.startsWith ("--theme-stress") && window && window->main)   // developer aid: switch themes fast while a song plays
+                juce::Timer::callAfterDelay (2500, [this, every = juce::jmax (1, arg.fromFirstOccurrenceOf ("=", false, false).getIntValue())]
+                {
+                    struct Stress : juce::Timer
+                    {
+                        MainComponent* m; int every; int n = 0; double t0 = 0, worstGap = 0, last = 0, worstSwitch = 0, totalSwitch = 0;
+                        std::vector<Theme::Style> styles = Theme::allStyles();
+                        static juce::int64 rssKb()
+                        {
+                            juce::StringArray l; l.addLines (juce::File ("/proc/self/status").loadFileAsString());
+                            for (auto& s : l) if (s.startsWith ("VmRSS:")) return s.fromFirstOccurrenceOf (":", false, false).trim().getLargeIntValue();
+                            return 0;
+                        }
+                        void timerCallback() override
+                        {
+                            const double now = juce::Time::getMillisecondCounterHiRes();
+                            if (last > 0) worstGap = juce::jmax (worstGap, now - last - every);
+                            last = now;
+                            if (now - t0 > 20000.0)
+                            {
+                                stopTimer();
+                                std::cerr << "THEME switches " << n << ", avg " << totalSwitch / juce::jmax (1, n) << " ms, worst " << worstSwitch
+                                          << " ms, worst extra wait for the UI " << worstGap << " ms, playing " << m->isPlayingForTesting()
+                                          << ", memory " << rssKb() / 1024 << " MB" << std::endl;
+                                const double asked = juce::Time::getMillisecondCounterHiRes();
+                                juce::MessageManager::callAsync ([asked]
+                                {
+                                    std::cerr << "THEME UI answers after " << juce::Time::getMillisecondCounterHiRes() - asked << " ms" << std::endl;
+                                });
+                                for (auto panels : { Theme::PanelStyle::solid, Theme::PanelStyle::glass, Theme::PanelStyle::frosted })
+                                for (auto s : styles)
+                                {   // one frame of each theme at this size (the average of 3)
+                                    m->setPanelsForTesting (panels, 55);
+                                    m->setThemeForTesting (s);
+                                    m->stepAnimationForTesting (2.0f);
+                                    double total = 0;
+                                    for (int i = 0; i < 3; ++i)
+                                    {
+                                        m->stepAnimationForTesting (1.0f / 30.0f);
+                                        const double a = juce::Time::getMillisecondCounterHiRes();
+                                        auto img = m->createComponentSnapshot (m->getLocalBounds());
+                                        total += juce::Time::getMillisecondCounterHiRes() - a;
+                                    }
+                                    std::cerr << "THEME frame " << (int) panels << " " << Theme::nameOf (s) << ": " << juce::String (total / 3, 1) << " ms" << std::endl;
+                                }
+                                return;
+                            }
+                            const auto s = styles[(size_t) n % styles.size()];
+                            const double a = juce::Time::getMillisecondCounterHiRes();
+                            m->setThemeForTesting (s);
+                            const double ms = juce::Time::getMillisecondCounterHiRes() - a;
+                            worstSwitch = juce::jmax (worstSwitch, ms); totalSwitch += ms;
+                            if (++n % (int) styles.size() == 0)
+                                std::cerr << "THEME round " << n / (int) styles.size() << ": last switch " << ms << " ms, memory " << rssKb() / 1024 << " MB" << std::endl;
+                        }
+                    };
+                    auto* m = window->main;
+                    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                        window->setBounds (d->userArea);   // full screen, where it was reported
+                    std::cerr << "THEME window " << m->getWidth() << "x" << m->getHeight() << std::endl;
+                    {   // time one full frame before switching
+                        m->stepAnimationForTesting (1.0f);
+                        const double a = juce::Time::getMillisecondCounterHiRes();
+                        auto img = m->createComponentSnapshot (m->getLocalBounds());
+                        std::cerr << "THEME one frame before: " << juce::Time::getMillisecondCounterHiRes() - a << " ms" << std::endl;
+                    }
+                    m->setPanelsForTesting (Theme::PanelStyle::glass, 55);
+                    m->setGlowForTesting (true, 10);
+                    m->playSongForTesting();
+                    std::cerr << "THEME start: playing " << m->isPlayingForTesting() << ", memory " << Stress::rssKb() / 1024 << " MB" << std::endl;
+                    static Stress stress;
+                    stress.m = m; stress.every = every; stress.t0 = juce::Time::getMillisecondCounterHiRes();
+                    stress.startTimer (every);
+                });
             if (arg == "--resize-stress" && window && window->main)   // developer aid: lay the window out at many sizes, timing each
                 juce::MessageManager::callAsync ([this]
                 {

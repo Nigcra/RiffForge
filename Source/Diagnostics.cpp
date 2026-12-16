@@ -4,7 +4,7 @@ namespace Diagnostics
 {
 namespace
 {
-    bool on = false;
+    std::atomic<bool> on { false };
     juce::File testFolder;
     juce::CriticalSection lock;
     constexpr juce::int64 kMaxBytes = 5 * 1024 * 1024;
@@ -55,6 +55,50 @@ void log (const juce::String& text)
     f.appendText (block, false, false, "\n");
 }
 
+namespace
+{
+    std::atomic<juce::uint32> lastBeat { 0 };
+    std::atomic<const char*> doing { "starting up" };
+
+    struct Watchdog : juce::Thread
+    {
+        Watchdog() : juce::Thread ("RiffForge watchdog") {}
+        void run() override
+        {
+            juce::uint32 stuckAt = 0, lastNote = 0;
+            while (! threadShouldExit())
+            {
+                wait (500);
+                const auto beat = lastBeat.load();
+                if (! on || beat == 0) { stuckAt = 0; continue; }
+                const auto now = juce::Time::getMillisecondCounter();
+                const auto gap = now - beat;
+                if (stuckAt == 0 && gap > 3000)
+                {
+                    stuckAt = beat; lastNote = now;
+                    log ("The window hasn't answered for " + juce::String (gap / 1000.0, 1) + " s. It was busy " + juce::String (doing.load()) + ".");
+                }
+                else if (stuckAt != 0 && gap < 1000)
+                {
+                    log ("The window answers again, after " + juce::String ((beat - stuckAt) / 1000.0, 1) + " s.");
+                    stuckAt = 0;
+                }
+                else if (stuckAt != 0 && now - lastNote > 30000)
+                {
+                    lastNote = now;
+                    log ("The window still isn't answering (" + juce::String ((int) (gap / 1000)) + " s). It was busy " + juce::String (doing.load()) + ".");
+                }
+            }
+        }
+    };
+    std::unique_ptr<Watchdog> watchdog;
+}
+
+void uiBeat() { lastBeat = juce::jmax ((juce::uint32) 1, juce::Time::getMillisecondCounter()); }
+void uiDoing (const char* what) { doing = what; }
+void startWatchdog() { if (watchdog == nullptr) { watchdog = std::make_unique<Watchdog>(); watchdog->startThread (juce::Thread::Priority::low); } }
+void stopWatchdog() { if (watchdog != nullptr) { watchdog->stopThread (2000); watchdog.reset(); } }
+
 void setOn (bool newOn, juce::PropertiesFile* settings)
 {
     if (settings != nullptr) settings->setValue ("diagnosticLog", newOn);
@@ -89,7 +133,8 @@ juce::String whatItCollects()
            "  - Where the delay comes from: the driver, the buffer, the amp rack and each plugin (by name), the extra offset, "
            "and how late you hear yourself, when the device changes, when recording starts and when you set the offset\n"
            "  - What the audio device settings on this page show, and RiffForge's theme, panel and glow settings and window size\n"
-           "  - When recording starts and stops, with the TAKES, LEAD IN and input settings, and any error\n\n"
+           "  - When recording starts and stops, with the TAKES, LEAD IN and input settings, and any error\n"
+           "  - If the window stops answering for a few seconds: what it was busy with, and when it answers again\n\n"
            "It does not record any audio, your songs or their names, or anything you type. "
            "Nothing is sent anywhere: the file stays on your computer until you choose to share it, for example on the RiffForge Discord.\n\n"
            "Logging stays on, even after you restart RiffForge, until you switch it off here.";

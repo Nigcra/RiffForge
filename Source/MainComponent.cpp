@@ -505,11 +505,13 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     applyRefresh (R_ALL);
     setSize (1440, 900);
     startTimerHz (30);
+    Diagnostics::startWatchdog();
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
+    Diagnostics::stopWatchdog();
     KitLibrary::get().removeChangeListener (&kitWatcher);
     if (auto* w = kitWindow.getComponent()) delete w;
     engine.onKitMessage = nullptr;
@@ -832,6 +834,10 @@ void MainComponent::resized()
 
 void MainComponent::paint (juce::Graphics& g)
 {
+    // a full-window repaint: time it (finished in paintOverChildren)
+    const auto clip = g.getClipBounds();
+    paintStartMs = (double) clip.getWidth() * clip.getHeight() >= 0.6 * getWidth() * getHeight() ? juce::Time::getMillisecondCounterHiRes() : 0.0;
+    Diagnostics::uiDoing (paintStartMs > 0 ? "drawing the whole window" : "drawing part of the window");
     // leather frame
     g.fillAll (Theme::leather);
     if (Theme::modern()) ambient.paint (g, Theme::panelStyle == Theme::PanelStyle::frosted);
@@ -916,6 +922,16 @@ void MainComponent::paint (juce::Graphics& g)
 }
 
 // ================================================================ glow + tab lights
+void MainComponent::paintOverChildren (juce::Graphics&)
+{
+    Diagnostics::uiDoing ("waiting for clicks and keys");
+    if (paintStartMs <= 0) return;
+    const double took = juce::Time::getMillisecondCounterHiRes() - paintStartMs;
+    paintStartMs = 0;
+    // rises at once when frames get slower (going full screen), settles back slowly
+    fullFrameMs = took > fullFrameMs ? took : 0.8 * fullFrameMs + 0.2 * took;
+}
+
 void MainComponent::paintGlow (juce::Graphics& g)
 {
     if (Theme::glow() <= 0) return;
@@ -1011,6 +1027,8 @@ int MainComponent::currentBlock() const
 
 void MainComponent::timerCallback()
 {
+    Diagnostics::uiBeat();
+    Diagnostics::uiDoing ("updating the meters and animation");
     inMeter.push (engine.takeInputPeak());
     const float l = engine.takeOutputPeakL(), r = engine.takeOutputPeakR();
     engine.takeOutputPeak();
@@ -1020,15 +1038,23 @@ void MainComponent::timerCallback()
     updateTabLights();
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
-        const float dt = lastFrameMs > 0 ? (float) ((now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;
-        lastFrameMs = now;
         auto* peer = getPeer();
         if (ambient.isAnimated() && isShowing() && ! (peer != nullptr && peer->isMinimised()))
         {
-            ambient.step (dt);
-            repaint();
+            // the next step waits at least as long as a full frame takes to draw (see fullFrameMs)
+            const double gap = juce::jmax (1000.0 / 30.0 - 5.0, 2.0 * fullFrameMs);
+            if (lastFrameMs <= 0 || now - lastFrameMs >= gap)
+            {
+                const float dt = lastFrameMs > 0 ? (float) juce::jmin (0.25, (now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;
+                lastFrameMs = now;
+                ambient.step (dt);
+                ++ambientFrames;
+                repaint();
+            }
         }
+        else lastFrameMs = 0;
     }
+    Diagnostics::uiDoing ("waiting for clicks and keys");
 
     const auto pos = engine.getPosition();
     if (! pos.playing)
@@ -1405,6 +1431,7 @@ void MainComponent::setMeter (int n)
 
 void MainComponent::applyTheme (Theme::Style s, bool save)
 {
+    Diagnostics::uiDoing ("changing the theme");
     // Snow and Fire need see-through panels to show; switch them on the first time.
     const auto before = Theme::style;
     Theme::style = s;
@@ -1418,7 +1445,8 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
     Theme::apply (s);
     refreshAmbient();
     look.refresh();
-    if (save) Diagnostics::log ("Theme changed: " + Theme::describe());
+    if (save) Diagnostics::log ("Theme changed: " + Theme::describe() + " (window " + juce::String (getWidth()) + " x " + juce::String (getHeight())
+                                + (fullFrameMs > 0 ? ", the last full frame took " + juce::String (juce::roundToInt (fullFrameMs)) + " ms" : juce::String()) + ")");
     if (save) { st.props.getUserSettings()->setValue ("theme", (int) s); st.props.saveIfNeeded(); }
     riffName.setColour (juce::TextEditor::textColourId, Theme::lcdText);
     notes.setColour (juce::TextEditor::textColourId, Theme::notesText);

@@ -30,6 +30,7 @@ public:
     ~MainComponent() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
@@ -44,6 +45,10 @@ public:
     void setPanelsForTesting (Theme::PanelStyle p, int amount) { setPanelStyle (p, amount, false); }
     static std::unique_ptr<juce::Component> panelPickerForTesting();
     void stepAnimationForTesting (float seconds) { ambient.warmUp (seconds); repaint(); }
+    void playSongForTesting() { playSong (0); }
+    double fullFrameMsForTesting() const { return fullFrameMs; }
+    int ambientFramesForTesting() const { return ambientFrames; }
+    bool isPlayingForTesting() { return engine.isPlaying(); }
     void strikeForTesting() { ambient.strikeForTesting(); }
     // Screenshots: no tooltips or toasts in the way, and a chosen riff selected.
     void cleanForScreenshot()
@@ -194,6 +199,11 @@ private:
     juce::TextButton bPanels;
     Ambient ambient;
     double lastFrameMs = 0;
+    // Animated backgrounds repaint the whole window. At full screen on a slower computer one frame can take
+    // longer than the 33 ms between frames, and the window then has no time left for clicks. So the animation
+    // waits at least as long as the last full frame took before the next step (see timerCallback).
+    double paintStartMs = 0, fullFrameMs = 0;
+    int ambientFrames = 0;
     void refreshAmbient();
     void setPanelStyle (Theme::PanelStyle, int seeThrough, bool save = true);
     void showPanelPicker();

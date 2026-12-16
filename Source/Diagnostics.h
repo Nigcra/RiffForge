@@ -19,6 +19,14 @@ namespace Diagnostics
     // Adds a timestamped line (or block). Does nothing while logging is off.
     void log (const juce::String& text);
 
+    // A watchdog for freezes: the window calls uiBeat() from its timer and says what it's busy with
+    // (a fixed text, e.g. "drawing the window"). While logging is on, a background thread notes in the
+    // log when the window stops answering for a few seconds, what it was doing, and when it answers again.
+    void uiBeat();
+    void uiDoing (const char* what);
+    void startWatchdog();
+    void stopWatchdog();
+
     // What logging collects, for the explanation shown before turning it on.
     juce::String whatItCollects();
 
