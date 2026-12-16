@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "Folders.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -528,9 +529,7 @@ MainComponent::~MainComponent()
 
 juce::File MainComponent::projectsFolder() const
 {
-    auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("RiffForge");
-    d.createDirectory();
-    return d;
+    return Folders::projects (st.props.getUserSettings());   // SETTINGS > FOLDERS
 }
 
 void MainComponent::showTab (const juce::String& name)
@@ -2343,7 +2342,7 @@ void MainComponent::cmdExport()
         st.props.getUserSettings()->setValue ("exportFormatIndex", fmt);
         const juce::String ext = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)].ext;
         const auto base = juce::File::createLegalFileName (what == 0 ? st.project.name : st.project.name + " - " + st.riff().name);
-        chooser = std::make_unique<juce::FileChooser> ("Export audio", projectsFolder().getChildFile (base + ext), "*" + ext);
+        chooser = std::make_unique<juce::FileChooser> ("Export audio", Folders::exports (st.props.getUserSettings()).getChildFile (base + ext), "*" + ext);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this, what, fmt, wantStems, ext] (const juce::FileChooser& fc)
                               {

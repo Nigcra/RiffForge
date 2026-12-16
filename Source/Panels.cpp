@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "Folders.h"
 #include "Panels.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
@@ -1147,7 +1148,7 @@ void DrumPanel::exportMidi()
     const auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar);
     auto pat = p; pat.bpm = st.riff().bpm;
     const auto name = juce::File::createLegalFileName ((st.riff().drums.style == "Custom" ? st.riff().name + " drums" : st.riff().drums.style) + ".mid");
-    chooser = std::make_unique<juce::FileChooser> ("Export drum pattern as MIDI", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name), "*.mid");
+    chooser = std::make_unique<juce::FileChooser> ("Export drum pattern as MIDI", Folders::exports (st.props.getUserSettings()).getChildFile (name), "*.mid");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
         [sp = juce::Component::SafePointer<DrumPanel> (this), pat] (const juce::FileChooser& fc)
         {
@@ -1806,9 +1807,28 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
         juce::CallOutBox::launchAsynchronously (std::move (box), footSetup.getScreenBounds(), nullptr);
     };
     discord.onClick = [] { juce::URL ("https://discord.gg/MGCbetZPn8").launchInDefaultBrowser(); };
+    styleHeading (folderHead, "Folders");
+    projName.setText ("Projects", juce::dontSendNotification);
+    expName.setText ("Exports", juce::dontSendNotification);
+    for (auto* l : { &projPath, &expPath })
+    {
+        l->setColour (juce::Label::textColourId, Theme::muted);
+        l->setFont (juce::FontOptions (12.5f));
+        l->setMinimumHorizontalScale (1.0f);
+    }
+    projChoose.setTooltip ("Choose where Save, Open and RiffWorks imports start");
+    expChoose.setTooltip ("Choose where audio, stem and MIDI exports start");
+    projDefault.setTooltip ("Go back to the default: Documents/RiffForge");
+    expDefault.setTooltip ("Go back to the default: exports start in the projects folder");
+    projChoose.onClick = [this] { chooseFolder (Folders::projectsKey); };
+    expChoose.onClick = [this] { chooseFolder (Folders::exportsKey); };
+    projDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::projectsKey, {}); Diagnostics::log ("Projects folder: back to the default"); updateFolders(); };
+    expDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::exportsKey, {}); Diagnostics::log ("Exports folder: back to the default"); updateFolders(); };
+    updateFolders();
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
-                                                             &diagHead, &diagToggle, &diagInfo, &diagShow })
+                                                             &diagHead, &diagToggle, &diagInfo, &diagShow,
+                                                             &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault })
         settingsBody.addAndMakeVisible (c);
     settingsView.setViewedComponent (&settingsBody, false);
     settingsView.setScrollBarsShown (true, false);
@@ -1956,6 +1976,58 @@ void SetupPanel::resized()
     diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));
     diagInfo.setBounds (r.removeFromTop (48));
     diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
+    r.removeFromTop (14);
+    folderHead.setBounds (r.removeFromTop (22));
+    for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault } })
+    {
+        auto row = r.removeFromTop (28);
+        def->setBounds (row.removeFromRight (62).reduced (0, 1));
+        row.removeFromRight (6);
+        choose->setBounds (row.removeFromRight (74).reduced (0, 1));
+        name->setBounds (row);
+        path->setBounds (r.removeFromTop (20));   // the folder, on its own line
+        r.removeFromTop (6);
+    }
+    updateFolders();   // (the paths are shortened to fit)
+}
+
+void SetupPanel::updateFolders()
+{
+    auto* s = st.props.getUserSettings();
+    auto show = [&] (juce::Label& path, juce::TextButton& def, const char* key, const juce::String& defaultText)
+    {
+        const auto chosen = Folders::chosen (s, key);
+        const int chars = juce::jmax (16, path.getWidth() / 7);
+        juce::String text, tip;
+        if (chosen == juce::File())               { text = defaultText; tip = juce::String (key) == Folders::projectsKey ? Folders::defaultProjects().getFullPathName() : "The projects folder"; }
+        else if (Folders::isMissing (s, key))     { text = "Not found: " + Folders::shortPath (chosen, chars - 11); tip = chosen.getFullPathName() + " can't be found (an unplugged drive?), so the default is used until it's back"; }
+        else                                      { text = Folders::shortPath (chosen, chars); tip = chosen.getFullPathName(); }
+        path.setText (text, juce::dontSendNotification);
+        path.setTooltip (tip);
+        path.setColour (juce::Label::textColourId, Folders::isMissing (s, key) ? Theme::rec : Theme::muted);
+        def.setEnabled (chosen != juce::File());
+    };
+    show (projPath, projDefault, Folders::projectsKey, Folders::shortPath (Folders::defaultProjects(), 40) + "  (default)");
+    show (expPath, expDefault, Folders::exportsKey, "Same as projects  (default)");
+}
+
+void SetupPanel::chooseFolder (const char* key)
+{
+    const bool projects = juce::String (key) == Folders::projectsKey;
+    auto* s = st.props.getUserSettings();
+    folderChooser = std::make_unique<juce::FileChooser> (projects ? "Choose the folder for your projects" : "Choose the folder for your exports",
+                                                         projects ? Folders::projects (s) : Folders::exports (s));
+    folderChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [safe = juce::Component::SafePointer<SetupPanel> (this), key, projects] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (safe == nullptr || f == juce::File() || ! f.isDirectory()) return;
+            auto* settings = safe->st.props.getUserSettings();
+            Folders::choose (settings, key, f);
+            Diagnostics::log (juce::String (projects ? "Projects" : "Exports") + " folder: " + f.getFullPathName());
+            safe->updateFolders();
+            safe->st.say (juce::String (projects ? "Projects" : "Exports") + " now start in " + Folders::shortPath (f, 60));
+        });
 }
 
 void SetupPanel::updateFootStatus()

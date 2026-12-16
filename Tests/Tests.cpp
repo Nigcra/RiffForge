@@ -31,6 +31,7 @@
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
 #include "RecentList.h"
+#include "Folders.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -3668,6 +3669,33 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.3.3: SETTINGS > FOLDERS
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_folders");
+        dir.deleteRecursively(); dir.createDirectory();
+        juce::PropertiesFile::Options o; o.applicationName = "rf_folders_test"; o.filenameSuffix = ".settings"; o.folderName = dir.getFullPathName();
+        juce::PropertiesFile settings (dir.getChildFile ("t.settings"), o);
+        const auto proj = dir.getChildFile ("My Songs"), exp = dir.getChildFile ("Mixes");
+        proj.createDirectory(); exp.createDirectory();
+        CHECK (Folders::projects (&settings) == Folders::defaultProjects(), "folders: projects default to Documents/RiffForge");
+        CHECK (Folders::exports (&settings) == Folders::defaultProjects(), "folders: exports default to the projects folder");
+        Folders::choose (&settings, Folders::projectsKey, proj);
+        CHECK (Folders::projects (&settings) == proj && Folders::exports (&settings) == proj, "folders: a chosen projects folder is used, and exports follow it");
+        Folders::choose (&settings, Folders::exportsKey, exp);
+        CHECK (Folders::exports (&settings) == exp && Folders::projects (&settings) == proj, "folders: a chosen exports folder is used on its own");
+        exp.deleteRecursively();                                     // e.g. a drive that's unplugged
+        CHECK (Folders::isMissing (&settings, Folders::exportsKey) && Folders::exports (&settings) == proj, "folders: a missing exports folder falls back to the projects folder");
+        CHECK (Folders::chosen (&settings, Folders::exportsKey) == exp, "folders: ...and is remembered for when it's back");
+        settings.setValue (Folders::projectsKey, "relative/path");
+        CHECK (Folders::chosen (&settings, Folders::projectsKey) == juce::File() && Folders::projects (&settings) == Folders::defaultProjects(), "folders: a setting that isn't a full path is ignored");
+        Folders::choose (&settings, Folders::projectsKey, {});
+        CHECK (settings.getValue (Folders::projectsKey).isEmpty(), "folders: RESET clears the choice");
+        const auto longPath = juce::File (dir.getFullPathName() + "/a very long folder name/with another long folder name/and the songs");
+        const auto sp = Folders::shortPath (longPath, 30);
+        CHECK (sp.length() <= 30 && sp.endsWith ("and the songs"), "folders: long paths are shortened, keeping the end");
+        dir.deleteRecursively();
     }
 
     // 2.3.3: the recent projects list (start window and the RECENTS window)

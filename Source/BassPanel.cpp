@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "Folders.h"
 #include "BassPanel.h"
 #include "Bass.h"
 #include "KitLibrary.h"
@@ -272,7 +273,7 @@ void BassPanel::exportMidi()
     const auto b = r.bass;
     if (b.notes.empty()) return;
     chooser = std::make_unique<juce::FileChooser> ("Save the bass line as MIDI",
-        juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile (r.name + " bass.mid"), "*.mid");
+        Folders::exports (st.props.getUserSettings()).getChildFile (juce::File::createLegalFileName (r.name + " bass.mid")), "*.mid");
     const int bpm = r.bpm, beats = r.beatsPerBar;
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
         [this, b, bpm, beats] (const juce::FileChooser& fc)
