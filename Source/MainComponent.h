@@ -204,6 +204,21 @@ private:
     // waits at least as long as the last full frame took before the next step (see timerCallback).
     double paintStartMs = 0, fullFrameMs = 0;
     int ambientFrames = 0;
+
+    // With the diagnostic log on: notes when mouse events reach the window seconds after they happened
+    // (the window keeps drawing, but clicks queue up somewhere between the mouse and RiffForge).
+    struct InputLagWatch : juce::MouseListener
+    {
+        MainComponent& owner;
+        bool late = false;
+        double worstMs = 0, lateSinceMs = 0;
+        explicit InputLagWatch (MainComponent& o) : owner (o) {}
+        void check (const juce::MouseEvent&);
+        void mouseMove (const juce::MouseEvent& e) override { check (e); }
+        void mouseDown (const juce::MouseEvent& e) override { check (e); }
+        void mouseDrag (const juce::MouseEvent& e) override { check (e); }
+    };
+    InputLagWatch inputLag { *this };
     void refreshAmbient();
     void setPanelStyle (Theme::PanelStyle, int seeThrough, bool save = true);
     void showPanelPicker();

@@ -134,7 +134,7 @@ juce::String whatItCollects()
            "and how late you hear yourself, when the device changes, when recording starts and when you set the offset\n"
            "  - What the audio device settings on this page show, and RiffForge's theme, panel and glow settings and window size\n"
            "  - When recording starts and stops, with the TAKES, LEAD IN and input settings, and any error\n"
-           "  - If the window stops answering for a few seconds: what it was busy with, and when it answers again\n\n"
+           "  - If the window stops answering for a few seconds, or clicks reach it seconds late: what it was doing, and when it's back to normal\n\n"
            "It does not record any audio, your songs or their names, or anything you type. "
            "Nothing is sent anywhere: the file stays on your computer until you choose to share it, for example on the RiffForge Discord.\n\n"
            "Logging stays on, even after you restart RiffForge, until you switch it off here.";

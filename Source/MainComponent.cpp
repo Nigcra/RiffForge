@@ -506,12 +506,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     setSize (1440, 900);
     startTimerHz (30);
     Diagnostics::startWatchdog();
+    juce::Desktop::getInstance().addGlobalMouseListener (&inputLag);
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
     Diagnostics::stopWatchdog();
+    juce::Desktop::getInstance().removeGlobalMouseListener (&inputLag);
     KitLibrary::get().removeChangeListener (&kitWatcher);
     if (auto* w = kitWindow.getComponent()) delete w;
     engine.onKitMessage = nullptr;
@@ -922,6 +924,30 @@ void MainComponent::paint (juce::Graphics& g)
 }
 
 // ================================================================ glow + tab lights
+void MainComponent::InputLagWatch::check (const juce::MouseEvent& e)
+{
+    if (! Diagnostics::isOn()) return;
+    const double now = (double) juce::Time::currentTimeMillis();
+    const double lag = now - (double) e.eventTime.toMilliseconds();
+    if (! late && lag > 1500.0 && lag < 600000.0)
+    {
+        late = true; worstMs = lag; lateSinceMs = (double) e.eventTime.toMilliseconds();   // when the first late one happened
+        Diagnostics::log ("Clicks and mouse moves are reaching the window " + juce::String (lag / 1000.0, 1) + " s late (window "
+                          + juce::String (owner.getWidth()) + " x " + juce::String (owner.getHeight()) + ", " + Theme::describe()
+                          + ", the last full frame took " + juce::String (juce::roundToInt (owner.fullFrameMs)) + " ms)");
+    }
+    else if (late)
+    {
+        worstMs = juce::jmax (worstMs, lag);
+        if (lag < 300.0)
+        {
+            late = false;
+            Diagnostics::log ("Clicks reach the window on time again, after " + juce::String ((now - lateSinceMs) / 1000.0, 1)
+                              + " s (at worst " + juce::String (worstMs / 1000.0, 1) + " s late)");
+        }
+    }
+}
+
 void MainComponent::paintOverChildren (juce::Graphics&)
 {
     Diagnostics::uiDoing ("waiting for clicks and keys");
