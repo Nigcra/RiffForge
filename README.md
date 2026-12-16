@@ -101,7 +101,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (4 types), compressor, chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 7 factory presets, your own presets, and A/B tone slots. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000).
 - **Virtual Drummer:** two real, sampled acoustic kits (**Black Pearl** and **Red Zeppelin**, from Glen MacArthur's AVL Drumkits) with five velocity layers per drum, plus the original synthesized **Classic** kit. Five bigger kits are free optional downloads: the **Muldjord Kit**, the **Salamander Drumkit**, the **DRS Kit**, and two metal kits, the **Black Freitag Kit** and the **Crocell Kit** (see [Downloadable drum kits](#downloadable-drum-kits)). Includes **over 240 drum patterns sorted by genre** (32 of them Metal) (Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul & R&B, Hip-Hop, Reggae, Latin, World and Dance), from real drummers' grooves and RiffForge's own, plus **your own MIDI drum patterns**, and an **AI Drummer** that listens to your riff and writes a part that follows it (see [AI Drummer](#ai-drummer)). Also a **ROOM** to play in (from a tight booth or a ringing garage to a studio live room, a club or an arena), an **INTENSITY** knob for how hard the drummer plays, a step editor with ghost notes and 1, 2 or 4-bar patterns (or the whole riff), swing, crash on beat one, a fill on the last bar, and a metronome. See [Drum patterns](#drum-patterns). Hits vary slightly the way a real drummer's do, and the closed hi-hat cuts off a ringing open one.
 - **Virtual Bassist:** a bass player who listens to your riff and plays along. It hears the riff's notes and chords (single notes, power chords and open chords, clean or distorted) and writes a bass line in a style: **Follow the riff**, **Root eighths**, **Lock to the kick**, **Long notes** or **Groove**. It has its own lane under the drums, a note roll you can edit, and MIDI export. It plays a real sampled bass: Growlybass Lite is built in, and two bigger basses are free downloads, including a 5-string for drop-tuned metal (see [Virtual Bassist](#virtual-bassist)).
-- **Low latency:** ASIO (optional), WASAPI exclusive mode, CoreAudio and ALSA/JACK. Takes are automatically shifted to make up for driver, amp and plugin latency.
+- **Low latency:** ASIO (built into the Windows download), WASAPI exclusive mode, CoreAudio and ALSA/JACK. Takes are automatically shifted to make up for driver, amp and plugin latency.
 - **Export:** WAV (24/16-bit), FLAC, MP3, Opus, OGG Vorbis and AAC/M4A (AAC on Windows and macOS), for full songs or single riffs, with optional per-layer stems.
 - **Sharing:** export a single riff file for a bandmate to add a part to, then import it back.
 - **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
@@ -113,7 +113,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 ## Getting a build
 
 ### Easiest: let GitHub build it
-Push this folder to a GitHub repository. The included workflow (`.github/workflows/build.yml`) builds and tests Windows, macOS and Linux versions on every push. Download them from the run's **Artifacts** section.
+Push this folder to a GitHub repository. The included workflow (`.github/workflows/build.yml`) builds and tests Windows, macOS and Linux versions when a release is published, or when you run it by hand from the **Actions** tab. Download them from the run's **Artifacts** section.
 
 ### Build it yourself
 You need **CMake 3.22+** and a C++20 compiler:
@@ -133,12 +133,14 @@ The app ends up in `build/RiffForge_artefacts/Release/` as `RiffForge.exe`, `Rif
 
 On Windows you can also open the folder directly in Visual Studio (File → Open → Folder), since it understands CMake.
 
-### ASIO on Windows (optional, recommended)
-JUCE can't ship Steinberg's ASIO SDK, so ASIO is off unless you point the build at it. Download the ASIO SDK from Steinberg's developer site, unzip it, then:
+### ASIO on Windows
+The RiffForge download for Windows includes ASIO. In **SETTINGS**, choose **ASIO** as the driver type, then your interface's ASIO driver (it comes with the interface, from its maker). If your interface has no ASIO driver, choose **Windows Audio (Exclusive Mode)**, which usually gets close.
+
+To build with ASIO yourself, download the ASIO SDK from [Steinberg's developer site](https://www.steinberg.net/developers/), unzip it, then:
 ```bash
 cmake -S . -B build -DRIFFFORGE_ASIO_SDK="C:/path/to/asiosdk"
 ```
-Without it, choose **Windows Audio (Exclusive Mode)** in Settings. That usually gets close to ASIO latency.
+The official builds do the same: the Windows build downloads the SDK from Steinberg each time (see `.github/workflows/build.yml`). Without it, RiffForge builds without ASIO.
 
 ### macOS note
 Builds you make yourself aren't code-signed. The first time, right-click the app and choose **Open**. For plugin scanning, JUCE handles both VST3 and AU.
@@ -449,6 +451,8 @@ RiffForge is free software, released under the **GNU Affero General Public Licen
 
 RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 open-source option. The repository downloads JUCE at build time and doesn't bundle it.
 
+**ASIO:** the Windows download includes code from Steinberg's ASIO SDK, used under its GPLv3 option. It isn't part of this repository: the Windows build downloads it from Steinberg. The SDK's licence (`ASIO-SDK-LICENSE.txt`) and the GPLv3 text (`GPL-3.0.txt`) come with RiffForge.exe.
+
 **Bundled libraries:** [shine](https://github.com/toots/shine) MP3 encoder (LGPL-2.0), [libopus](https://github.com/xiph/opus) and [libopusenc](https://github.com/xiph/libopusenc) (BSD), and the [sfizz](https://github.com/sfztools/sfizz) SFZ player (BSD-2-Clause; the build makes one small change so exports wait for every sample to load, see [cmake/Sfizz.cmake](cmake/Sfizz.cmake)) with the libraries it includes (permissive licences; see its repository). All are downloaded at build time. AAC/M4A uses the encoder built into Windows (Media Foundation) and macOS (AudioToolbox).
 
 **Effects:** the Amp Rack's Airwindows effects (SoftGate, DigitalBlack, Gatelope, ChorusEnsemble, StereoChorus, Vibrato, TapeDelay2, Doublelay, kPlateA, kGuitarHall2, Chamber2) are by Chris Johnson ([airwindows.com](https://www.airwindows.com), MIT), in the [airwin2rack](https://github.com/baconpaul/airwin2rack) form by Paul Walker and contributors (MIT). The Cloud reverb is the [Cloud Seed core](https://github.com/GhostNoteAudio/CloudSeedCore) by Ghost Note Audio (MIT); RiffForge isn't made by Ghost Note Audio. Both are in [ThirdParty](ThirdParty) with their licences.
@@ -467,7 +471,7 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 
 The **downloadable kits** aren't part of RiffForge's source code. RiffForge downloads the first three from their authors' repositories, and the two metal kits from its own drum-kits pre-release (converted, as described in [Downloadable drum kits](#downloadable-drum-kits)); they all stay under their own licences, listed there. RiffForge changes one line of the Salamander Drumkit's kit file after downloading it, so it finds its samples folder. **If you release music made with the Black Freitag Kit or the Crocell Kit, credit them**, as their authors ask: for example "Drum samples: The Black Freitag Rock and Metal Kit by The Maledict (CC BY 4.0)" or "Drum samples: CrocellKit by DrumGizmo.org (CC BY 4.0)". The DrumGizmo kits (Muldjord, DRS and Crocell) ask for "Drum samples provided by DrumGizmo.org" in your album credits.
 
-**Trademarks:** RiffForge is an independent project. It isn't affiliated with, endorsed by, or connected to Sonoma Wire Works. RiffWorks, InstantDrummer and RiffWorld are trademarks of their respective owners and are mentioned here only to describe this project's inspiration. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units is a trademark of Apple Inc.
+**Trademarks:** RiffForge is an independent project. It isn't affiliated with, endorsed by, or connected to Sonoma Wire Works. RiffWorks, InstantDrummer and RiffWorld are trademarks of their respective owners and are mentioned here only to describe this project's inspiration. VST is a trademark of Steinberg Media Technologies GmbH. ASIO is a registered trademark of Steinberg Media Technologies GmbH. Audio Units is a trademark of Apple Inc.
 
 ## Contributing
 Questions or ideas before you start? Ask on the [Discord](https://discord.gg/MGCbetZPn8).

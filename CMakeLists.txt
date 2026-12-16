@@ -40,7 +40,8 @@ else()
     target_compile_options(riffforge_airwin PRIVATE -O2 -w)
 endif()
 
-# Optional: Steinberg ASIO SDK for lowest-latency drivers on Windows.
+# Steinberg ASIO SDK for the lowest-latency drivers on Windows. Official release builds download it from
+# Steinberg (see .github/workflows/build.yml) and use it under its GPLv3 option, which fits RiffForge's AGPL-3.0.
 set(RIFFFORGE_ASIO_SDK "" CACHE PATH "Path to the Steinberg ASIO SDK folder (Windows only, optional)")
 
 juce_add_gui_app(RiffForge
@@ -141,9 +142,22 @@ else()
 endif()
 
 if(WIN32 AND RIFFFORGE_ASIO_SDK)
+    if(NOT EXISTS "${RIFFFORGE_ASIO_SDK}/common/iasiodrv.h")
+        message(FATAL_ERROR "RIFFFORGE_ASIO_SDK doesn't look like the ASIO SDK (no common/iasiodrv.h): ${RIFFFORGE_ASIO_SDK}")
+    endif()
     target_compile_definitions(RiffForge PRIVATE JUCE_ASIO=1)
     target_include_directories(RiffForge PRIVATE "${RIFFFORGE_ASIO_SDK}/common")
-    message(STATUS "RiffForge: ASIO support enabled")
+    # The SDK's licence and the full GPLv3 text go next to RiffForge.exe, as GPLv3 asks.
+    if(NOT EXISTS "${RIFFFORGE_ASIO_SDK}/LICENSE.txt")
+        message(FATAL_ERROR "The ASIO SDK has no LICENSE.txt: ${RIFFFORGE_ASIO_SDK}")
+    endif()
+    add_custom_command(TARGET RiffForge POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RIFFFORGE_ASIO_SDK}/LICENSE.txt"
+                "$<TARGET_FILE_DIR:RiffForge>/ASIO-SDK-LICENSE.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/GPL-3.0.txt"
+                "$<TARGET_FILE_DIR:RiffForge>/GPL-3.0.txt"
+        COMMENT "Copying the ASIO SDK licence")
+    message(STATUS "RiffForge: ASIO support enabled (${RIFFFORGE_ASIO_SDK})")
 endif()
 
 target_link_libraries(RiffForge
