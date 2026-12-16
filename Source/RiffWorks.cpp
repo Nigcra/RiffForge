@@ -772,14 +772,18 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             }
         }
     }
-    // RiffForge's volumes go to 1.2. When the drums need more, everything comes down together
-    // (the balance is what matters), and layers past 1.2 get the rest in their takes.
+    // RiffForge's drum volume goes to 2.0 (+6 dB). When the drums need more, everything comes down
+    // together (the balance is what matters), and layers past 1.2 get the rest in their takes.
+    // Only riffs the song plays count (an unused riff with very loud drums made a whole song quiet);
+    // the others come along, so their balance stays too.
+    std::set<juce::String> inSong;
+    for (auto& b : p.song) inSong.insert (b.riffId);
     {
         float loudest = 0;
-        for (auto& r : p.riffs) loudest = juce::jmax (loudest, r.drumVolume);
-        if (loudest > 1.2f)
+        for (auto& r : p.riffs) if (inSong.count (r.id)) loudest = juce::jmax (loudest, r.drumVolume);
+        if (loudest > Riff::maxDrumVolume)
         {
-            const float k = 1.2f / loudest;
+            const float k = Riff::maxDrumVolume / loudest;
             log ("Drums need more than RiffForge's loudest volume: everything turned down by " + juce::String (20.0 * std::log10 (k), 1) + " dB to keep the balance");
             std::set<juce::String> scaled;
             for (auto& r : p.riffs)
@@ -789,15 +793,19 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                     if (r.takes[(size_t) t].isNotEmpty()) r.mix[(size_t) t].volume *= k;
             }
         }
-        for (auto& r : p.riffs) r.drumVolume = juce::jlimit (0.0f, 1.2f, r.drumVolume);
+        for (auto& r : p.riffs) r.drumVolume = juce::jlimit (0.0f, Riff::maxDrumVolume, r.drumVolume);
     }
     // Room to breathe: RiffWorks takes are often recorded hot and stacked several deep, which
     // drives RiffForge's meters into the red. Everything comes down together (the balance stays)
-    // until the loudest riff is at most -12 dB on average and peaks at 0 dB (before the GAIN knob).
+    // until the loudest riff is at -14 dB on average (before the GAIN knob). That's where RiffWorks' own
+    // exports sit (about -15 dB on average, from four songs with their exports). Peaks may reach +1.5 dB:
+    // the safety limiter (PeakLimiter.h) brings the odd loud drum hit down to -1 dB, at most ~2.5 dB on a
+    // few hits. Going by the single loudest hit instead left some songs 3-5 dB quieter than RiffWorks.
     {
         float peak = 0; double loudest = -200;
         for (auto& r : p.riffs)
         {
+            if (! inSong.count (r.id)) continue;
             const double sr = 44100.0;
             const int len = (int) (p.riffSeconds (r) * sr);
             if (len <= 0) continue;
@@ -825,10 +833,26 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             peak = juce::jmax (peak, mix.getMagnitude (0, len));
         }
         const double peakDb = 20.0 * std::log10 (peak + 1e-9);
-        const double down = juce::jmax (0.0, loudest - (-12.0), peakDb);
+        // Down when too loud; up when too quiet (as far as the volume controls go: layers 1.2, drums 2.0),
+        // e.g. after the drums needed the guitars turned down above.
+        double down = juce::jmax (loudest - (-14.0), peakDb - 1.5);
+        if (down < 0)
+        {
+            float layerMax = 0, drumMax = 0;
+            for (auto& r : p.riffs)
+            {
+                if (! inSong.count (r.id)) continue;
+                if (r.drums.enabled) drumMax = juce::jmax (drumMax, r.drumVolume);
+                for (int t = 0; t < (int) r.mix.size(); ++t) if (r.takes[(size_t) t].isNotEmpty()) layerMax = juce::jmax (layerMax, r.mix[(size_t) t].volume);
+            }
+            double room = 0;   // how far up the controls can go, in dB
+            room = 20.0 * std::log10 (juce::jmin (layerMax > 0 ? 1.2 / layerMax : 100.0, drumMax > 0 ? (double) Riff::maxDrumVolume / drumMax : 100.0));
+            down = -juce::jmin (-down, juce::jmax (0.0, room));
+        }
         log ("Levels: loudest riff " + juce::String (loudest, 1) + " dB on average, peaks " + juce::String (peakDb, 1) + " dB"
-             + (down > 0.05 ? " -> everything turned down " + juce::String (down, 1) + " dB" : juce::String()));
-        if (down > 0.05)
+             + (down > 0.05 ? " -> everything turned down " + juce::String (down, 1) + " dB"
+                : down < -0.05 ? " -> everything turned up " + juce::String (-down, 1) + " dB" : juce::String()));
+        if (std::abs (down) > 0.05)
         {
             const float k = (float) std::pow (10.0, -down / 20.0);
             for (auto& r : p.riffs)

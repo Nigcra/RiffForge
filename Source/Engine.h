@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include "PeakLimiter.h"
 #include "Project.h"
 #include "Drums.h"
 #include "DrumRoom.h"
@@ -351,10 +352,10 @@ private:
     std::atomic<bool> deviceRunning { false };
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
-    std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 0.5623f }, clickLevel { 0.5f };
+    std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
     juce::AudioBuffer<float> fx, mix;
     juce::MidiBuffer midi;
-    juce::dsp::Limiter<float> limiter;
+    PeakLimiter limiter;
 
     juce::AbstractFifo tunerFifo { 16384 };
     std::vector<float> tunerData = std::vector<float> (16384);

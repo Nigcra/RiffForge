@@ -492,17 +492,7 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
         done += n;
     }
     if (only == -1)
-    {
-        juce::dsp::Limiter<float> lim;
-        lim.prepare ({ sr, 4096, 2 });
-        lim.setThreshold (-1.0f); lim.setRelease (100.0f);
-        juce::dsp::AudioBlock<float> block (out);
-        for (size_t start = 0; start < block.getNumSamples(); start += 4096)
-        {
-            auto sub = block.getSubBlock (start, std::min<size_t> (4096, block.getNumSamples() - start));
-            lim.process (juce::dsp::ProcessContextReplacing<float> (sub));
-        }
-    }
+        PeakLimiter::processOffline (out, sr);   // peaks over -1 dB only (see PeakLimiter.h)
     return true;
 }
 
@@ -984,8 +974,7 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
         const juce::CriticalSection::ScopedLockType dl (drumInstLock);
         if (drumInst != nullptr) drumInst->prepareToPlay (sr, maxBlock);
     }
-    limiter.prepare ({ sr, (juce::uint32) maxBlock, 2 });
-    limiter.setThreshold (-1.0f); limiter.setRelease (100.0f);
+    limiter.prepare (sr);
     deviceLatency.store (dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples());
     deviceRunning.store (true);
     const bool changed = std::abs (sampleRate.load() - sr) > 0.5;
@@ -1224,9 +1213,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
         juce::FloatVectorOperations::multiply (R, mg, n);
     }
 
-    juce::dsp::AudioBlock<float> block (mix);
-    auto sub = block.getSubBlock (0, (size_t) n);
-    limiter.process (juce::dsp::ProcessContextReplacing<float> (sub));
+    limiter.process (L, R, n);   // peaks over -1 dB only (see PeakLimiter.h)
 
     float pl = 0, pr = 0;
     for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); }

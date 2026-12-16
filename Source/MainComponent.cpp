@@ -73,7 +73,10 @@ static void applyThemeText (juce::Component& c)
 }
 
 static constexpr int kNoArm = 999;                     // ARM: NONE
-static constexpr double kDefaultMasterGain = 0.5623;   // -5 dB: headroom for drums + click + guitar
+// 0 dB. Until 2.3.3 the default was -5 dB, because the output limiter (juce::dsp::Limiter) added about
+// +4.75 dB of its own; the limiter that replaced it (PeakLimiter.h) adds nothing, so 0 dB sounds the same.
+static constexpr double kDefaultMasterGain = 1.0;
+static constexpr double kOldDefaultMasterGain = 0.5623;
 
 static void ledKey (juce::TextButton& b, juce::Colour c = Theme::rec)
 {
@@ -172,6 +175,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.selRiff = st.project.riffs.front().id;
     engine.setProject (&st.project);
     engine.setInputGain ((float) props.getUserSettings()->getDoubleValue ("inputGain", 1.0));
+    {   // the old -5 dB default moves to the new 0 dB one, once (a GAIN someone set themselves stays)
+        auto* s = props.getUserSettings();
+        if (! s->getBoolValue ("masterGainLimiter233", false))
+        {
+            if (std::abs (s->getDoubleValue ("masterGain", kOldDefaultMasterGain) - kOldDefaultMasterGain) < 0.002) s->setValue ("masterGain", kDefaultMasterGain);
+            s->setValue ("masterGainLimiter233", true);
+        }
+    }
     engine.setMasterGain ((float) props.getUserSettings()->getDoubleValue ("masterGain", kDefaultMasterGain));
     engine.setClickLevel ((float) props.getUserSettings()->getDoubleValue ("clickLevel", 0.5));
 

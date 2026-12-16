@@ -32,6 +32,7 @@
 #include "DrumTranscriber.h"
 #include "RecentList.h"
 #include "Folders.h"
+#include "PeakLimiter.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -1608,7 +1609,8 @@ int main (int argc, char** argv)
             eng.tickForTesting();
         }
         CHECK (heard.getMagnitude (0, 1000, 20000) > 0.25f && heard.getMagnitude (0, 24100, 23800) < 0.001f && heard.getMagnitude (0, 48100, 40000) > 0.25f,
-               "punch-in: you hear the layer's take before and after the punch range, and only yourself inside it");
+               "punch-in: you hear the layer's take before and after the punch range, and only yourself inside it ("
+               + juce::String (heard.getMagnitude (0, 1000, 20000), 3) + ", " + juce::String (heard.getMagnitude (0, 24100, 23800), 4) + ", " + juce::String (heard.getMagnitude (0, 48100, 40000), 3) + ")");
         CHECK (got.isNotEmpty() && prev == "old" && proj.takes[got].audio->getNumSamples() == 96000, "punch-in: the whole pass is recorded");
         // the pass then replaces just the range (as MainComponent::punchIn does)
         Take comped;
@@ -3622,8 +3624,13 @@ int main (int argc, char** argv)
                 };
                 std::cout << "      transcribed: kick " << PatternText::encode (d.pattern[Lane::kick]) << " snare " << PatternText::encode (d.pattern[Lane::snare])
                           << " hats " << PatternText::encode (d.pattern[Lane::chh]) << " ride " << PatternText::encode (d.pattern[Lane::ride]) << "\n";
-                CHECK (std::abs (20.0f * std::log10 (im->project.riffs[0].drumVolume / 0.4f)) < 1.5f,
-                       "riffworks: transcribed drums play about as loud as they were in the bounce (" + juce::String (im->project.riffs[0].drumVolume, 3) + ", played at 0.4)");
+                // against the guitars: the import may turn the whole song up or down together (2.3.3)
+                float layer = 0;
+                for (size_t t = 0; t < im->project.riffs[0].takes.size(); ++t)
+                    if (im->project.riffs[0].takes[t].isNotEmpty()) { layer = im->project.riffs[0].mix[t].volume; break; }
+                const float rel = layer > 0 ? im->project.riffs[0].drumVolume / layer : 0.0f;
+                CHECK (rel > 0 && std::abs (20.0f * std::log10 (rel / 0.4f)) < 1.5f,
+                       "riffworks: transcribed drums play about as loud as they were in the bounce, against the guitars (" + juce::String (rel, 3) + ", played at 0.4)");
                 CHECK (d.wholeRiff && d.bars == 4 && d.length() == 64, "riffworks: transcribed drums are the whole riff as played (WHOLE RIFF)");
                 CHECK (d.enabled && d.patternId == "riffworks:drums" && agree (Lane::kick, Lane::kick) >= 0.99f && agree (Lane::snare, Lane::snare) >= 0.99f,
                        "riffworks: the bounce's kick and snare are transcribed exactly, with the guitars taken away");
@@ -3669,6 +3676,38 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.3.3: the safety limiter on the master and exports only touches peaks over -1 dB
+    {
+        const double sr = 44100; const int n = 44100 * 2;
+        const float ceil = juce::Decibels::decibelsToGain (-1.0f);
+        auto make = [&] (float quiet, float loud)
+        {
+            juce::AudioBuffer<float> b (2, n);
+            for (int i = 0; i < n; ++i)
+            {
+                const float a = (i >= 44100 && i < 44100 + 2205) ? loud : quiet;   // a 50 ms burst at 1 s
+                const float v = a * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) i / (float) sr);
+                b.setSample (0, i, v); b.setSample (1, i, -0.8f * v);
+            }
+            return b;
+        };
+        auto quiet = make (0.5f, 0.5f), orig = quiet;
+        PeakLimiter::processOffline (quiet, sr);
+        bool same = true;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) same &= quiet.getSample (c, i) == orig.getSample (c, i);
+        CHECK (same, "limiter: audio under -1 dB is left exactly as it is (no compression, no make-up gain)");
+        auto loud = make (0.3f, 1.6f), before = loud;
+        PeakLimiter::processOffline (loud, sr);
+        CHECK (loud.getMagnitude (0, n) <= ceil * 1.0001f, "limiter (export): peaks stay at or under -1 dB (" + juce::String (juce::Decibels::gainToDecibels (loud.getMagnitude (0, n)), 2) + " dB)");
+        CHECK (loud.getMagnitude (0, 44100 - 2000) == before.getMagnitude (0, 44100 - 2000), "limiter (export): nothing changes well before a peak");
+        CHECK (std::abs (loud.getRMSLevel (0, 44100 + 2205 + 44100 / 2, 4410) - before.getRMSLevel (0, 44100 + 2205 + 44100 / 2, 4410)) < 0.001f,
+               "limiter (export): the level comes back after a peak");
+        auto live = make (0.3f, 1.6f);
+        PeakLimiter lim; lim.prepare (sr);
+        for (int s = 0; s < n; s += 512) lim.process (live.getWritePointer (0, s), live.getWritePointer (1, s), juce::jmin (512, n - s));
+        CHECK (live.getMagnitude (0, n) <= ceil * 1.0001f, "limiter (live): peaks stay at or under -1 dB");
     }
 
     // 2.3.3: SETTINGS > FOLDERS

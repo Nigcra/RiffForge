@@ -63,7 +63,7 @@ struct DrumRow : RowBase
         so.onClick = [this] { auto& r = st.riff(); r.drumSolo = ! r.drumSolo; st.changed (R_EDITOR); };
         vol.setSliderStyle (juce::Slider::LinearHorizontal);
         vol.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        vol.setRange (0, 1.2, 0.01);
+        vol.setRange (0, Riff::maxDrumVolume, 0.01);   // up to +6 dB: some kits and imports need it
         vol.setValue (st.riff().drumVolume, juce::dontSendNotification);
         vol.setDoubleClickReturnValue (true, 0.8);
         vol.setTooltip ("Drum volume in this riff");

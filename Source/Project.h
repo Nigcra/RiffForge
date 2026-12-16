@@ -70,7 +70,8 @@ struct Riff
     DrumPart drums;
     std::vector<juce::String> takes;   // one slot per layer (take id, empty = no take)
     std::vector<LayerMix> mix;         // one per layer, like takes
-    float drumVolume = 0.8f;           // the Virtual Drummer's lane in this riff
+    float drumVolume = 0.8f;           // the Virtual Drummer's lane in this riff (0 .. maxDrumVolume)
+    static constexpr float maxDrumVolume = 2.0f;   // +6 dB (2.3.3; was 1.2): loud InstantDrummer settings in RiffWorks songs need it
     bool drumMute = false, drumSolo = false;
     BassPart bass;                     // the Virtual Bassist
     float bassVolume = 0.8f;           // its lane in this riff
