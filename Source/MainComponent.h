@@ -65,7 +65,9 @@ public:
         for (auto& r : st.project.riffs) if (r.name == name && st.selectRiff) { st.selectRiff (r.id); return; }
     }
     void audioStarted (bool micGranted);
-    void showStartWindow();
+    // At launch, and from RECENTS. Later on, its choices ask about unsaved changes first, and NEW
+    // starts a new song (at launch, one's already open).
+    void showStartWindow (bool atLaunch = true);
     void launchedNormally();                       // after startup: post-update message + automatic update check
     void checkForUpdates (bool manual);
     juce::StringArray recentProjects() const { return recent.getAllFilenames(); }
@@ -137,7 +139,7 @@ private:
 
     // ---- SONG section
     RoundButton bRewind { RoundButton::rewind }, bSongStop { RoundButton::stop, Theme::lcd }, bSongPlay { RoundButton::play }, bForward { RoundButton::forward };
-    juce::TextButton bNew { "NEW" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" };
+    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" };
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;
     VUMeter vuL { "L" }, vuR { "R" };

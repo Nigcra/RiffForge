@@ -149,7 +149,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **SONG (top)**
 - The transport buttons are back to start, stop, play song, and next block.
-- The file keys are NEW, OPEN, SAVE, SAVE AS... and MIX DOWN (export).
+- The file keys are NEW, RECENTS (the start window again, with your recent songs), OPEN, SAVE, SAVE AS... and MIX DOWN (export).
 - The **song timeline** shows your arrangement as a row of riff blocks on a time ruler:
   - **Drag a riff tile** from the riff bank onto the timeline to add it.
   - Drag blocks to reorder them.

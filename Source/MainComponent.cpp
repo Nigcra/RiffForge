@@ -214,6 +214,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSongPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::song) engine.stop(); else playSong (0); };
     bForward.onClick = [this] { const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
     bNew.onClick = [this] { cmdNew(); };
+    bRecents.onClick = [this] { showStartWindow (false); };
+    bRecents.setTooltip ("Your recent songs (the start window)");
     bOpen.onClick = [this] { cmdOpen(); };
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
@@ -223,7 +225,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
-    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bOpen, &bSave, &bSaveAs, &bMix,
+    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix,
                                                              &timeline, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
@@ -672,8 +674,13 @@ void MainComponent::resized()
         a.removeFromLeft (12);
         fileBox = a.removeFromTop (30);
         auto fb = fileBox.reduced (6, 4);
-        for (auto* b : { &bNew, &bOpen, &bSave, &bSaveAs, &bMix })
-        { b->setBounds (fb.removeFromLeft (b == &bSaveAs || b == &bMix ? 88 : 60)); fb.removeFromLeft (6); }
+        {
+            // their widths, scaled down together when the window is narrow
+            const std::array<std::pair<juce::TextButton*, int>, 6> row { { { &bNew, 56 }, { &bRecents, 80 }, { &bOpen, 60 }, { &bSave, 56 }, { &bSaveAs, 84 }, { &bMix, 84 } } };
+            const int gap = 6, wanted = 56 + 80 + 60 + 56 + 84 + 84 + gap * 5;
+            const float k = juce::jmin (1.0f, (float) fb.getWidth() / (float) wanted);
+            for (auto& [b, w] : row) { b->setBounds (fb.removeFromLeft (juce::roundToInt (w * k))); fb.removeFromLeft (juce::roundToInt (gap * k)); }
+        }
         a.removeFromTop (8);
         timelineBox = a;
         timeline.setBounds (timelineBox.reduced (5));
@@ -1206,9 +1213,9 @@ void MainComponent::saveRecent()
     st.props.saveIfNeeded();
 }
 
-void MainComponent::showStartWindow()
+void MainComponent::showStartWindow (bool atLaunch)
 {
-    if (startWindow != nullptr) return;
+    if (startWindow != nullptr) { startWindow->toFront (true); return; }
     auto* screen = new StartScreen (recent.getAllFilenames(), appIcon());
     auto finish = [this] (std::function<void()> then)
     {
@@ -1218,10 +1225,14 @@ void MainComponent::showStartWindow()
             if (sp) { if (then) then(); sp->grabKeyboardFocus(); }
         });
     };
-    screen->onNew = [finish] { finish ({}); };   // a fresh project is already loaded
+    // (cmdNew and cmdOpen ask about unsaved changes themselves)
+    screen->onNew = [this, finish, atLaunch] { finish (atLaunch ? std::function<void()>() : [this] { cmdNew(); }); };   // at launch a fresh song is already open
     screen->onBrowse = [this, finish] { finish ([this] { cmdOpen(); }); };
     screen->onRiffWorks = [this, finish] { finish ([this] { cmdImportRiffWorksFolder(); }); };
-    screen->onOpenRecent = [this, finish] (const juce::File& f) { finish ([this, f] { openFile (f); }); };
+    screen->onOpenRecent = [this, finish, atLaunch] (const juce::File& f)
+    {
+        finish ([this, f, atLaunch] { if (atLaunch) openFile (f); else confirmDiscard ([this, f] { openFile (f); }); });
+    };
     screen->onRemoveRecent = [this] (const juce::File& f) { recent.removeFile (f); saveRecent(); };
     screen->currentVersion = currentAppVersion();
     screen->onUpdateButton = [this]
@@ -1232,7 +1243,7 @@ void MainComponent::showStartWindow()
 
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (screen);
-    o.dialogTitle = "Welcome to RiffForge";
+    o.dialogTitle = atLaunch ? "Welcome to RiffForge" : "RiffForge";
     o.dialogBackgroundColour = Theme::modern() ? Theme::bg : juce::Colour (0xff23252e);
     o.useBottomRightCornerResizer = false;
     o.escapeKeyTriggersCloseButton = true;

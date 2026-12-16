@@ -17,6 +17,49 @@
 #include "Tone3000.h"
 #include "AppLinks.h"
 #include "ToneBrowser.h"
+#if JUCE_LINUX
+ #include <dlfcn.h>
+#endif
+
+// The smallest the main window can be and stay usable.
+static constexpr int kMinWindowW = 1150, kMinWindowH = 720;
+
+#if JUCE_LINUX
+// The window's minimum size, for the window manager. (JUCE re-sends it on every resize, worked out
+// from the frame size; some window managers answer each with another resize, and dragging the
+// edges about can lock the window up. So RiffForge doesn't give JUCE the limits on Linux, and adds
+// the minimum to the window's size hints itself, only when they don't have it: JUCE rewrites the
+// hints when it moves or sizes the window, at startup or when maximised.) Through RiffForge's own
+// X connection, with libX11 loaded at run time like JUCE does.
+static void ensureLinuxMinimumSize (juce::Component& window, int w, int h)
+{
+    struct Hints { long flags; int x, y, width, height, min_width, min_height, max_width, max_height,
+                   width_inc, height_inc; struct { int x, y; } min_aspect, max_aspect; int base_width, base_height, win_gravity; };
+    using Open = void* (*) (const char*);  using Flush = int (*) (void*);
+    using SetHints = void (*) (void*, unsigned long, Hints*);  using GetHints = int (*) (void*, unsigned long, Hints*, long*);
+    static void* x11 = dlopen ("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+    static auto open = x11 ? (Open) dlsym (x11, "XOpenDisplay") : nullptr;
+    static auto flush = x11 ? (Flush) dlsym (x11, "XFlush") : nullptr;
+    static auto setHints = x11 ? (SetHints) dlsym (x11, "XSetWMNormalHints") : nullptr;
+    static auto getHints = x11 ? (GetHints) dlsym (x11, "XGetWMNormalHints") : nullptr;
+    static void* display = open != nullptr ? open (nullptr) : nullptr;
+    auto* peer = window.getPeer();
+    if (display == nullptr || flush == nullptr || setHints == nullptr || getHints == nullptr || peer == nullptr) return;
+    constexpr long pMinSize = 1L << 4;
+    const auto handle = (unsigned long) (juce::pointer_sized_uint) peer->getNativeHandle();
+    const double scale = peer->getPlatformScaleFactor();
+    const int minW = juce::roundToInt (w * scale), minH = juce::roundToInt (h * scale);
+    Hints hints {};
+    long supplied = 0;
+    if (getHints (display, handle, &hints, &supplied) == 0) hints = {};
+    if ((hints.flags & pMinSize) != 0 && hints.min_width == minW && hints.min_height == minH) return;   // already there
+    hints.flags |= pMinSize;
+    hints.min_width = minW;
+    hints.min_height = minH;
+    setHints (display, handle, &hints);
+    flush (display);
+}
+#endif
 
 class RiffForgeApplication : public juce::JUCEApplication
 {
@@ -127,6 +170,25 @@ public:
                 const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
                 juce::Timer::callAfterDelay (300, [this, page] { if (window && window->main) window->main->showDrumPageForTesting (page); });
             }
+            if (arg == "--resize-stress" && window && window->main)   // developer aid: lay the window out at many sizes, timing each
+                juce::MessageManager::callAsync ([this]
+                {
+                    auto* m = window->main;
+                    const int sizes[][2] = { { 1440, 900 }, { 1150, 720 }, { 900, 700 }, { 600, 600 }, { 300, 900 }, { 160, 900 }, { 100, 900 },
+                                             { 60, 900 }, { 1440, 300 }, { 1440, 120 }, { 1440, 60 }, { 40, 40 }, { 10, 10 }, { 1, 1 }, { 1440, 900 } };
+                    for (auto tab : { "LAYERS", "VIRTUAL DRUMMER", "VIRTUAL BASSIST", "AMP RACK", "PLUGINS", "TUNER", "SETTINGS" })
+                    for (auto& s : sizes)
+                    {
+                        m->showTab (tab);
+                        std::cerr << tab << " ";
+                        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                        m->setSize (s[0], s[1]);
+                        juce::Image img (juce::Image::ARGB, juce::jmax (1, s[0]), juce::jmax (1, s[1]), true);
+                        { juce::Graphics g (img); m->paintEntireComponent (g, false); }
+                        std::cerr << "RESIZE " << s[0] << "x" << s[1] << ": " << (juce::Time::getMillisecondCounterHiRes() - t0) << " ms" << std::endl;
+                    }
+                    std::cerr << "RESIZE done" << std::endl;
+                });
             if (arg.startsWith ("--riff=") && window && window->main)
             {
                 const auto name = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");
@@ -478,13 +540,40 @@ private:
             main->onTitleChanged = [this] (const juce::String& t) { setName (t); };
             setContentOwned (main, true);
             setResizable (true, true);
-            setResizeLimits (1150, 720, 10000, 10000);
+           #if ! JUCE_LINUX
+            setResizeLimits (kMinWindowW, kMinWindowH, 10000, 10000);
+           #endif
             centreWithSize (juce::jmin (1440, getParentMonitorArea().getWidth() - 40), juce::jmin (900, getParentMonitorArea().getHeight() - 60));
             setVisible (true);
+           #if JUCE_LINUX
+            ensureLinuxMinimumSize (*this, kMinWindowW, kMinWindowH);
+           #endif
             main->grabKeyboardFocus();
+        }
+        // If the window is made smaller than RiffForge's minimum anyway (a window manager that
+        // ignores it), the layout stays at the minimum and the window shows part of it, rather
+        // than squashing everything into something unusable.
+        void resized() override
+        {
+            DocumentWindow::resized();
+           #if JUCE_LINUX
+            if (! minimumPending)   // (after JUCE has rewritten the hints, if it's the one resizing)
+            {
+                minimumPending = true;
+                juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainWindow> (this)]
+                {
+                    if (sp == nullptr) return;
+                    sp->minimumPending = false;
+                    ensureLinuxMinimumSize (*sp, kMinWindowW, kMinWindowH);
+                });
+            }
+           #endif
+            if (main != nullptr && (main->getWidth() < kMinWindowW || main->getHeight() < kMinWindowH))
+                main->setSize (juce::jmax (main->getWidth(), kMinWindowW), juce::jmax (main->getHeight(), kMinWindowH));
         }
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
         MainComponent* main = nullptr;
+        bool minimumPending = false;
     };
 
     juce::ApplicationProperties props;
