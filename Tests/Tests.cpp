@@ -30,6 +30,7 @@
 #include "FootSwitch.h"
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
+#include "RecentList.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -3653,6 +3654,38 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.3.3: the recent projects list (start window and the RECENTS window)
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_recents");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto a = dir.getChildFile ("A.riffforge"), b = dir.getChildFile ("B.riffforge"), gone = dir.getChildFile ("Gone.riffforge"), c = dir.getChildFile ("C.riffforge");
+        a.replaceWithText ("x"); b.replaceWithText ("x"); c.replaceWithText ("x");
+        RecentsScreen rs (juce::StringArray { a.getFullPathName(), gone.getFullPathName(), b.getFullPathName(), c.getFullPathName(), "not/absolute" });
+        auto& list = rs.list;
+        juce::Array<juce::File> opened, removed;
+        list.onOpen = [&] (const juce::File& f) { opened.add (f); };
+        list.onRemove = [&] (const juce::File& f) { removed.add (f); };
+        CHECK (list.numListed() == 4 && list.numMissing() == 1 && list.firstMissing() == 1, "recents: lists absolute paths and flags the missing one");
+        list.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+        list.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        CHECK (opened.size() == 1 && opened[0] == a, "recents: down + Enter opens the first song");
+        list.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+        list.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        CHECK (opened.size() == 1 && list.numListed() == 4, "recents: Enter on a missing song doesn't open it (it asks instead)");
+        list.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        list.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+        list.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        CHECK (list.numListed() == 3 && removed.size() == 1 && removed[0] == b && b.existsAsFile(), "recents: Delete takes a song off the list and leaves the file");
+        c.deleteFile();                       // moved away while the window is open
+        list.recheckFiles();
+        CHECK (list.numMissing() == 2, "recents: a song moved away while the window is open shows as missing");
+        CHECK (list.clearMissing() == 2 && list.numListed() == 1 && removed.size() == 3, "recents: CLEAR MISSING removes every missing song from the list");
+        CHECK (list.clearMissing() == 0 && list.numListed() == 1, "recents: CLEAR MISSING again does nothing");
+        RecentList empty (juce::StringArray {});
+        CHECK (empty.numListed() == 0 && ! empty.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)), "recents: an empty list ignores Enter");
+        dir.deleteRecursively();
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()

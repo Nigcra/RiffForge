@@ -264,6 +264,24 @@ public:
             }
             s.setLookAndFeel (nullptr);
 
+            {   // the Recent Projects window (RECENTS): as it opens, with a row chosen by keyboard, and a missing file
+                RecentsScreen rs (window->main->recentProjects());
+                rs.setLookAndFeel (&window->main->getLookAndFeel());
+                auto shot = [&] (const char* name)
+                {
+                    auto im = rs.createComponentSnapshot (rs.getLocalBounds());
+                    auto fr = dir.getChildFile (name); fr.deleteFile();
+                    juce::FileOutputStream os (fr); juce::PNGImageFormat().writeImageToStream (im, os); os.flush();
+                };
+                shot ("recents.png");
+                if (const int m = rs.list.firstMissing(); m >= 0)
+                {
+                    rs.list.showMissingPromptForTesting (m);
+                    shot ("recents_missing.png");
+                }
+                rs.setLookAndFeel (nullptr);
+            }
+
             TapTempoPanel tp (120);
             tp.setLookAndFeel (&window->main->getLookAndFeel());
             for (int i = 0; i < 7; ++i) tp.tapForTesting (1000.0 + i * 476.2);   // ~126 BPM

@@ -73,9 +73,14 @@ The **GLOW** switch next to the theme menu adds a soft light to the riff bank, t
 ![Glow in Modern Dark](docs/screenshots/glow.png)
 
 ### Start window
-Every launch opens a start window: start a **New Project**, **Open** one, or pick from your **10 most recent projects**. Each recent project has an **×** to take it off the list. If a project has been moved or deleted, it shows as *File not found*; clicking it offers to remove it from the list (or keep it, if the drive is just unplugged). New projects start clean, with an empty song, one "Untitled Riff", and three layers: Rhythm 1, Rhythm 2 and Lead.
+Every launch opens a start window: start a **New Project**, **Open** one, **Import from RiffWorks** (a song, a riff or a whole folder of songs, see [Coming from RiffWorks](#coming-from-riffworks)), or pick from your **10 most recent projects**. Each recent project has a folder button to **show it in its folder**, and an **×** to take it off the list (the file stays where it is). If a project has been moved or deleted, it shows as *File not found*; clicking it offers to remove it from the list (or keep it, if the drive is just unplugged). New projects start clean, with an empty song, one "Untitled Riff", and three layers: Rhythm 1, Rhythm 2 and Lead.
 
 <img src="docs/screenshots/start-window.png" width="420" alt="Start window">
+
+### Recent projects
+Click **RECENTS** (between NEW and OPEN) any time for the **Recent Projects** window: the same list, on its own. Click a song to open it (RiffForge asks first if your current song has unsaved changes), or use the **arrow keys** and **Enter**. **Delete** takes the chosen song off the list. **CLEAR MISSING** removes every song that wasn't found in one go, **OPEN OTHER...** browses for a project, and **Esc** or **CLOSE** closes it.
+
+<img src="docs/screenshots/recents-window.png" width="420" alt="Recent Projects window">
 
 ## Community
 Come hang out on the **[RiffForge Discord](https://discord.gg/MGCbetZPn8)**. Share your riffs and songs, get help with setup, report bugs and suggest features. You can also get there from inside the app: **SETTINGS → Community → JOIN THE DISCORD**.
@@ -151,7 +156,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **SONG (top)**
 - The transport buttons are back to start, stop, play song, and next block.
-- The file keys are NEW, RECENTS (the start window again, with your recent songs), OPEN, SAVE, SAVE AS... and MIX DOWN (export).
+- The file keys are NEW, RECENTS (your recent songs, see [Recent projects](#recent-projects)), OPEN, SAVE, SAVE AS... and MIX DOWN (export).
 - The **song timeline** shows your arrangement as a row of riff blocks on a time ruler:
   - **Drag a riff tile** from the riff bank onto the timeline to add it.
   - Drag blocks to reorder them.
@@ -355,14 +360,14 @@ RiffWorks (by Sonoma Wire Works) stopped being sold in 2022. RiffForge opens Rif
 
 **How to import a song:**
 1. Find your RiffWorks song. It's a `.rws` file, wherever RiffWorks saved your songs.
-2. In RiffForge, click **OPEN** (or **Open project...** in the start window) and choose the `.rws` file. You can also drag it onto the RiffForge window.
+2. In RiffForge's start window, click **IMPORT FROM RIFFWORKS...**, choose **A song or riff...** and pick the `.rws` file. **OPEN** works too, and so does dragging the file onto the RiffForge window.
 3. Wait a moment while RiffForge reads the takes. A song with a bounce takes a few seconds more while its drums are worked out.
 4. A summary shows what came across and anything that works a little differently. Click **Save now** to keep it as a RiffForge song (your RiffWorks file isn't changed), or **Later** to look around first.
 5. Press play. Check each riff's **RIFF NOTES** to see where its drums came from, and the **VIRTUAL DRUMMER** tab to change them.
 
 A progress window shows what it's doing while it works (a few seconds for a song with a bounce), and **Cancel** stops it.
 
-**Lots of songs?** Click **IMPORT A FOLDER OF RIFFWORKS SONGS...** in the start window, or drop the folder onto the RiffForge window. Every `.rws` in it (and in its subfolders) is saved as a RiffForge song in RiffForge's projects folder, under *From RiffWorks*, with one summary at the end and one import log for them all.
+**Lots of songs?** In the start window, click **IMPORT FROM RIFFWORKS...** and choose **A folder of songs...**, or drop the folder onto the RiffForge window. Every `.rws` in it (and in its subfolders) is saved as a RiffForge song in RiffForge's projects folder, under *From RiffWorks*, with one summary at the end and one import log for them all.
 
 **Riffs on their own.** RiffWorks could also export a single riff (`.rwr`). OPEN one to get a song with just that riff, or use **IMPORT** in the riff bank to add it to the song you have open (that works for `.rws` songs too, if you only want some of their riffs).
 

@@ -68,6 +68,8 @@ public:
     // At launch, and from RECENTS. Later on, its choices ask about unsaved changes first, and NEW
     // starts a new song (at launch, one's already open).
     void showStartWindow (bool atLaunch = true);
+    void showRecentsWindow();                       // the RECENTS button
+    RecentsScreen* recentsScreen() const;
     void launchedNormally();                       // after startup: post-update message + automatic update check
     void checkForUpdates (bool manual);
     juce::StringArray recentProjects() const { return recent.getAllFilenames(); }
@@ -97,6 +99,7 @@ private:
     // Every RiffWorks song in a folder (and its subfolders), saved as RiffForge songs in the
     // projects folder's "From RiffWorks".
     void cmdImportRiffWorksFolder();
+    void cmdOpenRiffWorksSong();
     void importRiffWorksFolder (const juce::File& folder);
     void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
     static juce::String importMessage (const RiffWorks::Import&);
@@ -209,7 +212,7 @@ private:
 
     Toast toast;
     juce::RecentlyOpenedFilesList recent;
-    juce::Component::SafePointer<juce::DialogWindow> startWindow, tapWindow, updateWindow;
+    juce::Component::SafePointer<juce::DialogWindow> startWindow, recentsWindow, tapWindow, updateWindow;
     void showUpdateWindow (const Update::Release* found);
 public:
     void showToneBrowser (const juce::String& tab);

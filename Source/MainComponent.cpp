@@ -214,8 +214,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSongPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::song) engine.stop(); else playSong (0); };
     bForward.onClick = [this] { const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
     bNew.onClick = [this] { cmdNew(); };
-    bRecents.onClick = [this] { showStartWindow (false); };
-    bRecents.setTooltip ("Your recent songs (the start window)");
+    bRecents.onClick = [this] { showRecentsWindow(); };
+    bRecents.setTooltip ("Your recent songs: open one, show it in its folder, or tidy the list");
     bOpen.onClick = [this] { cmdOpen(); };
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
@@ -1228,12 +1228,13 @@ void MainComponent::showStartWindow (bool atLaunch)
     // (cmdNew and cmdOpen ask about unsaved changes themselves)
     screen->onNew = [this, finish, atLaunch] { finish (atLaunch ? std::function<void()>() : [this] { cmdNew(); }); };   // at launch a fresh song is already open
     screen->onBrowse = [this, finish] { finish ([this] { cmdOpen(); }); };
-    screen->onRiffWorks = [this, finish] { finish ([this] { cmdImportRiffWorksFolder(); }); };
-    screen->onOpenRecent = [this, finish, atLaunch] (const juce::File& f)
+    screen->onRiffWorksSong = [this, finish] { finish ([this] { cmdOpenRiffWorksSong(); }); };
+    screen->onRiffWorksFolder = [this, finish] { finish ([this] { cmdImportRiffWorksFolder(); }); };
+    screen->list.onOpen = [this, finish, atLaunch] (const juce::File& f)
     {
         finish ([this, f, atLaunch] { if (atLaunch) openFile (f); else confirmDiscard ([this, f] { openFile (f); }); });
     };
-    screen->onRemoveRecent = [this] (const juce::File& f) { recent.removeFile (f); saveRecent(); };
+    screen->list.onRemove = [this] (const juce::File& f) { recent.removeFile (f); saveRecent(); };
     screen->currentVersion = currentAppVersion();
     screen->onUpdateButton = [this]
     {
@@ -1253,6 +1254,44 @@ void MainComponent::showStartWindow (bool atLaunch)
     startWindow = o.launchAsync();
     if (auto* w = startWindow.getComponent()) w->setIcon (appIcon());
     showUpdateStateOnStartScreen();
+}
+
+void MainComponent::showRecentsWindow()
+{
+    if (recentsWindow != nullptr) { recentsWindow->toFront (true); return; }
+    if (startWindow != nullptr) startWindow->exitModalState (0);   // (it has the same list)
+    auto* screen = new RecentsScreen (recent.getAllFilenames());
+    auto finish = [this] (std::function<void()> then)
+    {
+        if (auto* w = recentsWindow.getComponent()) w->exitModalState (0);
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this), then]
+        {
+            if (sp) { if (then) then(); sp->grabKeyboardFocus(); }
+        });
+    };
+    screen->list.onOpen = [this, finish] (const juce::File& f) { finish ([this, f] { confirmDiscard ([this, f] { openFile (f); }); }); };
+    screen->list.onRemove = [this] (const juce::File& f) { recent.removeFile (f); saveRecent(); };
+    screen->onBrowse = [this, finish] { finish ([this] { cmdOpen(); }); };   // (asks about unsaved changes itself)
+    screen->onClose = [finish] { finish ({}); };
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (screen);
+    o.dialogTitle = "Recent Projects";
+    o.dialogBackgroundColour = Theme::modern() ? Theme::bg : juce::Colour (0xff23252e);
+    o.useBottomRightCornerResizer = false;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    recentsWindow = o.launchAsync();
+    if (auto* w = recentsWindow.getComponent()) w->setIcon (appIcon());
+    screen->focusList();
+}
+
+RecentsScreen* MainComponent::recentsScreen() const
+{
+    if (auto* w = recentsWindow.getComponent()) return dynamic_cast<RecentsScreen*> (w->getContentComponent());
+    return nullptr;
 }
 
 StartScreen* MainComponent::startScreen() const
@@ -1906,6 +1945,18 @@ void MainComponent::cmdImportRiffWorksFolder()
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
     {
         if (fc.getResult().isDirectory()) importRiffWorksFolder (fc.getResult());
+    });
+}
+
+void MainComponent::cmdOpenRiffWorksSong()
+{
+    confirmDiscard ([this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Open a RiffWorks song or riff", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.rws;*.rwr");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            if (fc.getResult() != juce::File()) openFile (fc.getResult());
+        });
     });
 }
 

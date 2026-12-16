@@ -4,16 +4,16 @@
 
 #pragma once
 #include "Widgets.h"
+#include "RecentList.h"
 
-// The window shown when RiffForge starts: New Project, Open Project..., and recent projects.
-// Each recent entry has a remove (x) button. Entries whose file has gone missing stay listed
-// (flagged "File not found"); clicking one keeps this window open and offers to remove it.
+// The window shown when RiffForge starts: New Project, Open Project..., Import from RiffWorks...,
+// and the recent projects (see RecentList).
 class StartScreen : public juce::Component
 {
 public:
     StartScreen (const juce::StringArray& recentPaths, juce::Image icon);
 
-    std::function<void()> onNew, onBrowse, onRiffWorks;
+    std::function<void()> onNew, onBrowse, onRiffWorksSong, onRiffWorksFolder;
     std::function<void (const juce::File&)> onOpenRecent;
     std::function<void (const juce::File&)> onRemoveRecent;
     std::function<void()> onUpdateButton;      // "Update available" opens the update window; otherwise checks again
@@ -26,31 +26,19 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    void mouseMove (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override;
 
-    int numListed() const { return entries.size(); }
-    void showMissingPromptForTesting (int i) { askAbout (i); }
-    int firstMissing() const { for (int i = 0; i < entries.size(); ++i) if (! entries[i].exists) return i; return -1; }
+    RecentList list;
+    int numListed() const { return list.numListed(); }
+    void showMissingPromptForTesting (int i) { list.showMissingPromptForTesting (i); }
+    int firstMissing() const { return list.firstMissing(); }
 
 private:
-    struct Entry { juce::File file; bool exists; };
-    juce::Rectangle<int> rowBounds (int i) const;
-    juce::Rectangle<int> removeBounds (int i) const;
-    int rowAt (juce::Point<int>) const;
-    void removeEntry (int i);
-    void askAbout (int i);
-    void layoutPrompt();
+    void showRiffWorksMenu();
 
     juce::Image icon;
-    juce::Array<Entry> entries;
     UpdateState updateState = UpdateState::idle;
     juce::String updateVersion;
     juce::TextButton updateBtn;
     juce::TextButton newBtn { "NEW PROJECT" }, openBtn { "OPEN PROJECT..." };
-    juce::TextButton riffWorksBtn { "IMPORT A FOLDER OF RIFFWORKS SONGS..." };
-    juce::TextButton promptRemove { "REMOVE FROM LIST" }, promptKeep { "KEEP" };
-    juce::Rectangle<int> listArea;
-    int hover = -1, hoverRemove = -1, asking = -1;
+    juce::TextButton riffWorksBtn { "IMPORT FROM RIFFWORKS..." };
 };
