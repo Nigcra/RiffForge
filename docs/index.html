@@ -214,14 +214,18 @@
   <h2>Install RiffForge</h2>
   <p class="intro">Download the file for your computer from the <a href="https://github.com/WebDevHero2010/RiffForge/releases/latest">latest release</a>. After that, RiffForge keeps itself up to date: it checks for a new version when it starts and installs it with one click.</p>
   <div class="os">
-    <div class="card"><h3>Windows</h3><p>Download the Windows zip, unzip it and run <code>RiffForge.exe</code>.</p><p>If SmartScreen warns you, click <strong>More info</strong>, then <strong>Run anyway</strong>. The builds aren't code-signed.</p></div>
+    <div class="card"><h3>Windows</h3><p>Download the Windows zip, unzip it and run <code>RiffForge.exe</code>.</p><p>If SmartScreen warns you, click <strong>More info</strong>, then <strong>Run anyway</strong>. The builds aren't code-signed.</p><p>ASIO is built in for the lowest latency. See <a href="#asio">ASIO on Windows</a>.</p></div>
     <div class="card"><h3>macOS</h3><p>Download the macOS zip and move <strong>RiffForge.app</strong> to your <strong>Applications</strong> folder. That way it can update itself.</p><p>The first time, right-click the app and choose <strong>Open</strong>, then allow microphone access so RiffForge can hear your guitar.</p></div>
     <div class="card"><h3>Linux</h3><p>The <strong>AppImage</strong> is easiest. Make it executable (<code>chmod +x RiffForge-*.AppImage</code>, or right-click &rarr; Properties &rarr; <em>Allow executing</em>) and double-click it.</p><p>ALSA and JACK are both supported.</p></div>
   </div>
 
+  <h3 id="asio">ASIO on Windows</h3>
+  <p>The Windows download includes ASIO, the low-latency audio standard most interfaces use on Windows. In <strong>SETTINGS</strong>, set the driver type to <strong>ASIO</strong>, then pick your interface&rsquo;s ASIO driver. <strong>Control Panel</strong> opens the driver&rsquo;s own settings, such as its buffer size.</p>
+  <div class="note"><strong>Your interface has to support ASIO, and you need its maker&rsquo;s ASIO driver.</strong> Windows doesn&rsquo;t come with ASIO drivers, so an interface won&rsquo;t show up under ASIO until its driver is installed, even if it already works in Windows. Some interfaces need a separate ASIO driver: the <strong>IK Multimedia iRig HD 2</strong>, for example, only appears once IK Multimedia&rsquo;s iRig ASIO driver is installed. Get the driver from your interface maker&rsquo;s support page (Focusrite, Steinberg/Yamaha, PreSonus, Behringer, IK Multimedia, Boss&hellip;), then restart RiffForge.<br><br><strong>No ASIO driver for your interface?</strong> Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong> instead. They work with any interface and usually get close. Generic ASIO wrappers such as ASIO4ALL or FlexASIO sit on top of Windows&rsquo; own audio and are rarely better than Exclusive Mode.</div>
+
   <h3>Your first riff in six steps</h3>
   <ol class="steps">
-    <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong>, pick your audio interface and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
+    <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong>, pick your audio interface (on Windows, <a href="#asio">ASIO</a> if your interface has an ASIO driver) and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
     <li><span class="t">Dial in a tone</span>On <strong>AMP RACK</strong>, choose a classic amp, the example NAM capture, or captures from TONE3000. Or add your own amp plugins on <strong>PLUGINS</strong>.</li>
     <li><span class="t">Pick a beat</span>On <strong>VIRTUAL DRUMMER</strong>, open <strong>PATTERN</strong> and choose a genre and a groove. Set the tempo and length on the left.</li>
     <li><span class="t">Record</span>Choose a layer with <strong>ARM</strong> (or press <kbd>1</kbd>&ndash;<kbd>9</kbd>) and press the red record button (or <kbd>R</kbd>). RiffForge counts you in, then records one pass of the riff.</li>
@@ -529,7 +533,7 @@
     <div>
       <h4>Audio device</h4>
       <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>ASIO</strong> and your interface&rsquo;s ASIO driver for the lowest latency; <strong>Control Panel</strong> opens the driver&rsquo;s own settings.</p>
-      <p><strong>ASIO needs your interface&rsquo;s ASIO driver.</strong> Windows doesn&rsquo;t include one, so an interface only shows up under ASIO once its maker&rsquo;s driver is installed: get it from the maker&rsquo;s support page (Focusrite, Steinberg/Yamaha, PreSonus, Behringer, IK Multimedia for the iRig, Boss&hellip;). No ASIO driver for your interface? Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong>: they work with any interface and usually get close.</p>
+      <p><strong>ASIO needs your interface&rsquo;s ASIO driver.</strong> An interface only shows up under ASIO once its maker&rsquo;s driver is installed (the iRig HD 2, for example, needs IK Multimedia&rsquo;s iRig ASIO driver). No ASIO driver? Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong>. See <a href="#asio">ASIO on Windows</a>.</p>
       <h4>Guitar input</h4>
       <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
       <h4>Foot switch</h4>
@@ -586,6 +590,9 @@
   </details>
   <details><summary>Windows SmartScreen warns me</summary>
     <p>Click <strong>More info</strong>, then <strong>Run anyway</strong>. This happens because the builds aren't code-signed.</p>
+  </details>
+  <details><summary>My interface doesn't show up under ASIO</summary>
+    <p>Install your interface maker&rsquo;s ASIO driver from their support page, then restart RiffForge. Windows doesn&rsquo;t include ASIO drivers, and some interfaces that already work in Windows still need a separate one (the iRig HD 2 needs IK Multimedia&rsquo;s iRig ASIO driver). If your interface has no ASIO driver, choose <strong>Windows Audio (Exclusive Mode)</strong> in SETTINGS instead. See <a href="#asio">ASIO on Windows</a>.</p>
   </details>
   <details><summary>I opened a song and a kit, tone or plugin is missing</summary>
     <p>Songs remember which kit, captures, IRs and plugins they use. If one isn't on this computer, RiffForge plays a stand-in (Black Pearl, or a classic amp or cab) and tells you which one is missing, so you can download or install it.</p>
