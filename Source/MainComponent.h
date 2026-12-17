@@ -205,6 +205,7 @@ private:
     // waits at least as long as the last full frame took before the next step (see timerCallback).
     double paintStartMs = 0, fullFrameMs = 0;
     int ambientFrames = 0;
+    bool wasInFront = true;
 
     // With the diagnostic log on: notes when mouse events reach the window seconds after they happened
     // (the window keeps drawing, but clicks queue up somewhere between the mouse and RiffForge).

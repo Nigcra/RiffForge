@@ -1065,6 +1065,21 @@ void MainComponent::timerCallback()
 {
     Diagnostics::uiBeat();
     Diagnostics::uiDoing ("updating the meters and animation");
+    if (const bool front = juce::Process::isForegroundProcess(); front != wasInFront)
+    {
+        // (playback dragged with another window in front on Windows: power throttling, or another
+        // program changing the interface's sample rate. This shows which.)
+        wasInFront = front;
+        if (Diagnostics::isOn())
+        {
+            juce::String what = front ? "RiffForge is in front again" : "RiffForge went to the background";
+            if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
+                what << " (" << dev->getTypeName() << ", " << juce::String (dev->getCurrentSampleRate(), 0) << " Hz, buffer " << dev->getCurrentBufferSizeSamples()
+                     << ", dropouts so far " << dev->getXRunCount() << ", CPU " << juce::String (engine.deviceManager.getCpuUsage() * 100.0, 0) << "%"
+                     << (engine.isPlaying() ? ", playing" : "") << ")";
+            Diagnostics::log (what);
+        }
+    }
     inMeter.push (engine.takeInputPeak());
     const float l = engine.takeOutputPeakL(), r = engine.takeOutputPeakR();
     engine.takeOutputPeak();

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Diagnostics.h"
+#include "PowerThrottling.h"
 #include "CompEditor.h"
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
@@ -61,6 +62,7 @@ static void ensureLinuxMinimumSize (juce::Component& window, int w, int h)
 }
 #endif
 
+
 class RiffForgeApplication : public juce::JUCEApplication
 {
 public:
@@ -77,6 +79,7 @@ public:
     void initialise (const juce::String& commandLine) override
     {
         if (PluginScan::startWorkerIfAsked (commandLine)) return;   // a scanner process: no window, no audio
+        const bool fullSpeed = keepFullSpeedInBackground();
         juce::PropertiesFile::Options o;
         o.applicationName = "RiffForge";
         o.filenameSuffix = ".settings";
@@ -100,6 +103,12 @@ public:
         engine = std::make_unique<AudioEngine>();
         engine->loadSettings (props.getUserSettings());
         Diagnostics::restore (props.getUserSettings());
+       #if JUCE_WINDOWS
+        Diagnostics::log (fullSpeed ? "Windows power throttling (efficiency mode) is off for RiffForge: full speed in the background too"
+                                    : "Windows power throttling couldn't be switched off: playback may drag with another window in front");
+       #else
+        juce::ignoreUnused (fullSpeed);
+       #endif
         window = std::make_unique<MainWindow> (*engine, props);
         const bool openedFile = openFromCommandLine (commandLine);
         const bool screenshotMode = commandLine.contains ("--screenshot=");
