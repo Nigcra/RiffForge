@@ -384,9 +384,10 @@ What comes across exactly:
 
 **The drums.** RiffWorks doesn't save InstantDrummer's audio in a song, only which drummer and part played and how hard. So:
 - If the song has a **bounce of the whole song** (made with Mix To Riff), the drums are in it. RiffForge rebuilds the guitars from the layers, takes them out of the bounce, and transcribes what's left (kick, snare, toms, hi-hats, ride and crashes) into each riff's Virtual Drummer part, as it was played: a **WHOLE RIFF** part, every bar of it, fills included. When a riff is played several times in the song, its part is the pass most like the others. The drums play as loud, next to the guitars, as they were in the bounce.
+- **No bounce, but you still have the song exported from RiffWorks** (WAV, MP3, AIFF or FLAC)? The export works the same way. Put it next to the song file (any name; RiffForge looks for an audio file as long as the song) or, after importing, choose **Use the song's export...** in the summary. RiffForge checks the export really is this song (your guitars have to line up with it) before using it.
 - Otherwise each riff gets a RiffForge pattern in the same style: a metal drummer gets a metal pattern, a chorus part plays a little harder than a verse. Sessions whose style isn't in their name (Heavy Core Too, Snappy Shuffle, Lonnie Wilson's...) are matched from the genres Sonoma listed for them. InstantDrummer's volume comes across, but the drums are never more than 6 dB under the guitars. A count-in part leaves the drummer off.
 
-Imported songs are balanced and given headroom: stacked RiffWorks takes are often recorded hot, so the whole song is turned down together (keeping the balance) until nothing clips.
+Imported songs are balanced to about the level RiffWorks' own exports had: the whole song is turned up or down together, keeping the balance, so the loudest riff averages about -14 dB, and the occasional loud drum hit is caught by the safety limiter instead of clipping.
 
 Want a different fill when a riff comes round again? **DUPLICATE** the riff in the riff bank, change the fill in the copy, and put the copy in the song where you want it. Copies share their takes, so the song file doesn't grow.
 

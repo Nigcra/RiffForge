@@ -1972,7 +1972,7 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
             {
                 setProgress ((k + p * (saveTo == juce::File() ? 1.0 : 0.85)) / n);
                 setStatusMessage (who + what);
-            });
+            }, n == 1 ? songExport : juce::File());
             if (im)
             {
                 r.import = std::make_shared<RiffWorks::Import> (std::move (*im));
@@ -1998,6 +1998,7 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
     }
     std::vector<juce::File> files;
     juce::File saveTo;
+    juce::File songExport;   // one song: its RiffWorks export, chosen by hand (otherwise looked for next to it)
     std::function<void (std::vector<Result>&, bool)> done;
     std::vector<Result> results;
 };
@@ -2074,7 +2075,7 @@ void MainComponent::importRiffWorksFolder (const juce::File& folder)
     job->launchThread();
 }
 
-void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs)
+void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs, const juce::File& songExport)
 {
     if (importing) return;
     importing = true;
@@ -2099,12 +2100,19 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs)
             sp->showImportNotes (shown, f);
         }
     });
+    job->songExport = songExport;
     job->launchThread();
 }
+
+static bool offersExport (const RiffWorks::Import& im) { return im.drumsMatched > 0 && ! im.usedExport; }
 
 juce::String MainComponent::importMessage (const RiffWorks::Import& im)
 {
     juce::String msg = im.summary();
+    if (offersExport (im))
+        msg << "\n\nThose drums are RiffForge patterns in InstantDrummer's style, not what it played. Still have this song "
+               "exported from RiffWorks (WAV or MP3)? Choose Use the song's export, or put it next to the song file and open "
+               "the song again: RiffForge takes the real drums from it.";
     if (! im.notes.isEmpty())
     {
         msg << "\n\nGood to know:";
@@ -2133,25 +2141,32 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f)
 std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
 {
     if (lastImportForTesting == nullptr) return nullptr;
-    return std::unique_ptr<juce::Component> (getLookAndFeel().createAlertWindow ("Imported from RiffWorks", importMessage (*lastImportForTesting),
-                                                                                 "Save now", "Save import log", "Later",
-                                                                                 juce::MessageBoxIconType::NoIcon, 3, this));
+    auto w = std::make_unique<juce::AlertWindow> ("Imported from RiffWorks", importMessage (*lastImportForTesting), juce::MessageBoxIconType::NoIcon, this);
+    w->addButton ("Save now", 1);
+    if (offersExport (*lastImportForTesting)) w->addButton ("Use the song's export...", 2);
+    w->addButton ("Save import log", 3);
+    w->addButton ("Later", 0);
+    return w;
 }
 
 void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
 {
     const auto msg = importMessage (*im);
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
-                                     .withIconType (juce::MessageBoxIconType::NoIcon)
-                                     .withTitle ("Imported from RiffWorks")
-                                     .withMessage (msg)
-                                     .withButton ("Save now")
-                                     .withButton ("Save import log")
-                                     .withButton ("Later")
-                                     .withAssociatedComponent (this),
-                                  [sp = juce::Component::SafePointer<MainComponent> (this), im, songFile] (int r)
+    const bool exportButton = offersExport (*im) && songFile.hasFileExtension ("rws");
+    auto options = juce::MessageBoxOptions()
+                       .withIconType (juce::MessageBoxIconType::NoIcon)
+                       .withTitle ("Imported from RiffWorks")
+                       .withMessage (msg)
+                       .withButton ("Save now");
+    if (exportButton) options = options.withButton ("Use the song's export...");
+    options = options.withButton ("Save import log").withButton ("Later").withAssociatedComponent (this);
+    juce::AlertWindow::showAsync (options,
+                                  [sp = juce::Component::SafePointer<MainComponent> (this), im, songFile, exportButton] (int r)
                                   {
                                       if (! sp) return;
+                                      // (the last button, Later, returns 0; the others count from 1)
+                                      if (exportButton && r == 2) { sp->chooseSongExport (songFile); return; }
+                                      if (exportButton && r == 3) r = 2;
                                       if (r == 1) sp->cmdSave (true);
                                       else if (r == 2)
                                       {
@@ -2160,6 +2175,16 @@ void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im
                                           else sp->toast.show ("Couldn't save the import log");
                                       }
                                   });
+}
+
+void MainComponent::chooseSongExport (const juce::File& songFile)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose RiffWorks' export of " + songFile.getFileNameWithoutExtension(), songFile.getParentDirectory(),
+                                                   "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, songFile] (const juce::FileChooser& fc)
+    {
+        if (fc.getResult().existsAsFile()) importRiffWorks (songFile, false, fc.getResult());   // (replaces the import just made)
+    });
 }
 
 void MainComponent::cmdNew()

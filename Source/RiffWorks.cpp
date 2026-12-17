@@ -36,7 +36,8 @@ juce::String Import::summary() const
 {
     auto plural = [] (int n, const char* one, const char* many) { return juce::String (n) + " " + (n == 1 ? one : many); };
     juce::String s = plural (riffs, "riff", "riffs") + ", " + plural (layers, "layer", "layers") + ", " + plural (blocks, "song block", "song blocks") + ".";
-    if (drumsFromBounce > 0) s << " Drums for " << plural (drumsFromBounce, "riff", "riffs") << " transcribed from the song's bounce.";
+    if (drumsFromBounce > 0) s << " Drums for " << plural (drumsFromBounce, "riff", "riffs") << " transcribed from "
+                               << (usedExport ? "the song's export (" + songExport.getFileName() + ")." : juce::String ("the song's bounce."));
     if (drumsMatched > 0) s << " InstantDrummer in " << plural (drumsMatched, "riff", "riffs") << " replaced with a similar RiffForge pattern.";
     return s;
 }
@@ -307,15 +308,121 @@ juce::String drummerLabel (const RwRiff& r)
 }
 }
 
-std::optional<Import> importSong (const juce::File& f, juce::String& error, std::function<void (float, const juce::String&)> progress)
+namespace { juce::File& exportSearchFolder(); }
+
+std::optional<Import> importSong (const juce::File& f, juce::String& error, std::function<void (float, const juce::String&)> progress,
+                                  const juce::File& songExport)
 {
     juce::FileInputStream in (f);
     if (! in.openedOk()) { error = "Couldn't open " + f.getFileName(); return std::nullopt; }
-    return importSong (in, f.getFileName(), error, std::move (progress));
+    // (no export given: the importer looks next to the song, see exportSearchFolder)
+    exportSearchFolder() = songExport == juce::File() ? f.getParentDirectory() : juce::File();
+    auto im = importSong (in, f.getFileName(), error, std::move (progress), songExport);
+    exportSearchFolder() = juce::File();
+    return im;
+}
+
+juce::Array<juce::File> exportCandidates (const juce::File& folder, double seconds, const juce::StringArray& names)
+{
+    juce::Array<juce::File> out;
+    if (! folder.isDirectory() || seconds <= 0) return out;
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    auto words = [] (const juce::String& s)
+    {
+        juce::StringArray w;
+        w.addTokens (s.toLowerCase().retainCharacters ("abcdefghijklmnopqrstuvwxyz0123456789 #"), " ", "");
+        w.removeEmptyStrings();
+        w.removeDuplicates (false);
+        return w;
+    };
+    std::vector<std::pair<double, juce::File>> scored;
+    for (const auto& e : juce::RangedDirectoryIterator (folder, false, fm.getWildcardForAllFormats(), juce::File::findFiles))
+    {
+        const auto f = e.getFile();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+        if (r == nullptr || r->sampleRate <= 0) continue;
+        const double len = (double) r->lengthInSamples / r->sampleRate;
+        if (std::abs (len - seconds) > 3.0) continue;
+        const auto fw = words (f.getFileNameWithoutExtension());
+        double best = 0;
+        for (auto& n : names)
+        {
+            const auto nw = words (n);
+            int common = 0;
+            for (auto& w : fw) common += nw.contains (w);
+            if (! fw.isEmpty() && ! nw.isEmpty()) best = juce::jmax (best, (double) common / (double) juce::jmin (fw.size(), nw.size()));
+        }
+        scored.push_back ({ best - std::abs (len - seconds) * 0.01, f });
+    }
+    std::sort (scored.begin(), scored.end(), [] (auto& a, auto& b) { return a.first > b.first; });
+    for (auto& s : scored) out.add (s.second);
+    return out;
+}
+
+namespace
+{
+    juce::File& exportSearchFolder() { static thread_local juce::File f; return f; }
+
+    // The song's export (any format RiffForge reads), stereo, at the song's sample rate.
+    std::shared_ptr<juce::AudioBuffer<float>> readExport (const juce::File& f, double rate, juce::String& found)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60 * 30)) return nullptr;
+        const int n = (int) reader->lengthInSamples;
+        juce::AudioBuffer<float> raw (2, n);
+        reader->read (&raw, 0, n, 0, true, true);
+        found = reader->getFormatName() + ", " + juce::String (reader->sampleRate, 0) + " Hz, " + juce::String (n / reader->sampleRate, 1) + " s";
+        if (std::abs (reader->sampleRate - rate) < 0.5) return std::make_shared<juce::AudioBuffer<float>> (std::move (raw));
+        const double ratio = reader->sampleRate / rate;
+        const int m = (int) std::floor (n / ratio);
+        auto out = std::make_shared<juce::AudioBuffer<float>> (2, m);
+        for (int c = 0; c < 2; ++c)
+        {
+            juce::LagrangeInterpolator li;
+            li.process (ratio, raw.getReadPointer (c), out->getWritePointer (c), m);
+        }
+        return out;
+    }
+
+    // Where `part` (the guitars) best lines up in `whole` (the export), in samples: within +/- maxShift,
+    // from 1 kHz energy envelopes (fast), then to the sample around that.
+    juce::int64 alignment (const std::vector<float>& whole, const std::vector<float>& part, double rate, double maxShiftSeconds)
+    {
+        const int dec = juce::jmax (1, (int) (rate / 1000.0));
+        auto env = [&] (const std::vector<float>& x, size_t count)
+        {
+            std::vector<float> e (count / (size_t) dec);
+            for (size_t i = 0; i < e.size(); ++i) { float s = 0; for (int k = 0; k < dec; ++k) s += std::abs (x[i * (size_t) dec + (size_t) k]); e[i] = s; }
+            return e;
+        };
+        const size_t span = juce::jmin (part.size(), whole.size(), (size_t) (rate * 40));
+        const auto ew = env (whole, juce::jmin (whole.size(), span + (size_t) (rate * maxShiftSeconds) + 1));
+        const auto ep = env (part, span);
+        const int maxLag = (int) (maxShiftSeconds * 1000.0);
+        int bestLag = 0; double best = -1;
+        for (int lag = 0; lag <= maxLag; ++lag)   // the export can start later (a lead-in), not earlier
+        {
+            double s = 0;
+            for (size_t i = 0; i < ep.size() && i + (size_t) lag < ew.size(); ++i) s += (double) ep[i] * ew[i + (size_t) lag];
+            if (s > best) { best = s; bestLag = lag; }
+        }
+        juce::int64 bestFine = (juce::int64) bestLag * dec; best = -1;
+        const size_t fineSpan = juce::jmin (span, (size_t) (rate * 5));
+        for (juce::int64 o = juce::jmax ((juce::int64) 0, (juce::int64) bestLag * dec - dec); o <= (juce::int64) bestLag * dec + dec; ++o)
+        {
+            double s = 0;
+            for (size_t i = 0; i < fineSpan && (size_t) o + i < whole.size(); ++i) s += (double) part[i] * whole[(size_t) o + i];
+            if (s > best) { best = s; bestFine = o; }
+        }
+        return bestFine;
+    }
 }
 
 std::optional<Import> importSong (juce::InputStream& in, const juce::String& fileName, juce::String& error,
-                                  std::function<void (float, const juce::String&)> progress)
+                                  std::function<void (float, const juce::String&)> progress, const juce::File& songExport)
 {
     auto say = [&] (float p, const juce::String& what) { if (progress) progress (p, what); };
     juce::ZipFile zip (in);
@@ -438,13 +545,55 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         return mix;
     };
 
+    // ---------------------------------------------------------------- the song's export (when there's no bounce)
+    std::shared_ptr<juce::AudioBuffer<float>> exportAudio;
+    auto exportFile = songExport;
+    if (bounceId.isEmpty() && exportFile == juce::File() && exportSearchFolder() != juce::File() && ! riffFile && songLength > 0 && ! edits.empty())
+    {
+        const double rate = riffs[edits.front().riff].sampleRate;
+        const auto found = exportCandidates (exportSearchFolder(), (double) songLength / rate,
+                                             { fileName.upToLastOccurrenceOf (".", false, false), song.count (".app.currentsongname") ? song.at (".app.currentsongname") : juce::String() });
+        if (! found.isEmpty()) exportFile = found[0];
+        log (found.isEmpty() ? juce::String ("No export of the song next to it (an audio file as long as the song)")
+                             : "Export of the song found next to it: " + exportFile.getFileName());
+    }
+    im.songExport = exportFile;
+    if (bounceId.isEmpty() && exportFile != juce::File() && ! riffFile && songLength > 0 && ! edits.empty())
+    {
+        say (0.42f, "Reading the song's export");
+        const double rate = riffs[edits.front().riff].sampleRate;
+        juce::String found;
+        auto ex = readExport (exportFile, rate, found);
+        if (ex == nullptr) { log ("Song export " + exportFile.getFileName() + ": couldn't be read"); note ("The song's export (" + exportFile.getFileName() + ") couldn't be read, so the drums are a RiffForge pattern in the drummer's style."); }
+        else
+        {
+            // RiffWorks' export starts where the song does; allow for a short lead-in anyway
+            std::vector<float> mono ((size_t) ex->getNumSamples()), guitars ((size_t) juce::jmin (songLength, (juce::int64) (rate * 45)), 0.0f);
+            for (int i = 0; i < ex->getNumSamples(); ++i) mono[(size_t) i] = 0.5f * (ex->getSample (0, i) + ex->getSample (1, i));
+            std::map<juce::String, std::vector<float>> m;
+            for (auto& e : edits)
+            {
+                if (! m.count (e.riff)) m[e.riff] = riffMix (riffs[e.riff]);
+                const auto& mm = m[e.riff];
+                if (mm.empty()) continue;
+                for (juce::int64 i = 0; i < e.length && e.start + i < (juce::int64) guitars.size(); ++i)
+                    guitars[(size_t) (e.start + i)] += mm[(size_t) ((i + e.offset) % (juce::int64) mm.size())];
+            }
+            const auto shift = alignment (mono, guitars, rate, 4.0);
+            log ("Song export " + exportFile.getFileName() + ": " + found + ", the song starts " + juce::String (shift * 1000.0 / rate, 0) + " ms in");
+            exportAudio = std::make_shared<juce::AudioBuffer<float>> (2, (int) juce::jmax ((juce::int64) 1, (juce::int64) ex->getNumSamples() - shift));
+            for (int c = 0; c < 2; ++c) exportAudio->copyFrom (c, 0, *ex, c, (int) shift, exportAudio->getNumSamples());
+        }
+    }
+
     // ---------------------------------------------------------------- drums from the bounce
     std::map<juce::String, DrumPattern> transcribed;
     std::map<juce::String, double> bounceDrumRms;   // how loud a riff's drums are in the bounce (without the master volume)
-    if (bounceId.isNotEmpty() && audio[riffs[bounceId].layers[0].path] != nullptr)
+    const juce::AudioBuffer<float>* bounceAudio = bounceId.isNotEmpty() ? audio[riffs[bounceId].layers[0].path].get() : exportAudio.get();
+    if (bounceAudio != nullptr)
     {
-        say (0.45f, "Finding the drums in the song's bounce");
-        const auto& b = *audio[riffs[bounceId].layers[0].path];
+        say (0.45f, exportAudio != nullptr ? "Finding the drums in the song's export" : "Finding the drums in the song's bounce");
+        const auto& b = *bounceAudio;
         const auto n = (juce::int64) juce::jmin ((juce::int64) b.getNumSamples(), songLength);
         std::vector<float> residual ((size_t) n);
         for (juce::int64 i = 0; i < n; ++i) residual[(size_t) i] = 0.5f * (b.getSample (0, (int) i) + b.getSample (1, (int) i));
@@ -474,11 +623,17 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         std::sort (gains.begin(), gains.end());
         const float typicalGain = gains.empty() ? 0.0f : gains[gains.size() / 2];
         // Only when the bounce really is this song: the guitars line up and account for much of it.
-        const bool matches = typicalGain > 0.7f && typicalGain < 1.4f && leftEnergy < 0.6 * bounceEnergy;
+        // (An export went through RiffWorks' master output, so its guitars can be quieter or louder
+        // than the takes: 0.6x to 1x in four songs. A bounce in the file is close to 1x.)
+        const float lo = exportAudio != nullptr ? 0.4f : 0.7f, hi = exportAudio != nullptr ? 1.6f : 1.4f;
+        const bool matches = typicalGain > lo && typicalGain < hi && leftEnergy < 0.6 * bounceEnergy;
         log ("Bounce check: guitars at " + juce::String (typicalGain, 3) + "x in the bounce, " + juce::String (100.0 * leftEnergy / juce::jmax (1e-12, bounceEnergy), 1)
              + "% of its energy left once they're taken away -> " + (matches ? "used for the drums" : "not used"));
+        im.usedExport = matches && exportAudio != nullptr;
         if (! matches)
-            note ("The song has a bounce (" + riffs[bounceId].title + ") that doesn't match its riffs, so the drums couldn't be taken from it.");
+            note (exportAudio != nullptr
+                  ? "The export (" + exportFile.getFileName() + ") doesn't match this song's riffs, so the drums are a RiffForge pattern in the drummer's style."
+                  : "The song has a bounce (" + riffs[bounceId].title + ") that doesn't match its riffs, so the drums couldn't be taken from it.");
         else
         {
             for (auto& [id, r] : riffs)

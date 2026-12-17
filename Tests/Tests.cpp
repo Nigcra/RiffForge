@@ -175,12 +175,12 @@ int main (int argc, char** argv)
         return 0;
     }
     // --rws <song.rws> <out.mp3>: a RiffWorks song imported and played back, with its import log.
-    if (argc == 4 && juce::String (argv[1]) == "--rws")
+    if ((argc == 4 || argc == 5) && juce::String (argv[1]) == "--rws")   // --rws <song> <out> [the song's export]
     {
         juce::ScopedJuceInitialiser_GUI init;
         juce::String err;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        auto im = RiffWorks::importSong (juce::File (argv[2]), err);
+        auto im = RiffWorks::importSong (juce::File (argv[2]), err, {}, argc == 5 ? juce::File (argv[4]) : juce::File());
         if (! im) { std::cout << err << "\n"; return 1; }
         std::cout << im->log.joinIntoString ("\n") << "\nimported in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 << " s\n";
         if (std::getenv ("RF_LEVELS") != nullptr)   // each riff's drums and guitars, as RiffForge plays them
@@ -198,6 +198,7 @@ int main (int argc, char** argv)
                           << " dB, drum volume " << r.drumVolume << ", intensity " << r.drums.intensity << (r.drums.enabled ? "" : " (off)") << "\n";
             }
         juce::AudioBuffer<float> out; juce::String e;
+        if (std::getenv ("RF_NODRUMS") != nullptr) for (auto& r : im->project.riffs) r.drums.enabled = false;   // the guitars on their own
         if (! renderOffline (im->project, im->project.songSegments(), -1, 44100, out)) { std::cout << "render failed\n"; return 1; }
         const juce::File dest (argv[3]);
         Export::write (out, 44100, dest, dest.hasFileExtension ("wav") ? Export::Format::wav24 : Export::Format::mp3, e);
@@ -3644,6 +3645,59 @@ int main (int argc, char** argv)
             auto im2 = RiffWorks::importSong (in2, "Other.rws", err);
             CHECK (im2 && im2->drumsFromBounce == 0 && im2->drumsMatched == 1 && im2->project.riffs[0].drums.patternId == "rf:rock",
                    "riffworks: a bounce that isn't of this song isn't used; the drummer's style is");
+
+            // 2.3.3: no bounce in the file, but RiffWorks' export of the song next to it (30 ms late, quieter
+            // through RiffWorks' master), and a decoy with the song's name that's the wrong length
+            s.data.erase ("riffs/riff2/MixToRiff.psf");
+            s.text.erase ("riffs/riff2/riff2.rif");
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_export_test");
+            dir.deleteRecursively(); dir.createDirectory();
+            const auto song = dir.getChildFile ("Bounced Song.rws");
+            song.replaceWithData (s.zip().getData(), s.zip().getSize());
+            auto writeWav = [&] (const juce::File& f, const juce::AudioBuffer<float>& b)
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+                if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+            };
+            const int lead = (int) (0.03 * sr);
+            juce::AudioBuffer<float> ex (2, songLen + lead);
+            ex.clear();
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < songLen; ++i)
+                    ex.setSample (c, lead + i, 0.65f * (guitar (i % riffLen, c) + 0.5f * drums.getSample (c, i)));
+            writeWav (dir.getChildFile ("bounced song final mix.wav"), ex);
+            juce::AudioBuffer<float> decoy (2, (int) sr * 3);
+            decoy.clear();
+            writeWav (dir.getChildFile ("Bounced Song.wav"), decoy);
+            const auto cands = RiffWorks::exportCandidates (dir, songLen / sr, { "Bounced Song" });
+            CHECK (cands.size() == 1 && cands[0].getFileName() == "bounced song final mix.wav", "riffworks: an export is looked for by length, then by name");
+            auto im3 = RiffWorks::importSong (song, err);
+            CHECK (im3 && im3->usedExport && im3->drumsFromBounce == 1 && im3->songExport.getFileName() == "bounced song final mix.wav"
+                   && im3->summary().contains ("from the song's export (bounced song final mix.wav)"),
+                   "riffworks: with no bounce, the song's export next to it is used for the drums");
+            CHECK (im3 && im3->log.joinIntoString ("\n").contains ("the song starts 30 ms in"), "riffworks: a late start in the export is found (30 ms)");
+            if (im3)
+            {
+                const auto& d = im3->project.riffs[0].drums;
+                const auto rock = *DrumPatterns::get().find ("rf:rock");
+                int both = 0, either = 0;
+                for (int lane : { (int) Lane::kick, (int) Lane::snare })
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        const bool want = rock.steps[(size_t) lane][(size_t) i] != 0;
+                        bool got = false;
+                        for (int b = 0; b < d.bars; ++b) got |= d.pattern[(size_t) lane][(size_t) (b * 16 + i)] != 0;
+                        both += want && got; either += want || got;
+                    }
+                CHECK (either > 0 && both == either, "riffworks: the export's kick and snare are transcribed exactly");
+            }
+            const auto mb3 = s.zip();
+            juce::MemoryInputStream in3 (mb3, false);
+            auto im4 = RiffWorks::importSong (in3, "Bounced Song.rws", err);
+            CHECK (im4 && ! im4->usedExport && im4->drumsMatched == 1, "riffworks: without an export, the drummer's style is used");
+            dir.deleteRecursively();
         }
     }
 

@@ -123,6 +123,7 @@ target_compile_definitions(RiffForge PRIVATE
     JUCE_PLUGINHOST_LADSPA=0
     JUCE_USE_FLAC=1
     JUCE_USE_OGGVORBIS=1
+    JUCE_USE_MP3AUDIOFORMAT=1   # reading MP3s (a RiffWorks song's export); writing uses shine
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1)
 

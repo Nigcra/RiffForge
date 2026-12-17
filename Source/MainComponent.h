@@ -100,7 +100,8 @@ private:
     void cmdExport();
     void runExport (const juce::File& target, int what, int fmt, bool stems);
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
-    void importRiffWorks (const juce::File&, bool asRiffs);
+    void importRiffWorks (const juce::File&, bool asRiffs, const juce::File& songExport = {});
+    void chooseSongExport (const juce::File& songFile);
     // Every RiffWorks song in a folder (and its subfolders), saved as RiffForge songs in the
     // projects folder's "From RiffWorks".
     void cmdImportRiffWorksFolder();

@@ -39,7 +39,9 @@ namespace RiffWorks
     {
         Project project;
         int riffs = 0, layers = 0, blocks = 0;
-        int drumsFromBounce = 0;           // riffs whose drums were transcribed from the song's bounce
+        int drumsFromBounce = 0;           // riffs whose drums were transcribed from the song's bounce (or its export)
+        bool usedExport = false;           // the drums came from the song's export (songExport), not a bounce in the file
+        juce::File songExport;             // the export that was tried (given, or found next to the song)
         int drumsMatched = 0;              // riffs given a RiffForge pattern in the drummer's style
         juce::StringArray notes;           // what didn't come across exactly, for the person to know
         // Everything the import read and decided, for a bug report (settings and file names only,
@@ -49,10 +51,17 @@ namespace RiffWorks
     };
 
     // progress (any thread): 0..1, with what it's doing. Slow songs: a few seconds (the drums).
+    // songExport: optional, the song as RiffWorks exported it (WAV, MP3, AIFF, FLAC...). When the song
+    // file has no bounce of its own, the export is used like one, to transcribe what InstantDrummer
+    // actually played (after a check that it really is this song). Opening a song file without one
+    // looks for it next to the song: an audio file as long as the song (within 3 s), the closest name
+    // first ("a river tears mud.wav" for "a river of tears and mud c#.rws").
     std::optional<Import> importSong (const juce::File&, juce::String& error,
-                                      std::function<void (float, const juce::String&)> progress = {});
+                                      std::function<void (float, const juce::String&)> progress = {},
+                                      const juce::File& songExport = {});
     std::optional<Import> importSong (juce::InputStream&, const juce::String& fileName, juce::String& error,
-                                      std::function<void (float, const juce::String&)> progress = {});
+                                      std::function<void (float, const juce::String&)> progress = {},
+                                      const juce::File& songExport = {});
 
     // The import log as a text file on the Desktop (or Documents): "RiffForge import log - <song>.txt".
     // Returns the file, or none if it couldn't be written.
@@ -65,6 +74,8 @@ namespace RiffWorks
     // The RiffForge pattern closest to an InstantDrummer drummer and part ("rf:metal"), in a
     // riff of beatsPerBar beats.
     juce::String matchPattern (const juce::String& drummer, const juce::String& part, int beatsPerBar);
+    // The audio files in `folder` about `seconds` long (within 3 s), closest name to any of `names` first.
+    juce::Array<juce::File> exportCandidates (const juce::File& folder, double seconds, const juce::StringArray& names);
     // "Guitar_Rhythm.png" -> "Rhythm Guitar"
     juce::String layerName (const juce::String& icon);
 }
