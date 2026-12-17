@@ -643,7 +643,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 for (auto& ed : edits)
                     if (ed.riff == id)
                         for (juce::int64 i = ed.start; i < juce::jmin (n, ed.start + ed.length); ++i) { e += (double) residual[(size_t) i] * residual[(size_t) i]; ++count; }
-                if (count > 0 && masterGain > 1e-6f) bounceDrumRms[id] = std::sqrt (e / (double) count) / masterGain;
+                // against the takes: an export went through RiffWorks' master too (its guitars at typicalGain)
+                if (count > 0 && masterGain > 1e-6f && typicalGain > 1e-3f) bounceDrumRms[id] = std::sqrt (e / (double) count) / masterGain / typicalGain;
             }
             float peak = 0;
             for (auto v : residual) peak = juce::jmax (peak, std::abs (v));
@@ -880,16 +881,16 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         for (auto& r : p.riffs) p.song.push_back ({ r.id, 1 });
     p.normalise();
 
-    // Drums transcribed from the bounce play as loud as they were in it. Other drums keep
-    // InstantDrummer's volume, but never far under the guitars: stacked, distorted takes sound far
-    // louder than their level says, so a drummer more than 6 dB under them is brought up to that.
+    // Drums transcribed from the bounce (or export) play as loud as they were in it; other drums keep
+    // InstantDrummer's volume. Either way never far under the guitars: stacked, distorted takes sound far
+    // louder than their level says, so drums more than 6 dB under them are brought up to that. (Drums
+    // from exports, 8 dB under as RiffWorks had them, were hard to hear next to the guitars.)
     for (auto& [rwId, ids] : riffIds)
     {
         auto& rw = riffs[rwId];
         const auto bounced = bounceDrumRms.find (rwId);
         const bool fromBounce = bounced != bounceDrumRms.end() && transcribed.count (rwId);
         double guitars = 0;
-        if (! fromBounce)
         {
             const auto m = riffMix (rw);
             double e = 0;
@@ -916,7 +917,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             if (fromBounce)
             {
                 r->drumVolume = (float) (bounced->second / atOne);
-                log ("Drum volume in " + r->name + ": " + juce::String (r->drumVolume, 3) + " (as loud as in the bounce)");
+                const double under = guitars > 1e-6 ? 20.0 * std::log10 (guitars / (atOne * r->drumVolume)) : 0.0;
+                if (under > 6.0) r->drumVolume = (float) (guitars * std::pow (10.0, -6.0 / 20.0) / atOne);
+                log ("Drum volume in " + r->name + ": " + juce::String (r->drumVolume, 3) + " (as loud as in the " + (im.usedExport ? "export" : "bounce") + ", "
+                     + juce::String (under, 1) + " dB under the guitars" + (under > 6.0 ? ", brought up to 6 dB under)" : ")"));
             }
             else if (guitars > 1e-6)
             {

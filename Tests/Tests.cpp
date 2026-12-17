@@ -3630,8 +3630,11 @@ int main (int argc, char** argv)
                 for (size_t t = 0; t < im->project.riffs[0].takes.size(); ++t)
                     if (im->project.riffs[0].takes[t].isNotEmpty()) { layer = im->project.riffs[0].mix[t].volume; break; }
                 const float rel = layer > 0 ? im->project.riffs[0].drumVolume / layer : 0.0f;
-                CHECK (rel > 0 && std::abs (20.0f * std::log10 (rel / 0.4f)) < 1.5f,
-                       "riffworks: transcribed drums play about as loud as they were in the bounce, against the guitars (" + juce::String (rel, 3) + ", played at 0.4)");
+                // (or brought up to 6 dB under the guitars, when they were quieter than that: 2.3.3)
+                const bool lifted = im->log.joinIntoString ("\n").contains ("brought up to 6 dB under");
+                CHECK (rel > 0 && (std::abs (20.0f * std::log10 (rel / 0.4f)) < 1.5f || (lifted && rel > 0.4f)),
+                       "riffworks: transcribed drums play about as loud as they were in the bounce, against the guitars, or 6 dB under them ("
+                       + juce::String (rel, 3) + ", played at 0.4" + (lifted ? ", lifted" : "") + ")");
                 CHECK (d.wholeRiff && d.bars == 4 && d.length() == 64, "riffworks: transcribed drums are the whole riff as played (WHOLE RIFF)");
                 CHECK (d.enabled && d.patternId == "riffworks:drums" && agree (Lane::kick, Lane::kick) >= 0.99f && agree (Lane::snare, Lane::snare) >= 0.99f,
                        "riffworks: the bounce's kick and snare are transcribed exactly, with the guitars taken away");
