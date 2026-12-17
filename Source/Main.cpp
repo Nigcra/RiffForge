@@ -500,7 +500,10 @@ public:
                         ed.chooseForTesting (1, bar, bar * 2);
                         if (ed.numSources() > 2) ed.chooseForTesting (2, bar * 3 + bar / 2, secs);
                         save (ed, "comp.png");
+                        ed.listenForTesting (1);   // the second take on its own
+                        save (ed, "comp_listen.png");
                         ed.cancelForTesting();
+                        st.engine.stop();
                         ed.setLookAndFeel (nullptr);
                     }
                     {

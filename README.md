@@ -248,6 +248,10 @@ The dry guitar is kept with the new take, so you can re-amp it again and again. 
 
 <img src="docs/screenshots/comp.png" width="640" alt="The COMP TAKES window">
 
+<img src="docs/screenshots/comp-listen.png" width="640" alt="COMP TAKES playing Rhythm Take 2 on its own">
+
+*Listening to Take 2 on its own: its play button is lit. COMP's play button goes back to the comp.*
+
 Good to know:
 - Where one take hands over to the next, RiffForge crossfades them over 10 ms, so there are no clicks. The dry guitars are joined the same way, so a comp can be re-amped.
 - The comp remembers its pieces and the song keeps the takes they come from, so you can open **Comp takes...** again later and change it, even after deleting the extra take layers.
