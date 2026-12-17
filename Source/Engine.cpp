@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Engine.h"
+#include "PowerThrottling.h"
 #include "KitLibrary.h"
 
 using Graph = juce::AudioProcessorGraph;
@@ -1069,6 +1070,7 @@ int AudioEngine::readTuner (float* dest, int max)
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                     const juce::AudioIODeviceCallbackContext&)
 {
+    raiseAudioThread();   // (Windows, once per thread: Pro Audio priority, no power throttling; see PowerThrottling.h)
     for (int off = 0; off < n; off += maxBlock)
         processChunk (in, numIn, out, numOut, off, juce::jmin (maxBlock, n - off));
 }

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Folders.h"
+#include "PowerThrottling.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -1076,7 +1077,8 @@ void MainComponent::timerCallback()
             if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
                 what << " (" << dev->getTypeName() << ", " << juce::String (dev->getCurrentSampleRate(), 0) << " Hz, buffer " << dev->getCurrentBufferSizeSamples()
                      << ", dropouts so far " << dev->getXRunCount() << ", CPU " << juce::String (engine.deviceManager.getCpuUsage() * 100.0, 0) << "%"
-                     << (engine.isPlaying() ? ", playing" : "") << ")";
+                     << (engine.isPlaying() ? ", playing" : "")
+                     << (audioThreadRaised() > 0 ? ", audio thread at Pro Audio priority" : audioThreadRaised() < 0 ? ", audio thread priority NOT raised" : "") << ")";
             Diagnostics::log (what);
         }
     }
