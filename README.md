@@ -241,9 +241,10 @@ The dry guitar is kept with the new take, so you can re-amp it again and again. 
 
 1. **Record the takes.** Set **TAKES** to **LOOP** with **MUTE** lit, arm a layer, record, and play the riff four to six times without stopping. Stop. Take 1 stays on the layer; the others go on new muted layers next to it (*Rhythm Take 2*, *Take 3*...).
 2. **Open COMP.** Click **COMP** in the message that appears, the **COMP** button on the layer, or arm the layer and press **C** (right-click the layer > **Comp takes...** works too). The takes appear stacked, each in its own colour, with the **COMP** row on top showing which take plays where.
-3. **Pick the best parts.** Click a bar (or beat, or 8th: **SNAP**) on the take you want there, or drag across several. You hear the comp on the layer straight away; **PLAY** (or **Space**) loops the riff.
-   - Or use the keys: **← →** move the cursor, **Shift + ← →** stretch it, **↑ ↓** or **1–9** pick the take there, **S** changes the snap.
-4. **Keep it.** **KEEP** (or **Enter**, or click outside) keeps the comp; **CANCEL** (or **Esc**) puts the layer back. **Undo** works afterwards too.
+3. **Listen to each take.** Click the play button next to a take to loop the riff with just that take, so you can hear which parts are best. Click the play button next to **COMP** (or press **Space**) to hear the comp again.
+4. **Pick the best parts.** Click a bar (or beat, or 8th: **SNAP**) on the take you want there, or drag across several. You hear the comp on the layer straight away; **PLAY** (or **Space**) loops the riff.
+   - Or use the keys: **← →** move the cursor, **Shift + ← →** stretch it, **↑ ↓** or **1–9** pick the take there, **Shift + 1–9** plays one take on its own, **S** changes the snap.
+5. **Keep it.** **KEEP** (or **Enter**, or click outside) keeps the comp; **CANCEL** (or **Esc**) puts the layer back. **Undo** works afterwards too.
 
 <img src="docs/screenshots/comp.png" width="640" alt="The COMP TAKES window">
 

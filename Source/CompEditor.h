@@ -34,6 +34,10 @@ public:
     void keepForTesting() { keep(); }
     void cancelForTesting() { cancel(); }
     int numSources() const { return (int) sources.size(); }
+    // for tests: listen to one take on its own (-1 = the comp), and what the layer plays now
+    void listenForTesting (int source) { listen (source); }
+    int listeningTo() const { return listening; }
+    juce::String layerTakeForTesting() const;
 
 private:
     struct Source { juce::String takeId, label; std::vector<std::pair<float, float>> peaks; };
@@ -42,12 +46,18 @@ private:
     void keep();
     void cancel();
     void close();
+    // hear one take on its own instead of the comp (-1 = back to the comp). Editing the comp, KEEP
+    // and CANCEL go back to the comp first.
+    void listen (int source);
+    void backToComp();
+    juce::Rectangle<int> listenButton (int row) const;   // the play button in a lane's head (-1 = the comp)
     void timerCallback() override;
     juce::Rectangle<int> laneArea() const;
     juce::Rectangle<int> laneBounds (int row) const;   // row -1 = the comp, 0.. = the takes
     juce::int64 cellSamples() const;
     juce::int64 xToSample (int x) const;
     int sampleToX (juce::int64 s) const;
+    void paintListen (juce::Graphics&, int row, bool on, juce::Colour) const;
     void paintWave (juce::Graphics&, juce::Rectangle<int>, const std::vector<std::pair<float, float>>&, juce::Colour) const;
     static std::vector<std::pair<float, float>> peaksOf (const juce::AudioBuffer<float>&);
 
@@ -64,6 +74,7 @@ private:
     juce::TextButton playBtn { "PLAY" }, keepBtn { "KEEP" }, cancelBtn { "CANCEL" };
     juce::ComboBox snap;
     int dragRow = -1;
+    int listening = -1;   // the take heard on its own, or -1 for the comp
     // the keyboard cursor: the cells [cursorFrom, cursorTo) that the arrow and number keys act on;
     // anchor is where a Shift+arrow stretch started
     juce::int64 cursorFrom = 0, cursorTo = 0, anchor = 0, head = 0;   // anchor/head: the first cells of the stretch's two ends

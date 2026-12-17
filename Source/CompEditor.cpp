@@ -96,9 +96,10 @@ CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), r
     title.setText ("COMP TAKES:  " + layerName.toUpperCase() + "  IN  " + r->name.toUpperCase(), juce::dontSendNotification);
     title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, Theme::text);
-    hint.setText (juce::String (juce::CharPointer_UTF8 ("Click or drag across a take to use it there. You hear the comp as you go.\n"
+    hint.setText (juce::String (juce::CharPointer_UTF8 ("Click or drag across a take to use it there. A take's play button lets you hear it on its own; "
+                                                        "COMP's goes back to the comp.\n"
                                                         "Keys: \xe2\x86\x90 \xe2\x86\x92 move, Shift stretches, \xe2\x86\x91 \xe2\x86\x93 or 1-9 pick the take, "
-                                                        "S snap, Space plays, Enter keeps, Esc cancels.")), juce::dontSendNotification);
+                                                        "Shift+1-9 hears one take, S snap, Space plays, Enter keeps, Esc cancels.")), juce::dontSendNotification);
     hint.setJustificationType (juce::Justification::topLeft);
     hint.setMinimumHorizontalScale (1.0f);
     hint.setFont (juce::FontOptions (12.5f));
@@ -157,6 +158,42 @@ int CompEditor::sourceAt (juce::int64 s) const
     return 0;
 }
 
+juce::String CompEditor::layerTakeForTesting() const
+{
+    const auto* r = st.project.findRiff (riffId);
+    return r != nullptr && layer < (int) r->takes.size() ? r->takes[(size_t) layer] : juce::String();
+}
+
+void CompEditor::listen (int source)
+{
+    auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || layer >= (int) r->takes.size()) return;
+    if (source < 0 || source >= (int) sources.size() || source == listening) { backToComp(); return; }
+    listening = source;
+    r->takes[(size_t) layer] = sources[(size_t) source].takeId;
+    st.changed (R_EDITOR | R_RIFFS);
+    if (! playBtn.getToggleState()) playBtn.triggerClick();   // start looping so you hear it
+    repaint();
+}
+
+void CompEditor::backToComp()
+{
+    if (listening < 0) return;
+    listening = -1;
+    if (auto* r = st.project.findRiff (riffId); r != nullptr && layer < (int) r->takes.size() && working.isNotEmpty())
+    {
+        r->takes[(size_t) layer] = working;
+        st.changed (R_EDITOR | R_RIFFS);
+    }
+    repaint();
+}
+
+juce::Rectangle<int> CompEditor::listenButton (int row) const
+{
+    auto lane = laneBounds (row);
+    return juce::Rectangle<int> (lane.getX() + kHeadW - 36, lane.getCentreY() - 12, 26, 24);
+}
+
 void CompEditor::useSource (int source)
 {
     if (source < 0 || source >= (int) sources.size() || cursorTo <= cursorFrom) return;
@@ -186,9 +223,13 @@ bool CompEditor::keyPressed (const juce::KeyPress& k)
         useSource (juce::jlimit (0, (int) sources.size() - 1, now + (code == juce::KeyPress::upKey ? -1 : 1)));
         return true;
     }
+    {   // Shift+1-9 hears that take on its own (Shift+1 can arrive as '!' and so on)
+        const int shifted = juce::String ("!@#$%^&*(").indexOfChar ((juce::juce_wchar) code);
+        if (shifted >= 0 || (shift && code >= '1' && code <= '9')) { listen (shifted >= 0 ? shifted : code - '1'); return true; }
+    }
     if (code >= '1' && code <= '9') { useSource (code - '1'); return true; }
     if (code == 'S' || code == 's') { snap.setSelectedId (snap.getSelectedId() % 3 + 1); return true; }
-    if (code == juce::KeyPress::spaceKey) { playBtn.triggerClick(); return true; }
+    if (code == juce::KeyPress::spaceKey) { if (listening >= 0) backToComp(); else playBtn.triggerClick(); return true; }
     if (code == juce::KeyPress::returnKey) { keep(); close(); return true; }
     if (code == juce::KeyPress::escapeKey) { cancel(); return true; }
     return false;
@@ -214,6 +255,7 @@ void CompEditor::apply()
     if (r == nullptr) return;
     Take out; juce::String err;
     if (! Comp::render (st.project.takes, pieces, length, out, err)) { st.say ("Couldn't comp: " + err); return; }
+    listening = -1;   // editing the comp: hear the comp again
     // a new id each time, so the layer's waveform is redrawn
     const auto prev = working;
     working = newId();
@@ -229,6 +271,7 @@ void CompEditor::apply()
 void CompEditor::keep()
 {
     if (done) return;
+    backToComp();
     done = true;
     auto* r = st.project.findRiff (riffId);
     if (r == nullptr) return;
@@ -262,6 +305,7 @@ void CompEditor::keep()
 void CompEditor::cancel()
 {
     if (done) return;
+    listening = -1;   // the layer goes back to the original below
     done = true;
     if (auto* r = st.project.findRiff (riffId))
     {
@@ -335,6 +379,20 @@ void CompEditor::paintWave (juce::Graphics& g, juce::Rectangle<int> body, const 
     }
 }
 
+void CompEditor::paintListen (juce::Graphics& g, int row, bool on, juce::Colour col) const
+{
+    // a play button: lit for what you hear now (a take on its own, or the comp)
+    const auto b = listenButton (row).toFloat();
+    g.setColour (on ? col.withAlpha (0.9f) : Theme::bg.withAlpha (0.6f));
+    g.fillRoundedRectangle (b, 4);
+    g.setColour (on ? Theme::panel : Theme::text.withAlpha (0.7f));
+    g.drawRoundedRectangle (b.reduced (0.5f), 4, 1);
+    juce::Path tri;
+    const auto c = b.getCentre();
+    tri.addTriangle (c.x - 4, c.y - 6, c.x - 4, c.y + 6, c.x + 6, c.y);
+    g.fillPath (tri);
+}
+
 void CompEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::panel);
@@ -362,6 +420,7 @@ void CompEditor::paint (juce::Graphics& g)
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
         g.drawText ("COMP", lane.withWidth (kHeadW - 10), juce::Justification::centredLeft);
+        paintListen (g, -1, listening < 0, Theme::text);
         auto wb = lane.withTrimmedLeft (kHeadW);
         g.setColour (Theme::bg.withAlpha (0.6f)); g.fillRoundedRectangle (wb.toFloat(), 4);
         for (auto& pc : pieces)
@@ -384,7 +443,9 @@ void CompEditor::paint (juce::Graphics& g)
         g.setColour (col); g.fillRoundedRectangle (lane.withWidth (6).toFloat().reduced (0, 4), 2);
         g.setColour (Theme::text.withAlpha (0.9f));
         g.setFont (juce::FontOptions (12.5f));
-        g.drawText (src.label, lane.withWidth (kHeadW - 10).withTrimmedLeft (12), juce::Justification::centredLeft, true);
+        g.drawText (src.label, lane.withWidth (kHeadW - 44).withTrimmedLeft (12), juce::Justification::centredLeft, true);
+        paintListen (g, i, listening == i, col);
+        if (listening == i) { g.setColour (col); g.drawRoundedRectangle (lane.toFloat().reduced (0.5f), 4, 2); }
         auto wb = lane.withTrimmedLeft (kHeadW);
         g.setColour (Theme::bg.withAlpha (0.5f)); g.fillRoundedRectangle (wb.toFloat(), 4);
         for (auto& pc : pieces)
@@ -454,6 +515,13 @@ void CompEditor::resized()
 void CompEditor::mouseDown (const juce::MouseEvent& e)
 {
     dragRow = -1;
+    for (int i = -1; i < (int) sources.size(); ++i)
+        if (listenButton (i).contains (e.getPosition()))
+        {
+            if (i < 0 && listening < 0) playBtn.triggerClick();   // COMP's button plays or stops the comp
+            else listen (i == listening ? -1 : i);
+            return;
+        }
     for (int i = 0; i < (int) sources.size(); ++i)
         if (laneBounds (i).withTrimmedLeft (kHeadW).contains (e.getPosition())) dragRow = i;
     if (dragRow < 0) return;

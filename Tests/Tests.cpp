@@ -3823,6 +3823,26 @@ int main (int argc, char** argv)
             ed.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
             CHECK (st.riff().takes[0] != "take0" && st.project.comps.count (st.riff().takes[0]), "comp keys: Enter keeps the comp on the layer");
         }
+        {   // listening to one take on its own, then back to the comp
+            st.riff().takes[0] = "take0";
+            CompEditor ed (st, r.id, 0);
+            ed.keyPressed (juce::KeyPress ('2'));            // a comp: take 2 on beat 1
+            const auto comp = ed.layerTakeForTesting();
+            ed.listenForTesting (2);
+            CHECK (ed.listeningTo() == 2 && ed.layerTakeForTesting() == "take2", "comp listen: the layer plays take 3 on its own");
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+            CHECK (ed.listeningTo() == -1 && ed.layerTakeForTesting() == comp, "comp listen: Space goes back to the comp");
+            ed.keyPressed (juce::KeyPress ('@', juce::ModifierKeys::shiftModifier, '@'));
+            CHECK (ed.listeningTo() == 1 && ed.layerTakeForTesting() == "take1", "comp listen: Shift+2 hears take 2");
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+            ed.keyPressed (juce::KeyPress ('3'));
+            CHECK (ed.listeningTo() == -1 && ed.compText().startsWith ("1 2 0") && ed.layerTakeForTesting() != "take1",
+                   "comp listen: editing the comp goes back to hearing it (" + ed.compText() + ")");
+            ed.listenForTesting (0);
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            CHECK (st.riff().takes[0] != "take0" && st.project.comps.count (st.riff().takes[0]), "comp listen: Enter while listening keeps the comp, not the take");
+            st.engine.stop();
+        }
         juce::File (o.folderName).deleteRecursively();
     }
 
