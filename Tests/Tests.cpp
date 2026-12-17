@@ -3701,6 +3701,46 @@ int main (int argc, char** argv)
             auto im4 = RiffWorks::importSong (in3, "Bounced Song.rws", err);
             CHECK (im4 && ! im4->usedExport && im4->drumsMatched == 1, "riffworks: without an export, the drummer's style is used");
             dir.deleteRecursively();
+
+            // 2.3.3: a song that's one riff and no timeline (RiffWorks exports the riff once), with its
+            // export next to it, then also RiffWorks' Layers export with the drums on their own
+            s.text["song.sng"] = "\".app.currentsongname\":\"Solo\"\r\n\".app.lb.mastergain.mastergain\":1.000000\r\n";
+            const auto dir2 = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_stem_test");
+            dir2.deleteRecursively(); dir2.createDirectory();
+            const auto solo = dir2.getChildFile ("Solo.rws");
+            solo.replaceWithData (s.zip().getData(), s.zip().getSize());
+            juce::AudioBuffer<float> once (2, riffLen + (int) sr);   // one pass, and a second of tail
+            once.clear();
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < riffLen; ++i) once.setSample (c, i, 0.7f * (guitar (i, c) + 0.5f * drums.getSample (c, i)));
+            writeWav (dir2.getChildFile ("Solo.wav"), once);
+            auto im5 = RiffWorks::importSong (solo, err);
+            CHECK (im5 && im5->usedExport && im5->drumsFromBounce == 1 && im5->project.song.size() == 1 && im5->log.joinIntoString ("\n").contains ("No timeline: the song is its one riff"),
+                   "riffworks: a one-riff song with no timeline uses its export (the riff played once)");
+            const auto stemDir = dir2.getChildFile ("Layers").getChildFile ("120bpm_riff1");
+            stemDir.createDirectory();
+            juce::AudioBuffer<float> stem (2, riffLen), take (2, riffLen);
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < riffLen; ++i) { stem.setSample (c, i, 0.35f * drums.getSample (c, i)); take.setSample (c, i, 0.7f * guitar (i, c)); }
+            writeWav (stemDir.getChildFile ("drums_120bpm_riff1.wav"), stem);
+            writeWav (stemDir.getChildFile ("take001.wav"), take);
+            auto im6 = RiffWorks::importSong (solo, err);
+            CHECK (im6 && im6->drumsFromStems == 1 && im6->drumsFromBounce == 0 && im6->summary().contains ("from RiffWorks' drum stems"),
+                   "riffworks: RiffWorks' drum stem (Layers folder) is used over the export");
+            if (im6)
+            {
+                const auto& d = im6->project.riffs[0].drums;
+                const auto rock = *DrumPatterns::get().find ("rf:rock");
+                int both = 0, either = 0;
+                for (int lane : { (int) Lane::kick, (int) Lane::snare })
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        const bool want = rock.steps[(size_t) lane][(size_t) i] != 0;
+                        bool got = false;
+                        for (int b = 0; b < d.bars; ++b) got |= d.pattern[(size_t) lane][(size_t) (b * 16 + i)] != 0;
+                        both += want && got; either += want || got;
+                    }
+                CHECK (either > 0 && both == either, "riffworks: the drum stem's kick and snare are transcribed exactly");
+            }
+            dir2.deleteRecursively();
         }
     }
 

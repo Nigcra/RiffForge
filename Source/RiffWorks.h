@@ -40,6 +40,7 @@ namespace RiffWorks
         Project project;
         int riffs = 0, layers = 0, blocks = 0;
         int drumsFromBounce = 0;           // riffs whose drums were transcribed from the song's bounce (or its export)
+        int drumsFromStems = 0;            // riffs whose drums were transcribed from RiffWorks' drum stems (its Layers export)
         bool usedExport = false;           // the drums came from the song's export (songExport), not a bounce in the file
         juce::File songExport;             // the export that was tried (given, or found next to the song)
         int drumsMatched = 0;              // riffs given a RiffForge pattern in the drummer's style
