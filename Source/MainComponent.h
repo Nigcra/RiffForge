@@ -74,6 +74,9 @@ public:
     // starts a new song (at launch, one's already open).
     void showStartWindow (bool atLaunch = true);
     void showRecentsWindow();                       // the RECENTS button
+    static juce::String loopMessage (int takes, const juce::String& layer, const juce::String& riff, bool canComp);
+    void showLoopToastForTesting (int layer, int takes);
+    void flushRefreshForTesting() { handleUpdateNowIfNeeded(); }
     RecentsScreen* recentsScreen() const;
     void launchedNormally();                       // after startup: post-update message + automatic update check
     void checkForUpdates (bool manual);

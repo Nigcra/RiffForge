@@ -298,18 +298,23 @@
   <h3>Comp takes: keep the best of each</h3>
   <div class="split flip">
     <div>
-      <p>Recorded a few takes? Right-click the layer and choose <strong>Comp takes&hellip;</strong> to see the takes stacked: the layer's own first, then its loop takes, then the riff's other layers.</p>
+      <p>Comping builds one layer from the best parts of several takes: say bar 1 from your second try and bar 2 from your fourth.</p>
+      <ol>
+        <li><strong>Record the takes.</strong> Set <strong>TAKES</strong> to <strong>LOOP</strong> with <strong>MUTE</strong> lit, arm a layer, record, and play the riff four to six times without stopping. Stop. Take 1 stays on the layer; the others go on new muted layers next to it (<em>Rhythm Take 2</em>, <em>Take 3</em>&hellip;).</li>
+        <li><strong>Open COMP.</strong> Click <strong>COMP</strong> in the message that appears, the <strong>COMP</strong> button on the layer, or arm the layer and press <kbd>C</kbd>. (Right-click the layer &gt; <strong>Comp takes&hellip;</strong> works too.) The takes appear stacked, each in its own colour; the <strong>COMP</strong> row on top shows which take plays where.</li>
+        <li><strong>Pick the best parts.</strong> Click a bar on the take you want there, or drag across several. <strong>SNAP</strong> sets bars, beats or 8ths. You hear the comp on the layer straight away; <strong>PLAY</strong> (or <kbd>Space</kbd>) loops the riff.</li>
+        <li><strong>Keep it.</strong> <strong>KEEP</strong> (or <kbd>Enter</kbd>, or click outside) keeps the comp; <strong>CANCEL</strong> (or <kbd>Esc</kbd>) puts the layer back. <strong>Undo</strong> works afterwards too.</li>
+      </ol>
+      <p><strong>With the keyboard:</strong> <kbd>&larr;</kbd> <kbd>&rarr;</kbd> move the cursor, <kbd>Shift</kbd> + <kbd>&larr;</kbd> <kbd>&rarr;</kbd> stretch it, <kbd>&uarr;</kbd> <kbd>&darr;</kbd> or <kbd>1</kbd>&ndash;<kbd>9</kbd> pick the take there, <kbd>S</kbd> changes the snap.</p>
       <ul>
-        <li>Click or drag across a take to use it there, snapped to <strong>bars</strong>, <strong>beats</strong> or <strong>8ths</strong>. The <strong>COMP</strong> lane shows which take plays where.</li>
-        <li>You hear the comp on the layer as you build it. <strong>PLAY</strong> loops the riff.</li>
-        <li><strong>KEEP</strong> keeps it and <strong>CANCEL</strong> puts the layer back. <strong>Undo</strong> works afterwards too.</li>
         <li>Takes are joined with a 10 ms crossfade, so there are no clicks.</li>
         <li>The comp remembers its pieces, so you can open it again later and change it, even after deleting the extra take layers.</li>
       </ul>
-      <div class="note"><strong>Tip:</strong> set <strong>TAKES</strong> to <strong>LOOP</strong>, play the riff five or six times without stopping, then comp the best bars together. After a punch-in, Comp takes&hellip; can also move or widen the punch.</div>
+      <div class="note"><strong>Tip:</strong> after a punch-in, COMP can also move or widen the punch.</div>
     </div>
     <div class="media">
-      <figure><img src="screenshots/comp.png" alt="The COMP TAKES window" width="900" height="402" decoding="async" loading="lazy"><figcaption>COMP TAKES: bar 2 from Take 2 and the end of bar 4 from Take 3, the rest from the first take.</figcaption></figure>
+      <figure><img src="screenshots/comp-layers.png" alt="Three takes of Rhythm after a loop session, with COMP on the layer and in the message" width="1440" height="900" decoding="async" loading="lazy"><figcaption>After a loop session: the takes on muted layers, and <strong>COMP</strong> on the layer and in the message.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/comp.png" alt="The COMP TAKES window" width="900" height="414" decoding="async" loading="lazy"><figcaption>COMP TAKES: bar 2 from Take 2 and the end of bar 4 from Take 3, the rest from the first take. The outlined beat is the keyboard cursor.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -551,6 +556,7 @@
     <tr><td><kbd>R</kbd></td><td>Record on the armed layer (press again to stop)</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Stop</td></tr>
     <tr><td><kbd>M</kbd></td><td>Metronome on or off</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Comp the armed layer (COMP TAKES)</td></tr>
     <tr><td><kbd>H</kbd></td><td>Mute or hear loop takes (TAKES: LOOP), even while recording</td></tr>
     <tr><td><kbd>1</kbd> &ndash; <kbd>9</kbd></td><td>Arm a layer (press its number again to disarm it)</td></tr>
     <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd> / <kbd>Page Up</kbd> <kbd>Page Down</kbd></td><td>Previous or next riff (page-turner pedals send these)</td></tr>

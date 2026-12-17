@@ -17,6 +17,7 @@ public:
     int getNumLayers() const { return juce::jmax (0, rows.size() - 2); }   // rows = drums, bass, then one per layer
     int preferredHeight() const { return rowH * (st.project.numTracks() + 2) + 46; }
     const std::vector<std::pair<float, float>>& peaksFor (const juce::String& takeId);
+    void openComp (int layer);   // COMP TAKES next to that layer's lane
 
 private:
     struct Overlay : juce::Component

@@ -185,8 +185,14 @@ struct TrackRow : RowBase
         arm.getProperties().set ("textColour", (juce::int64) Theme::rec.getARGB());
         arm.setToggleState (st.armed == i, juce::dontSendNotification);
         arm.onClick = [this] { st.armed = st.armed == index ? -1 : index; st.refresh (R_EDITOR); };   // click again to disarm
+        {
+            // long names ("Rhythm Take 2") get smaller to fit the box rather than being cut off
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), t.name);
+            name.setFont (juce::FontOptions (juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w)), juce::Font::bold));
+        }
         name.setText (t.name, juce::dontSendNotification);
-        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        name.setCaretPosition (0);
+        name.setTooltip (t.name);
         name.setJustification (juce::Justification::centredLeft);
         name.setIndents (4, 0);
         name.setPopupMenuEnabled (false);          // right-click on the name opens the layer menu instead
@@ -209,6 +215,16 @@ struct TrackRow : RowBase
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
         miniButton (del, "X", "Delete this layer (or select it and press Delete)");
+        // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)
+        if (CompEditor::hasTakes (st, st.selRiff, i))
+        {
+            const int n = CompEditor::candidateCount (st, st.selRiff, i);
+            comp.setButtonText ("COMP");
+            comp.getProperties().set ("bold", true);
+            comp.setTooltip ("Build " + t.name + " from the best bars of its " + juce::String (n) + " takes (or arm it and press C)");
+            comp.onClick = [this] { if (st.openComp) st.openComp (index); };
+            addAndMakeVisible (comp);
+        }
         del.onClick = [this] { st.deleteLayer (index); };
         clear.setButtonText ("Clear"); clear.getProperties().set ("ghost", true);
         clear.setTooltip ("Delete this take");
@@ -252,6 +268,7 @@ struct TrackRow : RowBase
         panR.setBounds (r.removeFromRight (10));
         pan.setBounds (r.expanded (4, 4));
         clear.setBounds (getWidth() - 70, 6, 60, 22);
+        comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
     void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); }
     void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) showLayerMenu(); }
@@ -311,8 +328,7 @@ struct TrackRow : RowBase
             }
             else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index].name);
             else if (r == 3) clear.triggerClick();
-            else if (r == 6)
-                juce::CallOutBox::launchAsynchronously (std::make_unique<CompEditor> (st, riffId, index), getScreenBounds(), nullptr);
+            else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
@@ -356,8 +372,20 @@ struct TrackRow : RowBase
         }
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
-    juce::TextButton arm, m, so, clear, del; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
+    juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
 };
+}
+
+void LanesComponent::openComp (int layer)
+{
+    const int row = layer + 2;   // (drums, bass, then the layers)
+    if (layer < 0 || row >= rows.size() || st.riff().takes[(size_t) layer].isEmpty()) return;
+    if (CompEditor::candidateCount (st, st.selRiff, layer) < 2)
+    {
+        st.toast (st.project.tracks[(size_t) layer].name + " has one take: record more with TAKES: LOOP, then COMP picks the best bars", {}, {});
+        return;
+    }
+    juce::CallOutBox::launchAsynchronously (std::make_unique<CompEditor> (st, st.selRiff, layer), rows[row]->getScreenBounds(), nullptr);
 }
 
 void LanesComponent::Overlay::paint (juce::Graphics& g)

@@ -220,7 +220,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
-**Keyboard:** Space = play/stop · R = record · M = metronome · H = mute/hear loop takes · 1–9 = arm layer · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
+**Keyboard:** Space = play/stop · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
 
 **If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
 
@@ -235,10 +235,17 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
 ### Comping and punch-in
-**Take comping** builds one layer from the best parts of several takes. Record a few takes, for example with **TAKES: LOOP**. Then right-click the layer and choose **Comp takes...**. Its takes appear stacked: the layer's own, then its loop takes, then the riff's other layers.
-- Click or drag across a take to use it there, snapped to **bars**, **beats** or **8ths**. The **COMP** lane at the top shows which take plays where.
-- You hear the comp on the layer straight away. **PLAY** loops the riff.
-- **KEEP** keeps the comp (clicking outside does too), and **CANCEL** puts the layer back. **Undo** works afterwards too.
+**Take comping** builds one layer from the best parts of several takes: say bar 1 from your second try, bar 2 from your fourth.
+
+1. **Record the takes.** Set **TAKES** to **LOOP** with **MUTE** lit, arm a layer, record, and play the riff four to six times without stopping. Stop. Take 1 stays on the layer; the others go on new muted layers next to it (*Rhythm Take 2*, *Take 3*...).
+2. **Open COMP.** Click **COMP** in the message that appears, the **COMP** button on the layer, or arm the layer and press **C** (right-click the layer > **Comp takes...** works too). The takes appear stacked, each in its own colour, with the **COMP** row on top showing which take plays where.
+3. **Pick the best parts.** Click a bar (or beat, or 8th: **SNAP**) on the take you want there, or drag across several. You hear the comp on the layer straight away; **PLAY** (or **Space**) loops the riff.
+   - Or use the keys: **← →** move the cursor, **Shift + ← →** stretch it, **↑ ↓** or **1–9** pick the take there, **S** changes the snap.
+4. **Keep it.** **KEEP** (or **Enter**, or click outside) keeps the comp; **CANCEL** (or **Esc**) puts the layer back. **Undo** works afterwards too.
+
+<img src="docs/screenshots/comp.png" width="640" alt="The COMP TAKES window">
+
+Good to know:
 - Where one take hands over to the next, RiffForge crossfades them over 10 ms, so there are no clicks. The dry guitars are joined the same way, so a comp can be re-amped.
 - The comp remembers its pieces and the song keeps the takes they come from, so you can open **Comp takes...** again later and change it, even after deleting the extra take layers.
 

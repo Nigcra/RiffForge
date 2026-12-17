@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Folders.h"
+#include "CompEditor.h"
 #include "PowerThrottling.h"
 #include "MainComponent.h"
 #include "Comp.h"
@@ -198,6 +199,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
+    st.openComp = [this] (int layer)
+    {
+        showTab ("LAYERS");   // (the box opens next to the layer's lane, once it's on screen)
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this), layer] { if (sp) sp->lanes.openComp (layer); });
+    };
 
     engine.onTransportChanged = [this] { refresh (R_TRANSPORT); };
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
@@ -1249,17 +1255,30 @@ void MainComponent::setLoopMute (bool mute)
     Diagnostics::log (juce::String ("Loop takes ") + (mute ? "muted" : "unmuted") + (engine.isLoopRecording() ? " while recording" : ""));
 }
 
+juce::String MainComponent::loopMessage (int takes, const juce::String& layer, const juce::String& riff, bool canComp)
+{
+    return takes == 1 ? "Recorded " + layer + " on " + riff
+         : canComp ? juce::String (takes) + " takes of " + layer + " on " + riff + ": COMP builds one take from the best bars"
+                   : "Recorded " + juce::String (takes) + " takes on " + riff + ": take 1 on " + layer + ", the others on new layers";
+}
+
+void MainComponent::showLoopToastForTesting (int layer, int takes)
+{
+    toast.show (loopMessage (takes, st.project.tracks[(size_t) layer].name, st.riff().name, true), "Comp", [] {}, "Undo", [] {}, 60000);
+}
+
 void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
 {
     auto* r = st.project.findRiff (riffId);
     if (r == nullptr || takes == 0 || loopSession.riffId != riffId) return;
     const auto session = loopSession;
     takes = 1 + (int) session.newLayers.size();     // passes after the layer limit weren't kept
-    const auto msg = takes == 1 ? "Recorded " + session.takeName + " on " + r->name
-                                : "Recorded " + juce::String (takes) + " takes on " + r->name + ": take 1 on " + session.takeName
-                                  + (session.mute ? ", the others on new muted layers - right-click " + session.takeName + " > Comp takes... to pick the best parts"
-                                                 : ", the others on new layers");
-    toast.show (msg, "Undo", [this, session]
+    // With takes to choose from, COMP is one click (or C) away: it builds one take from the best bars.
+    const bool canComp = takes > 1 && session.mute;
+    const auto msg = loopMessage (takes, session.takeName, r->name, canComp);
+    int layerIndex = -1;
+    for (int i = 0; i < st.project.numTracks(); ++i) if (st.project.tracks[(size_t) i].name == session.takeName) layerIndex = i;
+    auto undo = [this, session]
     {
         engine.stop();
         auto* rr = st.project.findRiff (session.riffId);
@@ -1271,7 +1290,12 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
             if (st.project.tracks[(size_t) i].name == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
         if (st.armed >= 0) st.armed = juce::jlimit (0, st.project.numTracks() - 1, st.armed);
         st.changed (R_EDITOR | R_RIFFS);
-    });
+    };
+    if (canComp && layerIndex >= 0)
+        toast.show (msg, "Comp", [this, layerIndex, riffId] { if (st.selRiff != riffId) selectRiff (riffId); st.openComp (layerIndex); },
+                    "Undo", undo, 10000);
+    else
+        toast.show (msg, "Undo", undo);
 }
 
 juce::Image MainComponent::appIcon()
@@ -1805,6 +1829,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (ch == 'r') { toggleRecord(); return true; }
     if (ch == 'm') { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); return true; }
     if (ch == 'h' && st.project.loopTakes) { setLoopMute (! st.project.loopMuteTakes); return true; }
+    if (ch == 'c' && ! engine.isRecording())
+    {
+        // the armed layer, or the only layer with takes to comp
+        int layer = st.armed;
+        if (layer < 0)
+            for (int i = 0; i < st.project.numTracks(); ++i)
+                if (CompEditor::hasTakes (st, st.selRiff, i)) { if (layer >= 0) { layer = -2; break; } layer = i; }
+        if (layer >= 0) { st.openComp (layer); return true; }
+        toast.show (layer == -2 ? "Arm the layer to comp (1-9), then press C" : "Nothing to comp yet: record a few takes with TAKES: LOOP");
+        return true;
+    }
     if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.project.numTracks())
     {   // the armed layer's number again disarms it
         st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');

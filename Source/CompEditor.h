@@ -16,15 +16,21 @@ public:
     // The takes a layer could be comped from: its own (or its comp's) and the other takes in the riff
     // with the same length and rate. Fewer than 2 means there's nothing to comp.
     static int candidateCount (const AppState&, const juce::String& riffId, int layer);
+    // Takes of its own to comp: loop takes ("<layer> Take 2"...) or a comp already. (The COMP button
+    // and C show for these; any layer can still be comped from the right-click menu.)
+    static bool hasTakes (const AppState&, const juce::String& riffId, int layer);
 
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void parentHierarchyChanged() override;
 
     // for tests: use `source` (index into the stacked takes) for [from, to) seconds, as a drag would
     void chooseForTesting (int source, double fromSeconds, double toSeconds);
+    juce::String compText() const;   // for tests: which source plays in each cell ("0 0 1 1 2 ...")
     void keepForTesting() { keep(); }
     void cancelForTesting() { cancel(); }
     int numSources() const { return (int) sources.size(); }
@@ -58,6 +64,12 @@ private:
     juce::TextButton playBtn { "PLAY" }, keepBtn { "KEEP" }, cancelBtn { "CANCEL" };
     juce::ComboBox snap;
     int dragRow = -1;
+    // the keyboard cursor: the cells [cursorFrom, cursorTo) that the arrow and number keys act on;
+    // anchor is where a Shift+arrow stretch started
+    juce::int64 cursorFrom = 0, cursorTo = 0, anchor = 0, head = 0;   // anchor/head: the first cells of the stretch's two ends
+    void setCursor (juce::int64 from, juce::int64 to);
+    void useSource (int source);       // the take at the cursor becomes `source`
+    int sourceAt (juce::int64 sample) const;
     juce::int64 dragFrom = 0, dragTo = 0;
     double playhead = -1;
     bool done = false;

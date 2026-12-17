@@ -33,6 +33,7 @@
 #include "RecentList.h"
 #include "Folders.h"
 #include "PeakLimiter.h"
+#include "CompEditor.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -3773,6 +3774,56 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.3.3: COMP TAKES with the keyboard: arrows move, Shift stretches, up/down and 1-9 pick the take
+    {
+        AudioEngine eng;
+        juce::ApplicationProperties props;
+        juce::PropertiesFile::Options o; o.applicationName = "rf_comp_keys"; o.filenameSuffix = ".settings";
+        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_comp_keys").getFullPathName();
+        props.setStorageParameters (o);
+        AppState st (eng, props);
+        st.project = Project::createDefault();
+        auto& r = st.project.riffs[0];
+        r.bars = 4; r.beatsPerBar = 4; r.bpm = 120;
+        while (st.project.numTracks() < 3) st.project.addTrack ("x");
+        st.project.tracks[0].name = "Gtr"; st.project.tracks[1].name = "Gtr Take 2"; st.project.tracks[2].name = "Gtr Take 3";
+        const int len = 48000 * 8;
+        for (int t = 0; t < 3; ++t)
+        {
+            auto b = std::make_shared<juce::AudioBuffer<float>> (2, len);
+            for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (b->getWritePointer (c), 0.1f * (float) (t + 1), len);
+            const auto id = juce::String ("take") + juce::String (t);
+            st.project.takes[id] = { b, 48000.0, nullptr };
+            r.takes[(size_t) t] = id;
+        }
+        st.selRiff = r.id;
+        {
+            CompEditor ed (st, r.id, 0);   // snap: beats, 16 cells
+            CHECK (ed.numSources() == 3 && ed.compText() == "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", "comp keys: three takes, the layer's own everywhere at first");
+            const juce::KeyPress right (juce::KeyPress::rightKey), shiftRight (juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier, 0);
+            ed.keyPressed (right);
+            ed.keyPressed (juce::KeyPress ('2'));
+            CHECK (ed.compText().startsWith ("0 1 0"), "comp keys: right arrow then 2 puts take 2 on beat 2 (" + ed.compText() + ")");
+            ed.keyPressed (shiftRight); ed.keyPressed (shiftRight);
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+            CHECK (ed.compText().startsWith ("0 2 2 2 0"), "comp keys: Shift+right stretches, down picks the next take (" + ed.compText() + ")");
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::endKey));
+            ed.keyPressed (juce::KeyPress ('3'));
+            CHECK (ed.compText().endsWith ("0 2"), "comp keys: End goes to the last beat (" + ed.compText() + ")");
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+            CHECK (ed.compText().endsWith ("0 1"), "comp keys: up picks the take above (" + ed.compText() + ")");
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            CHECK (st.riff().takes[0] == "take0", "comp keys: Esc cancels: the layer is as it was");
+        }
+        {
+            CompEditor ed (st, r.id, 0);
+            ed.keyPressed (juce::KeyPress ('3'));
+            ed.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            CHECK (st.riff().takes[0] != "take0" && st.project.comps.count (st.riff().takes[0]), "comp keys: Enter keeps the comp on the layer");
+        }
+        juce::File (o.folderName).deleteRecursively();
     }
 
     // 2.3.3: the safety limiter on the master and exports only touches peaks over -1 dB

@@ -1078,24 +1078,38 @@ public:
     {
         addAndMakeVisible (label);
         addChildComponent (action);
+        addChildComponent (action2);
         label.setColour (juce::Label::textColourId, Theme::lcdText);
         label.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        action.onClick = [this] { if (fn) fn(); setVisible (false); };
+        action.onClick = [this] { auto f = fn; setVisible (false); if (f) f(); };
+        action2.onClick = [this] { auto f = fn2; setVisible (false); if (f) f(); };
+        action.getProperties().set ("bold", true);
         setVisible (false);
         setAlwaysOnTop (true);
     }
     void show (const juce::String& msg, const juce::String& actionLabel = {}, std::function<void()> f = {})
     {
+        show (msg, actionLabel, std::move (f), {}, {});
+    }
+    // two buttons: the first is the main one (bold); a toast with buttons stays longer
+    void show (const juce::String& msg, const juce::String& actionLabel, std::function<void()> f,
+               const juce::String& action2Label, std::function<void()> f2, int showForMs = 0)
+    {
         label.setText (msg, juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, Theme::lcdText);
-        fn = std::move (f);
+        fn = std::move (f); fn2 = std::move (f2);
         action.setButtonText (actionLabel.toUpperCase());
         action.setVisible (actionLabel.isNotEmpty());
+        action2.setButtonText (action2Label.toUpperCase());
+        action2.setVisible (action2Label.isNotEmpty());
+        const int buttons = (actionLabel.isNotEmpty() ? 84 : 0) + (action2Label.isNotEmpty() ? 84 : 0);
         const int tw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), msg) + 34;
-        setSize (tw + (actionLabel.isNotEmpty() ? 84 : 0), 42);
+        int maxW = 1400;
+        if (auto* p = getParentComponent()) maxW = p->getWidth() - 40;
+        setSize (juce::jmin (maxW, tw + buttons), 42);
         if (auto* p = getParentComponent()) setCentrePosition (p->getWidth() / 2, p->getHeight() - 110);
         setVisible (true); toFront (false);
-        startTimer (actionLabel.isNotEmpty() ? 6000 : 3200);
+        startTimer (showForMs > 0 ? showForMs : buttons > 0 ? 6000 : 3200);
     }
     void paint (juce::Graphics& g) override
     {
@@ -1106,12 +1120,13 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (14, 7);
+        if (action2.isVisible()) { action2.setBounds (r.removeFromRight (74).reduced (0, 1)); r.removeFromRight (10); }
         if (action.isVisible()) action.setBounds (r.removeFromRight (74).reduced (0, 1));
         label.setBounds (r);
     }
 private:
     void timerCallback() override { stopTimer(); setVisible (false); }
-    juce::Label label; juce::TextButton action; std::function<void()> fn;
+    juce::Label label; juce::TextButton action, action2; std::function<void()> fn, fn2;
 };
 
 // ---------------------------------------------------------------- tuner pitch detection (YIN-style)

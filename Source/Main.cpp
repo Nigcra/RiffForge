@@ -503,6 +503,16 @@ public:
                         ed.cancelForTesting();
                         ed.setLookAndFeel (nullptr);
                     }
+                    {
+                        // the LAYERS tab right after a loop session: the takes on muted layers, COMP on the
+                        // layer, and the message with COMP and UNDO
+                        for (int i : added) r->mix[(size_t) i].mute = true;
+                        st.changed (R_EDITOR | R_RIFFS);
+                        window->main->showTab ("LAYERS");
+                        window->main->flushRefreshForTesting();   // (the lanes rebuild on the next refresh)
+                        window->main->showLoopToastForTesting (0, 1 + (int) added.size());
+                        save (*window->main, "comp_layers.png");
+                    }
                     for (auto it = added.rbegin(); it != added.rend(); ++it) st.project.removeTrack (*it);
                     st.changed (R_EDITOR | R_RIFFS);
                 }

@@ -2,7 +2,7 @@
 
 namespace
 {
-constexpr int kHeadW = 150, kRowH = 46, kCompH = 54, kTopH = 46, kRulerH = 18, kFootH = 46, kPeakBin = 256;
+constexpr int kHeadW = 150, kRowH = 46, kCompH = 54, kTopH = 46, kRulerH = 18, kFootH = 58, kPeakBin = 256;
 }
 
 std::vector<CompEditor::Source> CompEditor::findSources (const AppState& st, const juce::String& riffId, int layer, juce::int64& length, double& sampleRate)
@@ -48,6 +48,17 @@ std::vector<CompEditor::Source> CompEditor::findSources (const AppState& st, con
     return out;
 }
 
+bool CompEditor::hasTakes (const AppState& st, const juce::String& riffId, int layer)
+{
+    const auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || layer < 0 || layer >= (int) r->takes.size() || layer >= st.project.numTracks() || r->takes[(size_t) layer].isEmpty()) return false;
+    if (st.project.comps.count (r->takes[(size_t) layer])) return true;
+    const auto base = st.project.tracks[(size_t) layer].name + " Take ";
+    for (int t = 0; t < (int) r->takes.size() && t < st.project.numTracks(); ++t)
+        if (t != layer && r->takes[(size_t) t].isNotEmpty() && st.project.tracks[(size_t) t].name.startsWith (base)) return candidateCount (st, riffId, layer) >= 2;
+    return false;
+}
+
 int CompEditor::candidateCount (const AppState& st, const juce::String& riffId, int layer)
 {
     juce::int64 len = 0; double sr = 0;
@@ -85,13 +96,17 @@ CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), r
     title.setText ("COMP TAKES:  " + layerName.toUpperCase() + "  IN  " + r->name.toUpperCase(), juce::dontSendNotification);
     title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, Theme::text);
-    hint.setText ("Click or drag across a take to use it there. You hear the comp on the layer as you go.", juce::dontSendNotification);
+    hint.setText (juce::String (juce::CharPointer_UTF8 ("Click or drag across a take to use it there. You hear the comp as you go.\n"
+                                                        "Keys: \xe2\x86\x90 \xe2\x86\x92 move, Shift stretches, \xe2\x86\x91 \xe2\x86\x93 or 1-9 pick the take, "
+                                                        "S snap, Space plays, Enter keeps, Esc cancels.")), juce::dontSendNotification);
+    hint.setJustificationType (juce::Justification::topLeft);
+    hint.setMinimumHorizontalScale (1.0f);
     hint.setFont (juce::FontOptions (12.5f));
     hint.setColour (juce::Label::textColourId, Theme::muted);
     snap.addItem ("SNAP: BARS", 1); snap.addItem ("SNAP: BEATS", 2); snap.addItem ("SNAP: 8THS", 3);
     snap.setSelectedId (2, juce::dontSendNotification);
     snap.getProperties().set ("lcd", true);
-    snap.onChange = [this] { repaint(); };
+    snap.onChange = [this] { const auto c = cellSamples(); anchor = head = cursorFrom / c * c; setCursor (anchor, anchor + c); };
     playBtn.setClickingTogglesState (true);
     playBtn.setTooltip ("Loop the riff with the comp on " + layerName);
     playBtn.onClick = [this]
@@ -109,7 +124,82 @@ CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), r
     const int rows = (int) sources.size();
     setSize (juce::jlimit (640, 1100, 260 + bars * beatsPerBar * 40), kTopH + kRulerH + kCompH + 8 + rows * kRowH + kFootH);
     apply();
+    setWantsKeyboardFocus (true);
+    for (auto* b : { &playBtn, &keepBtn, &cancelBtn }) b->setWantsKeyboardFocus (false);
+    snap.setWantsKeyboardFocus (false);
+    setCursor (0, cellSamples());
     startTimerHz (30);
+}
+
+void CompEditor::parentHierarchyChanged()
+{
+    // the keys work as soon as the box is open
+    juce::Timer::callAfterDelay (50, [sp = juce::Component::SafePointer<CompEditor> (this)] { if (sp != nullptr && sp->isShowing()) sp->grabKeyboardFocus(); });
+}
+
+void CompEditor::setCursor (juce::int64 from, juce::int64 to)
+{
+    const auto cell = cellSamples();
+    from = juce::jlimit<juce::int64> (0, std::max<juce::int64> (0, length - 1), from / cell * cell);
+    to = juce::jlimit<juce::int64> (from + 1, length, to);
+    if (to + cell > length) to = length;                 // the last cell runs to the end
+    else to = juce::jmax (from + cell, (to + cell - 1) / cell * cell);
+    cursorFrom = from; cursorTo = to;
+    repaint();
+}
+
+int CompEditor::sourceAt (juce::int64 s) const
+{
+    for (auto& pc : pieces)
+        if (s >= pc.start && s < pc.end)
+            for (int i = 0; i < (int) sources.size(); ++i)
+                if (sources[(size_t) i].takeId == pc.take) return i;
+    return 0;
+}
+
+void CompEditor::useSource (int source)
+{
+    if (source < 0 || source >= (int) sources.size() || cursorTo <= cursorFrom) return;
+    pieces = Comp::assign (pieces, sources[(size_t) source].takeId, cursorFrom, cursorTo);
+    apply();
+}
+
+bool CompEditor::keyPressed (const juce::KeyPress& k)
+{
+    const auto cell = cellSamples();
+    const int code = k.getKeyCode();
+    const bool shift = k.getModifiers().isShiftDown();
+    auto lastCell = [&] { return (length - 1) / cell * cell; };
+    if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
+    {
+        // the moving end steps a cell; without Shift the stretch collapses onto it
+        head = juce::jlimit<juce::int64> (0, lastCell(), head + (code == juce::KeyPress::rightKey ? cell : -cell));
+        if (! shift) anchor = head;
+        setCursor (std::min (anchor, head), std::max (anchor, head) + cell);
+        return true;
+    }
+    if (code == juce::KeyPress::homeKey) { head = 0; if (! shift) anchor = 0; setCursor (std::min (anchor, head), std::max (anchor, head) + cell); return true; }
+    if (code == juce::KeyPress::endKey) { head = lastCell(); if (! shift) anchor = head; setCursor (std::min (anchor, head), std::max (anchor, head) + cell); return true; }
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+    {
+        const int now = sourceAt (cursorFrom);
+        useSource (juce::jlimit (0, (int) sources.size() - 1, now + (code == juce::KeyPress::upKey ? -1 : 1)));
+        return true;
+    }
+    if (code >= '1' && code <= '9') { useSource (code - '1'); return true; }
+    if (code == 'S' || code == 's') { snap.setSelectedId (snap.getSelectedId() % 3 + 1); return true; }
+    if (code == juce::KeyPress::spaceKey) { playBtn.triggerClick(); return true; }
+    if (code == juce::KeyPress::returnKey) { keep(); close(); return true; }
+    if (code == juce::KeyPress::escapeKey) { cancel(); return true; }
+    return false;
+}
+
+juce::String CompEditor::compText() const
+{
+    juce::StringArray cells;
+    const auto cell = cellSamples();
+    for (juce::int64 s = 0; s < length; s += cell) cells.add (juce::String (sourceAt (s)));
+    return cells.joinIntoString (" ");
 }
 
 CompEditor::~CompEditor()
@@ -325,6 +415,22 @@ void CompEditor::paint (juce::Graphics& g)
             g.drawRect (sampleToX (a), wb.getY(), sampleToX (b) - sampleToX (a), wb.getHeight(), 2);
         }
     }
+    // the keyboard cursor, across the comp and every take; the take it uses there is outlined
+    if (cursorTo > cursorFrom)
+    {
+        const int x0 = sampleToX (cursorFrom), x1 = sampleToX (cursorTo);
+        const auto top = laneBounds (-1).getY(), bottom = sources.empty() ? laneBounds (-1).getBottom() : laneBounds ((int) sources.size() - 1).getBottom();
+        const bool keys = hasKeyboardFocus (false);
+        g.setColour (Theme::accent.withAlpha (keys ? 0.10f : 0.05f));
+        g.fillRect (x0, top, x1 - x0, bottom - top);
+        g.setColour (Theme::accent.withAlpha (keys ? 0.9f : 0.35f));
+        g.drawRect (x0, top, x1 - x0, bottom - top, 1);
+        if (! sources.empty())
+        {
+            auto lane = laneBounds (sourceAt (cursorFrom));
+            g.drawRect (juce::Rectangle<int> (x0, lane.getY(), x1 - x0, lane.getHeight()), keys ? 2 : 1);
+        }
+    }
     if (playhead >= 0)
     {
         const int x = body.getX() + (int) (playhead * body.getWidth());
@@ -377,7 +483,11 @@ void CompEditor::mouseUp (const juce::MouseEvent&)
     const auto end = b + cellSamples() > length ? length : b;
     pieces = Comp::assign (pieces, sources[(size_t) dragRow].takeId, a, end);
     dragRow = -1;
+    const auto cl = cellSamples();
+    anchor = a / cl * cl; head = juce::jmax (anchor, (end - 1) / cl * cl);
+    setCursor (a, end);   // (the keys carry on from where you clicked)
     apply();
+    grabKeyboardFocus();
 }
 
 void CompEditor::chooseForTesting (int source, double fromSeconds, double toSeconds)
