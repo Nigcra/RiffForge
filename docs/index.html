@@ -523,7 +523,8 @@
   <div class="split">
     <div>
       <h4>Audio device</h4>
-      <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>ASIO</strong> and your interface&rsquo;s ASIO driver for the lowest latency. If your interface has no ASIO driver, choose <strong>Windows Audio (Exclusive Mode)</strong>.</p>
+      <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>ASIO</strong> and your interface&rsquo;s ASIO driver for the lowest latency; <strong>Control Panel</strong> opens the driver&rsquo;s own settings.</p>
+      <p><strong>ASIO needs your interface&rsquo;s ASIO driver.</strong> Windows doesn&rsquo;t include one, so an interface only shows up under ASIO once its maker&rsquo;s driver is installed: get it from the maker&rsquo;s support page (Focusrite, Steinberg/Yamaha, PreSonus, Behringer, IK Multimedia for the iRig, Boss&hellip;). No ASIO driver for your interface? Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong>: they work with any interface and usually get close.</p>
       <h4>Guitar input</h4>
       <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
       <h4>Foot switch</h4>

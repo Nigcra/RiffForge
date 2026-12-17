@@ -139,7 +139,9 @@ The app ends up in `build/RiffForge_artefacts/Release/` as `RiffForge.exe`, `Rif
 On Windows you can also open the folder directly in Visual Studio (File → Open → Folder), since it understands CMake.
 
 ### ASIO on Windows
-The RiffForge download for Windows includes ASIO. In **SETTINGS**, choose **ASIO** as the driver type, then your interface's ASIO driver (it comes with the interface, from its maker). If your interface has no ASIO driver, choose **Windows Audio (Exclusive Mode)**, which usually gets close.
+The RiffForge download for Windows includes ASIO. In **SETTINGS**, choose **ASIO** as the driver type, then your interface's ASIO driver. **Control Panel** opens the driver's own settings.
+
+**ASIO needs your interface's ASIO driver.** Windows doesn't include one, so an interface only shows up under ASIO once its maker's driver is installed: download it from the maker's support page (Focusrite, Steinberg/Yamaha, PreSonus, Behringer, IK Multimedia for the iRig, Boss and so on). No ASIO driver for your interface? Choose **Windows Audio (Exclusive Mode)** or **Windows Audio (Low Latency Mode)**: they work with any interface and usually get close. Generic ASIO wrappers (ASIO4ALL, FlexASIO) sit on top of Windows' own audio and are rarely better than Exclusive Mode.
 
 To build with ASIO yourself, download the ASIO SDK from [Steinberg's developer site](https://www.steinberg.net/developers/), unzip it, then:
 ```bash
