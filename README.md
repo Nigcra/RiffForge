@@ -321,7 +321,7 @@ Open **SESSION** on **VIRTUAL DRUMMER** and pick a genre: **Rock, Metal, Punk, B
 - **Verse:** the groove as it is (where every session starts)
 - **Chorus:** bigger, the time moves to the ride, with a crash on 1 and the backbeat accented
 - **Bridge:** half time, the backbeat on 3
-- **Breakdown:** hits, kick and crash on 1 of each bar
+- **Breakdown:** heavy half time, the groove's kick under the snare on 3 and crashes on every beat
 - **Fill:** one bar, the groove then snare and toms into the next riff
 - **Ending:** one last hit
 

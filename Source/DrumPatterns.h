@@ -126,7 +126,7 @@ namespace PatternText
 //   Verse      the groove as it is
 //   Chorus     bigger: the hats move to the ride, a crash on 1, the backbeat accented
 //   Bridge     half time: the backbeat on 3, the time on 8ths
-//   Breakdown  hits: kick and crash on 1 of each bar, then space
+//   Breakdown  heavy half time: the groove's kick, the snare on 3, crashes on every beat
 //   Fill       one bar: the groove for half a bar, then snare and toms into the next riff
 //   Ending     one bar: a last hit, kick and crash on 1
 namespace DrumParts

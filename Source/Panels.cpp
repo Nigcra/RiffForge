@@ -820,7 +820,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     partBox.getProperties().set ("lcd", true);
     for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
     partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
-                        "a bigger Chorus on the ride, a half-time Bridge, Breakdown hits, a one-bar Fill, or an Ending");
+                        "a bigger Chorus on the ride, a half-time Bridge, a heavy Breakdown with crashes, a one-bar Fill, or an Ending");
     partBox.onChange = [this] { if (partBox.getSelectedId() > 0) choosePart (DrumParts::names()[partBox.getSelectedId() - 1]); };
 
     DrumPatterns::get().addChangeListener (this);

@@ -633,12 +633,16 @@ int main (int argc, char** argv)
         for (int k = 0; k < intro.length(); ++k) quarters = quarters && (intro.steps[Lane::chh][(size_t) k] == 0 || k % 4 == 0);
         CHECK (quarters && hits (intro, Lane::snare) == 2, "parts: Intro keeps time on quarters, with a pickup at the end");
         const auto brk = DrumParts::make (rock, "Breakdown");
-        CHECK (hits (brk, Lane::kick) == brk.bars && hits (brk, Lane::crash) == brk.bars && hits (brk, Lane::chh) == 0 && hits (brk, Lane::snare) == 0, "parts: Breakdown is hits on 1");
+        bool brkOk = hits (brk, Lane::crash) == brk.bars * 4 && hits (brk, Lane::chh) == 0 && hits (brk, Lane::snare) == brk.bars && hits (brk, Lane::kick) >= hits (rock, Lane::kick);
+        for (int b = 0; b < brk.bars; ++b) brkOk = brkOk && brk.steps[Lane::snare][(size_t) (b * 16 + 8)] && brk.steps[Lane::crash][(size_t) (b * 16)] == Step::accent;
+        CHECK (brkOk, "parts: Breakdown is heavy half time: the groove's kick, snare on 3, crashes on every beat");
         const auto fillPart = DrumParts::make (rock, "Fill");
         CHECK (fillPart.bars == 1 && fillPart.length() == 16 && hits (fillPart, Lane::snare) >= 4 && hits (fillPart, Lane::tom) == 4, "parts: Fill is one bar into the next riff");
         const auto ending = DrumParts::make (rock, "Ending");
         int total = 0; for (int l = 0; l < Lane::count; ++l) total += hits (ending, l);
         CHECK (ending.bars == 1 && total == 2 && ending.steps[Lane::crash][0] && ending.steps[Lane::kick][0], "parts: Ending is one last hit");
+        CHECK (lane (brk, Lane::crash).substring (0, 16) != lane (ending, Lane::crash).substring (0, 16)
+               && lane (brk, Lane::kick) != lane (bridge, Lane::kick), "parts: Breakdown isn't the Ending or the Bridge");
 
         // VARIATION: off, every pass the same; on, the first pass as written, later passes a little different, the same way every time
         DrumPart d;

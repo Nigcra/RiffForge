@@ -675,8 +675,16 @@ DrumPattern make (const DrumPattern& s, const juce::String& part)
     }
     else if (part == "Breakdown")
     {
+        // heavy and half time: the groove's kick, the snare on 3, crashes on every beat (accented on 1), no hats
+        const auto src = s.steps;
         clearAll();
-        for (int k = 0; k < len; k += spb) { st[Lane::kick][(size_t) k] = Step::accent; st[Lane::crash][(size_t) k] = Step::accent; }
+        for (int k = 0; k < len; ++k)
+        {
+            const int i = k % spb;
+            if (src[Lane::kick][(size_t) k] || i == 0) st[Lane::kick][(size_t) k] = i == 0 ? (uint8_t) Step::accent : src[Lane::kick][(size_t) k];
+            if (i == backbeat3) st[Lane::snare][(size_t) k] = Step::accent;
+            if (i % 4 == 0) st[Lane::crash][(size_t) k] = i == 0 ? (uint8_t) Step::accent : (uint8_t) Step::hit;
+        }
     }
     else if (part == "Fill")
     {
