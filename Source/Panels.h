@@ -199,7 +199,7 @@ private:
     // all (small screens, or Windows display scaling), rather than cutting off what's at the bottom.
     juce::Component settingsBody;
     juce::Viewport settingsView;
-    static constexpr int settingsHeight = 556;
+    static constexpr int settingsHeight = 664;
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;
@@ -216,8 +216,8 @@ private:
     juce::TextButton footSetup { "SET UP..." };
     void updateFootStatus();
     // folders: where save and export dialogs start (see Folders.h)
-    juce::Label folderHead, projName, projPath, expName, expPath;
-    juce::TextButton projChoose { "CHOOSE" }, projDefault { "RESET" }, expChoose { "CHOOSE" }, expDefault { "RESET" };
+    juce::Label folderHead, projName, projPath, expName, expPath, recName, recPath, recNote;
+    juce::TextButton projChoose { "CHOOSE" }, projDefault { "RESET" }, expChoose { "CHOOSE" }, expDefault { "RESET" }, recChoose { "CHOOSE" }, recDefault { "RESET" };
     std::unique_ptr<juce::FileChooser> folderChooser;
     void updateFolders();
     void chooseFolder (const char* key);

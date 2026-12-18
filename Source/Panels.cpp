@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Folders.h"
+#include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
 #include "Panels.h"
@@ -2010,7 +2011,13 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     styleHeading (folderHead, "Folders");
     projName.setText ("Projects", juce::dontSendNotification);
     expName.setText ("Exports", juce::dontSendNotification);
-    for (auto* l : { &projPath, &expPath })
+    recName.setText ("Crash recovery", juce::dontSendNotification);
+    recNote.setText ("Keep it on an internal drive. On a USB or network drive that isn't connected when RiffForge closes unexpectedly, "
+                     "there's no copy to bring back (RiffForge uses the default folder while the chosen one is missing).", juce::dontSendNotification);
+    recNote.setColour (juce::Label::textColourId, Theme::muted);
+    recNote.setFont (juce::FontOptions (11.5f));
+    recNote.setJustificationType (juce::Justification::topLeft);
+    for (auto* l : { &projPath, &expPath, &recPath })
     {
         l->setColour (juce::Label::textColourId, Theme::muted);
         l->setFont (juce::FontOptions (12.5f));
@@ -2020,6 +2027,17 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     expChoose.setTooltip ("Choose where audio, stem and MIDI exports start");
     projDefault.setTooltip ("Go back to the default: Documents/RiffForge");
     expDefault.setTooltip ("Go back to the default: exports start in the projects folder");
+    recChoose.setTooltip ("Choose where RiffForge keeps the copy of unsaved work it offers back after a crash (best on an internal drive)");
+    recDefault.setTooltip ("Go back to the default: RiffForge's own folder on this computer");
+    recChoose.onClick = [this] { chooseFolder (Folders::recoveryKey); };
+    recDefault.onClick = [this]
+    {
+        Recovery::clear();   // (the next copy goes to the default folder)
+        Folders::choose (st.props.getUserSettings(), Folders::recoveryKey, {});
+        Recovery::setChosenFolder ({});
+        Diagnostics::log ("Crash recovery folder: back to the default");
+        updateFolders();
+    };
     projChoose.onClick = [this] { chooseFolder (Folders::projectsKey); };
     expChoose.onClick = [this] { chooseFolder (Folders::exportsKey); };
     projDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::projectsKey, {}); Diagnostics::log ("Projects folder: back to the default"); updateFolders(); };
@@ -2028,7 +2046,8 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow,
-                                                             &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault })
+                                                             &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault,
+                                                             &recName, &recPath, &recChoose, &recDefault, &recNote })
         settingsBody.addAndMakeVisible (c);
     settingsView.setViewedComponent (&settingsBody, false);
     settingsView.setScrollBarsShown (true, false);
@@ -2179,7 +2198,8 @@ void SetupPanel::resized()
     diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
     r.removeFromTop (14);
     folderHead.setBounds (r.removeFromTop (22));
-    for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault } })
+    for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
+                                            std::tuple { &recName, &recPath, &recChoose, &recDefault } })
     {
         auto row = r.removeFromTop (28);
         def->setBounds (row.removeFromRight (62).reduced (0, 1));
@@ -2189,6 +2209,7 @@ void SetupPanel::resized()
         path->setBounds (r.removeFromTop (20));   // the folder, on its own line
         r.removeFromTop (6);
     }
+    recNote.setBounds (r.removeFromTop (48));
     updateFolders();   // (the paths are shortened to fit)
 }
 
@@ -2200,7 +2221,8 @@ void SetupPanel::updateFolders()
         const auto chosen = Folders::chosen (s, key);
         const int chars = juce::jmax (16, path.getWidth() / 7);
         juce::String text, tip;
-        if (chosen == juce::File())               { text = defaultText; tip = juce::String (key) == Folders::projectsKey ? Folders::defaultProjects().getFullPathName() : "The projects folder"; }
+        if (chosen == juce::File())               { text = defaultText; tip = juce::String (key) == Folders::projectsKey ? Folders::defaultProjects().getFullPathName()
+                                                                         : juce::String (key) == Folders::recoveryKey ? Folders::defaultRecovery().getFullPathName() : "The projects folder"; }
         else if (Folders::isMissing (s, key))     { text = "Not found: " + Folders::shortPath (chosen, chars - 11); tip = chosen.getFullPathName() + " can't be found (an unplugged drive?), so the default is used until it's back"; }
         else                                      { text = Folders::shortPath (chosen, chars); tip = chosen.getFullPathName(); }
         path.setText (text, juce::dontSendNotification);
@@ -2210,23 +2232,28 @@ void SetupPanel::updateFolders()
     };
     show (projPath, projDefault, Folders::projectsKey, Folders::shortPath (Folders::defaultProjects(), 40) + "  (default)");
     show (expPath, expDefault, Folders::exportsKey, "Same as projects  (default)");
+    show (recPath, recDefault, Folders::recoveryKey, "RiffForge's own folder  (default)");
 }
 
 void SetupPanel::chooseFolder (const char* key)
 {
-    const bool projects = juce::String (key) == Folders::projectsKey;
+    const bool projects = juce::String (key) == Folders::projectsKey, recovery = juce::String (key) == Folders::recoveryKey;
     auto* s = st.props.getUserSettings();
-    folderChooser = std::make_unique<juce::FileChooser> (projects ? "Choose the folder for your projects" : "Choose the folder for your exports",
-                                                         projects ? Folders::projects (s) : Folders::exports (s));
+    folderChooser = std::make_unique<juce::FileChooser> (recovery ? "Choose where crash recovery keeps its copy (an internal drive is best)"
+                                                         : projects ? "Choose the folder for your projects" : "Choose the folder for your exports",
+                                                         recovery ? juce::File::getSpecialLocation (juce::File::userDocumentsDirectory) : projects ? Folders::projects (s) : Folders::exports (s));
     folderChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-        [safe = juce::Component::SafePointer<SetupPanel> (this), key, projects] (const juce::FileChooser& fc)
+        [safe = juce::Component::SafePointer<SetupPanel> (this), key, projects, recovery] (const juce::FileChooser& fc)
         {
             const auto f = fc.getResult();
             if (safe == nullptr || f == juce::File() || ! f.isDirectory()) return;
             auto* settings = safe->st.props.getUserSettings();
+            if (recovery) Recovery::clear();   // (the next copy goes to the new folder)
             Folders::choose (settings, key, f);
-            Diagnostics::log (juce::String (projects ? "Projects" : "Exports") + " folder: " + f.getFullPathName());
+            if (recovery) Recovery::setChosenFolder (f);
+            Diagnostics::log (juce::String (recovery ? "Crash recovery" : projects ? "Projects" : "Exports") + " folder: " + f.getFullPathName());
             safe->updateFolders();
+            if (recovery) { safe->st.say ("Crash recovery now keeps its copy in " + Folders::shortPath (f.getChildFile ("RiffForge Recovery"), 60)); return; }
             safe->st.say (juce::String (projects ? "Projects" : "Exports") + " now start in " + Folders::shortPath (f, 60));
         });
 }

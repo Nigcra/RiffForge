@@ -164,6 +164,7 @@ private:
 // ================================================================ construction
 MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props) : engine (e), st (e, props)
 {
+    Recovery::setChosenFolder (Folders::chosen (st.props.getUserSettings(), Folders::recoveryKey));   // (before the launch looks for a copy)
     footSwitch = std::make_unique<FootSwitch> (engine.deviceManager, props.getUserSettings());
     footSwitch->onAction = [this] (FootSwitch::Action a) { footAction (a); };
     st.footSwitch = footSwitch.get();

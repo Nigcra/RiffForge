@@ -10,12 +10,19 @@
 //   Projects: save, open, share a riff, import riffs, and RiffWorks imports ("From RiffWorks" inside it).
 //             Default: Documents/RiffForge.
 //   Exports:  audio exports, stems and MIDI exports (drum patterns, bass). Default: the projects folder.
+//   Crash recovery: where the copy of unsaved work goes (Recovery.h). Default: <app data>/RiffForge/Recovery.
 // A chosen folder that can't be found (a drive that's unplugged, say) falls back to the default
 // without forgetting the choice, so it's used again once the folder is back.
 namespace Folders
 {
     inline const char* projectsKey = "projectsFolder";
     inline const char* exportsKey = "exportsFolder";
+    inline const char* recoveryKey = "recoveryFolder";
+
+    inline juce::File defaultRecovery()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("RiffForge").getChildFile ("Recovery");
+    }
 
     inline juce::File defaultProjects()
     {

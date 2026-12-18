@@ -13,7 +13,10 @@
 // properly, and RiffForge offers to bring the work back.
 namespace Recovery
 {
-    juce::File folder();                          // <app data>/RiffForge/Recovery
+    // Where copies go: the folder chosen in SETTINGS > Folders, or <app data>/RiffForge/Recovery when
+    // none is chosen, or it can't be found (an unplugged drive). A copy left in either is offered.
+    juce::File folder();
+    void setChosenFolder (const juce::File&);     // {} = the default
     void setFolderForTesting (const juce::File&); // {} = the real one
 
     struct Info

@@ -32,6 +32,7 @@
 #include "DrumTranscriber.h"
 #include "RecentList.h"
 #include "Recovery.h"
+#include "Folders.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
 #include "AutoParts.h"
@@ -832,6 +833,19 @@ int main (int argc, char** argv)
         juce::ignoreUnused (leftover);   // (it may have finished just before clear(): then the next save or quit clears it)
         Recovery::setFolderForTesting ({});
         dir.deleteRecursively();
+        // a folder chosen in SETTINGS > Folders, and the default while it's missing (an unplugged drive)
+        {
+            auto chosen = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_recovery_chosen");
+            chosen.deleteRecursively(); chosen.createDirectory();
+            Recovery::setChosenFolder (chosen);
+            CHECK (Recovery::folder() == chosen.getChildFile ("RiffForge Recovery") && Recovery::save (p, orig, err)
+                   && chosen.getChildFile ("RiffForge Recovery").getChildFile ("Unsaved work.riffforge").existsAsFile() && Recovery::pending(),
+                   "recovery: the copy goes to the chosen folder, and is found there");
+            Recovery::clear();
+            chosen.deleteRecursively();   // unplugged
+            CHECK (Recovery::folder() == Folders::defaultRecovery() && ! Recovery::pending(), "recovery: the default folder while the chosen one is missing");
+            Recovery::setChosenFolder ({});
+        }
     }
 
     // ---- 2.4.0: each riff owns its layers
