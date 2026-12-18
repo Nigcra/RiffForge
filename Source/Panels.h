@@ -118,6 +118,8 @@ private:
     void saveAsMine();
     void exportMidi();
     void exportSongMidi();
+    void drumsFromAudio();
+    void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit);
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]
     std::vector<DrumPattern> shownPatterns;   // pattern combo item id n -> shownPatterns[n - 1]

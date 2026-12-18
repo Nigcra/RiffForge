@@ -4,6 +4,7 @@
 
 #include "Folders.h"
 #include "SongMidi.h"
+#include "DrumsFromAudio.h"
 #include "Panels.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
@@ -909,6 +910,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9002) later ([] (DrumPanel& p) { p.saveAsMine(); });
         else if (id == 9003) later ([] (DrumPanel& p) { p.exportMidi(); });
         else if (id == 9005) later ([] (DrumPanel& p) { p.exportSongMidi(); });
+        else if (id == 9006) later ([] (DrumPanel& p) { p.drumsFromAudio(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -927,7 +929,21 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     swing->onChange = [this] (double v) { st.riff().drums.swing = (float) v; st.changed (0); };
     volume->onChange = [this] (double v) { st.riff().drumVolume = (float) v; st.changed (0); };
     intensity->onChange = [this] (double v) { st.riff().drums.intensity = (float) v; st.changed (R_EDITOR); };
-    unit.onChange = [this] { st.riff().drums.unit = unit.getSelectedId(); st.changed (0); };
+    // FEEL is how SWING moves the notes, so with SWING at 0 it changed nothing: picking one then
+    // turns SWING up so it's heard
+    unit.onChange = [this]
+    {
+        auto& d = st.riff().drums;
+        d.unit = unit.getSelectedId();
+        if (d.swing < 0.05f)
+        {
+            d.swing = 0.5f;
+            swing->setValue (d.swing);
+            st.say (juce::String (d.unit == 8 ? "8th shuffle" : "16th swing") + ": SWING turned up to 50% so you hear it (FEEL is how SWING moves the notes)");
+        }
+        st.changed (0);
+    };
+    unit.setTooltip ("How SWING moves the notes: 16th swing, or an 8th-note shuffle. Turn SWING up to hear it.");
     crash.onClick = [this] { st.riff().drums.crashOnStart = crash.getToggleState(); st.changed (0); };
     fill.onClick = [this] { st.riff().drums.fill = fill.getToggleState(); st.changed (0); };
     reset.setTooltip ("Undo your edits: back to the pattern as it came");
@@ -1020,6 +1036,7 @@ void DrumPanel::fillPatternList()
     }
     root->addSeparator();
     if (d.style == "Custom") root->addItem (9999, "Custom (your edits)");
+    root->addItem (9006, "Drums from audio... (a recording of drums)");
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
@@ -1143,6 +1160,101 @@ void DrumPanel::saveAsMine()
         d.style = p.name.isNotEmpty() ? p.name : juce::String ("My pattern"); d.patternId = id; d.genre = p.genre;
         st.changed (R_EDITOR);
         st.say ("Saved " + d.style + " to My Patterns");
+    }), true);
+}
+
+// Drums from audio (DrumsFromAudio.h): a drum recording becomes this riff's Virtual Drummer part.
+// Reading the file and finding its tempo, then transcribing, run off the message thread.
+void DrumPanel::drumsFromAudio()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums", Folders::projects (st.props.getUserSettings()),
+                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (sp == nullptr || f == juce::File()) return;
+            sp->st.say ("Listening to " + f.getFileName() + "...");
+            juce::Thread::launch ([sp, f]
+            {
+                double sr = 0; juce::String err;
+                std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err).release());
+                const double bpm = mono ? DrumsFromAudio::estimateTempo (*mono, sr) : 0.0;
+                const double start = mono ? DrumsFromAudio::firstHit (*mono, sr) : 0.0;
+                juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err]
+                {
+                    if (sp == nullptr) return;
+                    if (mono == nullptr) { sp->st.say (err); return; }
+                    sp->askDrumsFromAudio (f, mono, sr, bpm, start);
+                });
+            });
+        });
+}
+
+void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::AudioBuffer<float>> mono, double sr, double detected, double start)
+{
+    const auto& r = st.riff();
+    const auto seconds = mono->getNumSamples() / sr;
+    auto* aw = new juce::AlertWindow ("Drums from audio: " + f.getFileNameWithoutExtension(),
+        juce::String (seconds, 1) + " seconds of audio. "
+        + (detected > 0 ? "It sounds like about " + juce::String (detected, 1) + " BPM. Check it (half or double is a common mix-up) and its time signature, "
+                        : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, "))
+        + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
+        juce::MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("bpm", juce::String (detected > 0 ? detected : (double) r.bpm, 1), "Its tempo (BPM)");
+    juce::StringArray sigs; for (int b = 2; b <= 7; ++b) sigs.add (juce::String (b) + " / 4");
+    aw->addComboBox ("sig", sigs, "Time signature");
+    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 5, r.beatsPerBar - 2));
+    aw->addComboBox ("start", { "At the first hit (" + juce::String (start, 2) + " s in)", "At the very start of the file" }, "Bar 1 starts");
+    aw->addComboBox ("tempo", { "Keep " + r.name + " at " + juce::String (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
+    aw->addButton ("TRANSCRIBE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<DrumPanel> (this), aw, f, mono, sr, start] (int res)
+    {
+        if (res != 1 || sp == nullptr) return;
+        const double bpm = aw->getTextEditorContents ("bpm").getDoubleValue();
+        const int beats = aw->getComboBoxComponent ("sig")->getSelectedItemIndex() + 2;
+        const double from = aw->getComboBoxComponent ("start")->getSelectedItemIndex() == 0 ? start : 0.0;
+        const bool setTempo = aw->getComboBoxComponent ("tempo")->getSelectedItemIndex() == 1;
+        const auto riffId = sp->st.selRiff;
+        const int riffBars = sp->st.riff().bars;
+        sp->st.say ("Transcribing " + f.getFileName() + "...");
+        juce::Thread::launch ([sp, f, mono, sr, bpm, beats, from, setTempo, riffId, riffBars]
+        {
+            juce::String err;
+            auto got = DrumsFromAudio::transcribe (*mono, sr, bpm, beats, riffBars, from, err);
+            juce::MessageManager::callAsync ([sp, f, got, err, bpm, setTempo, riffId]
+            {
+                if (sp == nullptr) return;
+                auto& st = sp->st;
+                auto* r = st.project.findRiff (riffId);
+                if (r == nullptr) return;
+                if (! got) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Drums from audio", err); return; }
+                const auto old = r->drums;
+                const int oldBpm = r->bpm;
+                auto pat = got->pattern;
+                pat.name = f.getFileNameWithoutExtension();
+                pat.id = "audio:" + juce::String::toHexString (pat.name.hashCode64());
+                pat.genre = "My Patterns";
+                auto& d = r->drums;
+                pat.applyTo (d, r->beatsPerBar);
+                d.enabled = true;
+                d.intensity = 0.5f;   // as it was played
+                if (got->wholeRiff) { d.wholeRiff = true; d.crashOnStart = false; fitWholeRiff (d, r->bars); }   // (its crashes are in it)
+                if (setTempo) r->bpm = juce::jlimit (40, 300, (int) std::lround (bpm));
+                const auto note = "Drums: transcribed from " + f.getFileName() + ".";
+                if (! r->notes.contains (note)) r->notes = r->notes.isEmpty() ? note : r->notes + "\n" + note;
+                st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT);
+                if (st.toast)
+                    st.toast ("Transcribed " + juce::String (got->hits) + " hits from " + f.getFileName()
+                              + (got->wholeRiff ? " (the whole riff, as played)" : " (its main groove, looped)") + ". Undo?", "Undo",
+                              [sp, riffId, old, oldBpm]
+                              {
+                                  if (sp == nullptr) return;
+                                  if (auto* rr = sp->st.project.findRiff (riffId)) { rr->drums = old; rr->bpm = oldBpm; sp->st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT); }
+                              });
+            });
+        });
     }), true);
 }
 

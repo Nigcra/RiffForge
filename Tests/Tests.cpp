@@ -33,6 +33,7 @@
 #include "RecentList.h"
 #include "Recovery.h"
 #include "SongMidi.h"
+#include "DrumsFromAudio.h"
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
@@ -539,6 +540,64 @@ int main (int argc, char** argv)
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
     }
 
+    // ---- 2.4.0: drums from audio - a recording of a rock beat at 110 BPM, after a little silence
+    {
+        juce::ScopedJuceInitialiser_GUI init;
+        const double sr = 48000;
+        Project src = Project::createDefault();
+        auto& r = src.riffs[0];
+        r.bpm = 110; r.bars = 4; r.beatsPerBar = 4;
+        DrumPatterns::get().find ("rf:rock")->applyTo (r.drums, 4);
+        r.drums.enabled = true; r.drums.crashOnStart = false; r.drums.swing = 0;
+        src.song = { { r.id, 1 } };
+        juce::AudioBuffer<float> drums;
+        renderOffline (src, src.songSegments(), -2, sr, drums);
+        const int lead = (int) (0.3 * sr);
+        juce::AudioBuffer<float> rec (2, drums.getNumSamples() + lead);
+        rec.clear();
+        for (int c = 0; c < 2; ++c) rec.copyFrom (c, lead, drums, c, 0, drums.getNumSamples());
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_drums_from_audio.wav");
+        juce::String err;
+        Export::write (rec, sr, f, Export::Format::wav24, err);
+        double rate = 0;
+        auto mono = DrumsFromAudio::read (f, rate, err);
+        CHECK (mono && rate == sr && mono->getNumChannels() == 1 && mono->getNumSamples() == rec.getNumSamples(), "drums from audio: reads the recording " + err);
+        if (mono)
+        {
+            const double bpm = DrumsFromAudio::estimateTempo (*mono, rate);
+            CHECK (std::abs (bpm - 110) < 1.5, "drums from audio: hears the tempo (" + juce::String (bpm, 2) + " BPM)");
+            const double start = DrumsFromAudio::firstHit (*mono, rate);
+            CHECK (std::abs (start - 0.3) < 0.02, "drums from audio: finds the first hit (" + juce::String (start, 3) + " s)");
+            auto got = DrumsFromAudio::transcribe (*mono, rate, 110, 4, 4, start, err);
+            CHECK (got && got->wholeRiff && got->barsHeard >= 4 && got->pattern.bars == 4,
+                   "drums from audio: four bars for a 4-bar riff are the whole riff, as played (" + (got ? juce::String (got->barsHeard) + " bars heard, "
+                   + juce::String (got->pattern.bars) + (got->wholeRiff ? " whole" : " loop") : juce::String()) + ") " + err);
+            if (got)
+            {
+                const auto& want = r.drums.pattern;
+                int kickRight = 0, kickAll = 0, snareRight = 0, snareAll = 0;
+                for (int i = 0; i < 16; ++i)
+                {
+                    kickAll += want[Lane::kick][(size_t) i] != 0; kickRight += want[Lane::kick][(size_t) i] != 0 && got->pattern.steps[Lane::kick][(size_t) i] != 0;
+                    snareAll += want[Lane::snare][(size_t) i] != 0; snareRight += want[Lane::snare][(size_t) i] != 0 && got->pattern.steps[Lane::snare][(size_t) i] != 0;
+                }
+                CHECK (kickRight == kickAll && snareRight == snareAll && kickAll > 0,
+                       "drums from audio: the kick and snare are where they were played (" + PatternText::encode (got->pattern.steps[Lane::kick]).substring (0, 16) + ")");
+                DrumPart d;
+                got->pattern.applyTo (d, 4);
+                CHECK (d.length() == 64 && d.stepsPerBar() == 16, "drums from audio: the part fits the riff");
+            }
+            auto groove = DrumsFromAudio::transcribe (*mono, rate, 110, 4, 8, start, err);
+            CHECK (groove && ! groove->wholeRiff && groove->pattern.bars <= 4, "drums from audio: for a longer riff, the main groove loops");
+            juce::AudioBuffer<float> blip (1, 4800); blip.clear();
+            CHECK (! DrumsFromAudio::transcribe (blip, rate, 110, 4, 4, 0, err) && err.isNotEmpty(), "drums from audio: too short says so");
+        }
+        f.deleteFile();
+        juce::String e2; double r2;
+        CHECK (! DrumsFromAudio::read (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nope.wav"), r2, e2) && e2.isNotEmpty(),
+               "drums from audio: a file it can't read says so");
+    }
+
     // ---- 2.4.0: the song's drums as MIDI
     {
         Project p = Project::createDemo();
@@ -585,14 +644,16 @@ int main (int argc, char** argv)
         // the drum plugin's notes and channel
         p.drumNotes.kick = 35; p.drumMidiChannel = 2;
         bool mapped = false;
-        for (auto* e : *SongMidi::drums (p, p.songSegments(), SongMidi::Mapping::drumPlugin).getTrack (0))
+        const auto mapped2 = SongMidi::drums (p, p.songSegments(), SongMidi::Mapping::drumPlugin);   // (kept: the loop reads it)
+        for (auto* e : *mapped2.getTrack (0))
             if (e->message.isNoteOn() && e->message.getNoteNumber() == 35 && e->message.getChannel() == 2) mapped = true;
         CHECK (mapped, "drum MIDI: or with the drum plugin's notes and channel");
         // swing moves the off-beat 16ths later
         a.drums.swing = 0.6f; a.drums.unit = 16;
         a.drums.pattern[Lane::chh][1] = Step::hit;
         double hatAt = -1;
-        for (auto* e : *SongMidi::drums (p, { a.id }).getTrack (0))
+        const auto swung = SongMidi::drums (p, { a.id });
+        for (auto* e : *swung.getTrack (0))
             if (e->message.isNoteOn() && e->message.getNoteNumber() == 42) { hatAt = e->message.getTimeStamp(); break; }
         CHECK (hatAt > q / 4.0 + 1, "drum MIDI: swing as played (" + juce::String (hatAt) + " ticks)");
         // a file DAWs read
