@@ -148,8 +148,8 @@ struct Project
     double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
-    // A new riff. With 'like', it starts with that riff's layer names (empty), mix and tone (not
-    // its takes or drums); without, with the default layers.
+    // A new riff. With 'like', it has that riff's drum and bass lane levels and tone, and one empty
+    // layer (like RiffWorks, a new riff starts empty); without, the default layers.
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
     // DUPLICATE: a copy of the riff with its own id, layers and takes included (they share audio).
     Riff duplicateRiff (const Riff&, const juce::String& name) const;
@@ -163,6 +163,9 @@ struct Project
     // once (unless mute is false). Returns its index, -1 at the layer limit.
     static int addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute = true);
     static void removeLayer (Riff&, int index);        // a riff keeps at least one layer
+    // MIX TO ALL RIFFS: each of `to`'s layers gets the mix of `from`'s layer with the same name (the
+    // second "Rhythm" the second's); layers `from` doesn't have keep theirs
+    static void copyMixByName (const Riff& from, Riff& to);
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;
 

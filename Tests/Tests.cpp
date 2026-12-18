@@ -526,8 +526,8 @@ int main (int argc, char** argv)
         // a new riff starts from the shown riff's mix and tone
         q.riffs[1].rack.amp.gain = 9.0f;
         const auto made = q.makeRiff ("Bridge", &q.riffs[1]);
-        CHECK (made.mix.size() == q.riffs[1].mix.size() && made.names == q.riffs[1].names && made.mix[0].pan == 1.0f && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
-               "riffs: a new riff starts with the selected riff's layer names, mix and tone (no takes)");
+        CHECK (made.numLayers() == 1 && made.names[0] == "Layer 1" && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
+               "riffs: a new riff starts with the selected riff's tone and one empty layer");
         // 2.4.0: adding and removing a layer only changes that riff
         const int otherBefore = q.riffs[0].numLayers();
         const int added = Project::addLayer (q.riffs[1], "Extra");
@@ -600,11 +600,19 @@ int main (int argc, char** argv)
             // DUPLICATE copies the layers and takes; a new riff gets the names, empty
             const auto dup = p.duplicateRiff (chorus, "Chorus copy");
             CHECK (dup.id != chorus.id && dup.names == chorus.names && dup.takes == chorus.takes, "layers 2.4: DUPLICATE copies the riff's layers and takes");
-            Project::addTakeLayer (chorus, 1, 2, "r2");
             const auto made = p.makeRiff ("New", &chorus);
-            CHECK ((made.names == std::vector<juce::String> { "Keys", "Rhythm", "Rhythm" }) && made.numTakes() == 0,
-                   "layers 2.4: a new riff starts with the layer names (not loop take layers), empty");
-            Project::removeLayer (chorus, 3);
+            CHECK ((made.names == std::vector<juce::String> { "Layer 1" }) && made.numTakes() == 0,
+                   "layers 2.4: a new riff starts empty, like RiffWorks (one layer to record on)");
+            {   // MIX TO ALL RIFFS: by layer name
+                Riff from, to;
+                from.names = { "Rhythm", "Lead", "Rhythm" }; from.mix.assign (3, {}); from.takes.assign (3, {});
+                from.mix[0].pan = -1; from.mix[1].volume = 0.2f; from.mix[2].pan = 1;
+                to.names = { "Lead", "Rhythm", "Rhythm", "Keys", "Rhythm" }; to.mix.assign (5, {}); to.takes.assign (5, {});
+                to.mix[3].volume = 0.5f;
+                Project::copyMixByName (from, to);
+                CHECK (std::abs (to.mix[0].volume - 0.2f) < 1e-6f && to.mix[1].pan == -1 && to.mix[2].pan == 1 && std::abs (to.mix[3].volume - 0.5f) < 1e-6f
+                       && to.mix[4].pan == 0 && to.mix.size() == 5, "layers 2.4: MIX TO ALL RIFFS copies by layer name");
+            }
             // stems: one per layer name, across riffs where it sits at different places
             p.song = { { verse.id, 1 }, { chorus.id, 1 } };
             const auto names = p.layerNamesInSong();

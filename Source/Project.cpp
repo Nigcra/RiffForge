@@ -63,16 +63,9 @@ Riff Project::makeRiff (const juce::String& n, const Riff* like) const
     Riff r; r.id = newId(); r.name = n; r.bars = 4; r.bpm = bpm; r.beatsPerBar = beatsPerBar; r.drums = defaultDrums (beatsPerBar);
     if (like != nullptr)
     {
-        // its layers, empty, leaving out loop take layers ("Rhythm Take 2" next to "Rhythm")
-        for (int i = 0; i < like->numLayers(); ++i)
-        {
-            const auto& nm = like->names[(size_t) i];
-            const bool takeLayer = nm.contains (" Take ")
-                && std::find (like->names.begin(), like->names.end(), nm.upToLastOccurrenceOf (" Take ", false, false)) != like->names.end();
-            if (takeLayer) continue;
-            r.names.push_back (nm);
-            r.mix.push_back (like->mix[(size_t) i]);
-        }
+        // like RiffWorks, a new riff starts empty: one layer to record on (its layers aren't copied)
+        r.names = { "Layer 1" };
+        r.mix.assign (1, {});
         r.drumVolume = like->drumVolume; r.drumMute = like->drumMute; r.drumSolo = like->drumSolo;
         r.bassVolume = like->bassVolume; r.bassMute = like->bassMute; r.bassSolo = like->bassSolo;
         r.rack = like->rack;
@@ -147,6 +140,17 @@ void Project::removeLayer (Riff& r, int index)
     r.mix.erase (r.mix.begin() + index);
 }
 
+void Project::copyMixByName (const Riff& from, Riff& to)
+{
+    std::map<juce::String, int> seen;
+    for (int i = 0; i < to.numLayers(); ++i)
+    {
+        const int nth = seen[to.names[(size_t) i]]++;
+        for (int k = 0, n = 0; k < from.numLayers(); ++k)
+            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; break; }
+    }
+}
+
 juce::StringArray Project::layerNamesInSong() const
 {
     juce::StringArray out;
@@ -167,12 +171,15 @@ Project Project::createDefault()
 Project Project::createDemo()
 {
     Project p;
-    Riff layers;
-    for (int i = 0; i < 8; ++i)
-        layers.names.push_back (i == 0 ? juce::String ("Rhythm") : i == 1 ? juce::String ("Lead") : "Track " + juce::String (i + 1));
-    layers.mix.resize (8);
-    auto verse = p.makeRiff ("Verse", &layers);
-    auto chorus = p.makeRiff ("Chorus", &layers);
+    auto verse = p.makeRiff ("Verse");
+    auto chorus = p.makeRiff ("Chorus");
+    for (auto* r : { &verse, &chorus })
+    {
+        r->names.clear();
+        for (int i = 0; i < 8; ++i)
+            r->names.push_back (i == 0 ? juce::String ("Rhythm") : i == 1 ? juce::String ("Lead") : "Track " + juce::String (i + 1));
+        r->takes.assign (8, {}); r->mix.assign (8, {});
+    }
     chorus.drums.style = "Hard Rock";
     setPatternFromStyle (chorus.drums, "Hard Rock", p.beatsPerBar * 4);
     p.riffs = { verse, chorus };

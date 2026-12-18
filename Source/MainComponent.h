@@ -171,7 +171,8 @@ private:
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
-    juce::String lastLanesRiff;   // the riff the LAYERS list last showed
+    juce::String lastLanesRiff;
+    void showLayer (int layer);   // scroll LAYERS to show it   // the riff the LAYERS list last showed
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
     juce::TextButton tLoopMute { "MUTE" };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording

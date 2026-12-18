@@ -437,7 +437,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
     bDeleteAll.setTooltip ("Clear every recorded track in this riff");
     bUnsoloAll.setTooltip ("Turn off solo on every layer, in every riff");
-    bMixToAll.setTooltip ("Give every riff this riff's layer volumes, pans, mutes and solos (and its drum lane settings)");
+    bMixToAll.setTooltip ("Give every riff's layers the volume, pan, mute and solo of this riff's layer with the same name (and its drum lane settings)");
     bMixToAll.onClick = [this]
     {
         const auto& src = st.riff();
@@ -446,13 +446,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         for (auto& r : st.project.riffs)
         {
             if (r.id == src.id) continue;
-            r.mix = src.mix; r.drumVolume = src.drumVolume; r.drumMute = src.drumMute; r.drumSolo = src.drumSolo;
+            Project::copyMixByName (src, r);
+            r.drumVolume = src.drumVolume; r.drumMute = src.drumMute; r.drumSolo = src.drumSolo;
         }
         st.changed (R_EDITOR);
         toast.show ("Copied the mix of " + src.name + " to every riff", "Undo", [this, before]
         {
             for (auto& [id, old] : before)
-                if (auto* r = st.project.findRiff (id)) { r->mix = old.mix; r->drumVolume = old.drumVolume; r->drumMute = old.drumMute; r->drumSolo = old.drumSolo; }
+                if (auto* r = st.project.findRiff (id); r != nullptr && r->mix.size() == old.mix.size()) { r->mix = old.mix; r->drumVolume = old.drumVolume; r->drumMute = old.drumMute; r->drumSolo = old.drumSolo; }
             st.changed (R_EDITOR);
         });
     };
@@ -463,7 +464,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         const auto old = r.takes; const auto id = r.id;
         for (auto& t : r.takes) t = {};
         st.changed (R_EDITOR | R_RIFFS);
-        toast.show ("Cleared all layers in " + r.name, "Undo", [this, old, id] { if (auto* x = st.project.findRiff (id)) { x->takes = old; st.changed (R_EDITOR | R_RIFFS); } });
+        toast.show ("Cleared all layers in " + r.name, "Undo", [this, old, id] { if (auto* x = st.project.findRiff (id); x != nullptr && x->takes.size() == old.size()) { x->takes = old; st.changed (R_EDITOR | R_RIFFS); } });
     };
     bUnsoloAll.onClick = [this]
     {   // every riff, so no solo stays hidden in another one
@@ -612,7 +613,7 @@ void MainComponent::applyRefresh (int f)
         const bool sameRiff = lastLanesRiff == r.id;
         lastLanesRiff = r.id;
         if (! sameRiff) laneScroll.setValue (0.0);                                              // another riff: its own layers, from the top
-        else if (r.numLayers() > before && before > 0) laneScroll.setValue (1.0);   // show the new layer (and the add button)   // show the new layer (and the add button)
+        else if (r.numLayers() > before && before > 0) laneScroll.setValue (1.0);   // show the new layer (and the add button)
         progress.repaint();
         grid.repaint();
     }
@@ -1826,6 +1827,16 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     // page-turner foot pedals send these
     if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
     if (k == juce::KeyPress::leftKey || k == juce::KeyPress::pageUpKey) { stepRiff (-1); return true; }
+    // up/down: arm the layer above or below (1-9 only reach the first nine), and show it
+    if ((k == juce::KeyPress::upKey || k == juce::KeyPress::downKey) && ! engine.isRecording() && st.riff().numLayers() > 0)
+    {
+        const int n = st.riff().numLayers();
+        st.armed = st.armed < 0 ? (k == juce::KeyPress::upKey ? n - 1 : 0)
+                                : juce::jlimit (0, n - 1, st.armed + (k == juce::KeyPress::upKey ? -1 : 1));
+        refresh (R_EDITOR);
+        showLayer (st.armed);
+        return true;
+    }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
@@ -1846,6 +1857,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     {   // the armed layer's number again disarms it
         st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');
         refresh (R_EDITOR);
+        showLayer (st.armed);
         return true;
     }
     return false;
@@ -1978,7 +1990,12 @@ void MainComponent::openFile (const juce::File& f)
         // the song is called what its file is called (it may have been renamed, or saved before
         // songs took their file's name)
         if (f.hasFileExtension ("riffforge")) p.name = f.getFileNameWithoutExtension();
-        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File()); addRecent (f); st.say ("Opened " + st.project.name);
+        const bool converted = p.loadedVersion < 3;
+        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File()); addRecent (f);
+        if (converted)   // its layers were the song's: each riff now has its own
+            toast.show ("Opened " + st.project.name + ". New in 2.4: each riff has its own layers, so each riff only shows the layers "
+                        "it has recordings on.", "Got it", [] {}, {}, {}, 12000);
+        else st.say ("Opened " + st.project.name);
     }
     else st.say ("Couldn't open " + f.getFileName() + ": " + err);
 }
@@ -2496,6 +2513,18 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
 
 // The layer list grows with the number of layers; it used to be sized only when the window was,
 // so layers past the ones that fit (and the add button) were drawn out of reach.
+void MainComponent::showLayer (int layer)
+{
+    // scroll the LAYERS list just enough to show the layer's row (rows: drums, bass, then the layers)
+    const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
+    if (maxY == 0 || layer < 0) return;
+    const int top = LanesComponent::rowH * (layer + 2), bottom = top + LanesComponent::rowH;
+    int y = lanesView.getViewPositionY();
+    if (top < y) y = top;
+    else if (bottom > y + lanesView.getHeight()) y = bottom - lanesView.getHeight();
+    laneScroll.setValue ((double) juce::jlimit (0, maxY, y) / maxY);
+}
+
 void MainComponent::sizeLanes()
 {
     lanes.setSize (lanesView.getWidth() - lanesView.getScrollBarThickness(), lanes.preferredHeight());
@@ -2565,6 +2594,7 @@ void MainComponent::footAction (FootSwitch::Action a)
             {
                 st.armed = (st.armed + 1) % st.riff().numLayers();
                 refresh (R_EDITOR);
+                showLayer (st.armed);
                 toast.show ("Armed " + st.riff().layerName (st.armed));
             }
             break;
