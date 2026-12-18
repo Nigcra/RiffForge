@@ -15,6 +15,7 @@
 #include "MicAccess.h"
 #include "StartScreen.h"
 #include "Recovery.h"
+#include "SongMidi.h"
 #include "Encoders.h"
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
@@ -2461,16 +2462,27 @@ struct StemsToggle : juce::Component
 {
     StemsToggle()
     {
-        for (auto* b : { &t, &dry }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
-        t.onClick = [this] { dry.setEnabled (t.getToggleState()); };
+        for (auto* b : { &t, &dry, &midi }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
+        t.onClick = [this] { dry.setEnabled (t.getToggleState()); midi.setEnabled (t.getToggleState()); };
         dry.setEnabled (false);
+        midi.setEnabled (false);
+        midi.setTooltip ("The drums as a MIDI file too, as the Virtual Drummer plays them, to use another drum plugin in your DAW "
+                         "(General MIDI notes, or your drum plugin's if the song uses one)");
         dry.setTooltip ("Each layer's clean guitar as you played it, before the amp and effects, to re-amp in another program. "
                         "Takes recorded before RiffForge 2.2, and RiffWorks imports, don't have one.");
-        setSize (440, 58);
+        setSize (440, 86);
     }
-    void resized() override { auto r = getLocalBounds(); t.setBounds (r.removeFromTop (28)); dry.setBounds (r.withTrimmedLeft (24)); }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        t.setBounds (r.removeFromTop (28));
+        r.removeFromLeft (24);
+        dry.setBounds (r.removeFromTop (28));
+        midi.setBounds (r.removeFromTop (28));
+    }
     juce::ToggleButton t { "Also export stems (one full-length file per layer name, + drums)" };
     juce::ToggleButton dry { "Dry stems too (the clean guitar, no amp or effects)" };
+    juce::ToggleButton midi { "Drums as MIDI too" };
 };
 }
 
@@ -2548,6 +2560,7 @@ void MainComponent::cmdExport()
         const int fmt = aw->getComboBoxComponent ("fmt")->getSelectedItemIndex();
         const bool wantStems = stems->t.getToggleState();
         const bool wantDry = wantStems && stems->dry.getToggleState();
+        const bool wantMidi = wantStems && stems->midi.getToggleState();
         dialogContent.reset();
         if (result != 1) return;
         if (what == 0 && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
@@ -2556,15 +2569,15 @@ void MainComponent::cmdExport()
         const auto base = juce::File::createLegalFileName (what == 0 ? st.project.name : st.project.name + " - " + st.riff().name);
         chooser = std::make_unique<juce::FileChooser> ("Export audio", Folders::exports (st.props.getUserSettings()).getChildFile (base + ext), "*" + ext);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, what, fmt, wantStems, wantDry, ext] (const juce::FileChooser& fc)
+                              [this, what, fmt, wantStems, wantDry, wantMidi, ext] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
-                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry);
+                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry, wantMidi);
                               });
     }), true);
 }
 
-void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems)
+void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi)
 {
     auto proj = std::make_shared<Project> (st.project);
     const auto segs = what == 0 ? proj->songSegments() : std::vector<juce::String> { st.selRiff };
@@ -2572,7 +2585,7 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
     toast.show ("Rendering...");
     const auto info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
     auto* eng = &engine;
-    juce::Thread::launch ([proj, segs, target, info, stems, dryStems, eng, sp = juce::Component::SafePointer<MainComponent> (this)]
+    juce::Thread::launch ([proj, segs, target, info, stems, dryStems, drumMidi, eng, sp = juce::Component::SafePointer<MainComponent> (this)]
     {
         auto renderOffline = [eng] (const Project& p, const std::vector<juce::String>& sg, int only, double rate, juce::AudioBuffer<float>& out)
         { return eng->renderSong (p, sg, only, rate, out); };    // plays the drum plugin too, if the song uses one
@@ -2614,6 +2627,11 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
             if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; })
                 && renderOffline (*proj, segs, -2, sr, buf))
             { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Drums" + ext), 0); ++files; }
+            if (drumMidi && std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; }))
+            {
+                const auto map = proj->drumKit == Kits::pluginKit ? SongMidi::Mapping::drumPlugin : SongMidi::Mapping::generalMidi;
+                ok &= SongMidi::write (SongMidi::drums (*proj, segs, map), target.getSiblingFile (base + " - Drums.mid"), error); ++files;
+            }
             if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->bass.enabled && ! r->bass.notes.empty(); })
                 && renderOffline (*proj, segs, -3, sr, buf))
             { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Virtual Bassist" + ext), 0); ++files; }

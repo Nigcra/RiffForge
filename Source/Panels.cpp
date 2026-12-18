@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Folders.h"
+#include "SongMidi.h"
 #include "Panels.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
@@ -907,6 +908,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         if (id == 9001) later ([] (DrumPanel& p) { p.importMidi(); });
         else if (id == 9002) later ([] (DrumPanel& p) { p.saveAsMine(); });
         else if (id == 9003) later ([] (DrumPanel& p) { p.exportMidi(); });
+        else if (id == 9005) later ([] (DrumPanel& p) { p.exportSongMidi(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1021,6 +1023,7 @@ void DrumPanel::fillPatternList()
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
+    root->addItem (9005, "Export the song's drums as MIDI...");
     if (d.patternId.startsWith ("user:") && DrumPatterns::get().find (d.patternId)) root->addItem (9004, "Delete \"" + d.style + "\" from My Patterns");
     if (d.style == "Custom") style.setSelectedId (9999, juce::dontSendNotification);
     else if (selected > 0) style.setSelectedId (selected, juce::dontSendNotification);
@@ -1140,6 +1143,42 @@ void DrumPanel::saveAsMine()
         d.style = p.name.isNotEmpty() ? p.name : juce::String ("My pattern"); d.patternId = id; d.genre = p.genre;
         st.changed (R_EDITOR);
         st.say ("Saved " + d.style + " to My Patterns");
+    }), true);
+}
+
+// The whole arrangement's drums as one MIDI file (SongMidi.h), to play with another drum plugin
+void DrumPanel::exportSongMidi()
+{
+    auto* aw = new juce::AlertWindow ("Export the song's drums as MIDI",
+                                      "The drums as the Virtual Drummer plays them, with each riff's tempo and time signature and a marker where each riff starts.",
+                                      juce::MessageBoxIconType::NoIcon, this);
+    aw->addComboBox ("what", { "Whole song arrangement", "Selected riff only (one pass)" }, "What");
+    aw->addComboBox ("map", { "General MIDI notes (most drum plugins)", "My drum plugin's notes (as set under NOTES...)" }, "Notes");
+    if (st.project.song.empty()) aw->getComboBoxComponent ("what")->setSelectedItemIndex (1);
+    if (st.project.drumKit == Kits::pluginKit) aw->getComboBoxComponent ("map")->setSelectedItemIndex (1);
+    aw->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<DrumPanel> (this), aw] (int result)
+    {
+        const bool song = aw->getComboBoxComponent ("what")->getSelectedItemIndex() == 0;
+        const auto map = aw->getComboBoxComponent ("map")->getSelectedItemIndex() == 1 ? SongMidi::Mapping::drumPlugin : SongMidi::Mapping::generalMidi;
+        if (result != 1 || sp == nullptr) return;
+        auto& st = sp->st;
+        if (song && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
+        const auto segs = song ? st.project.songSegments() : std::vector<juce::String> { st.selRiff };
+        const auto name = juce::File::createLegalFileName (st.project.name + (song ? juce::String() : " - " + st.riff().name) + " - Drums.mid");
+        sp->chooser = std::make_unique<juce::FileChooser> ("Export the drums as MIDI", Folders::exports (st.props.getUserSettings()).getChildFile (name), "*.mid");
+        sp->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+            [sp, segs, map] (const juce::FileChooser& fc)
+            {
+                auto f = fc.getResult();
+                if (sp == nullptr || f == juce::File()) return;
+                if (! f.hasFileExtension ("mid;midi")) f = f.withFileExtension ("mid");
+                juce::String err;
+                if (SongMidi::write (SongMidi::drums (sp->st.project, segs, map), f, err))
+                    sp->st.say ("Exported " + f.getFileName() + (map == SongMidi::Mapping::generalMidi ? " (General MIDI drums)" : " (your drum plugin's notes)"));
+                else sp->st.say (err);
+            });
     }), true);
 }
 

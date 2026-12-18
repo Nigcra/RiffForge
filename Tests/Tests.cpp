@@ -32,6 +32,7 @@
 #include "DrumTranscriber.h"
 #include "RecentList.h"
 #include "Recovery.h"
+#include "SongMidi.h"
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
@@ -536,6 +537,72 @@ int main (int argc, char** argv)
         auto& rb = q.riffs[1];
         CHECK (added >= 0 && rb.names.back() == "Extra" && rb.mix.size() == rb.names.size() && rb.takes.size() == rb.names.size()
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
+    }
+
+    // ---- 2.4.0: the song's drums as MIDI
+    {
+        Project p = Project::createDemo();
+        auto& a = p.riffs[0]; auto& b = p.riffs[1];
+        a.bpm = 120; a.beatsPerBar = 4; a.bars = 2;
+        b.bpm = 90;  b.beatsPerBar = 3; b.bars = 1;
+        for (auto* r : { &a, &b })
+        {
+            auto& d = r->drums;
+            d = DrumPart(); d.bars = 1; d.swing = 0; d.fill = false; d.crashOnStart = true; d.intensity = 0.5f;
+            for (auto& lane : d.pattern) lane.assign ((size_t) (r->beatsPerBar * 4), Step::off);
+            d.pattern[Lane::kick][0] = Step::accent;
+            d.pattern[Lane::snare][4] = Step::ghost;
+        }
+        p.song = { { a.id, 2 }, { b.id, 1 } };
+        const auto mf = SongMidi::drums (p, p.songSegments());
+        const auto* tr = mf.getTrack (0);
+        int tempos = 0, sigs = 0, markers = 0, kicks = 0, snares = 0, crashes = 0;
+        double lastTempoTick = -1, bTempo = 0; int bSigNum = 0;
+        juce::StringArray markerNames;
+        int kickVel = 0, snareVel = 0, chan = 0;
+        for (auto* e : *tr)
+        {
+            const auto& mm = e->message;
+            if (mm.isTempoMetaEvent()) { ++tempos; lastTempoTick = mm.getTimeStamp(); bTempo = mm.getTempoSecondsPerQuarterNote(); }
+            if (mm.isTimeSignatureMetaEvent()) { ++sigs; int n, d; mm.getTimeSignatureInfo (n, d); bSigNum = n; }
+            if (mm.isTextMetaEvent() && mm.getMetaEventType() == 6) { ++markers; markerNames.add (mm.getTextFromTextMetaEvent()); }
+            if (mm.isNoteOn())
+            {
+                chan = mm.getChannel();
+                if (mm.getNoteNumber() == 36) { ++kicks; if (! kickVel) kickVel = mm.getVelocity(); }
+                if (mm.getNoteNumber() == 38) { ++snares; if (! snareVel) snareVel = mm.getVelocity(); }
+                if (mm.getNoteNumber() == 49 || mm.getNoteNumber() == 57) ++crashes;
+            }
+        }
+        const int q = SongMidi::ticksPerQuarter;
+        CHECK (tempos == 2 && std::abs (lastTempoTick - 2 * 2 * 4 * q) < 1 && std::abs (bTempo - 60.0 / 90) < 1e-4 && sigs == 2 && bSigNum == 3,
+               "drum MIDI: each riff's tempo and time signature, where it starts (after Verse x2)");
+        CHECK (markers == 2 && markerNames[0] == a.name && markerNames[1] == b.name, "drum MIDI: a marker where each riff starts (not at a repeat)");
+        CHECK (kicks == 2 * 2 + 1 && snares == 2 * 2 + 1, "drum MIDI: the whole arrangement, repeats included (" + juce::String (kicks) + " kicks)");
+        CHECK (chan == 10 && kickVel > snareVel + 40, "drum MIDI: General MIDI drums on channel 10; accents loud, ghost notes soft");
+        CHECK (crashes == 2, "drum MIDI: a crash where each new riff starts, not on the repeat");
+        CHECK (std::abs (tr->getEndTime() - (2 * 2 * 4 + 3) * q) < 1, "drum MIDI: as long as the song");
+        // the drum plugin's notes and channel
+        p.drumNotes.kick = 35; p.drumMidiChannel = 2;
+        bool mapped = false;
+        for (auto* e : *SongMidi::drums (p, p.songSegments(), SongMidi::Mapping::drumPlugin).getTrack (0))
+            if (e->message.isNoteOn() && e->message.getNoteNumber() == 35 && e->message.getChannel() == 2) mapped = true;
+        CHECK (mapped, "drum MIDI: or with the drum plugin's notes and channel");
+        // swing moves the off-beat 16ths later
+        a.drums.swing = 0.6f; a.drums.unit = 16;
+        a.drums.pattern[Lane::chh][1] = Step::hit;
+        double hatAt = -1;
+        for (auto* e : *SongMidi::drums (p, { a.id }).getTrack (0))
+            if (e->message.isNoteOn() && e->message.getNoteNumber() == 42) { hatAt = e->message.getTimeStamp(); break; }
+        CHECK (hatAt > q / 4.0 + 1, "drum MIDI: swing as played (" + juce::String (hatAt) + " ticks)");
+        // a file DAWs read
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_song_drums.mid");
+        juce::String err;
+        CHECK (SongMidi::write (mf, f, err), "drum MIDI: writes " + err);
+        juce::MidiFile back;
+        { juce::FileInputStream in (f); back.readFrom (in); }
+        CHECK (back.getNumTracks() == 1 && back.getTimeFormat() == q, "drum MIDI: the file reads back");
+        f.deleteFile();
     }
 
     // ---- 2.4.0: crash recovery

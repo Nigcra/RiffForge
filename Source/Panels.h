@@ -117,6 +117,7 @@ private:
     void importMidi();
     void saveAsMine();
     void exportMidi();
+    void exportSongMidi();
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]
     std::vector<DrumPattern> shownPatterns;   // pattern combo item id n -> shownPatterns[n - 1]
