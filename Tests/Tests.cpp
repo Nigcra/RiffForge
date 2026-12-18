@@ -529,8 +529,8 @@ int main (int argc, char** argv)
         // a new riff starts from the shown riff's mix and tone
         q.riffs[1].rack.amp.gain = 9.0f;
         const auto made = q.makeRiff ("Bridge", &q.riffs[1]);
-        CHECK (made.numLayers() == 1 && made.names[0] == "Layer 1" && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
-               "riffs: a new riff starts with the selected riff's tone and one empty layer");
+        CHECK (made.numLayers() == 0 && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
+               "riffs: a new riff starts with the selected riff's tone and no layers");
         // 2.4.0: adding and removing a layer only changes that riff
         const int otherBefore = q.riffs[0].numLayers();
         const int added = Project::addLayer (q.riffs[1], "Extra");
@@ -825,8 +825,10 @@ int main (int argc, char** argv)
             const auto dup = p.duplicateRiff (chorus, "Chorus copy");
             CHECK (dup.id != chorus.id && dup.names == chorus.names && dup.takes == chorus.takes, "layers 2.4: DUPLICATE copies the riff's layers and takes");
             const auto made = p.makeRiff ("New", &chorus);
-            CHECK ((made.names == std::vector<juce::String> { "Layer 1" }) && made.numTakes() == 0,
-                   "layers 2.4: a new riff starts empty, like RiffWorks (one layer to record on)");
+            CHECK (made.numLayers() == 0 && made.numTakes() == 0, "layers 2.4: a new riff starts empty, like RiffWorks");
+            Riff one; Project::addLayer (one, "Only");
+            Project::removeLayer (one, 0);
+            CHECK (one.numLayers() == 0, "layers 2.4: a riff's last layer can be deleted");
             {   // MIX TO ALL RIFFS: by layer name
                 Riff from, to;
                 from.names = { "Rhythm", "Lead", "Rhythm" }; from.mix.assign (3, {}); from.takes.assign (3, {});
@@ -2467,7 +2469,8 @@ int main (int argc, char** argv)
         auto d = Project::createDefault();
         CHECK (d.song.empty() && d.riffs.size() == 1 && d.riffs[0].name == "Untitled Riff", "new project: empty song, one Untitled Riff");
         auto& d0 = d.riffs[0];
-        CHECK (d0.numLayers() == 3 && d0.names[0] == "Rhythm 1" && d0.names[1] == "Rhythm 2" && d0.names[2] == "Lead", "new project: Rhythm 1, Rhythm 2, Lead");
+        CHECK (d0.numLayers() == 0 && d0.takes.empty() && d0.mix.empty(), "new project: no layers yet, like RiffWorks (recording makes the first)");
+        for (auto n : { "Rhythm 1", "Rhythm 2", "Lead" }) Project::addLayer (d0, n);
         CHECK (d0.takes.size() == 3 && d0.mix.size() == 3, "riff has one take and mix per layer");
         const int added = Project::addLayer (d0);
         CHECK (added == 3 && d0.names[3] == "Layer 4" && d0.takes.size() == 4, "add layer");

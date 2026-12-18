@@ -607,7 +607,7 @@ void MainComponent::applyRefresh (int f)
         if (! notes.hasKeyboardFocus (false)) notes.setText (r.notes, false);
         length.setValue (r.bars);
         armSel.clear (juce::dontSendNotification);
-        if (st.armed >= 0) st.armed = juce::jlimit (0, r.numLayers() - 1, st.armed);
+        if (st.armed >= 0) st.armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, st.armed);
         for (int i = 0; i < r.numLayers(); ++i) armSel.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 1);
         armSel.addItem ("NONE", kNoArm);
         armSel.setSelectedId (st.armed < 0 ? kNoArm : st.armed + 1, juce::dontSendNotification);
@@ -1259,6 +1259,11 @@ void MainComponent::playSong (int fromBlock)
 void MainComponent::toggleRecord()
 {
     if (engine.isRecording()) { Diagnostics::log ("Recording stopped"); engine.stop(); return; }
+    if (st.riff().numLayers() == 0)
+    {   // like RiffWorks: recording on a riff with no layers makes its first
+        st.armed = Project::addLayer (st.riff());
+        st.changed (R_EDITOR | R_RIFFS);
+    }
     if (st.armed < 0 || st.armed >= st.riff().numLayers())
     {
         st.say ("No layer is armed - click a layer's arm button (or press 1-9) to choose where to record");
@@ -1380,7 +1385,7 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
                 if (rr->names[(size_t) i] == *it) { Project::removeLayer (*rr, i); break; }
         for (int i = 0; i < rr->numLayers(); ++i)
             if (rr->names[(size_t) i] == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
-        if (st.armed >= 0) st.armed = juce::jlimit (0, st.riff().numLayers() - 1, st.armed);
+        if (st.armed >= 0) st.armed = st.riff().numLayers() == 0 ? -1 : juce::jlimit (0, st.riff().numLayers() - 1, st.armed);
         st.changed (R_EDITOR | R_RIFFS);
     };
     if (canComp && layerIndex >= 0)
@@ -2004,7 +2009,7 @@ void MainComponent::loadProject (Project&& p, const juce::File& f, bool recoveri
     st.project = std::move (p);
     st.file = f;
     st.selRiff = st.project.riffs.front().id;
-    st.armed = 0;
+    st.armed = st.riff().numLayers() > 0 ? 0 : -1;
     engine.setProject (&st.project);
     engine.restorePlugins ([this] (juce::StringArray missing)
     {

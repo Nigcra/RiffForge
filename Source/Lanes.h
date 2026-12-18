@@ -14,6 +14,7 @@ public:
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it
     void resized() override;
+    void paint (juce::Graphics&) override;   // (a riff with no layers yet says how to start)
     int getNumLayers() const { return juce::jmax (0, rows.size() - 2); }   // rows = drums, bass, then one per layer
     int preferredHeight() const { return rowH * (st.riff().numLayers() + 2) + 46; }
     const std::vector<std::pair<float, float>>& peaksFor (const juce::String& takeId);

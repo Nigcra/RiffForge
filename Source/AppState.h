@@ -22,7 +22,7 @@ struct AppState
     juce::ApplicationProperties& props;
     Project project;
     juce::String selRiff;
-    int armed = 0;                 // the layer that records next; -1 when none is armed
+    int armed = -1;                // the layer that records next; -1 when none is armed
     PlayMode mode = PlayMode::loop;
     bool dirty = false;
     juce::File file;
@@ -91,7 +91,6 @@ struct AppState
     {
         auto& r = riff();
         if (index < 0 || index >= r.numLayers()) return;
-        if (r.numLayers() <= 1) { say ("A riff needs at least one layer"); return; }
         const auto name = r.names[(size_t) index];
         if (r.takes[(size_t) index].isNotEmpty() && confirmIfRecorded)
         {
@@ -105,7 +104,7 @@ struct AppState
         const auto take = r.takes[(size_t) index];
         const auto mix = r.mix[(size_t) index];
         Project::removeLayer (r, index);
-        if (armed >= 0) armed = juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
+        if (armed >= 0) armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
         if (toast) toast ("Deleted layer " + name, "Undo", [this, rid, index, name, take, mix]
         {

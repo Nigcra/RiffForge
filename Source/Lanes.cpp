@@ -318,7 +318,7 @@ struct TrackRow : RowBase
         m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
         m.addSeparator();
         m.addItem (3, "Clear recording", has);
-        m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), st.riff().numLayers() > 1);
+        m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
         {
@@ -461,6 +461,15 @@ void LanesComponent::setPlayhead (double progress, bool recording)
     if (std::abs (progress - overlay.progress) < 1e-4 && recording == overlay.rec) return;
     overlay.progress = progress; overlay.rec = recording;
     overlay.repaint();
+}
+
+void LanesComponent::paint (juce::Graphics& g)
+{
+    if (st.riff().numLayers() > 0) return;
+    g.setColour (Theme::muted);
+    g.setFont (juce::FontOptions (13.0f));
+    g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
+                addLayerBtn.getBounds().withX (addLayerBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
 }
 
 void LanesComponent::resized()

@@ -150,13 +150,13 @@ struct Project
     double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
-    // A new riff. With 'like', it has that riff's drum and bass lane levels and tone, and one empty
-    // layer (like RiffWorks, a new riff starts empty); without, the default layers.
+    // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it
+    // has that riff's drum and bass lane levels and tone.
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
     // DUPLICATE: a copy of the riff with its own id, layers and takes included (they share audio).
     Riff duplicateRiff (const Riff&, const juce::String& name) const;
 
-    static void normalise (Riff&);                     // names, takes and mix the same length, at least one layer
+    static void normalise (Riff&);                     // names, takes and mix the same length (a riff can have none)
     void normalise();                                  // every riff
     static juce::String nextLayerName (const Riff&);
     static int addLayer (Riff&, const juce::String& name = {});   // returns the new index, -1 at the limit
@@ -164,7 +164,7 @@ struct Project
     // named "<layer> Take N", with that layer's volume and pan, muted so the takes don't all play at
     // once (unless mute is false). Returns its index, -1 at the layer limit.
     static int addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute = true);
-    static void removeLayer (Riff&, int index);        // a riff keeps at least one layer
+    static void removeLayer (Riff&, int index);
     // MIX TO ALL RIFFS: each of `to`'s layers gets the mix of `from`'s layer with the same name (the
     // second "Rhythm" the second's); layers `from` doesn't have keep theirs
     static void copyMixByName (const Riff& from, Riff& to);
@@ -176,7 +176,7 @@ struct Project
     // each layer at full volume in the centre. Takes without one (before 2.2, imports) are left out.
     Project withDryTakes() const;
 
-    static Project createDefault();   // clean start: empty song, one "Untitled Riff" with 3 layers
+    static Project createDefault();   // clean start: empty song, one "Untitled Riff" with no layers yet
     static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)
 };
 

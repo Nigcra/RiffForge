@@ -935,7 +935,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                     if (rw.drumsOn && ! countIn && piece == 0) ++im.drumsMatched;
                 }
             }
-            Project::normalise (r);   // a riff with no recordings still gets a layer to record on
+            Project::normalise (r);
             d.enabled = rw.drumsOn && ! countIn;
             // InstantDrummer's volume. 1.0 there is about 1.1 here: measured on a song with a bounce, where
             // the drums' real level is known (set from the bounce below, when there is one).

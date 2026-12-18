@@ -63,14 +63,11 @@ Riff Project::makeRiff (const juce::String& n, const Riff* like) const
     Riff r; r.id = newId(); r.name = n; r.bars = 4; r.bpm = bpm; r.beatsPerBar = beatsPerBar; r.drums = defaultDrums (beatsPerBar);
     if (like != nullptr)
     {
-        // like RiffWorks, a new riff starts empty: one layer to record on (its layers aren't copied)
-        r.names = { "Layer 1" };
-        r.mix.assign (1, {});
+        // like RiffWorks, a new riff starts empty (its layers aren't copied)
         r.drumVolume = like->drumVolume; r.drumMute = like->drumMute; r.drumSolo = like->drumSolo;
         r.bassVolume = like->bassVolume; r.bassMute = like->bassMute; r.bassSolo = like->bassSolo;
         r.rack = like->rack;
     }
-    if (r.names.empty()) { r.names = { "Rhythm 1", "Rhythm 2", "Lead" }; r.mix.assign (3, {}); }
     r.takes.assign (r.names.size(), {});
     r.mix.resize (r.names.size());
     normalise (r);
@@ -87,7 +84,7 @@ Riff Project::duplicateRiff (const Riff& from, const juce::String& n) const
 
 void Project::normalise (Riff& r)
 {
-    const size_t n = juce::jlimit<size_t> (1, (size_t) kMaxLayers, juce::jmax (r.names.size(), r.takes.size(), r.mix.size()));
+    const size_t n = juce::jmin ((size_t) kMaxLayers, juce::jmax (r.names.size(), r.takes.size(), r.mix.size()));
     r.names.resize (n); r.takes.resize (n); r.mix.resize (n);
     for (size_t i = 0; i < n; ++i)
         if (r.names[i].isEmpty()) r.names[i] = "Layer " + juce::String ((int) i + 1);
@@ -134,7 +131,7 @@ int Project::addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce
 
 void Project::removeLayer (Riff& r, int index)
 {
-    if (index < 0 || index >= r.numLayers() || r.numLayers() <= 1) return;
+    if (index < 0 || index >= r.numLayers()) return;
     r.names.erase (r.names.begin() + index);
     r.takes.erase (r.takes.begin() + index);
     r.mix.erase (r.mix.begin() + index);
