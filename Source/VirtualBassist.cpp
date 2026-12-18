@@ -218,9 +218,9 @@ std::vector<HeardNote> combine (const std::vector<std::vector<HeardNote>>& layer
     return out;
 }
 
-bool isBassLayer (const Project& p, int layer)
+bool isBassLayer (const Riff& r, int layer)
 {
-    return layer >= 0 && layer < p.numTracks() && p.tracks[(size_t) layer].name.containsIgnoreCase ("bass");
+    return r.layerName (layer).containsIgnoreCase ("bass");
 }
 
 std::vector<HeardNote> listen (const Project& p, const Riff& r, int layer, int maxBars)
@@ -232,7 +232,7 @@ std::vector<HeardNote> listen (const Project& p, const Riff& r, int layer, int m
     for (int i = 0; i < (int) r.takes.size(); ++i)
     {
         if ((layer >= 0 && i != layer) || r.takes[(size_t) i].isEmpty()) continue;
-        if (layer < 0 && isBassLayer (p, i)) continue;   // all layers: the guitars, not a bass that's already there
+        if (layer < 0 && isBassLayer (r, i)) continue;   // all layers: the guitars, not a bass that's already there
         auto t = p.takes.find (r.takes[(size_t) i]);
         if (t == p.takes.end() || t->second.audio == nullptr) continue;
         heard.push_back (hear (*t->second.audio, t->second.sampleRate, stepSeconds, steps));

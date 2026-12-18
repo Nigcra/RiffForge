@@ -812,25 +812,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     if (bounceId.isNotEmpty())
         note (riffs[bounceId].title + " was a bounce of the whole song (Mix To Riff). It was used for the drums, not imported as a riff.");
 
-    // layers: RiffWorks layer N of every riff is RiffForge layer N
-    int numLayers = 0;
-    for (auto& id : order) for (auto& l : riffs[id].layers) numLayers = juce::jmax (numLayers, l.index + 1);
-    if (numLayers > kMaxTracks) note ("Only the first " + juce::String (kMaxTracks) + " layers of each riff were imported (RiffForge's limit).");
-    numLayers = juce::jlimit (1, kMaxTracks, numLayers);
-    p.tracks.clear();
-    for (int t = 0; t < numLayers; ++t)
-    {
-        juce::String name;
-        for (auto& id : order)
-        {
-            for (auto& l : riffs[id].layers) if (l.index == t && l.icon.isNotEmpty()) { name = layerName (l.icon); break; }
-            if (name.isNotEmpty()) break;
-        }
-        if (name.isEmpty()) name = "Layer " + juce::String (t + 1);
-        juce::String unique = name;
-        for (int k = 2; std::any_of (p.tracks.begin(), p.tracks.end(), [&] (auto& tr) { return tr.name == unique; }); ++k) unique = name + " " + juce::String (k);
-        p.tracks.push_back ({ unique });
-    }
+    // layers: each riff's own, as in RiffWorks (2.4.0: before, layer N of every riff was RiffForge layer N)
+    bool tooManyLayers = false;
 
     // takes: one per file (and part of it, for long riffs split up, and level when baked in)
     std::map<juce::String, juce::String> takeIds;
@@ -878,9 +861,14 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             r.notes = rw.notes;
             const auto from = pieces > 1 ? (juce::int64) std::llround (piece * maxBars * rw.samplesPerBar()) : 0;
             const auto length = pieces > 1 ? (juce::int64) std::llround (bars * rw.samplesPerBar()) : -1;
-            for (auto& l : rw.layers)
+            r.names.clear(); r.takes.clear(); r.mix.clear();
+            std::vector<const Layer*> layers;
+            for (auto& l : rw.layers) layers.push_back (&l);
+            std::stable_sort (layers.begin(), layers.end(), [] (auto* a, auto* b) { return a->index < b->index; });
+            for (auto* lp : layers)
             {
-                if (l.index >= numLayers) continue;
+                const auto& l = *lp;
+                if (r.numLayers() >= kMaxLayers) { tooManyLayers = true; break; }
                 // (the master volume was the whole song's, drums too: it doesn't change the balance, so it's left out)
                 const float g = l.gain * rw.riffGain;
                 // RiffForge's volume goes to 1.2; louder than that is put into the take itself
@@ -888,8 +876,13 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 auto take = takeFor (l, from, length, level);
                 if (take.isEmpty()) continue;
                 p.takes[take].sampleRate = rw.sampleRate;
-                r.takes[(size_t) l.index] = take;
-                auto& m = r.mix[(size_t) l.index];
+                // named after its RiffWorks icon (Guitar, Bass...), unique in the riff
+                const auto base = l.icon.isNotEmpty() ? layerName (l.icon) : "Layer " + juce::String (l.index + 1);
+                auto unique = base;
+                for (int k = 2; std::find (r.names.begin(), r.names.end(), unique) != r.names.end(); ++k) unique = base + " " + juce::String (k);
+                const int at = Project::addLayer (r, unique);
+                r.takes[(size_t) at] = take;
+                auto& m = r.mix[(size_t) at];
                 m.volume = g > 1.2f ? 1.0f : g;
                 m.pan = l.pan;
                 m.mute = l.mute;
@@ -942,6 +935,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                     if (rw.drumsOn && ! countIn && piece == 0) ++im.drumsMatched;
                 }
             }
+            Project::normalise (r);   // a riff with no recordings still gets a layer to record on
             d.enabled = rw.drumsOn && ! countIn;
             // InstantDrummer's volume. 1.0 there is about 1.1 here: measured on a song with a bounce, where
             // the drums' real level is known (set from the bounce below, when there is one).
@@ -955,6 +949,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         ++im.riffs;
     }
     if (p.riffs.empty()) { error = fileName + " has no riffs RiffForge can use."; return std::nullopt; }
+    if (tooManyLayers) note ("Only the first " + juce::String (kMaxLayers) + " layers of a riff were imported (RiffForge's limit).");
 
     // song blocks: each RiffWorks block is a riff played some number of times
     juce::int64 prevEnd = 0;
@@ -1126,9 +1121,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         }
     }
     {
-        juce::StringArray names;
-        for (auto& t : p.tracks) names.add (t.name);
-        log ("Layers: " + names.joinIntoString (", "));
+        for (auto& r : p.riffs) log ("Layers in " + r.name + ": " + juce::StringArray (r.names.data(), (int) r.names.size()).joinIntoString (", "));
         juce::StringArray blocks;
         for (auto& b : p.song) if (auto* r = p.findRiff (b.riffId)) blocks.add (r->name + (b.repeats > 1 ? " x" + juce::String (b.repeats) : juce::String()));
         log ("Song: " + blocks.joinIntoString (", "));

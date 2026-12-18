@@ -217,7 +217,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         }
         refresh (R_EDITOR | R_RIFFS);
         auto* r = st.project.findRiff (riffId);
-        const auto msg = "Recorded " + st.project.tracks[(size_t) track].name + " on " + (r ? r->name : juce::String());
+        const auto msg = "Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String());
         if (old.isNotEmpty())
             toast.show (msg, "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
         else toast.show (msg);
@@ -602,14 +602,17 @@ void MainComponent::applyRefresh (int f)
         if (! notes.hasKeyboardFocus (false)) notes.setText (r.notes, false);
         length.setValue (r.bars);
         armSel.clear (juce::dontSendNotification);
-        if (st.armed >= 0) st.armed = juce::jlimit (0, p.numTracks() - 1, st.armed);
-        for (int i = 0; i < p.numTracks(); ++i) armSel.addItem (juce::String (i + 1) + "  " + p.tracks[(size_t) i].name.toUpperCase(), i + 1);
+        if (st.armed >= 0) st.armed = juce::jlimit (0, r.numLayers() - 1, st.armed);
+        for (int i = 0; i < r.numLayers(); ++i) armSel.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 1);
         armSel.addItem ("NONE", kNoArm);
         armSel.setSelectedId (st.armed < 0 ? kNoArm : st.armed + 1, juce::dontSendNotification);
         const int before = lanes.getNumLayers();
         lanes.rebuild();
         sizeLanes();
-        if (p.numTracks() > before && before > 0) laneScroll.setValue (1.0);   // show the new layer (and the add button)
+        const bool sameRiff = lastLanesRiff == r.id;
+        lastLanesRiff = r.id;
+        if (! sameRiff) laneScroll.setValue (0.0);                                              // another riff: its own layers, from the top
+        else if (r.numLayers() > before && before > 0) laneScroll.setValue (1.0);   // show the new layer (and the add button)   // show the new layer (and the add button)
         progress.repaint();
         grid.repaint();
     }
@@ -1167,7 +1170,7 @@ void MainComponent::playSong (int fromBlock)
 void MainComponent::toggleRecord()
 {
     if (engine.isRecording()) { Diagnostics::log ("Recording stopped"); engine.stop(); return; }
-    if (st.armed < 0 || st.armed >= st.project.numTracks())
+    if (st.armed < 0 || st.armed >= st.riff().numLayers())
     {
         st.say ("No layer is armed - click a layer's arm button (or press 1-9) to choose where to record");
         return;
@@ -1205,8 +1208,8 @@ void MainComponent::toggleRecord()
 void MainComponent::loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId)
 {
     auto* r = st.project.findRiff (riffId);
-    if (r == nullptr || track < 0 || track >= st.project.numTracks()) return;
-    const auto layer = st.project.tracks[(size_t) track].name;
+    if (r == nullptr || track < 0 || track >= r->numLayers()) return;
+    const auto layer = r->names[(size_t) track];
     if (pass == 0)
     {
         loopSession.riffId = riffId; loopSession.oldTake = r->takes[(size_t) track]; loopSession.takeName = layer;
@@ -1215,15 +1218,15 @@ void MainComponent::loopTake (const juce::String& riffId, int track, int pass, c
     }
     else
     {
-        const int i = st.project.addTakeLayer (*r, track, pass + 1, takeId, loopSession.mute);
+        const int i = Project::addTakeLayer (*r, track, pass + 1, takeId, loopSession.mute);
         if (i < 0)
         {   // out of layers: end the session (stop() can't be called from inside the engine's hand-over)
             juce::MessageManager::callAsync ([this] { if (engine.isLoopRecording()) engine.stop(); });
-            st.say ("Stopped: RiffForge supports up to " + juce::String (kMaxTracks) + " layers");
+            st.say ("Stopped: a riff can have up to " + juce::String (kMaxLayers) + " layers");
             return;
         }
-        loopSession.newLayers.push_back (st.project.tracks[(size_t) i].name);
-        if (st.project.numTracks() >= kMaxTracks)
+        loopSession.newLayers.push_back (r->names[(size_t) i]);
+        if (r->numLayers() >= kMaxLayers)
             juce::MessageManager::callAsync ([this] { if (engine.isLoopRecording()) engine.stop(); });
     }
     st.changed (R_EDITOR | R_RIFFS);
@@ -1241,8 +1244,8 @@ void MainComponent::setLoopMute (bool mute)
         loopSession.mute = mute;
         if (auto* r = st.project.findRiff (loopSession.riffId))
             for (auto& name : loopSession.newLayers)
-                for (int i = 0; i < st.project.numTracks(); ++i)
-                    if (st.project.tracks[(size_t) i].name == name) r->mix[(size_t) i].mute = mute;
+                for (int i = 0; i < r->numLayers(); ++i)
+                    if (r->names[(size_t) i] == name) r->mix[(size_t) i].mute = mute;
         engine.setLoopHearTakes (! mute);
         toast.show (mute ? "Takes muted: you hear the riff without them" : "Hearing your takes while you record the next");
         st.changed (R_EDITOR | R_RIFFS | R_TRANSPORT);
@@ -1264,7 +1267,7 @@ juce::String MainComponent::loopMessage (int takes, const juce::String& layer, c
 
 void MainComponent::showLoopToastForTesting (int layer, int takes)
 {
-    toast.show (loopMessage (takes, st.project.tracks[(size_t) layer].name, st.riff().name, true), "Comp", [] {}, "Undo", [] {}, 60000);
+    toast.show (loopMessage (takes, st.riff().layerName (layer), st.riff().name, true), "Comp", [] {}, "Undo", [] {}, 60000);
 }
 
 void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
@@ -1277,18 +1280,18 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
     const bool canComp = takes > 1 && session.mute;
     const auto msg = loopMessage (takes, session.takeName, r->name, canComp);
     int layerIndex = -1;
-    for (int i = 0; i < st.project.numTracks(); ++i) if (st.project.tracks[(size_t) i].name == session.takeName) layerIndex = i;
+    for (int i = 0; i < r->numLayers(); ++i) if (r->names[(size_t) i] == session.takeName) { layerIndex = i; break; }
     auto undo = [this, session]
     {
         engine.stop();
         auto* rr = st.project.findRiff (session.riffId);
         if (rr == nullptr) return;
         for (auto it = session.newLayers.rbegin(); it != session.newLayers.rend(); ++it)
-            for (int i = st.project.numTracks(); --i >= 0;)
-                if (st.project.tracks[(size_t) i].name == *it) { st.project.removeTrack (i); break; }
-        for (int i = 0; i < st.project.numTracks(); ++i)
-            if (st.project.tracks[(size_t) i].name == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
-        if (st.armed >= 0) st.armed = juce::jlimit (0, st.project.numTracks() - 1, st.armed);
+            for (int i = rr->numLayers(); --i >= 0;)
+                if (rr->names[(size_t) i] == *it) { Project::removeLayer (*rr, i); break; }
+        for (int i = 0; i < rr->numLayers(); ++i)
+            if (rr->names[(size_t) i] == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
+        if (st.armed >= 0) st.armed = juce::jlimit (0, st.riff().numLayers() - 1, st.armed);
         st.changed (R_EDITOR | R_RIFFS);
     };
     if (canComp && layerIndex >= 0)
@@ -1454,8 +1457,7 @@ void MainComponent::createRiff()
 
 void MainComponent::duplicateRiff()
 {
-    auto copy = st.riff();
-    copy.id = newId(); copy.name += " copy";
+    auto copy = st.project.duplicateRiff (st.riff(), st.riff().name + " copy");   // its layers and takes too
     auto it = std::find_if (st.project.riffs.begin(), st.project.riffs.end(), [this] (auto& r) { return r.id == st.selRiff; });
     st.project.riffs.insert (it + 1, copy);
     st.changed (R_RIFFS | R_SONG);
@@ -1834,13 +1836,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         // the armed layer, or the only layer with takes to comp
         int layer = st.armed;
         if (layer < 0)
-            for (int i = 0; i < st.project.numTracks(); ++i)
+            for (int i = 0; i < st.riff().numLayers(); ++i)
                 if (CompEditor::hasTakes (st, st.selRiff, i)) { if (layer >= 0) { layer = -2; break; } layer = i; }
         if (layer >= 0) { st.openComp (layer); return true; }
         toast.show (layer == -2 ? "Arm the layer to comp (1-9), then press C" : "Nothing to comp yet: record a few takes with TAKES: LOOP");
         return true;
     }
-    if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.project.numTracks())
+    if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.riff().numLayers())
     {   // the armed layer's number again disarms it
         st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');
         refresh (R_EDITOR);
@@ -2462,13 +2464,20 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
         {
             const auto base = target.getFileNameWithoutExtension();
             const auto ext = target.getFileExtension();
+            // one stem per layer name: "Rhythm" in the verse and in the chorus is one Rhythm stem
+            const auto names = proj->layerNamesInSong();
             std::set<int> used;
-            for (auto& id : segs) if (auto* r = proj->findRiff (id)) for (int i = 0; i < (int) r->takes.size(); ++i) if (r->takes[(size_t) i].isNotEmpty()) used.insert (i);
+            for (auto& id : segs)
+                if (auto* r = proj->findRiff (id))
+                    for (int i = 0; i < r->numLayers(); ++i)
+                        if (r->takes[(size_t) i].isNotEmpty()) used.insert (names.indexOf (r->names[(size_t) i]));
+            used.erase (-1);
+            int stemNo = 0;
             for (int i : used)
                 if (renderOffline (*proj, segs, i, sr, buf))
                 {
-                    auto f = target.getSiblingFile (base + " - " + juce::String (i + 1).paddedLeft ('0', 2) + " "
-                                                    + juce::File::createLegalFileName (proj->tracks[(size_t) i].name) + ext);
+                    auto f = target.getSiblingFile (base + " - " + juce::String (++stemNo).paddedLeft ('0', 2) + " "
+                                                    + juce::File::createLegalFileName (names[i]) + ext);
                     ok &= writeAudioFile (buf, sr, f, 0); ++files;
                 }
             if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; })
@@ -2523,7 +2532,7 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     const auto& rf = *r;
     const double beat = comped.sampleRate * 60.0 / rf.bpm;
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
-    toast.show ("Punched in " + st.project.tracks[(size_t) track].name + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
+    toast.show ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
                 "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
 }
 
@@ -2552,11 +2561,11 @@ void MainComponent::footAction (FootSwitch::Action a)
         case A::nextRiff: stepRiff (1); break;
         case A::prevRiff: stepRiff (-1); break;
         case A::armNext:
-            if (st.project.numTracks() > 0)
+            if (st.riff().numLayers() > 0)
             {
-                st.armed = (st.armed + 1) % st.project.numTracks();
+                st.armed = (st.armed + 1) % st.riff().numLayers();
                 refresh (R_EDITOR);
-                toast.show ("Armed " + st.project.tracks[(size_t) st.armed].name);
+                toast.show ("Armed " + st.riff().layerName (st.armed));
             }
             break;
         case A::metronome: st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); break;

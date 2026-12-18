@@ -150,8 +150,9 @@ int main (int argc, char** argv)
         Project p; juce::String err;
         if (! loadProjectFile (p, juce::File (argv[2]), err)) { std::cout << err << "\n"; return 1; }
         // the song's own bass layers out of the way, so the Virtual Bassist is the bass
-        for (int i = 0; i < p.numTracks(); ++i)
-            if (Bassist::isBassLayer (p, i)) for (auto& r : p.riffs) r.mix[(size_t) i].mute = true;
+        for (auto& r : p.riffs)
+            for (int i = 0; i < r.numLayers(); ++i)
+                if (Bassist::isBassLayer (r, i)) r.mix[(size_t) i].mute = true;
         for (auto& r : p.riffs)
         {
             Bassist::Options o; o.style = Bassist::styleFromName (argv[3]); o.drums = &r.drums;
@@ -192,8 +193,9 @@ int main (int argc, char** argv)
                 const int n = (int) (im->project.riffSeconds (r) * 44100);
                 renderOffline (im->project, { r.id }, -2, 44100, d);
                 sum.setSize (2, n); sum.clear();
-                for (int t = 0; t < im->project.numTracks(); ++t)
-                    if (r.takes[(size_t) t].isNotEmpty() && ! r.mix[(size_t) t].mute && renderOffline (im->project, { r.id }, t, 44100, g))
+                for (int t = 0; t < r.numLayers(); ++t)
+                    if (r.takes[(size_t) t].isNotEmpty() && ! r.mix[(size_t) t].mute
+                        && renderOffline (im->project, { r.id }, im->project.layerNamesInSong().indexOf (r.names[(size_t) t]), 44100, g))
                         for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, g, c, 0, juce::jmin (n, g.getNumSamples()));
                 std::cout << "LEVELS " << r.name << ": drums " << juce::String (rms (d, juce::jmin (n, d.getNumSamples())), 1) << " dB, guitars " << juce::String (rms (sum, n), 1)
                           << " dB, drum volume " << r.drumVolume << ", intensity " << r.drums.intensity << (r.drums.enabled ? "" : " (off)") << "\n";
@@ -265,7 +267,7 @@ int main (int argc, char** argv)
             r.drums = DrumPart();
             pat->applyTo (r.drums, r.beatsPerBar);
             r.drums.enabled = true; r.drums.crashOnStart = true;
-            r.takes.resize ((size_t) p.numTracks()); r.mix.resize ((size_t) p.numTracks());
+            Project::normalise (r);
             p.riffs.push_back (r);
             p.song.push_back ({ r.id, 1 });
             std::cout << pat->name << " (" << r.bpm << " BPM, " << pat->beats << "/4)\n";
@@ -524,14 +526,98 @@ int main (int argc, char** argv)
         // a new riff starts from the shown riff's mix and tone
         q.riffs[1].rack.amp.gain = 9.0f;
         const auto made = q.makeRiff ("Bridge", &q.riffs[1]);
-        CHECK (made.mix.size() == q.tracks.size() && made.mix[0].pan == 1.0f && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
-               "riffs: a new riff starts with the selected riff's mix and tone");
-        // adding and removing layers keeps every riff's mix in step
-        const int added = q.addTrack ("Extra");
-        q.removeTrack (0);
-        bool inStep = added >= 0;
-        for (auto& r : q.riffs) inStep = inStep && r.mix.size() == q.tracks.size() && r.takes.size() == q.tracks.size();
-        CHECK (inStep && q.riffs[1].mix[0].pan == 0.0f, "riffs: layer mixes follow added and removed layers");
+        CHECK (made.mix.size() == q.riffs[1].mix.size() && made.names == q.riffs[1].names && made.mix[0].pan == 1.0f && made.rack.amp.gain == 9.0f && made.numTakes() == 0,
+               "riffs: a new riff starts with the selected riff's layer names, mix and tone (no takes)");
+        // 2.4.0: adding and removing a layer only changes that riff
+        const int otherBefore = q.riffs[0].numLayers();
+        const int added = Project::addLayer (q.riffs[1], "Extra");
+        Project::removeLayer (q.riffs[1], 0);
+        auto& rb = q.riffs[1];
+        CHECK (added >= 0 && rb.names.back() == "Extra" && rb.mix.size() == rb.names.size() && rb.takes.size() == rb.names.size()
+               && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
+    }
+
+    // ---- 2.4.0: each riff owns its layers
+    {
+        juce::ScopedJuceInitialiser_GUI init;
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_layers240");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto tone = [] (float level)
+        {
+            auto b = std::make_shared<juce::AudioBuffer<float>> (2, 96000);
+            for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (b->getWritePointer (c), level, 96000);
+            return b;
+        };
+        // a song saved by 2.3: three song-wide layers; the verse has takes on A and C, the chorus none
+        {
+            const juce::String json = R"({"format":"riffforge","version":2,"name":"Old","bpm":120,"beatsPerBar":4,
+                "tracks":[{"name":"A","volume":0.8},{"name":"B","volume":0.8},{"name":"C","volume":0.8}],
+                "riffs":[{"id":"v","name":"Verse","bars":4,"takes":["ta",null,"tc"],"mix":[{"volume":0.5,"pan":-1},{"volume":0.8},{"volume":0.3,"pan":1}]},
+                         {"id":"c","name":"Chorus","bars":4,"takes":[null,null,null]}],
+                "song":[{"riffId":"v","repeats":1},{"riffId":"c","repeats":1}]})";
+            auto f = dir.getChildFile ("old.riffforge");
+            juce::ZipFile::Builder zb;
+            juce::MemoryOutputStream js; js << json;
+            zb.addEntry (new juce::MemoryInputStream (js.getMemoryBlock(), true), 0, "project.json", juce::Time::getCurrentTime());
+            { juce::FileOutputStream out (f); zb.writeToStream (out, nullptr); }
+            Project p; juce::String err;
+            CHECK (loadProjectFile (p, f, err) && p.loadedVersion == 2, "layers 2.4: a 2.3 song opens " + err);
+            const auto* v = p.findRiff ("v");
+            const auto* c = p.findRiff ("c");
+            CHECK (v && (v->names == std::vector<juce::String> { "A", "C" }) && v->takes[0] == "ta" && v->takes[1] == "tc"
+                   && std::abs (v->mix[0].pan + 1.0f) < 1e-6f && std::abs (v->mix[1].volume - 0.3f) < 1e-6f,
+                   "layers 2.4: an old riff keeps the layers it has recordings on, with their mix");
+            CHECK (c && (c->names == std::vector<juce::String> { "A", "B", "C" }) && c->numTakes() == 0, "layers 2.4: an old riff with no recordings keeps all its layers");
+        }
+        // save and reopen: every riff's own layers; the file still has the song-wide view for older versions
+        {
+            Project p = Project::createDemo();
+            p.takes["r1"] = { tone (0.2f), 48000.0 };
+            p.takes["r2"] = { tone (0.3f), 48000.0 };
+            auto& verse = p.riffs[0];
+            auto& chorus = p.riffs[1];
+            verse.bars = chorus.bars = 2; verse.bpm = chorus.bpm = 120;   // 4 s = 192000 at 48k... the takes are 2 s
+            verse.names = { "Rhythm", "Solo" }; verse.takes = { "r1", {} }; verse.mix.assign (2, {});
+            chorus.names = { "Keys", "Rhythm", "Rhythm" }; chorus.takes = { {}, "r2", {} }; chorus.mix.assign (3, {});
+            for (auto& r : p.riffs) { r.drums.enabled = false; r.bass.enabled = false; }
+            auto f = dir.getChildFile ("new.riffforge");
+            juce::String err;
+            CHECK (saveProjectFile (p, f, err), "layers 2.4: saves " + err);
+            Project q;
+            CHECK (loadProjectFile (q, f, err) && q.riffs[0].names == verse.names && q.riffs[1].names == chorus.names
+                   && q.riffs[1].takes[1] == "r2" && q.riffs[1].takes[2].isEmpty(), "layers 2.4: each riff's layers save and load");
+            {
+                juce::ZipFile zip (f);
+                std::unique_ptr<juce::InputStream> js (zip.createStreamForEntry (zip.getIndexOfFileName ("project.json")));
+                const auto v = juce::JSON::parse (js->readEntireStreamAsString());
+                auto* tracks = v["tracks"].getArray();
+                auto* vt = v["riffs"][0]["takes"].getArray();
+                auto* ct = v["riffs"][1]["takes"].getArray();
+                CHECK ((int) v["version"] == 3 && tracks && tracks->size() == 4 && vt && vt->size() == 4 && ct && ct->size() == 4
+                       && (*vt)[0].toString() == "r1" && (*ct)[0].toString() == "r2",
+                       "layers 2.4: the file keeps a song-wide view (Rhythm, Solo, Keys, the second Rhythm) for older versions");
+            }
+            // DUPLICATE copies the layers and takes; a new riff gets the names, empty
+            const auto dup = p.duplicateRiff (chorus, "Chorus copy");
+            CHECK (dup.id != chorus.id && dup.names == chorus.names && dup.takes == chorus.takes, "layers 2.4: DUPLICATE copies the riff's layers and takes");
+            Project::addTakeLayer (chorus, 1, 2, "r2");
+            const auto made = p.makeRiff ("New", &chorus);
+            CHECK ((made.names == std::vector<juce::String> { "Keys", "Rhythm", "Rhythm" }) && made.numTakes() == 0,
+                   "layers 2.4: a new riff starts with the layer names (not loop take layers), empty");
+            Project::removeLayer (chorus, 3);
+            // stems: one per layer name, across riffs where it sits at different places
+            p.song = { { verse.id, 1 }, { chorus.id, 1 } };
+            const auto names = p.layerNamesInSong();
+            CHECK (names.joinIntoString (",") == "Rhythm,Solo,Keys", "layers 2.4: the song's layer names, in order of first use");
+            juce::AudioBuffer<float> stem;
+            renderOffline (p, p.songSegments(), names.indexOf ("Rhythm"), 48000, stem);
+            const int seg = (int) (p.riffSeconds (verse) * 48000);
+            CHECK (stem.getMagnitude (0, 1000, 20000) > 0.05f && stem.getMagnitude (0, seg + 1000, 20000) > 0.05f,
+                   "layers 2.4: the Rhythm stem has the verse's and the chorus's Rhythm");
+            renderOffline (p, p.songSegments(), names.indexOf ("Keys"), 48000, stem);
+            CHECK (stem.getMagnitude (0, 0, stem.getNumSamples()) < 1e-4f, "layers 2.4: an empty layer's stem is silent");
+        }
+        dir.deleteRecursively();
     }
 
     // every one of RiffForge's own drum patterns renders
@@ -1185,7 +1271,7 @@ int main (int argc, char** argv)
         json["drumBus"].getDynamicObject()->setProperty ("volume", 0.4);
         json["rack"].getDynamicObject()->setProperty ("amp", juce::JSON::parse (R"({"model":"lead","gain":7})"));
         if (auto* rs = json["riffs"].getArray())
-            for (auto& r : *rs) for (auto k : { "mix", "drumBus", "rack" }) r.getDynamicObject()->removeProperty (k);
+            for (auto& r : *rs) for (auto k : { "mix", "drumBus", "rack", "layers" }) r.getDynamicObject()->removeProperty (k);   // (layers: 2.4.0)
         {
             auto tmpJson = of.getSiblingFile ("project.json"); tmpJson.replaceWithText (juce::JSON::toString (json));
             juce::ZipFile::Builder zb; zb.addFile (tmpJson, 9, "project.json");
@@ -1711,7 +1797,7 @@ int main (int argc, char** argv)
             eng.projectChanged();
         };
         // silence the other layers so only the takes can sound
-        for (int t = 0; t < proj.numTracks(); ++t) if (t != 1) proj.riffs[0].takes[(size_t) t] = {};
+        for (int t = 0; t < proj.riffs[0].numLayers(); ++t) if (t != 1) proj.riffs[0].takes[(size_t) t] = {};
         eng.projectChanged();
         juce::String err;
         CHECK (eng.record (1, proj.riffs[0].id, err, true, startHear), "loop (no mute) recording starts " + err);
@@ -1735,7 +1821,7 @@ int main (int argc, char** argv)
                + " (" + juce::String (pass2Peak, 3) + ")");
         if (hear && ! flip)
         {
-            const int last = proj.numTracks() - 1;
+            const int last = proj.riffs[0].numLayers() - 1;
             CHECK (! proj.riffs[0].mix[(size_t) last].mute, "loop (no mute): the new take layer isn't muted");
         }
         eng.audioDeviceStopped();
@@ -1798,18 +1884,19 @@ int main (int argc, char** argv)
     {
         Project p = Project::createDemo();
         auto& r = p.riffs[0];
-        const int before = p.numTracks();
+        const int before = r.numLayers();
+        const int otherBefore = p.riffs[1].numLayers();
         r.mix[1].volume = 0.6f; r.mix[1].pan = -0.3f;
         const int a = p.addTakeLayer (r, 1, 2, "t2");
         const int b = p.addTakeLayer (r, 1, 3, "t3");
-        CHECK (a == before && b == before + 1 && p.tracks[(size_t) a].name == p.tracks[1].name + " Take 2"
-               && p.tracks[(size_t) b].name == p.tracks[1].name + " Take 3", "take layers: added at the end, named after the layer and take");
+        CHECK (a == before && b == before + 1 && r.names[(size_t) a] == r.names[1] + " Take 2"
+               && r.names[(size_t) b] == r.names[1] + " Take 3", "take layers: added at the end, named after the layer and take");
         CHECK (r.takes[(size_t) a] == "t2" && r.mix[(size_t) a].mute && std::abs (r.mix[(size_t) a].volume - 0.6f) < 1e-6f
-               && std::abs (r.mix[(size_t) a].pan + 0.3f) < 1e-6f && p.riffs[1].takes[(size_t) a].isEmpty(),
-               "take layers: hold the take, muted, with the layer's volume and pan; empty in other riffs");
+               && std::abs (r.mix[(size_t) a].pan + 0.3f) < 1e-6f && p.riffs[1].numLayers() == otherBefore,
+               "take layers: hold the take, muted, with the layer's volume and pan; only in that riff");
         const int c = p.addTakeLayer (r, 1, 2, "t2b");
-        CHECK (c > b && p.tracks[(size_t) c].name != p.tracks[(size_t) a].name, "take layers: names stay unique");
-        while (p.numTracks() < kMaxTracks) p.addTrack ({});
+        CHECK (c > b && r.names[(size_t) c] != r.names[(size_t) a], "take layers: names stay unique");
+        while (r.numLayers() < kMaxLayers) Project::addLayer (r);
         CHECK (p.addTakeLayer (r, 1, 9, "x") == -1, "take layers: none past the layer limit");
 
         Project q = Project::createDemo();
@@ -2115,28 +2202,31 @@ int main (int argc, char** argv)
     {
         auto d = Project::createDefault();
         CHECK (d.song.empty() && d.riffs.size() == 1 && d.riffs[0].name == "Untitled Riff", "new project: empty song, one Untitled Riff");
-        CHECK (d.numTracks() == 3 && d.tracks[0].name == "Rhythm 1" && d.tracks[1].name == "Rhythm 2" && d.tracks[2].name == "Lead", "new project: Rhythm 1, Rhythm 2, Lead");
-        CHECK (d.riffs[0].takes.size() == 3, "riff has one slot per layer");
-        const int added = d.addTrack ({});
-        CHECK (added == 3 && d.tracks[3].name == "Layer 4" && d.riffs[0].takes.size() == 4, "add layer");
-        d.riffs[0].takes[1] = "t-r2";
-        d.riffs[0].takes[2] = "t-lead";
-        d.removeTrack (1);
-        CHECK (d.numTracks() == 3 && d.tracks[1].name == "Lead" && d.riffs[0].takes[1] == "t-lead" && d.riffs[0].takes.size() == 3, "delete layer removes track + its column");
-        for (int i = 0; i < 20; ++i) d.addTrack ({});
-        CHECK (d.numTracks() == kMaxTracks, "layer limit holds");
+        auto& d0 = d.riffs[0];
+        CHECK (d0.numLayers() == 3 && d0.names[0] == "Rhythm 1" && d0.names[1] == "Rhythm 2" && d0.names[2] == "Lead", "new project: Rhythm 1, Rhythm 2, Lead");
+        CHECK (d0.takes.size() == 3 && d0.mix.size() == 3, "riff has one take and mix per layer");
+        const int added = Project::addLayer (d0);
+        CHECK (added == 3 && d0.names[3] == "Layer 4" && d0.takes.size() == 4, "add layer");
+        d0.takes[1] = "t-r2";
+        d0.takes[2] = "t-lead";
+        Project::removeLayer (d0, 1);
+        CHECK (d0.numLayers() == 3 && d0.names[1] == "Lead" && d0.takes[1] == "t-lead" && d0.takes.size() == 3, "delete layer removes its name, take and mix");
+        for (int i = 0; i < 120; ++i) Project::addLayer (d0);
+        CHECK (d0.numLayers() == kMaxLayers && kMaxLayers == 99, "layer limit holds at 99 a riff");
 
-        // 16-layer project round-trips, and renders a take on the last layer
+        // a 99-layer riff round-trips, and renders a take on the last layer
         auto buf16 = std::make_shared<juce::AudioBuffer<float>> (2, 48000);
         for (int i = 0; i < 48000; ++i) { buf16->setSample (0, i, 0.25f); buf16->setSample (1, i, 0.25f); }
         d.takes["last"] = { buf16, 48000.0 };
-        d.riffs[0].takes[15] = "last";
-        auto f16 = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_16.riffforge");
+        d0.takes[98] = "last";
+        d0.names[98] = "Last One";
+        auto f16 = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_99.riffforge");
         juce::String e16; saveProjectFile (d, f16, e16);
         Project d2; loadProjectFile (d2, f16, e16);
-        CHECK (d2.numTracks() == 16 && d2.riffs[0].takes[15] == "last", "16-layer project saves and loads");
-        juce::AudioBuffer<float> o16; renderOffline (d2, { d2.riffs[0].id }, 15, 48000, o16);
-        CHECK (peakOf (o16) > 0.15f, "take on layer 16 renders");
+        CHECK (d2.riffs[0].numLayers() == 99 && d2.riffs[0].takes[98] == "last" && d2.riffs[0].names[98] == "Last One", "99-layer riff saves and loads");
+        d2.song = { { d2.riffs[0].id, 1 } };   // stems are by the layer names the song uses
+        juce::AudioBuffer<float> o16; renderOffline (d2, { d2.riffs[0].id }, d2.layerNamesInSong().indexOf ("Last One"), 48000, o16);
+        CHECK (peakOf (o16) > 0.15f, "take on layer 99 renders (as its stem)");
     }
 
     // ---- animated backgrounds
@@ -3437,9 +3527,9 @@ int main (int argc, char** argv)
             Basses::setFolderForTesting ({});
         }
         {
-            Project p;
-            p.tracks.resize (2); p.tracks[0].name = "Rhythm"; p.tracks[1].name = "Bass";
-            CHECK (! Bassist::isBassLayer (p, 0) && Bassist::isBassLayer (p, 1), "bassist: \"all layers\" leaves out a layer that's a bass already");
+            Riff r;
+            r.names = { "Rhythm", "Bass" };
+            CHECK (! Bassist::isBassLayer (r, 0) && Bassist::isBassLayer (r, 1), "bassist: \"all layers\" leaves out a layer that's a bass already");
         }
     }
 
@@ -3531,7 +3621,8 @@ int main (int argc, char** argv)
                 CHECK (p.name == "Test Song" && p.riffs.size() == 3 && im->riffs == 2, "riffworks: the song's riffs come across (a 66-bar riff as two riffs)");
                 const auto& a = p.riffs[0];
                 CHECK (a.name == "riffA" && a.bpm == 120 && a.bars == 2 && a.beatsPerBar == 4, "riffworks: a riff's tempo, length and time signature");
-                CHECK (p.tracks.size() == 2 && p.tracks[0].name == "Rhythm Guitar" && p.tracks[1].name == "Layer 2", "riffworks: layer N of every riff is layer N, named from its icon");
+                CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
+                       "riffworks: each riff gets its own layers, named from their icons");
                 // (the whole song may be turned down for headroom, so volumes are checked against each other)
                 CHECK (a.mix[0].volume > 0 && a.mix[0].volume <= 0.5f + 1e-4f && std::abs (a.mix[0].pan + 1.0f) < 1e-4f && ! a.mix[0].mute, "riffworks: a layer's volume and pan");
                 CHECK (a.mix[1].mute && std::abs (a.mix[1].volume / a.mix[0].volume - 2.0f) < 1e-3f, "riffworks: a muted layer stays muted; past RiffForge's loudest volume, the level goes into the take");
@@ -3787,8 +3878,8 @@ int main (int argc, char** argv)
         st.project = Project::createDefault();
         auto& r = st.project.riffs[0];
         r.bars = 4; r.beatsPerBar = 4; r.bpm = 120;
-        while (st.project.numTracks() < 3) st.project.addTrack ("x");
-        st.project.tracks[0].name = "Gtr"; st.project.tracks[1].name = "Gtr Take 2"; st.project.tracks[2].name = "Gtr Take 3";
+        r.names = { "Gtr", "Gtr Take 2", "Gtr Take 3" };
+        Project::normalise (r);
         const int len = 48000 * 8;
         for (int t = 0; t < 3; ++t)
         {

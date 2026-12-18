@@ -43,9 +43,11 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         if (player != nullptr && player->isLoaded() && player->getKitId() == p.drumKit) s->sfzKit = player;
         else s->drumKit = Kits::get (Kits::defaultKit());       // stand-in until the kit is loaded (or if it isn't installed)
     }
-    const int nt = p.numTracks();
+    // only >= 0: a stem, by layer name (Project::layerNamesInSong), across the riffs that have it
+    const auto onlyName = only >= 0 ? p.layerNamesInSong()[only] : juce::String();
     for (auto& r : p.riffs)
     {
+        const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
         rs.id = r.id; rs.bars = r.bars; rs.bpm = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.drums = r.drums;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
@@ -58,7 +60,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         {
             const auto& m = r.mix[(size_t) i];
             float g = (m.mute || (anySolo && ! m.solo)) ? 0.0f : m.volume;
-            if (only >= 0) g = (i == only) ? m.volume : 0.0f;
+            if (only >= 0) g = (r.names[(size_t) i] == onlyName) ? m.volume : 0.0f;   // a stem: every layer with that name
             if (only == -2 || only == -3) g = 0.0f;
             rs.gainL[(size_t) i] = g * juce::jmin (1.0f, 1.0f - m.pan);
             rs.gainR[(size_t) i] = g * juce::jmin (1.0f, 1.0f + m.pan);

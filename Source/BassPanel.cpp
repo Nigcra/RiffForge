@@ -137,9 +137,9 @@ void BassPanel::fillLayers()
     listen.clear (juce::dontSendNotification);
     listen.addItem ("ALL LAYERS", 1);
     const auto& r = st.riff();
-    for (int i = 0; i < st.project.numTracks() && i < (int) r.takes.size(); ++i)
+    for (int i = 0; i < r.numLayers(); ++i)
         if (r.takes[(size_t) i].isNotEmpty())
-            listen.addItem (juce::String (i + 1) + "  " + st.project.tracks[(size_t) i].name.toUpperCase(), i + 2);
+            listen.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 2);
     listen.setSelectedId (listen.indexOfItemId (keep) >= 0 ? keep : 1, juce::dontSendNotification);
 }
 
@@ -221,7 +221,7 @@ void BassPanel::write()
     for (int i = 0; i < (int) r.takes.size(); ++i)
     {
         if ((layer >= 0 && i != layer) || r.takes[(size_t) i].isEmpty()) continue;
-        if (layer < 0 && Bassist::isBassLayer (st.project, i)) continue;
+        if (layer < 0 && Bassist::isBassLayer (r, i)) continue;
         auto t = st.project.takes.find (r.takes[(size_t) i]);
         if (t != st.project.takes.end() && t->second.audio) audio.push_back ({ t->second.audio, t->second.sampleRate });
     }

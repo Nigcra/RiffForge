@@ -36,7 +36,7 @@ namespace Bassist
     // Several layers heard together: each step's lowest pitched note.
     std::vector<HeardNote> combine (const std::vector<std::vector<HeardNote>>&, int numSteps);
     // A layer that's a bass already (by its name): "all layers" leaves it out.
-    bool isBassLayer (const Project&, int layer);
+    bool isBassLayer (const Riff&, int layer);
     // A riff's recorded layers (layer -1: all of them but bass layers), over its first maxBars bars.
     std::vector<HeardNote> listen (const Project&, const Riff&, int layer, int maxBars = 8);
 

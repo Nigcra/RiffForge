@@ -8,7 +8,7 @@
 #include "AmpRack.h"
 #include "SfzKit.h"
 
-constexpr int kMaxTracks = 16;   // layers per project
+constexpr int kMaxLayers = 99;   // layers per riff (2.4.0; was 16 for the whole song)
 
 namespace Lane { enum { crash, ride, ohh, chh, tom, snare, kick, count }; }
 
@@ -68,8 +68,13 @@ struct Riff
     int bpm = 120, beatsPerBar = 4;   // each riff has its own tempo and time signature
     juce::String notes;
     DrumPart drums;
-    std::vector<juce::String> takes;   // one slot per layer (take id, empty = no take)
-    std::vector<LayerMix> mix;         // one per layer, like takes
+    // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always
+    // have the same length: a layer's name, its take (id, empty = no take yet) and its mix.
+    std::vector<juce::String> names;
+    std::vector<juce::String> takes;
+    std::vector<LayerMix> mix;
+    int numLayers() const { return (int) names.size(); }
+    juce::String layerName (int i) const { return i >= 0 && i < numLayers() ? names[(size_t) i] : juce::String(); }
     float drumVolume = 0.8f;           // the Virtual Drummer's lane in this riff (0 .. maxDrumVolume)
     static constexpr float maxDrumVolume = 2.0f;   // +6 dB (2.3.3; was 1.2): loud InstantDrummer settings in RiffWorks songs need it
     bool drumMute = false, drumSolo = false;
@@ -78,11 +83,6 @@ struct Riff
     bool bassMute = false, bassSolo = false;
     RackSettings rack;                 // AMP RACK: the guitar tone for this riff
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
-};
-
-struct Track
-{
-    juce::String name;                 // layer names are shared; volume, pan, mute and solo live in each riff (Riff::mix)
 };
 
 struct SongBlock { juce::String riffId; int repeats = 1; };
@@ -123,7 +123,6 @@ struct Project
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
     bool loopMuteTakes = true;   // LOOP mutes the extra take layers; LOOP (NO MUTE) leaves them playing
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
-    std::vector<Track> tracks;            // the layers (shared by every riff)
     std::vector<Riff> riffs;
     std::vector<SongBlock> song;
     std::vector<PluginSlotState> plugins; // the PLUGINS chain is the same for the whole song
@@ -137,6 +136,7 @@ struct Project
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
     std::map<juce::String, Take> takes;
+    int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
     // takes are saved with the song even when no layer plays them.
     std::map<juce::String, std::vector<CompPiece>> comps;
@@ -148,21 +148,26 @@ struct Project
     double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
-    // A new riff. With 'like', it starts with that riff's mix and tone (not its takes or drums).
+    // A new riff. With 'like', it starts with that riff's layer names (empty), mix and tone (not
+    // its takes or drums); without, with the default layers.
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
+    // DUPLICATE: a copy of the riff with its own id, layers and takes included (they share audio).
+    Riff duplicateRiff (const Riff&, const juce::String& name) const;
 
-    int numTracks() const { return (int) tracks.size(); }
-    void normalise();                                  // keep every riff's take list in step with the layers
-    int addTrack (const juce::String& name);           // returns the new index, -1 if at the limit
-    // Loop recording: a new layer for take number `takeNumber` (2, 3...) of layer `fromTrack` in `riff`,
-    // named "<layer> Take N", with that layer's volume and pan, muted in this riff so the takes don't
-    // all play at once (unless mute is false). Returns its index, -1 at the layer limit.
-    int addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId, bool mute = true);
-    void removeTrack (int index);                      // removes the layer from every riff
-    juce::String nextTrackName() const;
+    static void normalise (Riff&);                     // names, takes and mix the same length, at least one layer
+    void normalise();                                  // every riff
+    static juce::String nextLayerName (const Riff&);
+    static int addLayer (Riff&, const juce::String& name = {});   // returns the new index, -1 at the limit
+    // Loop recording: a new layer for take number `takeNumber` (2, 3...) of layer `fromLayer` in `riff`,
+    // named "<layer> Take N", with that layer's volume and pan, muted so the takes don't all play at
+    // once (unless mute is false). Returns its index, -1 at the layer limit.
+    static int addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute = true);
+    static void removeLayer (Riff&, int index);        // a riff keeps at least one layer
+    // Layer names across the song, in order of first use (stems: one per name)
+    juce::StringArray layerNamesInSong() const;
 
-    static Project createDefault();   // clean start: empty song, one "Untitled Riff", 3 layers
-    static Project createDemo();      // two riffs, a song and 8 layers (used by tests)
+    static Project createDefault();   // clean start: empty song, one "Untitled Riff" with 3 layers
+    static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)
 };
 
 juce::String newId();

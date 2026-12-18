@@ -174,7 +174,7 @@ struct TrackRow : RowBase
 {
     TrackRow (AppState& s, LanesComponent& o, int i) : RowBase (s), owner (o), index (i)
     {
-        auto& t = st.project.tracks[(size_t) i];
+        const auto layerName = st.riff().layerName (i);
         const auto& mx = st.riff().mix[(size_t) i];          // this riff's volume, pan, mute and solo
         accent = Theme::trackColour (i);
         takeId = st.riff().takes[(size_t) i];
@@ -187,18 +187,18 @@ struct TrackRow : RowBase
         arm.onClick = [this] { st.armed = st.armed == index ? -1 : index; st.refresh (R_EDITOR); };   // click again to disarm
         {
             // long names ("Rhythm Take 2") get smaller to fit the box rather than being cut off
-            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), t.name);
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), layerName);
             name.setFont (juce::FontOptions (juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w)), juce::Font::bold));
         }
-        name.setText (t.name, juce::dontSendNotification);
+        name.setText (layerName, juce::dontSendNotification);
         name.setCaretPosition (0);
-        name.setTooltip (t.name);
+        name.setTooltip (layerName);
         name.setJustification (juce::Justification::centredLeft);
         name.setIndents (4, 0);
         name.setPopupMenuEnabled (false);          // right-click on the name opens the layer menu instead
         name.addMouseListener (this, false);
         setTooltip ("Right-click a layer to copy, paste or copy it to another layer or riff");
-        name.onFocusLost = name.onReturnKey = [this] { st.project.tracks[(size_t) index].name = name.getText(); st.changed (0, false); };
+        name.onFocusLost = name.onReturnKey = [this] { auto& r = st.riff(); if (index < r.numLayers()) r.names[(size_t) index] = name.getText(); st.changed (0, false); };
         miniButton (m, "M", "Mute"); miniButton (so, "S", "Solo");
         m.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
         m.setToggleState (mx.mute, juce::dontSendNotification);
@@ -221,7 +221,7 @@ struct TrackRow : RowBase
             const int n = CompEditor::candidateCount (st, st.selRiff, i);
             comp.setButtonText ("COMP");
             comp.getProperties().set ("bold", true);
-            comp.setTooltip ("Build " + t.name + " from the best bars of its " + juce::String (n) + " takes (or arm it and press C)");
+            comp.setTooltip ("Build " + layerName + " from the best bars of its " + juce::String (n) + " takes (or arm it and press C)");
             comp.onClick = [this] { if (st.openComp) st.openComp (index); };
             addAndMakeVisible (comp);
         }
@@ -235,7 +235,7 @@ struct TrackRow : RowBase
             const auto riffId = r.id;
             r.takes[(size_t) index] = {};
             st.changed (R_EDITOR | R_RIFFS);
-            st.toast ("Cleared " + st.project.tracks[(size_t) index].name, "Undo", [s = &st, riffId, old, i = index]
+            st.toast ("Cleared " + r.layerName (index), "Undo", [s = &st, riffId, old, i = index]
             {
                 if (auto* rr = s->project.findRiff (riffId)) { rr->takes[(size_t) i] = old; s->changed (R_EDITOR | R_RIFFS); }
             });
@@ -291,52 +291,65 @@ struct TrackRow : RowBase
     {
         const bool has = takeId.isNotEmpty() && st.project.takes.count (takeId) > 0;
         const bool canPaste = st.layerClipboard.isNotEmpty() && st.project.takes.count (st.layerClipboard) > 0;
-        const auto& tracks = st.project.tracks;
+        const auto& tracks = st.riff().names;   // this riff's layers
         juce::PopupMenu m, toLayer, toRiff;
         for (int t = 0; t < (int) tracks.size(); ++t)
             if (t != index)
-                toLayer.addItem (100 + t, juce::String (t + 1) + "  " + tracks[(size_t) t].name
+                toLayer.addItem (100 + t, juce::String (t + 1) + "  " + tracks[(size_t) t]
                                  + (st.riff().takes[(size_t) t].isNotEmpty() ? "  (replace)" : ""), has);
+        // another riff: onto its layer with the same name, or a new layer with this one's name
         for (size_t k = 0; k < st.project.riffs.size(); ++k)
         {
             const auto& rf = st.project.riffs[k];
             if (rf.id == st.selRiff) continue;
-            toRiff.addItem (200 + (int) k, rf.name + (rf.takes[(size_t) index].isNotEmpty() ? "  (replace)" : ""), has);
+            const auto at = std::find (rf.names.begin(), rf.names.end(), tracks[(size_t) index]);
+            const auto note = at == rf.names.end() ? juce::String ("  (new layer)")
+                            : rf.takes[(size_t) (at - rf.names.begin())].isNotEmpty() ? juce::String ("  (replace)") : juce::String();
+            toRiff.addItem (200 + (int) k, rf.name + note, has);
         }
-        m.addSectionHeader ("Layer " + juce::String (index + 1) + ": " + tracks[(size_t) index].name);
+        m.addSectionHeader ("Layer " + juce::String (index + 1) + ": " + tracks[(size_t) index]);
         m.addItem (1, "Copy layer", has);
         m.addItem (2, canPaste ? "Paste layer here  (" + st.layerClipboardLabel + ")" : juce::String ("Paste layer here"), canPaste);
         m.addSeparator();
         m.addSubMenu ("Copy to layer", toLayer, has);
-        m.addSubMenu ("Copy to riff (same layer)", toRiff, has && st.project.riffs.size() > 1);
+        m.addSubMenu ("Copy to riff", toRiff, has && st.project.riffs.size() > 1);
         m.addSeparator();
         const bool canComp = has && CompEditor::candidateCount (st, st.selRiff, index) >= 2;
         m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
         m.addSeparator();
         m.addItem (3, "Clear recording", has);
-        m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), st.project.numTracks() > 1);
-        m.addItem (5, "Add new layer", st.project.numTracks() < kMaxTracks);
+        m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), st.riff().numLayers() > 1);
+        m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
         {
             const auto riffId = st.selRiff;
-            const auto& tracks = st.project.tracks;
+            const auto tracks = st.riff().names;
+            if (index >= (int) tracks.size()) return;
             if (r == 1 && has)
             {
                 st.layerClipboard = takeId;
-                st.layerClipboardLabel = st.riff().name + " / " + tracks[(size_t) index].name;
+                st.layerClipboardLabel = st.riff().name + " / " + tracks[(size_t) index];
                 st.toast ("Copied " + st.layerClipboardLabel + " - right-click another layer to paste", {}, {});
             }
-            else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index].name);
+            else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index]);
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
-                placeTake (riffId, r - 100, takeId, "Copied " + tracks[(size_t) index].name + " to " + tracks[(size_t) (r - 100)].name);
+                placeTake (riffId, r - 100, takeId, "Copied " + tracks[(size_t) index] + " to " + tracks[(size_t) (r - 100)]);
             else if (r >= 200 && r - 200 < (int) st.project.riffs.size())
             {
-                const auto& dest = st.project.riffs[(size_t) (r - 200)];
-                placeTake (dest.id, index, takeId, "Copied " + tracks[(size_t) index].name + " to riff " + dest.name);
+                auto& dest = st.project.riffs[(size_t) (r - 200)];
+                const auto nm = tracks[(size_t) index];
+                int at = (int) (std::find (dest.names.begin(), dest.names.end(), nm) - dest.names.begin());
+                if (at >= dest.numLayers())
+                {
+                    at = Project::addLayer (dest, nm);
+                    if (at < 0) { st.toast (dest.name + " already has " + juce::String (kMaxLayers) + " layers", {}, {}); return; }
+                    dest.mix[(size_t) at] = st.riff().mix[(size_t) index];
+                }
+                placeTake (dest.id, at, takeId, "Copied " + nm + " to riff " + dest.name);
             }
         });
     }
@@ -382,7 +395,7 @@ void LanesComponent::openComp (int layer)
     if (layer < 0 || row >= rows.size() || st.riff().takes[(size_t) layer].isEmpty()) return;
     if (CompEditor::candidateCount (st, st.selRiff, layer) < 2)
     {
-        st.toast (st.project.tracks[(size_t) layer].name + " has one take: record more with TAKES: LOOP, then COMP picks the best bars", {}, {});
+        st.toast (st.riff().layerName (layer) + " has one take: record more with TAKES: LOOP, then COMP picks the best bars", {}, {});
         return;
     }
     juce::CallOutBox::launchAsynchronously (std::make_unique<CompEditor> (st, st.selRiff, layer), rows[row]->getScreenBounds(), nullptr);
@@ -437,8 +450,8 @@ void LanesComponent::rebuild()
     auto* d = rows.add (new DrumRow (st));
     addAndMakeVisible (d);
     addAndMakeVisible (rows.add (new BassRow (st)));
-    for (int i = 0; i < st.project.numTracks(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
-    addLayerBtn.setEnabled (st.project.numTracks() < kMaxTracks);
+    for (int i = 0; i < st.riff().numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
+    addLayerBtn.setEnabled (st.riff().numLayers() < kMaxLayers);
     overlay.toFront (false);
     resized();
 }

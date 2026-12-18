@@ -491,7 +491,7 @@ public:
                                 buf->setSample (ch, i, src.audio->getSample (ch, (i + shift) % n) * (k == 2 ? 0.8f : 1.15f) * (0.75f + 0.25f * std::sin (i * 0.00004f * k)));
                         const auto id = newId();
                         st.project.takes[id] = { buf, src.sampleRate, src.dry };
-                        if (const int i = st.project.addTakeLayer (*r, 0, k, id); i >= 0) added.push_back (i);
+                        if (const int i = Project::addTakeLayer (*r, 0, k, id); i >= 0) added.push_back (i);
                     }
                     {
                         CompEditor ed (st, st.selRiff, 0);
@@ -516,7 +516,7 @@ public:
                         window->main->showLoopToastForTesting (0, 1 + (int) added.size());
                         save (*window->main, "comp_layers.png");
                     }
-                    for (auto it = added.rbegin(); it != added.rend(); ++it) st.project.removeTrack (*it);
+                    for (auto it = added.rbegin(); it != added.rend(); ++it) Project::removeLayer (*r, *it);
                     st.changed (R_EDITOR | R_RIFFS);
                 }
             }

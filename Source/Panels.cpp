@@ -443,13 +443,13 @@ void AmpPanel::updateReamp()
     const int prev = reampLayer.getSelectedId();
     reampLayer.clear (juce::dontSendNotification);
     int withDry = 0, withoutDry = 0;
-    for (int i = 0; i < st.project.numTracks() && i < (int) r.takes.size(); ++i)
+    for (int i = 0; i < r.numLayers(); ++i)
     {
         const auto& id = r.takes[(size_t) i];
         if (id.isEmpty()) continue;
         auto it = st.project.takes.find (id);
         if (it == st.project.takes.end()) continue;
-        if (it->second.dry != nullptr) { reampLayer.addItem (juce::String (i + 1) + "  " + st.project.tracks[(size_t) i].name.toUpperCase(), i + 1); ++withDry; }
+        if (it->second.dry != nullptr) { reampLayer.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 1); ++withDry; }
         else ++withoutDry;
     }
     if (withDry > 1) reampLayer.addItem ("ALL " + juce::String (withDry) + " LAYERS", kAllLayers);
@@ -480,7 +480,7 @@ void AmpPanel::setHearIt (bool on)
     }
     st.engine.setReampPreview (id - 1);
     if (! st.engine.isPlaying()) st.engine.play (PlayMode::loop, st.selRiff);
-    st.say ("Hearing " + st.project.tracks[(size_t) (id - 1)].name + " through this tone - change it while it plays, then PRINT TONE to keep it");
+    st.say ("Hearing " + st.riff().layerName (id - 1) + " through this tone - change it while it plays, then PRINT TONE to keep it");
 }
 
 void AmpPanel::printTone()
@@ -532,7 +532,7 @@ void AmpPanel::printTone()
                 self.st.project.takes[id] = j.out;
                 r->takes[(size_t) j.track] = id;
                 undo.push_back ({ j.track, j.oldId });
-                names.add (self.st.project.tracks[(size_t) j.track].name);
+                names.add (r->layerName (j.track));
             }
             self.st.changed (R_EDITOR | R_RIFFS);
             self.updateReamp();

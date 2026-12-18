@@ -63,73 +63,102 @@ Riff Project::makeRiff (const juce::String& n, const Riff* like) const
     Riff r; r.id = newId(); r.name = n; r.bars = 4; r.bpm = bpm; r.beatsPerBar = beatsPerBar; r.drums = defaultDrums (beatsPerBar);
     if (like != nullptr)
     {
-        r.mix = like->mix;
+        // its layers, empty, leaving out loop take layers ("Rhythm Take 2" next to "Rhythm")
+        for (int i = 0; i < like->numLayers(); ++i)
+        {
+            const auto& nm = like->names[(size_t) i];
+            const bool takeLayer = nm.contains (" Take ")
+                && std::find (like->names.begin(), like->names.end(), nm.upToLastOccurrenceOf (" Take ", false, false)) != like->names.end();
+            if (takeLayer) continue;
+            r.names.push_back (nm);
+            r.mix.push_back (like->mix[(size_t) i]);
+        }
         r.drumVolume = like->drumVolume; r.drumMute = like->drumMute; r.drumSolo = like->drumSolo;
         r.bassVolume = like->bassVolume; r.bassMute = like->bassMute; r.bassSolo = like->bassSolo;
         r.rack = like->rack;
     }
-    r.takes.resize (tracks.size());
-    r.mix.resize (tracks.size());
+    if (r.names.empty()) { r.names = { "Rhythm 1", "Rhythm 2", "Lead" }; r.mix.assign (3, {}); }
+    r.takes.assign (r.names.size(), {});
+    r.mix.resize (r.names.size());
+    normalise (r);
     return r;
+}
+
+Riff Project::duplicateRiff (const Riff& from, const juce::String& n) const
+{
+    Riff r = from;   // layers, takes (the audio is shared and never changed in place), mix, drums, bass, tone
+    r.id = newId();
+    r.name = n;
+    return r;
+}
+
+void Project::normalise (Riff& r)
+{
+    const size_t n = juce::jlimit<size_t> (1, (size_t) kMaxLayers, juce::jmax (r.names.size(), r.takes.size(), r.mix.size()));
+    r.names.resize (n); r.takes.resize (n); r.mix.resize (n);
+    for (size_t i = 0; i < n; ++i)
+        if (r.names[i].isEmpty()) r.names[i] = "Layer " + juce::String ((int) i + 1);
 }
 
 void Project::normalise()
 {
-    if (tracks.empty()) tracks.push_back ({ "Layer 1" });
-    if ((int) tracks.size() > kMaxTracks) tracks.resize ((size_t) kMaxTracks);
-    for (auto& r : riffs) { r.takes.resize (tracks.size()); r.mix.resize (tracks.size()); }
+    for (auto& r : riffs) normalise (r);
 }
 
-juce::String Project::nextTrackName() const
+juce::String Project::nextLayerName (const Riff& r)
 {
-    for (int n = (int) tracks.size() + 1;; ++n)
+    for (int n = r.numLayers() + 1;; ++n)
     {
         const auto name = "Layer " + juce::String (n);
-        if (std::none_of (tracks.begin(), tracks.end(), [&] (const Track& t) { return t.name == name; })) return name;
+        if (std::find (r.names.begin(), r.names.end(), name) == r.names.end()) return name;
     }
 }
 
-int Project::addTrack (const juce::String& name)
+int Project::addLayer (Riff& r, const juce::String& name)
 {
-    if ((int) tracks.size() >= kMaxTracks) return -1;
-    Track t; t.name = name.isNotEmpty() ? name : nextTrackName();
-    tracks.push_back (t);
-    normalise();
-    return (int) tracks.size() - 1;
+    if (r.numLayers() >= kMaxLayers) return -1;
+    r.names.push_back (name.isNotEmpty() ? name : nextLayerName (r));
+    r.takes.emplace_back();
+    r.mix.emplace_back();
+    return r.numLayers() - 1;
 }
 
-int Project::addTakeLayer (Riff& riff, int fromTrack, int takeNumber, const juce::String& takeId, bool mute)
+int Project::addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute)
 {
-    if (fromTrack < 0 || fromTrack >= numTracks()) return -1;
-    const auto base = tracks[(size_t) fromTrack].name;
+    if (fromLayer < 0 || fromLayer >= riff.numLayers()) return -1;
+    const auto base = riff.names[(size_t) fromLayer];
     auto name = base + " Take " + juce::String (takeNumber);
-    for (int n = 2; std::any_of (tracks.begin(), tracks.end(), [&] (const Track& t) { return t.name == name; }); ++n)
+    for (int n = 2; std::find (riff.names.begin(), riff.names.end(), name) != riff.names.end(); ++n)
         name = base + " Take " + juce::String (takeNumber) + " (" + juce::String (n) + ")";
-    const int i = addTrack (name);
+    const int i = addLayer (riff, name);
     if (i < 0) return -1;
     riff.takes[(size_t) i] = takeId;
     auto& m = riff.mix[(size_t) i];
-    m = riff.mix[(size_t) fromTrack];
+    m = riff.mix[(size_t) fromLayer];
     m.mute = mute; m.solo = false;
     return i;
 }
 
-void Project::removeTrack (int index)
+void Project::removeLayer (Riff& r, int index)
 {
-    if (index < 0 || index >= (int) tracks.size() || tracks.size() <= 1) return;
-    tracks.erase (tracks.begin() + index);
-    for (auto& r : riffs)
-    {
-        if (index < (int) r.takes.size()) r.takes.erase (r.takes.begin() + index);
-        if (index < (int) r.mix.size()) r.mix.erase (r.mix.begin() + index);
-    }
-    normalise();
+    if (index < 0 || index >= r.numLayers() || r.numLayers() <= 1) return;
+    r.names.erase (r.names.begin() + index);
+    r.takes.erase (r.takes.begin() + index);
+    r.mix.erase (r.mix.begin() + index);
+}
+
+juce::StringArray Project::layerNamesInSong() const
+{
+    juce::StringArray out;
+    for (auto& id : songSegments())
+        if (auto* r = findRiff (id))
+            for (auto& n : r->names) out.addIfNotAlreadyThere (n);
+    return out;
 }
 
 Project Project::createDefault()
 {
     Project p;
-    p.tracks = { { "Rhythm 1" }, { "Rhythm 2" }, { "Lead" } };
     p.riffs = { p.makeRiff ("Untitled Riff") };
     p.song.clear();
     return p;
@@ -138,10 +167,12 @@ Project Project::createDefault()
 Project Project::createDemo()
 {
     Project p;
+    Riff layers;
     for (int i = 0; i < 8; ++i)
-        p.tracks.push_back ({ i == 0 ? juce::String ("Rhythm") : i == 1 ? juce::String ("Lead") : "Track " + juce::String (i + 1) });
-    auto verse = p.makeRiff ("Verse");
-    auto chorus = p.makeRiff ("Chorus");
+        layers.names.push_back (i == 0 ? juce::String ("Rhythm") : i == 1 ? juce::String ("Lead") : "Track " + juce::String (i + 1));
+    layers.mix.resize (8);
+    auto verse = p.makeRiff ("Verse", &layers);
+    auto chorus = p.makeRiff ("Chorus", &layers);
     chorus.drums.style = "Hard Rock";
     setPatternFromStyle (chorus.drums, "Hard Rock", p.beatsPerBar * 4);
     p.riffs = { verse, chorus };
@@ -243,7 +274,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
 static juce::var projectToVar (const Project& p, const juce::StringArray* only)
 {
     auto* o = new juce::DynamicObject();
-    o->setProperty ("format", "riffforge"); o->setProperty ("version", 2);
+    o->setProperty ("format", "riffforge"); o->setProperty ("version", 3);   // 3: layers live in each riff (2.4.0)
     o->setProperty ("name", p.name); o->setProperty ("bpm", p.bpm); o->setProperty ("beatsPerBar", p.beatsPerBar);
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
@@ -279,9 +310,30 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         db->setProperty ("volume", r.drumVolume); db->setProperty ("mute", r.drumMute); db->setProperty ("solo", r.drumSolo);
         return juce::var (db);
     };
+    // Versions before 2.4.0 had one list of layers for the whole song ("tracks", with each riff's
+    // "takes" and "mix" in that order). So they can still open the file, it also has that view: every
+    // layer name in the song (the second "Rhythm" in a riff is a different layer from the first).
+    juce::StringArray allKeys, allNames;
+    auto keysOf = [] (const Riff& r)
+    {
+        juce::StringArray keys;
+        for (int i = 0; i < r.numLayers(); ++i)
+        {
+            int seen = 0;
+            for (int k = 0; k < i; ++k) seen += r.names[(size_t) k] == r.names[(size_t) i];
+            keys.add (r.names[(size_t) i] + "\n" + juce::String (seen));
+        }
+        return keys;
+    };
+    for (auto& r : p.riffs)
+    {
+        if (only && ! only->contains (r.id)) continue;
+        const auto keys = keysOf (r);
+        for (int i = 0; i < keys.size(); ++i)
+            if (! allKeys.contains (keys[i])) { allKeys.add (keys[i]); allNames.add (r.names[(size_t) i]); }
+    }
     juce::Array<juce::var> tracks;
-    for (size_t i = 0; i < p.tracks.size(); ++i)
-        tracks.add (mixVar (first != nullptr && i < first->mix.size() ? first->mix[i] : LayerMix(), p.tracks[i].name));
+    for (auto& n : allNames) tracks.add (mixVar (LayerMix(), n));
     o->setProperty ("tracks", tracks);
     if (first != nullptr) o->setProperty ("drumBus", drumBusVar (*first));
     juce::Array<juce::var> riffs;
@@ -292,12 +344,27 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         ro->setProperty ("id", r.id); ro->setProperty ("name", r.name); ro->setProperty ("bars", r.bars); ro->setProperty ("notes", r.notes);
         ro->setProperty ("bpm", r.bpm); ro->setProperty ("beatsPerBar", r.beatsPerBar);
         ro->setProperty ("drums", drumsToVar (r.drums));
-        juce::Array<juce::var> takes;
-        for (auto& t : r.takes) takes.add (t.isEmpty() ? juce::var() : juce::var (t));
-        ro->setProperty ("takes", takes);
-        juce::Array<juce::var> mix;
-        for (auto& m : r.mix) mix.add (mixVar (m, {}));
-        ro->setProperty ("mix", mix);
+        juce::Array<juce::var> layers;
+        for (int i = 0; i < r.numLayers(); ++i)
+        {
+            auto lv = mixVar (r.mix[(size_t) i], r.names[(size_t) i]);
+            lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
+            layers.add (lv);
+        }
+        ro->setProperty ("layers", layers);
+        {   // the view for versions before 2.4.0 (see "tracks" above)
+            juce::Array<juce::var> takes, mix;
+            const auto keys = keysOf (r);
+            for (auto& key : allKeys)
+            {
+                const int i = keys.indexOf (key);
+                takes.add (i < 0 || r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
+                LayerMix m; if (i < 0) m.mute = true;
+                mix.add (mixVar (i < 0 ? m : r.mix[(size_t) i], {}));
+            }
+            ro->setProperty ("takes", takes);
+            ro->setProperty ("mix", mix);
+        }
         ro->setProperty ("drumBus", drumBusVar (r));
         ro->setProperty ("bass", bassToVar (r));
         ro->setProperty ("rack", r.rack.toVar());
@@ -346,6 +413,7 @@ static void projectFromVar (Project& p, const juce::var& v)
 {
     p = Project::createDemo();   // sensible fallbacks for anything the file doesn't specify
     p.riffs.clear(); p.song.clear();
+    p.loadedVersion = (int) v.getProperty ("version", 1);
     p.name = v.getProperty ("name", "Untitled Song").toString();
     p.bpm = juce::jlimit (40, 300, (int) v.getProperty ("bpm", 120));
     p.beatsPerBar = juce::jlimit (2, 7, (int) v.getProperty ("beatsPerBar", 4));
@@ -372,8 +440,10 @@ static void projectFromVar (Project& p, const juce::var& v)
                 p.comps[prop.name.toString()] = pieces;
             }
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
-    if (auto* a = v["tracks"].getArray(); a && ! a->isEmpty())
-        p.tracks.assign ((size_t) juce::jmin (kMaxTracks, a->size()), Track());
+    // Before 2.4.0 the layers were the song's ("tracks"), and each riff had a take and a mix for each
+    std::vector<juce::String> songNames;
+    if (auto* a = v["tracks"].getArray())
+        for (int i = 0; i < a->size(); ++i) songNames.push_back ((*a)[i].getProperty ("name", "Layer " + juce::String (i + 1)).toString());
     // Files before 1.8.8 had one mix, drum lane and tone for the whole song: every riff starts from those.
     auto mixFrom = [] (const juce::var& tv)
     {
@@ -382,14 +452,9 @@ static void projectFromVar (Project& p, const juce::var& v)
         m.mute = tv.getProperty ("mute", false); m.solo = tv.getProperty ("solo", false);
         return m;
     };
-    std::vector<LayerMix> songMix (p.tracks.size());
+    std::vector<LayerMix> songMix (songNames.size());
     if (auto* a = v["tracks"].getArray())
-        for (int i = 0; i < (int) p.tracks.size() && i < a->size(); ++i)
-        {
-            auto tv = (*a)[i];
-            p.tracks[(size_t) i].name = tv.getProperty ("name", p.tracks[(size_t) i].name).toString();
-            songMix[(size_t) i] = mixFrom (tv);
-        }
+        for (int i = 0; i < (int) songNames.size() && i < a->size(); ++i) songMix[(size_t) i] = mixFrom ((*a)[i]);
     auto drumBusInto = [] (Riff& r, const juce::var& db)
     {
         r.drumVolume = (float) (double) db.getProperty ("volume", 0.8);
@@ -408,13 +473,37 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.beatsPerBar = juce::jlimit (2, 7, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
-            r.takes.resize (p.tracks.size());
-            if (auto* t = rv["takes"].getArray())
-                for (int i = 0; i < (int) p.tracks.size() && i < t->size(); ++i)
-                    if (! (*t)[i].isVoid() && (*t)[i].toString().isNotEmpty()) r.takes[(size_t) i] = (*t)[i].toString();
-            r.mix = songMix;
-            if (auto* m = rv["mix"].getArray())
-                for (int i = 0; i < (int) r.mix.size() && i < m->size(); ++i) r.mix[(size_t) i] = mixFrom ((*m)[i]);
+            if (auto* layers = rv["layers"].getArray())
+            {
+                for (auto& lv : *layers)
+                {
+                    if ((int) r.names.size() >= kMaxLayers) break;
+                    r.names.push_back (lv.getProperty ("name", "").toString());
+                    const auto t = lv["take"];
+                    r.takes.push_back (t.isVoid() ? juce::String() : t.toString());
+                    r.mix.push_back (mixFrom (lv));
+                }
+            }
+            else
+            {   // a song from before 2.4.0: the song's layers, converted to the riff's own
+                r.names = songNames;
+                r.takes.assign (songNames.size(), {});
+                if (auto* t = rv["takes"].getArray())
+                    for (int i = 0; i < (int) songNames.size() && i < t->size(); ++i)
+                        if (! (*t)[i].isVoid() && (*t)[i].toString().isNotEmpty()) r.takes[(size_t) i] = (*t)[i].toString();
+                r.mix = songMix;
+                if (auto* m = rv["mix"].getArray())
+                    for (int i = 0; i < (int) r.mix.size() && i < m->size(); ++i) r.mix[(size_t) i] = mixFrom ((*m)[i]);
+                // a riff keeps the layers it has recordings on; a riff with none keeps them all (empty)
+                if (std::any_of (r.takes.begin(), r.takes.end(), [] (auto& t) { return t.isNotEmpty(); }))
+                    for (int i = (int) r.names.size(); --i >= 0;)
+                        if (r.takes[(size_t) i].isEmpty())
+                        {
+                            r.names.erase (r.names.begin() + i); r.takes.erase (r.takes.begin() + i); r.mix.erase (r.mix.begin() + i);
+                        }
+                if ((int) r.names.size() > kMaxLayers) { r.names.resize (kMaxLayers); r.takes.resize (kMaxLayers); r.mix.resize (kMaxLayers); }
+            }
+            Project::normalise (r);
             drumBusInto (r, rv.hasProperty ("drumBus") ? rv["drumBus"] : v["drumBus"]);
             r.rack = rv.hasProperty ("rack") ? RackSettings::fromVar (rv["rack"]) : songRack;
             p.riffs.push_back (r);

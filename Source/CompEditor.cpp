@@ -24,7 +24,7 @@ std::vector<CompEditor::Source> CompEditor::findSources (const AppState& st, con
         if (! fits (takeOf (id))) return;
         out.push_back ({ id, label, {} });
     };
-    const auto base = p.tracks[(size_t) layer].name;
+    const auto base = r->names[(size_t) layer];
     // the layer's own take, or the takes its comp is made of
     if (auto c = p.comps.find (current); c != p.comps.end())
     {
@@ -32,18 +32,18 @@ std::vector<CompEditor::Source> CompEditor::findSources (const AppState& st, con
         for (auto& pc : c->second)
         {
             juce::String label;
-            for (int t = 0; t < (int) r->takes.size() && t < p.numTracks(); ++t) if (r->takes[(size_t) t] == pc.take) label = p.tracks[(size_t) t].name;
+            for (int t = 0; t < (int) r->takes.size() && t < r->numLayers(); ++t) if (r->takes[(size_t) t] == pc.take) label = r->names[(size_t) t];
             add (pc.take, label.isNotEmpty() ? label : base + " (comped take " + juce::String (++n) + ")");
         }
     }
     else add (current, base);
     // the loop takes of this layer ("<layer> Take 2"...), then any other layer of the riff
     for (int pass = 0; pass < 2; ++pass)
-        for (int t = 0; t < (int) r->takes.size() && t < p.numTracks(); ++t)
+        for (int t = 0; t < (int) r->takes.size() && t < r->numLayers(); ++t)
         {
             if (t == layer) continue;
-            const bool isTake = p.tracks[(size_t) t].name.startsWith (base + " Take ");
-            if ((pass == 0) == isTake) add (r->takes[(size_t) t], p.tracks[(size_t) t].name);
+            const bool isTake = r->names[(size_t) t].startsWith (base + " Take ");
+            if ((pass == 0) == isTake) add (r->takes[(size_t) t], r->names[(size_t) t]);
         }
     return out;
 }
@@ -51,11 +51,11 @@ std::vector<CompEditor::Source> CompEditor::findSources (const AppState& st, con
 bool CompEditor::hasTakes (const AppState& st, const juce::String& riffId, int layer)
 {
     const auto* r = st.project.findRiff (riffId);
-    if (r == nullptr || layer < 0 || layer >= (int) r->takes.size() || layer >= st.project.numTracks() || r->takes[(size_t) layer].isEmpty()) return false;
+    if (r == nullptr || layer < 0 || layer >= (int) r->takes.size() || layer >= r->numLayers() || r->takes[(size_t) layer].isEmpty()) return false;
     if (st.project.comps.count (r->takes[(size_t) layer])) return true;
-    const auto base = st.project.tracks[(size_t) layer].name + " Take ";
-    for (int t = 0; t < (int) r->takes.size() && t < st.project.numTracks(); ++t)
-        if (t != layer && r->takes[(size_t) t].isNotEmpty() && st.project.tracks[(size_t) t].name.startsWith (base)) return candidateCount (st, riffId, layer) >= 2;
+    const auto base = r->names[(size_t) layer] + " Take ";
+    for (int t = 0; t < (int) r->takes.size() && t < r->numLayers(); ++t)
+        if (t != layer && r->takes[(size_t) t].isNotEmpty() && r->names[(size_t) t].startsWith (base)) return candidateCount (st, riffId, layer) >= 2;
     return false;
 }
 
@@ -86,7 +86,7 @@ CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), r
     auto* r = st.project.findRiff (riffId);
     jassert (r != nullptr);
     original = r->takes[(size_t) layer];
-    layerName = st.project.tracks[(size_t) layer].name;
+    layerName = r->names[(size_t) layer];
     bars = r->bars; beatsPerBar = r->beatsPerBar;
     sources = findSources (st, riffId, layer, length, sr);
     for (auto& src : sources) src.peaks = peaksOf (*st.project.takes[src.takeId].audio);

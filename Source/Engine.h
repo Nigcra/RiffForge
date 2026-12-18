@@ -49,7 +49,7 @@ struct Snapshot
 
 using ResampleCache = std::map<juce::String, std::pair<double, std::shared_ptr<const juce::AudioBuffer<float>>>>;
 
-// only: -1 full mix, -2 drums only, -3 bass only, >= 0 that track only
+// only: -1 full mix, -2 drums only, -3 bass only, >= 0 one layer name only (an index into Project::layerNamesInSong)
 // player: the loaded downloadable kit to use if the song asks for it (else Black Pearl stands in).
 // drumPluginReady: the song's drum instrument plugin is loaded (else Black Pearl stands in for it).
 std::shared_ptr<Snapshot> buildSnapshot (const Project&, double sampleRate, const std::vector<juce::String>& songSegments,

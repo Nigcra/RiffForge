@@ -74,49 +74,45 @@ struct AppState
 
     void say (const juce::String& m) { if (toast) toast (m, {}, {}); }
 
-    // ---- layers
+    // ---- layers (each riff has its own: these act on the selected riff)
     void addLayer()
     {
         engine.stop();
-        const int i = project.addTrack ({});
-        if (i < 0) { say ("RiffForge supports up to " + juce::String (kMaxTracks) + " layers"); return; }
+        const int i = Project::addLayer (riff());
+        if (i < 0) { say ("A riff can have up to " + juce::String (kMaxLayers) + " layers"); return; }
         armed = i;
         changed (R_EDITOR | R_RIFFS);
     }
 
-    // Removes a whole layer (the track row and its recordings in every riff), with undo.
+    // Removes a layer from the selected riff (with its recording), with undo.
     void deleteLayer (int index, bool confirmIfRecorded = true)
     {
-        if (index < 0 || index >= project.numTracks()) return;
-        if (project.numTracks() <= 1) { say ("A project needs at least one layer"); return; }
-        int recorded = 0;
-        for (auto& r : project.riffs) recorded += index < (int) r.takes.size() && r.takes[(size_t) index].isNotEmpty();
-        const auto name = project.tracks[(size_t) index].name;
-        if (recorded > 0 && confirmIfRecorded)
+        auto& r = riff();
+        if (index < 0 || index >= r.numLayers()) return;
+        if (r.numLayers() <= 1) { say ("A riff needs at least one layer"); return; }
+        const auto name = r.names[(size_t) index];
+        if (r.takes[(size_t) index].isNotEmpty() && confirmIfRecorded)
         {
             juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::QuestionIcon, "Delete layer",
-                "Delete the layer \"" + name + "\" and its recordings in " + juce::String (recorded) + (recorded == 1 ? " riff?" : " riffs?"), "Delete", "Cancel"),
-                [this, index] (int r) { if (r == 1) deleteLayer (index, false); });
+                "Delete the layer \"" + name + "\" and its recording in " + r.name + "?", "Delete", "Cancel"),
+                [this, index] (int res) { if (res == 1) deleteLayer (index, false); });
             return;
         }
         engine.stop();
-        const auto track = project.tracks[(size_t) index];
-        std::map<juce::String, juce::String> column;
-        for (auto& r : project.riffs) column[r.id] = r.takes[(size_t) index];
-        project.removeTrack (index);
-        if (armed >= 0) armed = juce::jlimit (0, project.numTracks() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
+        const auto rid = r.id;
+        const auto take = r.takes[(size_t) index];
+        const auto mix = r.mix[(size_t) index];
+        Project::removeLayer (r, index);
+        if (armed >= 0) armed = juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
-        if (toast) toast ("Deleted layer " + name, "Undo", [this, index, track, column]
+        if (toast) toast ("Deleted layer " + name, "Undo", [this, rid, index, name, take, mix]
         {
-            if (project.numTracks() >= kMaxTracks) return;
-            const int at = juce::jmin (index, project.numTracks());
-            project.tracks.insert (project.tracks.begin() + at, track);
-            for (auto& r : project.riffs)
-            {
-                auto it = column.find (r.id);
-                r.takes.insert (r.takes.begin() + juce::jmin (at, (int) r.takes.size()), it != column.end() ? it->second : juce::String());
-            }
-            project.normalise();
+            auto* rr = project.findRiff (rid);
+            if (rr == nullptr || rr->numLayers() >= kMaxLayers) return;
+            const int at = juce::jmin (index, rr->numLayers());
+            rr->names.insert (rr->names.begin() + at, name);
+            rr->takes.insert (rr->takes.begin() + at, take);
+            rr->mix.insert (rr->mix.begin() + at, mix);
             changed (R_EDITOR | R_RIFFS);
         });
     }

@@ -71,10 +71,10 @@ void AiDrummerBox::fillLayers()
     listen.addItem ("ALL LAYERS", 1);
     const auto& r = st.riff();
     int recorded = 0;
-    for (int i = 0; i < st.project.numTracks() && i < (int) r.takes.size(); ++i)
+    for (int i = 0; i < r.numLayers(); ++i)
         if (r.takes[(size_t) i].isNotEmpty())
         {
-            listen.addItem (juce::String (i + 1) + "  " + st.project.tracks[(size_t) i].name.toUpperCase(), i + 2);
+            listen.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 2);
             ++recorded;
         }
     listen.setSelectedId (1, juce::dontSendNotification);
