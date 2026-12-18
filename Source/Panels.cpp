@@ -807,8 +807,21 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     intensity->slider.setTooltip ("How hard the drummer plays this riff. Turn it down for softer, simpler drums (no ghost notes, 8ths on the hats, "
                            "no open hats or toms); up for louder, busier drums (accents on the beat, fuller hats, a crash on every bar). "
                            "In the middle the pattern plays as written. Double-click to go back to the middle.");
+    variation = std::make_unique<Knob> ("Variation", 0.0, 1.0, 0.1, 0.0, [] (double v)
+    {
+        const int n = (int) std::lround (v * 10.0);
+        return n == 0 ? juce::String ("Off") : juce::String (n);
+    }, Knob::black);
+    variation->slider.setTooltip ("How much each pass of the riff varies, like a real drummer: an extra kick, ghost notes, an open hat, "
+                                  "now and then a little fill. Off: the same every time. The first pass always plays as written.");
     volume = std::make_unique<Knob> ("Volume", 0.0, Riff::maxDrumVolume, 0.01, 0.8, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; }, Knob::black);
-    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &kit, &length, &importBtn, &aiBtn, &room, &roomLevel, swing.get(), intensity.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    partBox.getProperties().set ("lcd", true);
+    for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
+    partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
+                        "a bigger Chorus on the ride, a half-time Bridge, Breakdown hits, a one-bar Fill, or an Ending");
+    partBox.onChange = [this] { if (partBox.getSelectedId() > 0) choosePart (DrumParts::names()[partBox.getSelectedId() - 1]); };
+
     DrumPatterns::get().addChangeListener (this);
     style.setTooltip ("Pick a pattern by genre. Real drummers' grooves (Groove MIDI Dataset) and RiffForge's own; numbers show the tempo they were played at");
     length.getProperties().set ("lcd", true);
@@ -929,6 +942,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     swing->onChange = [this] (double v) { st.riff().drums.swing = (float) v; st.changed (0); };
     volume->onChange = [this] (double v) { st.riff().drumVolume = (float) v; st.changed (0); };
     intensity->onChange = [this] (double v) { st.riff().drums.intensity = (float) v; st.changed (R_EDITOR); };
+    variation->onChange = [this] (double v) { st.riff().drums.variation = (float) v; st.changed (0); };
     // FEEL is how SWING moves the notes, so with SWING at 0 it changed nothing: picking one then
     // turns SWING up so it's heard
     unit.onChange = [this]
@@ -987,7 +1001,15 @@ void DrumPanel::rebuild()
     if (! grid.paged()) grid.firstBar = 0;
     swing->setValue (d.swing);
     intensity->setValue (d.intensity);
+    variation->setValue (d.variation);
     volume->setValue (st.riff().drumVolume);
+    {   // PART: for a session from the library (not an imported, transcribed or edited-from-nothing part)
+        const bool session = d.patternId.isNotEmpty() && DrumPatterns::get().find (d.patternId).has_value();
+        partBox.setEnabled (session);
+        const int at = DrumParts::names().indexOf (d.part.isEmpty() ? juce::String ("Verse") : d.part);
+        if (session) partBox.setSelectedId (at + 1, juce::dontSendNotification);
+        else partBox.setText ("-", juce::dontSendNotification);
+    }
     unit.setSelectedId (d.unit == 8 ? 8 : 16, juce::dontSendNotification);
     crash.setToggleState (d.crashOnStart, juce::dontSendNotification);
     fill.setToggleState (d.fill, juce::dontSendNotification);
@@ -1051,9 +1073,31 @@ void DrumPanel::choosePattern (const DrumPattern& p)
 {
     auto& d = st.riff().drums;
     p.applyTo (d, st.riff().beatsPerBar);
+    d.part = "Verse";   // a new session starts on its Verse (the groove as it is)
     st.changed (R_DRUMS | R_EDITOR);
     if (p.bpm > 0 && std::abs (p.bpm - st.riff().bpm) > 25)
         st.say (p.name + " was played at " + juce::String (p.bpm) + " BPM; this riff is at " + juce::String (st.riff().bpm));
+}
+
+// PART: the session's groove made into another part of the song (DrumParts::make), keeping the
+// riff's INTENSITY, VARIATION and its crash and fill switches
+void DrumPanel::choosePart (const juce::String& part)
+{
+    auto& r = st.riff();
+    auto& d = r.drums;
+    const auto base = DrumPatterns::get().find (d.patternId);
+    if (! base || part == d.part) return;
+    const auto old = d;
+    const auto rid = r.id;
+    const bool edited = d.style == "Custom";
+    DrumParts::make (*base, part).applyTo (d, r.beatsPerBar);
+    d.part = part;
+    st.changed (R_DRUMS | R_EDITOR);
+    if (edited && st.toast)
+        st.toast (part + ": made from " + base->name + " (your edits to the pattern were replaced)", "Undo", [this, rid, old]
+        {
+            if (auto* rr = st.project.findRiff (rid)) { rr->drums = old; st.changed (R_DRUMS | R_EDITOR); }
+        });
 }
 
 void DrumPanel::setLength (int bars)
@@ -1456,6 +1500,7 @@ void DrumPanel::paint (juce::Graphics& g)
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xff2e2a24));
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.15f));
         g.drawText ("KIT", kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+        g.drawText ("FEEL", unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xffd9d0b8));
         g.drawText ("ROOM", room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
     }
@@ -1475,7 +1520,7 @@ void DrumPanel::paint (juce::Graphics& g)
         auto in = sc.reduced (10);
         const auto& d = st.riff().drums;
         g.setColour (Theme::accent); g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-        g.drawFittedText (d.enabled ? d.style : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.55f).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
+        g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.55f).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
         g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.0f));
         g.drawFittedText (patternLine(), in.removeFromTop (16).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
         g.setFont (juce::FontOptions (10.5f));
@@ -1511,8 +1556,8 @@ void DrumPanel::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff1d1b18)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         g.drawText (t, r.withHeight (16).translated (8, 2), juce::Justification::centredLeft);
     };
-    plate (style.getBounds().expanded (8, 0).withTop (style.getY() - 20).withBottom (style.getBottom() + 8), "PATTERN");
-    plate (unit.getBounds().expanded (8, 0).withTop (unit.getY() - 20).withBottom (unit.getBottom() + 8), "FEEL");
+    plate (style.getBounds().expanded (8, 0).withTop (style.getY() - 20).withBottom (style.getBottom() + 8), "SESSION");
+    plate (partBox.getBounds().expanded (8, 0).withTop (partBox.getY() - 20).withBottom (partBox.getBottom() + 8), "PART");
     // display screen
     auto sc = screen().toFloat();
     g.setColour (juce::Colour (0xff141414)); g.fillRoundedRectangle (sc, 5);
@@ -1526,7 +1571,7 @@ void DrumPanel::paint (juce::Graphics& g)
     const auto& d = st.riff().drums;
     g.setColour (juce::Colour (0xff111111));
     g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawFittedText (d.enabled ? d.style : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.5f).reduced (8, 0).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
+    g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.5f).reduced (8, 0).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
     g.setFont (juce::FontOptions (11.5f));
     g.setColour (juce::Colour (0xff444444));
     auto info = in.reduced (8, 0);
@@ -1562,7 +1607,9 @@ void DrumPanel::resized()
     reset.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
     copyAll.setBounds (col.removeFromTop (24)); col.removeFromTop (12);
     crash.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    fill.setBounds (col.removeFromTop (24));
+    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);
+    col.removeFromTop (16);                                   // "FEEL" label
+    unit.setBounds (col.removeFromTop (24));
 
     // above the grid: the pattern's length and importing on the left, the room on the right
     auto tb = toolbar();
@@ -1577,12 +1624,13 @@ void DrumPanel::resized()
     auto inner = f.withTrimmedLeft (40).reduced (8, 0);
     auto left = inner.removeFromLeft (110);
     style.setBounds (left.withSizeKeepingCentre (110, 24).translated (0, -22));
-    unit.setBounds (left.withSizeKeepingCentre (110, 24).translated (0, 30));
+    partBox.setBounds (left.withSizeKeepingCentre (110, 24).translated (0, 30));
     auto sc = screen();
     auto knobs = f.withTrimmedLeft (sc.getRight() - f.getX() + 20).reduced (0, 8);
-    const int slot = juce::jlimit (60, 84, (knobs.getWidth() - 60) / 3), kw = slot - 6;
+    const int slot = juce::jlimit (56, 84, (knobs.getWidth() - 60) / 4), kw = slot - 6;
     swing->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     intensity->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
+    variation->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     volume->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     enabled.setBounds (knobs.removeFromLeft (60).withSizeKeepingCentre (26, 16));
     grid.setBounds (getLocalBounds().withTrimmedLeft (150).reduced (18, 0).withTrimmedTop (toolbar().getBottom() + 8).withTrimmedBottom (14));

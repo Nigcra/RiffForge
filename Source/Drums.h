@@ -27,6 +27,11 @@ inline float stepVelocity (int v) { return v == Step::accent ? 1.0f : v == Step:
 // beat, hats filled in to 8ths, a crash on every bar). In the middle: exactly as written.
 struct PlayedStep { int value = 0; float velocity = 0; };
 PlayedStep playedStep (const DrumPart&, int lane, int k);
+// What the drummer plays at step k of the riff (k: 0 .. riffBars * stepsPerBar - 1), on pass `pass` (it
+// goes up each time a riff starts, in a loop or a song): the pattern at its INTENSITY, the fill on the
+// last bar, the crash where a new riff starts, and VARIATION (each pass a little different, the same
+// way every time it's played or exported). value 0 = nothing; velocity 0..1.
+PlayedStep riffStep (const DrumPart&, int riffBars, int lane, int k, int pass, bool newRiff);
 DrumPart defaultDrums (int beatsPerBar);
 double swingOffset (int step, double stepDur, float swing, int unit);
 

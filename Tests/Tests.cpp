@@ -540,6 +540,64 @@ int main (int argc, char** argv)
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
     }
 
+    // ---- 2.4.0: SESSION + PART, and VARIATION (in the spirit of InstantDrummer)
+    {
+        const auto rock = *DrumPatterns::get().find ("rf:rock");
+        auto lane = [] (const DrumPattern& p, int l) { return PatternText::encode (p.steps[(size_t) l]); };
+        auto hits = [] (const DrumPattern& p, int l) { int n = 0; for (auto v : p.steps[(size_t) l]) n += v != 0; return n; };
+        const auto verse = DrumParts::make (rock, "Verse");
+        CHECK (lane (verse, Lane::kick) == lane (rock, Lane::kick) && lane (verse, Lane::chh) == lane (rock, Lane::chh), "parts: Verse is the groove as it is");
+        const auto chorus = DrumParts::make (rock, "Chorus");
+        CHECK (hits (chorus, Lane::chh) == 0 && hits (chorus, Lane::ride) >= hits (rock, Lane::chh) && chorus.steps[Lane::crash][0] == Step::accent
+               && lane (chorus, Lane::kick) == lane (rock, Lane::kick), "parts: Chorus moves the time to the ride, with a crash on 1");
+        const auto bridge = DrumParts::make (rock, "Bridge");
+        bool halfTime = hits (bridge, Lane::snare) == bridge.bars;
+        for (int b = 0; b < bridge.bars; ++b) halfTime = halfTime && bridge.steps[Lane::snare][(size_t) (b * 16 + 8)] != 0;
+        CHECK (halfTime, "parts: Bridge is half time (the backbeat on 3): " + lane (bridge, Lane::snare));
+        const auto intro = DrumParts::make (rock, "Intro");
+        bool quarters = hits (intro, Lane::chh) > 0;
+        for (int k = 0; k < intro.length(); ++k) quarters = quarters && (intro.steps[Lane::chh][(size_t) k] == 0 || k % 4 == 0);
+        CHECK (quarters && hits (intro, Lane::snare) == 2, "parts: Intro keeps time on quarters, with a pickup at the end");
+        const auto brk = DrumParts::make (rock, "Breakdown");
+        CHECK (hits (brk, Lane::kick) == brk.bars && hits (brk, Lane::crash) == brk.bars && hits (brk, Lane::chh) == 0 && hits (brk, Lane::snare) == 0, "parts: Breakdown is hits on 1");
+        const auto fillPart = DrumParts::make (rock, "Fill");
+        CHECK (fillPart.bars == 1 && fillPart.length() == 16 && hits (fillPart, Lane::snare) >= 4 && hits (fillPart, Lane::tom) == 4, "parts: Fill is one bar into the next riff");
+        const auto ending = DrumParts::make (rock, "Ending");
+        int total = 0; for (int l = 0; l < Lane::count; ++l) total += hits (ending, l);
+        CHECK (ending.bars == 1 && total == 2 && ending.steps[Lane::crash][0] && ending.steps[Lane::kick][0], "parts: Ending is one last hit");
+
+        // VARIATION: off, every pass the same; on, the first pass as written, later passes a little different, the same way every time
+        DrumPart d;
+        rock.applyTo (d, 4);
+        d.crashOnStart = false; d.fill = false;
+        auto pass = [&d] (int n)
+        {
+            juce::String s;
+            for (int k = 0; k < 4 * 16; ++k) for (int l = 0; l < Lane::count; ++l) { const auto h = riffStep (d, 4, l, k, n, false); s << h.value << (int) (h.velocity * 100) << ","; }
+            return s;
+        };
+        juce::String written;
+        for (int k = 0; k < 4 * 16; ++k) for (int l = 0; l < Lane::count; ++l) { const auto h = playedStep (d, l, k % d.length()); written << h.value << (int) (h.velocity * 100) << ","; }
+        CHECK (pass (0) == written && pass (3) == written, "variation: off, every pass plays as written");
+        d.variation = 1.0f;
+        int differ = 0;
+        for (int n = 1; n <= 8; ++n) differ += pass (n) != written;
+        CHECK (pass (0) == written && differ >= 6 && pass (5) == pass (5) && pass (5) != pass (6),
+               "variation: the first pass as written, later ones each a little different (" + juce::String (differ) + " of 8), the same each time");
+        // ... and not too different: the backbeat stays
+        int backbeat = 0;
+        for (int n = 1; n <= 8; ++n) for (int k : { 4, 12, 20, 28 }) backbeat += riffStep (d, 4, Lane::snare, k, n, false).value != 0;
+        CHECK (backbeat == 32, "variation: the backbeat is still there on every pass");
+        // saved with the song
+        Project p = Project::createDemo();
+        p.riffs[0].drums.variation = 0.7f; p.riffs[0].drums.part = "Chorus";
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_parts.riffforge");
+        juce::String err; saveProjectFile (p, f, err);
+        Project q; loadProjectFile (q, f, err);
+        CHECK (std::abs (q.riffs[0].drums.variation - 0.7f) < 1e-4f && q.riffs[0].drums.part == "Chorus", "variation and part: saved with the song");
+        f.deleteFile();
+    }
+
     // ---- 2.4.0: drums from audio - a recording of a rock beat at 110 BPM, after a little silence
     {
         juce::ScopedJuceInitialiser_GUI init;

@@ -28,6 +28,8 @@ struct DrumPart
     int bars = 1;              // the pattern's length: 1, 2 or 4 bars looped through the riff, or the whole riff (up to 64)
     bool wholeRiff = false;    // WHOLE RIFF: the part is as long as its riff, and follows the riff's length
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
+    float variation = 0.0f;    // VARIATION (2.4.0): 0 the same every pass; up to 1, each pass a little different (Drums.h riffStep)
+    juce::String part;         // PART (2.4.0): Intro, Verse, Chorus... of the session (the pattern), made by DrumParts::make; empty = the pattern as it is
     std::array<std::vector<uint8_t>, Lane::count> pattern;  // 16th steps for all its bars (Step::)
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }

@@ -233,6 +233,8 @@ static juce::var drumsToVar (const DrumPart& d)
     o->setProperty ("unit", d.unit); o->setProperty ("crashOnStart", d.crashOnStart); o->setProperty ("fill", d.fill);
     o->setProperty ("patternId", d.patternId); o->setProperty ("genre", d.genre); o->setProperty ("bars", d.bars);
     o->setProperty ("intensity", d.intensity);
+    if (d.variation > 0) o->setProperty ("variation", d.variation);
+    if (d.part.isNotEmpty()) o->setProperty ("part", d.part);
     if (d.wholeRiff) o->setProperty ("wholeRiff", true);
     auto* pat = new juce::DynamicObject();
     for (int l = 0; l < Lane::count; ++l)
@@ -296,6 +298,8 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.bars = juce::jlimit (1, 64, (int) v.getProperty ("bars", 1));
     d.wholeRiff = v.getProperty ("wholeRiff", false);
     d.intensity = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("intensity", 0.5));
+    d.variation = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("variation", 0.0));
+    d.part = v.getProperty ("part", {}).toString();
     d.patternId = v.getProperty ("patternId", {}).toString();
     d.genre = v.getProperty ("genre", {}).toString();
     if (d.patternId.isEmpty() && d.style != "Custom") d.patternId = "rf:" + d.style.toLowerCase().replace (" ", "-");

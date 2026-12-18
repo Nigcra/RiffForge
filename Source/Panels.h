@@ -126,7 +126,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     AppState& st;
     LedToggle enabled;
-    juce::ComboBox style, unit, kit, length, room;
+    juce::ComboBox style, unit, kit, length, room, partBox;   // style: SESSION; partBox: PART (DrumParts)
+    void choosePart (const juce::String& part);
     juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." };
 public:
     void showAiDrummer();   // the AI DRUMMER pop-up (also used for screenshots)
@@ -135,7 +136,7 @@ public:
 private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
-    std::unique_ptr<Knob> swing, intensity, volume;
+    std::unique_ptr<Knob> variation, swing, intensity, volume;
     juce::TextButton crash { "CRASH ON 1" }, fill { "FILL LAST BAR" }, reset { "RESET PATTERN" }, copyAll { "COPY TO ALL RIFFS" };
     juce::TextButton moreKits { "MORE KITS..." };
     juce::TextButton openPlugin { "OPEN" }, notesBtn { "NOTES..." }, testBtn { "TEST SOUND" };

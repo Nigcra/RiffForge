@@ -604,3 +604,98 @@ bool DrumPatterns::renameUser (const juce::String& id, const juce::String& name,
     sendChangeMessage();
     return true;
 }
+
+// ================================================================= PARTs
+namespace DrumParts
+{
+const juce::StringArray& names()
+{
+    static const juce::StringArray n { "Intro", "Verse", "Chorus", "Bridge", "Breakdown", "Fill", "Ending" };
+    return n;
+}
+
+DrumPattern make (const DrumPattern& s, const juce::String& part)
+{
+    DrumPattern p = s;
+    const int spb = s.stepsPerBar(), len = s.length();
+    if (len <= 0 || part.isEmpty() || part == "Verse") return p;
+    auto& st = p.steps;
+    auto count = [&] (int lane) { int n = 0; for (auto v : s.steps[(size_t) lane]) n += v != 0; return n; };
+    // the lane that keeps time: the hats, or the ride when the groove's on it
+    const int time = count (Lane::ride) > count (Lane::chh) ? Lane::ride : Lane::chh;
+    auto clearAll = [&] { for (auto& l : st) std::fill (l.begin(), l.end(), (uint8_t) Step::off); };
+    auto oneBar = [&]
+    {
+        p.bars = 1;
+        for (auto& l : st) l.resize ((size_t) spb);
+    };
+    const int backbeat3 = (s.beats / 2) * 4;   // beat 3 in 4/4 (the half-time backbeat)
+
+    if (part == "Intro")
+    {
+        const auto src = s.steps;
+        clearAll();
+        for (int k = 0; k < len; ++k)
+        {
+            const int i = k % spb;
+            if (i % 4 == 0 && (src[(size_t) time][(size_t) k] || src[Lane::chh][(size_t) k] || src[Lane::ride][(size_t) k])) st[(size_t) time][(size_t) k] = Step::hit;
+            if (i == 0) st[Lane::kick][(size_t) k] = Step::hit;
+        }
+        // a pickup into the riff after it on the last beat
+        if (len >= 4) { st[Lane::snare][(size_t) (len - 2)] = Step::hit; st[Lane::snare][(size_t) (len - 1)] = Step::accent; }
+    }
+    else if (part == "Chorus")
+    {
+        for (int k = 0; k < len; ++k)
+        {
+            const int i = k % spb;
+            // the time moves to the ride (an open hat becomes a ride accent)
+            if (time == Lane::chh)
+            {
+                const auto h = std::max (st[Lane::chh][(size_t) k], st[Lane::ohh][(size_t) k]);
+                if (h) st[Lane::ride][(size_t) k] = st[Lane::ohh][(size_t) k] ? (uint8_t) Step::accent : h;
+                st[Lane::chh][(size_t) k] = st[Lane::ohh][(size_t) k] = Step::off;
+            }
+            if (st[Lane::snare][(size_t) k] == Step::hit && i % 4 == 0) st[Lane::snare][(size_t) k] = Step::accent;
+        }
+        st[Lane::crash][0] = Step::accent;
+        if (p.bars >= 2) st[Lane::crash][(size_t) (len / 2)] = Step::hit;   // and halfway through a longer pattern
+    }
+    else if (part == "Bridge")
+    {
+        const auto src = s.steps;
+        clearAll();
+        for (int k = 0; k < len; ++k)
+        {
+            const int i = k % spb;
+            if (i % 2 == 0 && (src[(size_t) time][(size_t) k] || src[Lane::ohh][(size_t) k] || i % 4 == 0)) st[(size_t) time][(size_t) k] = Step::hit;
+            if (i == backbeat3) st[Lane::snare][(size_t) k] = Step::accent;
+            if (i == 0 || (src[Lane::kick][(size_t) k] && i == backbeat3 + 2)) st[Lane::kick][(size_t) k] = Step::hit;   // 1, and the and-of-3 if the groove has it
+        }
+    }
+    else if (part == "Breakdown")
+    {
+        clearAll();
+        for (int k = 0; k < len; k += spb) { st[Lane::kick][(size_t) k] = Step::accent; st[Lane::crash][(size_t) k] = Step::accent; }
+    }
+    else if (part == "Fill")
+    {
+        oneBar();
+        for (int i = spb / 2; i < spb; ++i)
+        {
+            for (int l = 0; l < Lane::count; ++l) st[(size_t) l][(size_t) i] = Step::off;
+            if (i >= spb - 4) st[Lane::tom][(size_t) i] = i == spb - 1 ? (uint8_t) Step::accent : (uint8_t) Step::hit;
+            else st[Lane::snare][(size_t) i] = (i % 4 == 0) ? (uint8_t) Step::accent : (uint8_t) Step::hit;
+            if (i % 4 == 0) st[Lane::kick][(size_t) i] = Step::hit;
+        }
+    }
+    else if (part == "Ending")
+    {
+        oneBar();
+        clearAll();
+        st[Lane::kick][0] = Step::accent;
+        st[Lane::crash][0] = Step::accent;
+    }
+    return p;
+}
+}

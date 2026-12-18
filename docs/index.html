@@ -227,7 +227,7 @@
   <ol class="steps">
     <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong>, pick your audio interface (on Windows, <a href="#asio">ASIO</a> if your interface has an ASIO driver) and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
     <li><span class="t">Dial in a tone</span>On <strong>AMP RACK</strong>, choose a classic amp, the example NAM capture, or captures from TONE3000. Or add your own amp plugins on <strong>PLUGINS</strong>.</li>
-    <li><span class="t">Pick a beat</span>On <strong>VIRTUAL DRUMMER</strong>, open <strong>PATTERN</strong> and choose a genre and a groove. Set the tempo and length on the left.</li>
+    <li><span class="t">Pick a beat</span>On <strong>VIRTUAL DRUMMER</strong>, open <strong>SESSION</strong> and choose a genre and a groove. Set the tempo and length on the left.</li>
     <li><span class="t">Record</span>Choose a layer with <strong>ARM</strong> (or press <kbd>1</kbd>&ndash;<kbd>9</kbd>) and press the red record button (or <kbd>R</kbd>). RiffForge counts you in, then records one pass of the riff.</li>
     <li><span class="t">Build a song</span>Make more riffs (a verse, a chorus&hellip;), then drag them from the riff bank onto the song timeline at the top and press the song play button.</li>
     <li><span class="t">Export</span>Press <strong>MIX DOWN</strong> to export the song as WAV, FLAC, MP3, Opus, OGG or AAC.</li>
@@ -330,7 +330,7 @@
   <h2>A drummer who never gets tired</h2>
   <div class="split flip">
     <div>
-      <p>Pick a <strong>KIT</strong> for the whole song, then a <strong>PATTERN</strong> for each riff. Two real sampled acoustic kits come built in (Black Pearl and Red Zeppelin), plus the synthesized Classic kit.</p>
+      <p>Pick a <strong>KIT</strong> for the whole song, then a <strong>SESSION</strong> and its <strong>PART</strong> for each riff. Two real sampled acoustic kits come built in (Black Pearl and Red Zeppelin), plus the synthesized Classic kit.</p>
       <h4>Patterns</h4>
       <ul>
         <li><strong>Over 240 patterns sorted by genre:</strong> Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul &amp; R&amp;B, Hip-Hop, Reggae, Latin, World and Dance. The list only shows patterns that fit the riff's time signature.</li>
@@ -350,8 +350,12 @@
     </div>
   </div>
 
+  <h3>Sessions, parts and variation</h3>
+  <p>In the spirit of RiffWorks&rsquo; InstantDrummer, each pattern is a <strong>SESSION</strong> (a drummer playing a style) and <strong>PART</strong> picks the part of the song: a sparse <strong>Intro</strong>, the <strong>Verse</strong> groove (where every session starts), a bigger <strong>Chorus</strong> on the ride with a crash, a half-time <strong>Bridge</strong>, <strong>Breakdown</strong> hits, a one-bar <strong>Fill</strong>, or an <strong>Ending</strong>. They&rsquo;re all made from the session&rsquo;s groove, so they go together.</p>
+  <p><strong>VARIATION</strong> makes each pass of the riff a little different, like a real drummer: an extra kick, ghost notes, an open hat, now and then a little fill. The first pass plays as written, and exports and MIDI match what you hear. <strong>FEEL</strong> (16th swing or 8th shuffle) sits under the crash and fill switches and shapes <strong>SWING</strong>.</p>
+
   <h3>Drums from audio</h3>
-  <p><strong>PATTERN &gt; Drums from audio&hellip;</strong> turns a recording of drums (a drum loop, a drum track, or a groove you recorded in RiffWorks with InstantDrummer) into this riff&rsquo;s drum part. RiffForge works out the tempo and where bar 1 starts, then transcribes it onto the grid, so it plays at any tempo. With enough bars you get the riff as it was played; with fewer, its main groove loops. Save it to My Patterns to use it in other songs. Drums on their own work best.</p>
+  <p><strong>SESSION &gt; Drums from audio&hellip;</strong> turns a recording of drums (a drum loop, a drum track, or a groove you recorded in RiffWorks with InstantDrummer) into this riff&rsquo;s drum part. RiffForge works out the tempo and where bar 1 starts, then transcribes it onto the grid, so it plays at any tempo. With enough bars you get the riff as it was played; with fewer, its main groove loops. Save it to My Patterns to use it in other songs. Drums on their own work best.</p>
 
   <h3>AI Drummer</h3>
   <p>Record a riff, then press <strong>AI DRUMMER&hellip;</strong>. The drummer listens to what you played and writes a drum part that follows it: kicks on your accents, a backbeat, and hats or ride keeping time.</p>
@@ -449,7 +453,7 @@
       <h4>Export</h4>
       <p><strong>MIX DOWN</strong> exports the whole song, or a single riff, as WAV (16 or 24-bit, or 32-bit float), FLAC, MP3, Opus, OGG Vorbis or AAC/M4A. WAV and FLAC keep the sample rate the song was recorded at.</p>
       <p><strong>Stems</strong> are one file per <em>layer name</em>, plus the drums and the Virtual Bassist. &ldquo;Guitar 2&rdquo; in the verse and in the bridge go into one Guitar 2 file, at their places in the song, repeats included. Every stem runs the whole song, with silence where that layer isn&rsquo;t playing, so they line up in Logic, Cubase, Reaper or any other DAW. Name a part the same in every riff and it&rsquo;s one stem. <strong>Dry stems too</strong> adds each layer&rsquo;s clean guitar (before the amp and effects) to re-amp elsewhere.</p>
-      <p><strong>Drums as MIDI too</strong> (or <strong>VIRTUAL DRUMMER &gt; PATTERN &gt; Export the song&rsquo;s drums as MIDI&hellip;</strong>) saves the whole arrangement&rsquo;s drums as a MIDI file, as the Virtual Drummer plays them, with each riff&rsquo;s tempo and time signature and a marker at each riff. Use General MIDI notes for BFD, Superior Drummer, EZdrummer or Addictive Drums, or your drum plugin&rsquo;s notes.</p>
+      <p><strong>Drums as MIDI too</strong> (or <strong>VIRTUAL DRUMMER &gt; SESSION &gt; Export the song&rsquo;s drums as MIDI&hellip;</strong>) saves the whole arrangement&rsquo;s drums as a MIDI file, as the Virtual Drummer plays them, with each riff&rsquo;s tempo and time signature and a marker at each riff. Use General MIDI notes for BFD, Superior Drummer, EZdrummer or Addictive Drums, or your drum plugin&rsquo;s notes.</p>
       <h4>Share a riff with your band</h4>
       <p><strong>EXPORT</strong> in the riff bank saves one riff as a file. A bandmate imports it, adds a part, and sends it back for you to <strong>IMPORT</strong>.</p>
       <h4>Project files</h4>

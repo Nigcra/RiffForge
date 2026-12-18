@@ -302,21 +302,12 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             const int bar = (int) (k / steps), i = (int) (k % steps);
             const juce::int64 e = std::llround (k * stepDur + swingOffset (i, stepDur, d.swing, d.unit));
             if (e < t.pos || e >= t.pos + n) continue;
-            const bool inFill = d.fill && bar == r.bars - 1 && i >= steps - 4;
+            juce::ignoreUnused (bar, patLen);
             for (int lane = 0; lane < Lane::count && ne < 500; ++lane)
             {
-                const auto played = playedStep (d, lane, (int) (k % patLen));   // at this riff's intensity
-                int v = played.value;
-                float vel = played.velocity;
-                if (inFill)
-                {
-                    if (lane == Lane::snare) v = (i % 2 == 0) ? 2 : 1;
-                    else if (lane == Lane::tom) v = i >= steps - 2 ? 2 : 0;
-                    else if (lane != Lane::kick) v = 0;
-                }
-                if (lane == Lane::crash && bar == 0 && i == 0 && d.crashOnStart && t.prevRiff != t.curRiff) v = 2;
-                if (v && (inFill || vel <= 0 || lane == Lane::crash)) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
-                if (v) ev[ne++] = { (int) (e - t.pos), lane, vel, (float) i / (float) steps };
+                // at this riff's intensity, with its fill, crash and VARIATION (the pass: segIndex)
+                const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff);
+                if (hit.value) ev[ne++] = { (int) (e - t.pos), lane, hit.velocity, (float) i / (float) steps };
             }
         }
     }

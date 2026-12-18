@@ -119,3 +119,18 @@ namespace PatternText
     juce::String encode (const std::vector<uint8_t>&);            // . x X g
     std::vector<uint8_t> decode (const juce::String&);
 }
+
+// PART (2.4.0, in the spirit of RiffWorks' InstantDrummer): a pattern is a session, a drummer
+// playing a style, and each session has parts that go together, made from its groove:
+//   Intro      sparse: the time on quarter notes, the kick on 1, no backbeat
+//   Verse      the groove as it is
+//   Chorus     bigger: the hats move to the ride, a crash on 1, the backbeat accented
+//   Bridge     half time: the backbeat on 3, the time on 8ths
+//   Breakdown  hits: kick and crash on 1 of each bar, then space
+//   Fill       one bar: the groove for half a bar, then snare and toms into the next riff
+//   Ending     one bar: a last hit, kick and crash on 1
+namespace DrumParts
+{
+    const juce::StringArray& names();
+    DrumPattern make (const DrumPattern& session, const juce::String& part);
+}

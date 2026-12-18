@@ -108,6 +108,66 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     return { v, vel };
 }
 
+namespace
+{
+    // A number in [0, 1) that's always the same for the same pass, step, lane and purpose (so a
+    // varied pass sounds the same when it's played again, rendered or exported)
+    float chance (int pass, int k, int lane, int salt)
+    {
+        auto h = (juce::uint32) (pass * 73856093) ^ (juce::uint32) (k * 19349663) ^ (juce::uint32) ((lane + 7) * 83492791) ^ (juce::uint32) (salt * 2654435761u);
+        h ^= h >> 16; h *= 0x7feb352d; h ^= h >> 15; h *= 0x846ca68b; h ^= h >> 16;
+        return (float) (h & 0xffffff) / (float) 0x1000000;
+    }
+}
+
+PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass, bool newRiff)
+{
+    const int steps = juce::jmax (1, d.stepsPerBar()), patLen = d.length();
+    if (patLen <= 0) return {};
+    const int bar = k / steps, i = k % steps;
+    const auto played = playedStep (d, lane, k % patLen);
+    int v = played.value;
+    float vel = played.velocity;
+    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - 4;
+    if (inFill)
+    {
+        if (lane == Lane::snare) v = (i % 2 == 0) ? 2 : 1;
+        else if (lane == Lane::tom) v = i >= steps - 2 ? 2 : 0;
+        else if (lane != Lane::kick) v = 0;
+    }
+    if (lane == Lane::crash && k == 0 && d.crashOnStart && newRiff) v = 2;
+
+    // VARIATION: little things a drummer changes from pass to pass. Pass 0 of a riff plays it as
+    // written, so the first time you hear it is the pattern you picked.
+    const float x = juce::jlimit (0.0f, 1.0f, d.variation);
+    bool varied = false;
+    if (x > 0 && ! inFill && pass > 0)
+    {
+        const auto at = [&] (int ln) { return d.pattern[(size_t) ln][(size_t) (k % patLen)] != 0; };
+        // now and then, a short fill into the next pass on the last two 16ths
+        const bool miniFill = ! d.fill && bar == riffBars - 1 && i >= steps - 2 && chance (pass, 0, 99, 1) < 0.3f * x;
+        // the hats open on the last 8th of a bar
+        const bool openHat = ! miniFill && i == steps - 2 && at (Lane::chh) && chance (pass, k, 99, 2) < 0.35f * x;
+        if (miniFill)
+        {
+            if (lane == Lane::snare) { v = i == steps - 1 ? 2 : 1; varied = true; }
+            else if (lane == Lane::tom) { v = i == steps - 1 ? 1 : 0; varied = true; }
+            else if (lane != Lane::kick && lane != Lane::crash) v = 0;
+        }
+        else if (openHat && lane == Lane::chh) v = 0;
+        else if (openHat && lane == Lane::ohh) { v = 1; varied = true; }
+        else if (lane == Lane::snare && ! v && i % 2 == 1 && ! at (Lane::kick)
+                 && (at (Lane::snare) || d.pattern[Lane::snare][(size_t) ((k + 1) % patLen)] != 0)
+                 && chance (pass, k, lane, 3) < 0.15f * x) { v = Step::ghost; varied = true; }   // a ghost note by the backbeat
+        else if (lane == Lane::snare && ! v && i % 2 == 1 && chance (pass, k, lane, 4) < 0.05f * x) { v = Step::ghost; varied = true; }
+        else if (lane == Lane::kick && ! v && i % 2 == 0 && i % 4 != 0 && ! at (Lane::snare) && chance (pass, k, lane, 5) < 0.08f * x) { v = 1; varied = true; }   // an extra kick
+    }
+    if (! v) return {};
+    if (inFill || varied || vel <= 0 || lane == Lane::crash) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
+    if (x > 0 && pass > 0) vel = juce::jlimit (0.05f, 1.0f, vel * (1.0f + (chance (pass, k, lane, 6) - 0.5f) * 0.3f * x));   // a touch of dynamics
+    return { v, vel };
+}
+
 DrumPart defaultDrums (int beatsPerBar)
 {
     DrumPart d;

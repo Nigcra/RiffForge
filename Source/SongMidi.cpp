@@ -16,6 +16,7 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
     double tick = 0;                 // where this riff starts (the riffs' beats are quarter notes: x/4 time)
     int lastBpm = -1, lastBeats = -1, crashes = 0;
     juce::String prevRiff;
+    int pass = 0;   // as the engine counts them (Transport::segIndex), so VARIATION plays the same
     for (auto& id : segs)
     {
         const auto* r = p.findRiff (id);
@@ -29,27 +30,16 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
         // as the engine plays it (Engine.cpp, SongRenderer): the pattern loops through the riff
         if (d.enabled && d.stepsPerBar() == steps && d.length() > 0)
         {
-            const int patLen = d.length();
             const int total = steps * r->bars;
             for (int k = 0; k < total; ++k)
             {
-                const int bar = k / steps, i = k % steps;
+                const int i = k % steps;
                 const double at = tick + k * stepTicks + swingOffset (i, stepTicks, d.swing, d.unit);
-                const bool inFill = d.fill && bar == r->bars - 1 && i >= steps - 4;
                 for (int lane = 0; lane < Lane::count; ++lane)
                 {
-                    const auto played = playedStep (d, lane, k % patLen);
-                    int v = played.value;
-                    float vel = played.velocity;
-                    if (inFill)
-                    {
-                        if (lane == Lane::snare) v = (i % 2 == 0) ? 2 : 1;
-                        else if (lane == Lane::tom) v = i >= steps - 2 ? 2 : 0;
-                        else if (lane != Lane::kick) v = 0;
-                    }
-                    if (lane == Lane::crash && k == 0 && d.crashOnStart && id != prevRiff) v = 2;
-                    if (! v) continue;
-                    if (inFill || vel <= 0 || lane == Lane::crash) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
+                    const auto hit = riffStep (d, r->bars, lane, k, pass, id != prevRiff);
+                    if (! hit.value) continue;
+                    const float vel = hit.velocity;
                     const float barPos = (float) i / (float) steps;
                     int note = -1;
                     switch (lane)
@@ -72,6 +62,7 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
         }
         tick += (double) r->bars * r->beatsPerBar * ticksPerQuarter;
         prevRiff = id;
+        ++pass;
     }
     seq.addEvent (juce::MidiMessage::endOfTrack(), tick);
     seq.sort();
