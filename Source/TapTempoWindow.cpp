@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "TapTempoWindow.h"
+#include "Project.h"
 
-TapTempoPanel::TapTempoPanel (int currentBpm) : current (currentBpm)
+TapTempoPanel::TapTempoPanel (double currentBpm) : current (currentBpm)
 {
     setWantsKeyboardFocus (true);
     useBtn.getProperties().set ("bold", true);
@@ -43,7 +44,7 @@ void TapTempoPanel::updateButtons()
     const bool ok = taps.ready();
     useBtn.setEnabled (ok);
     useBtn.setToggleState (ok, juce::dontSendNotification);   // highlighted once there is a result
-    useBtn.setButtonText (ok ? "USE " + juce::String (newBpm()) + " BPM" : juce::String ("USE NEW TEMPO"));
+    useBtn.setButtonText (ok ? "USE " + Project::bpmText (newBpm()) + " BPM" : juce::String ("USE NEW TEMPO"));
 }
 
 void TapTempoPanel::mouseDown (const juce::MouseEvent& e)
@@ -121,7 +122,7 @@ void TapTempoPanel::paint (juce::Graphics& g)
         const bool ready = taps.ready();
         g.setColour (ready ? hi : Theme::text);
         g.setFont (Skin::mono (54.0f));
-        g.drawText (taps.count() >= 2 ? juce::String (newBpm()) : juce::String ("--"), pr.removeFromTop (pr.getHeight() * 2 / 3), juce::Justification::centredBottom);
+        g.drawText (taps.count() >= 2 ? Project::bpmText (newBpm()) : juce::String ("--"), pr.removeFromTop (pr.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (13.0f));
         juce::String sub = juce::String (juce::CharPointer_UTF8 ("BPM   \xc2\xb7   ")) + juce::String (taps.count()) + (taps.count() == 1 ? " tap" : " taps");
@@ -134,8 +135,8 @@ void TapTempoPanel::paint (juce::Graphics& g)
     auto foot = getLocalBounds().reduced (26, 20).removeFromBottom (78).removeFromTop (28);
     g.setFont (juce::FontOptions (13.5f));
     g.setColour (Theme::muted);
-    juce::String cmp = "Current tempo: " + juce::String (current) + " BPM";
-    if (taps.ready()) cmp << "      New tempo: " << juce::String (newBpm()) << " BPM";
+    juce::String cmp = "Current tempo: " + Project::bpmText (current) + " BPM";
+    if (taps.ready()) cmp << "      New tempo: " << Project::bpmText (newBpm()) << " BPM";
     g.drawText (cmp, foot, juce::Justification::centredLeft);
 }
 

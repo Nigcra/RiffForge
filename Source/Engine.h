@@ -16,7 +16,8 @@ struct RiffSnap
     juce::String id;
     int length = 0;   // samples
     int bars = 4;
-    int bpm = 120, beatsPerBar = 4;
+    double bpm = 120;
+    int beatsPerBar = 4;
     DrumPart drums;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one
@@ -327,7 +328,7 @@ private:
     std::atomic<bool> recActive { false }, recDone { false };
     juce::int64 recPos = 0, recTarget = 0;
     int recTrack = -1;
-    int rackTempo = 0;   // audio thread: tempo last given to the rack (for synced delay)
+    double rackTempo = 0;   // audio thread: tempo last given to the rack (for synced delay)
     juce::String rackRiffId, appliedRackRiff;   // message thread
     int rackRiffIdx = -1;                       // audio thread: the riff whose tone the rack has while playing
     std::atomic<bool> rackFollowsPlayback { false };

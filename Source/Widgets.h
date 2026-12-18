@@ -1021,7 +1021,10 @@ private:
 class LcdNumber : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    LcdNumber (double mn, double mx, double st, std::function<juce::String (double)> fmt = {}) : mnV (mn), mxV (mx), step (st), formatter (std::move (fmt))
+    // typedStep: what a typed value is rounded to; fineStep: a drag, scroll or arrow click with Shift
+    // held (0 = the same as step). The tempo uses 0.01 and 0.1.
+    LcdNumber (double mn, double mx, double st, std::function<juce::String (double)> fmt = {}, double typedStep = 0, double fineStep = 0)
+        : mnV (mn), mxV (mx), step (st), typed (typedStep > 0 ? typedStep : st), fine (fineStep > 0 ? fineStep : st), formatter (std::move (fmt))
     {
         setRepaintsOnMouseActivity (true);
         editor.setVisible (false);
@@ -1029,7 +1032,7 @@ public:
         editor.setFont (Skin::mono (13.0f));
         editor.setColour (juce::TextEditor::textColourId, Theme::lcdText);
         editor.setJustification (juce::Justification::centredLeft);
-        editor.onReturnKey = editor.onFocusLost = [this] { if (editor.isVisible()) { editor.setVisible (false); set (editor.getText().getDoubleValue(), true); } };
+        editor.onReturnKey = editor.onFocusLost = [this] { if (editor.isVisible()) { editor.setVisible (false); set (editor.getText().getDoubleValue(), true, typed); } };
         editor.onEscapeKey = [this] { editor.setVisible (false); };
         addChildComponent (editor);
     }
@@ -1052,7 +1055,8 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         dragStart = value; dragged = false;
-        if (e.x > getWidth() - 16) { set (value + (e.y < getHeight() / 2 ? step : -step), true); arrowClick = true; }
+        const double s = e.mods.isShiftDown() ? fine : step;
+        if (e.x > getWidth() - 16) { set (value + (e.y < getHeight() / 2 ? s : -s), true, s); arrowClick = true; }
         else arrowClick = false;
     }
     void mouseDrag (const juce::MouseEvent& e) override
@@ -1060,24 +1064,33 @@ public:
         if (arrowClick) return;
         const int steps = -e.getDistanceFromDragStartY() / 6;
         if (steps != 0) dragged = true;
-        set (dragStart + steps * step, true);
+        const double s = e.mods.isShiftDown() ? fine : step;
+        set (dragStart + steps * s, true, s);
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         if (e.x > getWidth() - 16) return;
-        editor.setText (juce::String (value, step < 1 ? 1 : 0), false);
+        editor.setText (formatter && typed < step ? formatter (value) : juce::String (value, step < 1 ? 1 : 0), false);
         editor.setVisible (true); editor.grabKeyboardFocus(); editor.selectAll();
     }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { set (value + (w.deltaY > 0 ? step : -step), true); }
-private:
-    void set (double v, bool notify)
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        v = juce::jlimit (mnV, mxV, std::round (v / step) * step);
+        const double s = e.mods.isShiftDown() ? fine : step;
+        set (value + (w.deltaY > 0 ? s : -s), true, s);
+    }
+private:
+    void set (double v, bool notify, double grid = 0)
+    {
+        // Moving by whole steps keeps any finer part (117.25 + 1 = 118.25); a typed value is
+        // rounded to the typed grid.
+        const double g = grid > 0 ? grid : step;
+        v = juce::jlimit (mnV, mxV, std::round (v / typed) * typed);
+        if (g >= step && typed >= step) v = juce::jlimit (mnV, mxV, std::round (v / g) * g);
         if (v == value) return;
         value = v; repaint();
         if (notify && onChange) onChange (v);
     }
-    double value = 0, mnV, mxV, step, dragStart = 0;
+    double value = 0, mnV, mxV, step, typed, fine, dragStart = 0;
     bool dragged = false, arrowClick = false;
     std::function<juce::String (double)> formatter;
     juce::TextEditor editor;

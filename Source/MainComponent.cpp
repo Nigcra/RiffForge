@@ -287,8 +287,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         st.changed (R_RIFFS | R_SONG | R_DRUMS, false);
         if (riffName.hasKeyboardFocus (false)) grabKeyboardFocus();
     };
-    tempo.setTooltip ("Tempo - drag, scroll, or double-click to type");
-    tempo.onChange = [this] (double v) { setBpm ((int) v); };
+    tempo.setTooltip ("Tempo - drag or scroll (hold Shift for 0.1 steps), or double-click to type one like 117.25");
+    tempo.onChange = [this] (double v) { setBpm (v); };
     length.setTooltip ("Riff length in bars");
     length.onChange = [this] (double v) { st.riff().bars = (int) v; fitWholeRiff (st.riff().drums, (int) v); st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
     signature.setTooltip ("Beats per bar");
@@ -1623,9 +1623,9 @@ void MainComponent::deleteRiff()
                                   [doDelete] (int r) { if (r == 1) doDelete(); });
 }
 
-void MainComponent::setBpm (int v)
+void MainComponent::setBpm (double v)
 {
-    v = juce::jlimit (40, 300, v);
+    v = Project::clampBpm (v);
     auto& r = st.riff();
     if (v == r.bpm) return;
     r.bpm = v;
@@ -1918,15 +1918,15 @@ void MainComponent::showTapTempo()
     auto* panel = new TapTempoPanel (st.riff().bpm);
     auto close = [this] { if (auto* w = tapWindow.getComponent()) w->exitModalState (0); };
     panel->onKeep = [close] { close(); };
-    panel->onUse = [this, close] (int bpmValue)
+    panel->onUse = [this, close] (double bpmValue)
     {
         close();
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this), bpmValue]
         {
             if (! sp) return;
-            const int before = sp->st.riff().bpm;
+            const double before = sp->st.riff().bpm;
             sp->setBpm (bpmValue);
-            if (sp->st.riff().bpm != before) sp->st.say ("Tempo set to " + juce::String (bpmValue) + " BPM (was " + juce::String (before) + ")");
+            if (sp->st.riff().bpm != before) sp->st.say ("Tempo set to " + Project::bpmText (bpmValue) + " BPM (was " + Project::bpmText (before) + ")");
             sp->grabKeyboardFocus();
         });
     };

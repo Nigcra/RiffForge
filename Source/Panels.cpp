@@ -1077,7 +1077,7 @@ void DrumPanel::choosePattern (const DrumPattern& p)
     d.part = "Verse";   // a new session starts on its Verse (the groove as it is)
     st.changed (R_DRUMS | R_EDITOR);
     if (p.bpm > 0 && std::abs (p.bpm - st.riff().bpm) > 25)
-        st.say (p.name + " was played at " + juce::String (p.bpm) + " BPM; this riff is at " + juce::String (st.riff().bpm));
+        st.say (p.name + " was played at " + juce::String (p.bpm) + " BPM; this riff is at " + Project::bpmText (st.riff().bpm));
 }
 
 // PART: the session's groove made into another part of the song (DrumParts::make), keeping the
@@ -1197,7 +1197,7 @@ void DrumPanel::saveAsMine()
         auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar);
         p.name = aw->getTextEditorContents ("name").trim();
         p.genre = aw->getComboBoxComponent ("genre")->getText();
-        p.bpm = st.riff().bpm;
+        p.bpm = (int) std::lround (st.riff().bpm);
         juce::String err;
         const auto id = DrumPatterns::get().addUser (p, err);
         if (id.isEmpty()) { st.say (err); return; }
@@ -1246,12 +1246,12 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                         : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, "))
         + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
-    aw->addTextEditor ("bpm", juce::String (detected > 0 ? detected : (double) r.bpm, 1), "Its tempo (BPM)");
+    aw->addTextEditor ("bpm", (detected > 0 ? juce::String (detected, 1) : Project::bpmText (r.bpm)), "Its tempo (BPM)");
     juce::StringArray sigs; for (int b = 1; b <= 16; ++b) sigs.add (juce::String (b) + " / 4");
     aw->addComboBox ("sig", sigs, "Time signature");
     aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, r.beatsPerBar - 1));
     aw->addComboBox ("start", { "At the first hit (" + juce::String (start, 2) + " s in)", "At the very start of the file" }, "Bar 1 starts");
-    aw->addComboBox ("tempo", { "Keep " + r.name + " at " + juce::String (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
+    aw->addComboBox ("tempo", { "Keep " + r.name + " at " + Project::bpmText (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
     aw->addButton ("TRANSCRIBE", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<DrumPanel> (this), aw, f, mono, sr, start] (int res)
@@ -1276,7 +1276,7 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 if (r == nullptr) return;
                 if (! got) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Drums from audio", err); return; }
                 const auto old = r->drums;
-                const int oldBpm = r->bpm;
+                const double oldBpm = r->bpm;
                 auto pat = got->pattern;
                 pat.name = f.getFileNameWithoutExtension();
                 pat.id = "audio:" + juce::String::toHexString (pat.name.hashCode64());
@@ -1286,7 +1286,7 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 d.enabled = true;
                 d.intensity = 0.5f;   // as it was played
                 if (got->wholeRiff) { d.wholeRiff = true; d.crashOnStart = false; fitWholeRiff (d, r->bars); }   // (its crashes are in it)
-                if (setTempo) r->bpm = juce::jlimit (40, 300, (int) std::lround (bpm));
+                if (setTempo) r->bpm = Project::clampBpm (bpm);
                 const auto note = "Drums: transcribed from " + f.getFileName() + ".";
                 if (! r->notes.contains (note)) r->notes = r->notes.isEmpty() ? note : r->notes + "\n" + note;
                 st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT);
@@ -1342,7 +1342,7 @@ void DrumPanel::exportSongMidi()
 void DrumPanel::exportMidi()
 {
     const auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar);
-    auto pat = p; pat.bpm = st.riff().bpm;
+    auto pat = p; pat.bpm = (int) std::lround (st.riff().bpm);
     const auto name = juce::File::createLegalFileName ((st.riff().drums.style == "Custom" ? st.riff().name + " drums" : st.riff().drums.style) + ".mid");
     chooser = std::make_unique<juce::FileChooser> ("Export drum pattern as MIDI", Folders::exports (st.props.getUserSettings()).getChildFile (name), "*.mid");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,

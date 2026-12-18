@@ -177,7 +177,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   - The SCROLL knob pages through the bank when you have more than 18 riffs.
 
 **RIFF RECORDER (main area)**
-- Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type.
+- Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type. Tempos go to 0.01 BPM: type one like 117.25, or hold Shift while you drag or scroll to move in 0.1 steps.
 - **Every riff has its own layers,** like RiffWorks. A layer you add or record in the chorus exists only in the chorus, and a riff can have up to 99. A new song or riff starts with no layers, just the drums and bass, like RiffWorks: press record and your first take makes a layer (or use **+ ADD LAYER** to name one first). **DUPLICATE** copies a riff with its layers and takes. Right-click a layer > **Copy to riff** puts it on the other riff's layer with the same name, or adds one. With more layers than fit, scroll the list (or use the SCROLL knob); **↑ ↓** arm the layer above or below and scroll to it.
   - Songs from before 2.4.0 had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.
 - **Every riff has its own tempo, length and time signature** (1 to 16 beats a bar), so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the tempo, time signature, length and tone of the riff you had selected.
@@ -189,7 +189,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   <img src="docs/screenshots/loop-mute.png" width="230" alt="TAKES set to LOOP, with MUTE next to it"> A pass you stop partway through is dropped, and **Undo** removes the whole session.
 - **Punch-in:** drag across the tape above the layers to choose some beats (they turn red), then record: only those beats of the armed layer are replaced. Click the tape to clear it. See [Comping and punch-in](#comping-and-punch-in).
 - METRONOME, and a yellow **riff notes** pad saved with each riff.
-- **TAP TEMPO** opens a window: click or tap the pad (or press Space) in time with the beat, at least 4 times. It shows the tempo as you go and starts over if you pause for 2 seconds. Choose **USE** to apply it or **KEEP CURRENT** to leave the tempo as it was. Tempo is shared by the whole song.
+- **TAP TEMPO** opens a window: click or tap the pad (or press Space) in time with the beat, at least 4 times. It shows the tempo as you go and starts over if you pause for 2 seconds. Choose **USE** to apply it (to 0.1 BPM) or **KEEP CURRENT** to leave the tempo as it was. It sets the tempo of the riff you're on.
 
   <img src="docs/screenshots/tap-tempo.png" width="360" alt="Tap Tempo window">
 - The tape across the top shows bars and beats with the playhead.
@@ -424,7 +424,7 @@ A progress window shows what it's doing while it works (a few seconds for a song
 ![An imported RiffWorks song: its riffs, layers and timeline, with notes saying where the drums came from](docs/screenshots/riffworks-song.png)
 
 What comes across exactly:
-- every riff, with its name, tempo, length in bars, time signature and notes (riffs at different tempos in one song too)
+- every riff, with its name, exact tempo (fractional tempos like 117.5 BPM too, so riffs loop just as they did), length in bars, time signature and notes (riffs at different tempos in one song too)
 - every riff's own layers, as in RiffWorks: each take (16-bit and 32-bit) with its volume, pan, mute and solo, named from RiffWorks' layer icons ("Rhythm Guitar")
 - duplicated riffs, and the song timeline (a block that plays a riff twice becomes a block with 2 repeats)
 - every time signature: x/4 riffs as they are (1 to 16 beats a bar); others become x/4 riffs exactly as long, because RiffWorks counts its tempo in quarter notes (64 bars of 4/16 become 16 bars of 4/4; 6/8 becomes 3/4; 7/8 or 9/8 count eighths at double the tempo), noted in the riff's notes

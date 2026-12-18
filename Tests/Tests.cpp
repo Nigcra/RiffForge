@@ -1536,6 +1536,37 @@ int main (int argc, char** argv)
                && r2.riffs[1].drums.length() == 12, "each riff's tempo and time signature save and load");
     }
 
+    // 2.4.0: tempos to 0.01 BPM
+    {
+        CHECK (Project::clampBpm (117.504) == 117.5 && Project::clampBpm (93.256) == 93.26 && Project::clampBpm (20) == 40 && Project::clampBpm (999) == 300,
+               "fractional tempo: kept to 0.01 BPM between 40 and 300");
+        CHECK (Project::bpmText (120) == "120" && Project::bpmText (117.5) == "117.5" && Project::bpmText (93.25) == "93.25",
+               "fractional tempo: shown without trailing zeros (" + Project::bpmText (117.5) + ")");
+        Project q = Project::createDemo();
+        q.riffs[0].bpm = 117.25; q.riffs[0].beatsPerBar = 4; q.riffs[0].bars = 4;
+        q.riffs[1].bpm = 120;
+        CHECK (std::abs (q.riffSeconds (q.riffs[0]) - 4 * 4 * 60.0 / 117.25) < 1e-9, "fractional tempo: the riff's length follows it exactly");
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fractempo.riffforge");
+        juce::String err; saveProjectFile (q, f, err);
+        Project r2; loadProjectFile (r2, f, err);
+        CHECK (r2.riffs[0].bpm == 117.25 && r2.riffs[1].bpm == 120, "fractional tempo: saves and loads");
+        juce::String saved;   // (the song file is a zip; its project.json holds the tempos)
+        {
+            juce::ZipFile z (f);
+            if (auto* e = z.getEntry ("project.json"))
+                if (std::unique_ptr<juce::InputStream> s { z.createStreamForEntry (*e) }) saved = s->readEntireStreamAsString();
+        }
+        CHECK (saved.contains ("117.25") && saved.contains ("120") && ! saved.contains ("120.0"), "fractional tempo: a whole tempo is still saved as a whole number");
+        juce::AudioBuffer<float> b;
+        renderOffline (q, { q.riffs[0].id }, -2, 48000, b);
+        CHECK (std::abs (b.getNumSamples() - (4 * 4 * 60.0 / 117.25 + 2.0) * 48000) < 48, "fractional tempo: plays and exports at its exact length");
+        const auto segs = std::vector<juce::String> { q.riffs[0].id };
+        const auto mf = SongMidi::drums (q, segs);
+        double tempoSecs = 0;
+        if (mf.getNumTracks() > 0) for (auto* e : *mf.getTrack (0)) if (e->message.isTempoMetaEvent()) { tempoSecs = e->message.getTempoSecondsPerQuarterNote(); break; }
+        CHECK (std::abs (60.0 / tempoSecs - 117.25) < 0.001, "fractional tempo: the drum MIDI file has it exactly (" + juce::String (60.0 / juce::jmax (1e-9, tempoSecs), 3) + ")");
+    }
+
     // amp rack: every preset processes a guitar-ish signal without blowing up
     for (auto& [name, settings] : factoryPresets())
     {
@@ -3947,6 +3978,29 @@ int main (int argc, char** argv)
                  + p + "riffgain.riffgain\":1.000000\r\n" + rest.replace ("@", p);
         };
         constexpr double sr = 44100;
+        // 2.4.0: a fractional tempo comes across exactly, so the riff loops as long as its audio
+        {
+            RwSong s;
+            const int len = (int) std::llround (2 * 4 * 60.0 / 117.5 * sr);   // 2 bars of 4 at 117.5
+            s.data["riffs/riffF/f0.psi"] = int16Stereo ([] (int i, int) { return 0.2f * std::sin (i * 0.02f); }, len);
+            s.text["riffs/riffF/riffF.rif"] = riffText ("riffF", 120, 2, 4, "@recorder.layer0.fullpath\":\"riffs/riffF/f0.psi\"\r\n").replace ("tempo\":120000", "tempo\":117500");
+            s.text["song.sng"] = "\".app.currentsongname\":\"Frac\"\r\n\".app.lb.rs.edit0.riff\":\"riffF\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"
+                + juce::String (len) + "\r\n\".app.lb.rs.edit0.offset\":0\r\n\"productversion\":\"2.6.7\"\r\n";
+            const auto mb = s.zip();
+            juce::MemoryInputStream in (mb, false);
+            juce::String err;
+            auto im = RiffWorks::importSong (in, "Frac.rws", err);
+            CHECK (im.has_value() && im->project.riffs.size() == 1, "riffworks: a song at 117.5 BPM imports (" + err + ")");
+            if (im && im->project.riffs.size() == 1)
+            {
+                const auto& r = im->project.riffs[0];
+                CHECK (r.bpm == 117.5, "riffworks: a fractional tempo comes across exactly (" + Project::bpmText (r.bpm) + ")");
+                CHECK (std::abs (im->project.riffSeconds (r) * sr - len) < 1.0, "riffworks: the riff is exactly as long as its audio at 117.5 BPM");
+                bool warned = false;
+                for (auto& n : im->notes) warned = warned || n.contains ("loop slightly off");
+                CHECK (! warned, "riffworks: no 'may loop slightly off' note for a tempo that came across exactly");
+            }
+        }
         {
             RwSong s;
             // riff A: 120 BPM, 2 bars of 4 (4 s): a quiet guitar hard left, and a muted float take loud enough to need baking in

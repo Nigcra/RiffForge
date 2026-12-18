@@ -282,7 +282,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
         else
         {   // 7/8, 9/8...: counted in eighths (or 16ths) at double (or 4x) the tempo
             r.tempo *= den / 4.0;
-            r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here at " + juce::String (r.tempo, 1) + " BPM (same length)";
+            r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here at " + Project::bpmText (r.tempo) + " BPM (same length)";
         }
     }
     if (const double sr = get ("transport.samplerate").getDoubleValue(); sr > 1000) r.sampleRate = sr;
@@ -890,9 +890,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     for (auto& id : order)
     {
         auto& rw = riffs[id];
-        const int bpm = juce::jlimit (40, 300, (int) std::lround (rw.tempo));
-        if (std::abs (rw.tempo - bpm) > 0.01)
-            note (rw.title + ": tempo " + juce::String (rw.tempo, 2) + " BPM became " + juce::String (bpm) + " (RiffForge tempos are whole numbers), so it may loop slightly off.");
+        const double bpm = Project::clampBpm (rw.tempo);   // 2.4.0: to 0.01 BPM, so it loops exactly as it did
+        if (std::abs (rw.tempo - bpm) > 0.005)
+            note (rw.title + ": tempo " + juce::String (rw.tempo, 3) + " BPM became " + Project::bpmText (bpm) + " (RiffForge tempos go from 40 to 300 BPM in steps of 0.01), so it may loop slightly off.");
         if (first) { p.bpm = bpm; p.beatsPerBar = rw.beats; first = false; }
         const int pieces = (rw.bars + maxBars - 1) / maxBars;
         if (pieces > 1) note (rw.title + " is " + juce::String (rw.bars) + " bars long, so it's split into " + juce::String (pieces) + " riffs of up to " + juce::String (maxBars) + " bars.");
@@ -989,7 +989,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             // the drums' real level is known (set from the bounce below, when there is one).
             r.drumVolume = 1.1f * rw.drumGain * rw.riffGain;
             if (drumNote.isNotEmpty()) r.notes = r.notes.isEmpty() ? drumNote : r.notes + "\n" + drumNote;
-            log ("RiffForge riff \"" + r.name + "\": " + juce::String (r.bpm) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beatsPerBar) + ", "
+            log ("RiffForge riff \"" + r.name + "\": " + Project::bpmText (r.bpm) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beatsPerBar) + ", "
                  + juce::String (r.numTakes()) + (r.numTakes() == 1 ? " take" : " takes") + ", drums " + (d.enabled ? d.style + " (" + d.patternId + ")" : juce::String ("off")));
             riffIds[id].push_back (r.id);
             p.riffs.push_back (std::move (r));

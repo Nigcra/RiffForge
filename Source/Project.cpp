@@ -223,6 +223,13 @@ Project Project::createDemo()
 }
 
 // ---------------------------------------------------------------- JSON
+// A tempo as saved: a whole number when it is one (so files stay as they were), else to 0.01.
+static juce::var bpmVar (double bpm)
+{
+    const double b = Project::clampBpm (bpm);
+    return b == std::round (b) ? juce::var ((int) b) : juce::var (b);
+}
+
 static juce::var drumsToVar (const DrumPart& d)
 {
     auto* o = new juce::DynamicObject();
@@ -321,7 +328,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("format", "riffforge"); o->setProperty ("version", 3);   // 3: layers live in each riff (2.4.0)
-    o->setProperty ("name", p.name); o->setProperty ("bpm", p.bpm); o->setProperty ("beatsPerBar", p.beatsPerBar);
+    o->setProperty ("name", p.name); o->setProperty ("bpm", bpmVar (p.bpm)); o->setProperty ("beatsPerBar", p.beatsPerBar);
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
@@ -388,7 +395,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (only && ! only->contains (r.id)) continue;
         auto* ro = new juce::DynamicObject();
         ro->setProperty ("id", r.id); ro->setProperty ("name", r.name); ro->setProperty ("bars", r.bars); ro->setProperty ("notes", r.notes);
-        ro->setProperty ("bpm", r.bpm); ro->setProperty ("beatsPerBar", r.beatsPerBar);
+        ro->setProperty ("bpm", bpmVar (r.bpm)); ro->setProperty ("beatsPerBar", r.beatsPerBar);
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
         for (int i = 0; i < r.numLayers(); ++i)
@@ -461,7 +468,7 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.riffs.clear(); p.song.clear();
     p.loadedVersion = (int) v.getProperty ("version", 1);
     p.name = v.getProperty ("name", "Untitled Song").toString();
-    p.bpm = juce::jlimit (40, 300, (int) v.getProperty ("bpm", 120));
+    p.bpm = Project::clampBpm ((double) v.getProperty ("bpm", 120));   // (2.4.0: to 0.01 BPM)
     p.beatsPerBar = juce::jlimit (1, 16, (int) v.getProperty ("beatsPerBar", 4));   // (2.4.0: 1 to 16, for RiffWorks songs; was 2 to 7)
     p.metronome = v.getProperty ("metronome", true);
     // Songs saved before the sampled kits keep the drums they were made with.
@@ -515,7 +522,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.id = rv.getProperty ("id", newId()).toString(); r.name = rv.getProperty ("name", "Riff").toString();
             r.bars = juce::jlimit (1, 64, (int) rv.getProperty ("bars", 4));
             r.notes = rv.getProperty ("notes", "").toString();
-            r.bpm = juce::jlimit (40, 300, (int) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo
+            r.bpm = Project::clampBpm ((double) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo
             r.beatsPerBar = juce::jlimit (1, 16, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);

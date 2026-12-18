@@ -67,7 +67,8 @@ struct Riff
 {
     juce::String id, name;
     int bars = 4;
-    int bpm = 120, beatsPerBar = 4;   // each riff has its own tempo and time signature
+    double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
+    int beatsPerBar = 4;   // and time signature
     juce::String notes;
     DrumPart drums;
     // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always
@@ -119,7 +120,17 @@ struct Project
     juce::String name = "Untitled Song";
     juce::String drumKit = "Black Pearl"; // Virtual Drummer kit for the whole song (see Kits::names)
     juce::String bassInstrument = "Growlybass Lite";   // Virtual Bassist sound for the whole song (see Bass.h)
-    int bpm = 120, beatsPerBar = 4;       // defaults for new riffs (and for files saved before riffs had their own)
+    double bpm = 120;                     // defaults for new riffs (and for files saved before riffs had their own)
+    int beatsPerBar = 4;
+    // Tempos are kept to 0.01 BPM, between 40 and 300.
+    static double clampBpm (double v) { return juce::jlimit (40.0, 300.0, std::round (v * 100.0) / 100.0); }
+    // "120", "117.5" or "93.25": no trailing zeros.
+    static juce::String bpmText (double v)
+    {
+        auto s = juce::String (clampBpm (v), 2);
+        if (s.containsChar ('.')) s = s.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        return s;
+    }
     bool metronome = true;
     int countInBars = 1;         // LEAD IN: 0 (none) to 4 bars of count-in before recording
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer

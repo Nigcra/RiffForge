@@ -11,9 +11,9 @@
 class TapTempoPanel : public juce::Component, private juce::Timer
 {
 public:
-    explicit TapTempoPanel (int currentBpm);
+    explicit TapTempoPanel (double currentBpm);
 
-    std::function<void (int newBpm)> onUse;
+    std::function<void (double newBpm)> onUse;
     std::function<void()> onKeep;
 
     void paint (juce::Graphics&) override;
@@ -28,9 +28,10 @@ private:
     void timerCallback() override;
     void registerTap (double ms);
     void updateButtons();
-    int newBpm() const { return juce::jlimit (40, 300, (int) std::lround (taps.bpm())); }
+    // To 0.1 BPM: taps are steady enough for that, not for 0.01.
+    double newBpm() const { return juce::jlimit (40.0, 300.0, std::round (taps.bpm() * 10.0) / 10.0); }
 
-    int current;
+    double current;
     TapTempo taps;
     float flash = 0;
     juce::Rectangle<int> pad;

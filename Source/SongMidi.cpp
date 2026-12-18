@@ -14,14 +14,15 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
     juce::MidiMessageSequence seq;
     seq.addEvent (juce::MidiMessage::textMetaEvent (3, "Drums"), 0);   // track name
     double tick = 0;                 // where this riff starts (the riffs' beats are quarter notes: x/4 time)
-    int lastBpm = -1, lastBeats = -1, crashes = 0;
+    double lastBpm = -1;
+    int lastBeats = -1, crashes = 0;
     juce::String prevRiff;
     int pass = 0;   // as the engine counts them (Transport::segIndex), so VARIATION plays the same
     for (auto& id : segs)
     {
         const auto* r = p.findRiff (id);
         if (r == nullptr) continue;
-        if (r->bpm != lastBpm) { seq.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1, r->bpm))), tick); lastBpm = r->bpm; }
+        if (r->bpm != lastBpm) { seq.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, r->bpm))), tick); lastBpm = r->bpm; }
         if (r->beatsPerBar != lastBeats) { seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (r->beatsPerBar, 4), tick); lastBeats = r->beatsPerBar; }
         if (id != prevRiff) seq.addEvent (juce::MidiMessage::textMetaEvent (6, r->name), tick);   // a marker where each riff starts
         const int steps = r->beatsPerBar * 4;
