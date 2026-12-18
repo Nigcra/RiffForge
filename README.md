@@ -100,7 +100,7 @@ Turn the launch check on or off under **SETTINGS → App updates**, or in the up
 RiffForge has to be able to write to the folder it's installed in. On macOS, keep RiffForge.app in your Applications folder; when it runs from Downloads or a disk image, macOS gives it a read-only copy. If RiffForge can't replace itself, the update window says why and offers the download page instead. On Linux, updates work for the AppImage and the zip build, and use `curl` or `wget`.
 
 ## Features
-- **Riff workflow:** each riff loops over up to 16 layers. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), **take comping** (build one layer from the best parts of several takes), **punch-in** (re-record just a few beats), undo, and notes per riff. See [Comping and punch-in](#comping-and-punch-in).
+- **Riff workflow:** each riff has its own layers, like RiffWorks: up to 99 of them, looping together. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), **take comping** (build one layer from the best parts of several takes), **punch-in** (re-record just a few beats), undo, and notes per riff. See [Comping and punch-in](#comping-and-punch-in).
 - **Re-amping:** every take keeps your dry guitar, so you can change its tone after recording: hear the take through a new amp, capture or plugin while it loops, then print it. See [Re-amping](#re-amping).
 - **Foot switch:** record, play and switch riffs hands-free with a MIDI foot switch or controller (or a keyboard's sustain pedal). Page-turner pedals that act like a keyboard work too. See [Foot switch](#foot-switch).
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
@@ -109,7 +109,8 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Virtual Drummer:** two real, sampled acoustic kits (**Black Pearl** and **Red Zeppelin**, from Glen MacArthur's AVL Drumkits) with five velocity layers per drum, plus the original synthesized **Classic** kit. Five bigger kits are free optional downloads: the **Muldjord Kit**, the **Salamander Drumkit**, the **DRS Kit**, and two metal kits, the **Black Freitag Kit** and the **Crocell Kit** (see [Downloadable drum kits](#downloadable-drum-kits)). Includes **over 240 drum patterns sorted by genre** (32 of them Metal) (Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul & R&B, Hip-Hop, Reggae, Latin, World and Dance), from real drummers' grooves and RiffForge's own, plus **your own MIDI drum patterns**, and an **AI Drummer** that listens to your riff and writes a part that follows it (see [AI Drummer](#ai-drummer)). Also a **ROOM** to play in (from a tight booth or a ringing garage to a studio live room, a club or an arena), an **INTENSITY** knob for how hard the drummer plays, a step editor with ghost notes and 1, 2 or 4-bar patterns (or the whole riff), swing, crash on beat one, a fill on the last bar, and a metronome. See [Drum patterns](#drum-patterns). Hits vary slightly the way a real drummer's do, and the closed hi-hat cuts off a ringing open one.
 - **Virtual Bassist:** a bass player who listens to your riff and plays along. It hears the riff's notes and chords (single notes, power chords and open chords, clean or distorted) and writes a bass line in a style: **Follow the riff**, **Root eighths**, **Lock to the kick**, **Long notes** or **Groove**. It has its own lane under the drums, a note roll you can edit, and MIDI export. It plays a real sampled bass: Growlybass Lite is built in, and two bigger basses are free downloads, including a 5-string for drop-tuned metal (see [Virtual Bassist](#virtual-bassist)).
 - **Low latency:** ASIO (built into the Windows download), WASAPI exclusive mode, CoreAudio and ALSA/JACK. Takes are automatically shifted to make up for driver, amp and plugin latency.
-- **Export:** WAV (24/16-bit), FLAC, MP3, Opus, OGG Vorbis and AAC/M4A (AAC on Windows and macOS), for full songs or single riffs, with optional per-layer stems.
+- **Export:** WAV (16 or 24-bit, or 32-bit float), FLAC, MP3, Opus, OGG Vorbis and AAC/M4A (AAC on Windows and macOS), for full songs or single riffs. WAV and FLAC keep the sample rate the song was recorded at. **Stems** are one full-length file per layer name, lined up with the song (see [Stems](#stems)), and can include the **dry** clean guitar for re-amping elsewhere.
+- **Crash recovery:** while a song has unsaved changes, RiffForge keeps a copy every minute. If it doesn't close properly, it offers to bring the work back the next time it starts.
 - **Sharing:** export a single riff file for a bandmate to add a part to, then import it back.
 - **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
@@ -177,8 +178,10 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **RIFF RECORDER (main area)**
 - Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type.
-- **Every riff has its own tempo, length and time signature,** so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the settings of the riff you had selected.
-- **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) and **COPY TO ALL RIFFS** (on AMP RACK) copy this riff's settings to every riff when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
+- **Every riff has its own layers,** like RiffWorks. A layer you add or record in the chorus exists only in the chorus, and a riff can have up to 99. A new riff starts empty, with one layer to record on; **DUPLICATE** copies a riff with its layers and takes. Right-click a layer > **Copy to riff** puts it on the other riff's layer with the same name, or adds one. With more layers than fit, scroll the list (or use the SCROLL knob); **↑ ↓** arm the layer above or below and scroll to it.
+  - Songs from before 2.4.0 had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.
+- **Every riff has its own tempo, length and time signature,** so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the tempo, time signature, length and tone of the riff you had selected.
+- **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) gives every riff's layers the mix of this riff's layer with the same name, and **COPY TO ALL RIFFS** (on AMP RACK) copies this riff's tone to every riff, when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
 - **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
 - **ARM:** which layer records next. Click an armed layer's **R** button again (or press its number again) to disarm it, or pick **NONE**.
 - **TAKES:** **SINGLE** records one pass of the riff. **LOOP** keeps the riff going and records pass after pass until you press stop. Take 1 goes on the armed layer, and each take after it gets a new layer ("Rhythm Take 2", "Rhythm Take 3"...) with the same volume and pan. With **MUTE** lit (next to TAKES), the extra layers are muted so they don't all play at once: solo one to hear it, and keep or delete whichever you like. With **MUTE** off, nothing is muted: you hear every take so far while you record the next, which is handy for stacking parts. You can flip **MUTE** any time, even mid-session: the takes recorded so far are muted or unmuted along with the ones to come (key **H**, or a foot switch).
@@ -212,7 +215,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - Input on/off and the input channel, with an input LED meter.
 - The guitar button turns monitoring on and off.
 - CLICK sets metronome volume. GAIN sets input gain.
-- LEVELS shows the output meter.
+- LEVELS shows the output meter. **LOAD** shows how hard the audio is working, green to red. If it stays near the top while you play, or your audio driver reports dropouts, RiffForge suggests what helps: a bigger buffer in SETTINGS, plugging in a laptop, or turning off amps and effects you aren't using. SETTINGS also shows how much memory the song's audio uses.
 
 **Getting started**
 1. **Settings:** pick your interface and a buffer of 64–256 samples, then turn **INPUT** on (use headphones).
@@ -222,9 +225,16 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
-**Keyboard:** Space = play/stop · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
+**Keyboard:** Space = play/stop · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
 
 **If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
+
+### Stems
+**MIX DOWN** > *Also export stems* writes one file per **layer name**, plus the drums (and the bass, when the Virtual Bassist plays). "Guitar 2" in the verse and "Guitar 2" in the bridge go into one Guitar 2 file, at their places in the song, repeats included. Every stem runs the whole song, with silence where that layer isn't playing, so they line up when you drop them into Logic, Cubase, Reaper or any other DAW. Name a part the same in every riff and it's one stem.
+
+*Dry stems too* adds each layer's clean guitar as you played it (before the amp and effects), at full volume in the centre, to re-amp in another program. Takes recorded before RiffForge 2.2, and RiffWorks imports, don't have a clean guitar.
+
+WAV and FLAC keep the sample rate the song was recorded at, and **WAV 32-bit float** keeps every sample exactly as it was mixed.
 
 ### Re-amping
 Every take you record keeps your **dry guitar**: the signal as it came in, before the AMP RACK and PLUGINS. So a take's tone isn't final; you can change it any time, like re-amping in a studio.
@@ -387,6 +397,8 @@ A progress window shows what it's doing while it works (a few seconds for a song
 
 **Lots of songs?** In the start window, click **IMPORT FROM RIFFWORKS...** and choose **A folder of songs...**, or drop the folder onto the RiffForge window. Every `.rws` in it (and in its subfolders) is saved as a RiffForge song in RiffForge's projects folder, under *From RiffWorks*, with one summary at the end and one import log for them all.
 
+**Moving a whole archive to a DAW?** Import the songs, then **MIX DOWN** with stems: layers with the same name across the riffs become one full-length file each, lined up with the song (see [Stems](#stems)).
+
 **Riffs on their own.** RiffWorks could also export a single riff (`.rwr`). OPEN one to get a song with just that riff, or use **IMPORT** in the riff bank to add it to the song you have open (that works for `.rws` songs too, if you only want some of their riffs).
 
 ![The summary after importing a RiffWorks song](docs/screenshots/riffworks-import.png)
@@ -395,7 +407,7 @@ A progress window shows what it's doing while it works (a few seconds for a song
 
 What comes across exactly:
 - every riff, with its name, tempo, length in bars, time signature and notes (riffs at different tempos in one song too)
-- every layer's take (16-bit and 32-bit), with its volume, pan, mute and solo. Layer 1 of each riff becomes RiffForge's layer 1, and so on, named from RiffWorks' layer icons ("Rhythm Guitar")
+- every riff's own layers, as in RiffWorks: each take (16-bit and 32-bit) with its volume, pan, mute and solo, named from RiffWorks' layer icons ("Rhythm Guitar")
 - duplicated riffs, and the song timeline (a block that plays a riff twice becomes a block with 2 repeats)
 
 **The drums.** RiffWorks doesn't save InstantDrummer's audio in a song, only which drummer and part played and how hard. So:
@@ -419,7 +431,7 @@ Some things work a little differently. RiffWorks' own effect settings aren't in 
 RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.
 
 ## Project files
-`.riffforge` files are zip archives containing `project.json` plus each take as 24-bit stereo FLAC (and its dry guitar, for re-amping, as mono FLAC), so they're small and portable. A comped take's pieces are listed in `project.json`, and the takes they come from are kept in the file. Plugin settings are saved inside the project. If a project uses a plugin that isn't installed on the current computer, RiffForge tells you which one is missing and keeps going without it.
+`.riffforge` files are zip archives containing `project.json` (format 3 since 2.4.0: each riff lists its own layers, and a song-wide view is kept for older versions) plus each take as 24-bit stereo FLAC (and its dry guitar, for re-amping, as mono FLAC), so they're small and portable. A comped take's pieces are listed in `project.json`, and the takes they come from are kept in the file. Plugin settings are saved inside the project. If a project uses a plugin that isn't installed on the current computer, RiffForge tells you which one is missing and keeps going without it.
 
 ## Tests
 ```bash

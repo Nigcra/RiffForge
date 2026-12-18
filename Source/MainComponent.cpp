@@ -2614,6 +2614,9 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
             if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; })
                 && renderOffline (*proj, segs, -2, sr, buf))
             { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Drums" + ext), 0); ++files; }
+            if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->bass.enabled && ! r->bass.notes.empty(); })
+                && renderOffline (*proj, segs, -3, sr, buf))
+            { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Virtual Bassist" + ext), 0); ++files; }
         }
         juce::MessageManager::callAsync ([sp, ok, files, target, error]
         {

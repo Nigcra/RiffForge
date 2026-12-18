@@ -198,13 +198,13 @@
   <h2>Everything you need to get a riff down before it gets away</h2>
   <p class="intro">RiffForge is inspired by the classic riff-based recording workflow of RiffWorks, rebuilt from scratch as a modern native app. You record short riffs, stack layers on each one, then arrange them into a song.</p>
   <div class="cards">
-    <div class="card"><h3><span class="ic">&#9679;</span>Riffs and layers</h3><p>Each riff loops with up to 16 layers. Each riff has its own tempo, length, time signature, mix and tone.</p></div>
+    <div class="card"><h3><span class="ic">&#9679;</span>Riffs and layers</h3><p>Each riff has its own layers, like RiffWorks: up to 99 of them. Each riff has its own tempo, length, time signature, mix and tone.</p></div>
     <div class="card"><h3><span class="ic">&#9998;</span>Takes, comps and punch-in</h3><p>Record take after take, build one layer from the best bars of each, or punch in to fix just a few beats.</p></div>
     <div class="card"><h3><span class="ic">&#8635;</span>Re-amping</h3><p>Every take keeps your clean guitar, so you can change its amp, capture or effects after you've recorded it.</p></div>
     <div class="card"><h3><span class="ic">&#9835;</span>Virtual Drummer</h3><p>Real sampled kits, over 240 patterns sorted by genre, rooms to play in, your own MIDI grooves, and an AI Drummer that follows your riff.</p></div>
     <div class="card"><h3><span class="ic">&#119074;</span>Virtual Bassist</h3><p>Listens to your riff, hears its notes and chords, and writes a bass line in the style you pick, played on a real sampled bass.</p></div>
     <div class="card"><h3><span class="ic">&#9889;</span>Amp Rack</h3><p>NAM and NAM2 amp captures, cab IRs, four classic amps, and effects. Browse and download tones from TONE3000 without leaving the app.</p></div>
-    <div class="card"><h3><span class="ic">&#9776;</span>Song timeline</h3><p>Drag riffs onto the timeline, set repeats, and export to WAV, FLAC, MP3, Opus, OGG or AAC, with stems if you want them.</p></div>
+    <div class="card"><h3><span class="ic">&#9776;</span>Song timeline</h3><p>Drag riffs onto the timeline, set repeats, and export to WAV, FLAC, MP3, Opus, OGG or AAC, with full-length stems by layer name if you want them.</p></div>
     <div class="card"><h3><span class="ic">&#10024;</span>Make it yours</h3><p>Seventeen themes (nine animated), glass and frosted panels, an adjustable glow, VST3 and AU plugins, a built-in tuner, and foot switch control.</p></div>
   </div>
 </section>
@@ -267,7 +267,7 @@
       <figure><img src="screenshots/layers.png" alt="The LAYERS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>LAYERS: each layer has mute, solo, volume and pan, and its own lane. The drums and the bass have lanes too.</figcaption></figure>
     </div>
   </div>
-  <div class="note"><strong>Each riff is self-contained.</strong> Every riff has its own tempo, length, time signature, layer mix, drum pattern, bass line and amp tone. So a song can go from a 4/4 verse at 120 BPM to a 3/4 bridge at 150, with the guitar panned left in one and right in the other. <strong>MIX TO ALL RIFFS</strong> and <strong>COPY TO ALL RIFFS</strong> copy a riff's settings to every riff when you want them the same.</div>
+  <div class="note"><strong>Each riff is self-contained, like in RiffWorks.</strong> Every riff has its own layers (up to 99), tempo, length, time signature, mix, drum pattern, bass line and amp tone. A layer you add or record in the chorus exists only in the chorus, and a new riff starts empty, with one layer to record on. <strong>DUPLICATE</strong> copies a riff with its layers and takes. So a song can go from a 4/4 verse at 120 BPM to a 3/4 bridge at 150, with the guitar panned left in one and right in the other. <strong>MIX TO ALL RIFFS</strong> gives every riff's layers the mix of this riff's layer with the same name, and <strong>COPY TO ALL RIFFS</strong> copies its tone, when you want them the same.<br><br><strong>Songs from before 2.4.0</strong> had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.</div>
 </section>
 
 <section id="recording">
@@ -444,7 +444,8 @@
         <li><strong>Double-click</strong> a block to play the song from there.</li>
       </ul>
       <h4>Export</h4>
-      <p><strong>MIX DOWN</strong> exports the whole song, or a single riff, as WAV (24 or 16-bit), FLAC, MP3, Opus, OGG Vorbis or AAC/M4A. You can also export stems: one file per layer, plus the drums.</p>
+      <p><strong>MIX DOWN</strong> exports the whole song, or a single riff, as WAV (16 or 24-bit, or 32-bit float), FLAC, MP3, Opus, OGG Vorbis or AAC/M4A. WAV and FLAC keep the sample rate the song was recorded at.</p>
+      <p><strong>Stems</strong> are one file per <em>layer name</em>, plus the drums and the Virtual Bassist. &ldquo;Guitar 2&rdquo; in the verse and in the bridge go into one Guitar 2 file, at their places in the song, repeats included. Every stem runs the whole song, with silence where that layer isn&rsquo;t playing, so they line up in Logic, Cubase, Reaper or any other DAW. Name a part the same in every riff and it&rsquo;s one stem. <strong>Dry stems too</strong> adds each layer&rsquo;s clean guitar (before the amp and effects) to re-amp elsewhere.</p>
       <h4>Share a riff with your band</h4>
       <p><strong>EXPORT</strong> in the riff bank saves one riff as a file. A bandmate imports it, adds a part, and sends it back for you to <strong>IMPORT</strong>.</p>
       <h4>Project files</h4>
@@ -536,6 +537,7 @@
       <h4>Audio device</h4>
       <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>ASIO</strong> and your interface&rsquo;s ASIO driver for the lowest latency; <strong>Control Panel</strong> opens the driver&rsquo;s own settings.</p>
       <p><strong>ASIO needs your interface&rsquo;s ASIO driver.</strong> An interface only shows up under ASIO once its maker&rsquo;s driver is installed (the iRig HD 2, for example, needs IK Multimedia&rsquo;s iRig ASIO driver). No ASIO driver? Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong>. See <a href="#asio">ASIO on Windows</a>.</p>
+      <p>Under the audio device, RiffForge shows the round-trip latency and how much memory the song&rsquo;s audio is using.</p>
       <h4>Guitar input</h4>
       <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
       <h4>Foot switch</h4>
@@ -565,6 +567,7 @@
     <tr><td><kbd>C</kbd></td><td>Comp the armed layer (COMP TAKES)</td></tr>
     <tr><td><kbd>H</kbd></td><td>Mute or hear loop takes (TAKES: LOOP), even while recording</td></tr>
     <tr><td><kbd>1</kbd> &ndash; <kbd>9</kbd></td><td>Arm a layer (press its number again to disarm it)</td></tr>
+    <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Arm the layer above or below, and scroll to it (for layers past 9)</td></tr>
     <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd> / <kbd>Page Up</kbd> <kbd>Page Down</kbd></td><td>Previous or next riff (page-turner pedals send these)</td></tr>
     <tr><td><kbd>Delete</kbd></td><td>Delete the armed layer (on the LAYERS tab)</td></tr>
     <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>N</kbd> / <kbd>O</kbd> / <kbd>S</kbd></td><td>New, open, save</td></tr>
@@ -603,7 +606,10 @@
     <p>Yes, for takes recorded with RiffForge 2.2 or later: they keep your clean guitar. Use the <a href="#tone">RE-AMP</a> strip on AMP RACK to hear the take through a new tone, then print it. Older takes don't have a clean guitar to re-amp.</p>
   </details>
   <details><summary>Recording stutters</summary>
-    <p>Try a slightly bigger buffer (256 samples), switch to a still theme, or bypass heavy plugins while you record.</p>
+    <p>Watch <strong>LOAD</strong> at the bottom right: it shows how hard the audio is working, green to red. Near the top, try a bigger buffer (256 or 512 samples), plug in a laptop, switch to a still theme, or bypass heavy plugins and amps you aren&rsquo;t using. RiffForge suggests this itself when the load stays high or your driver reports dropouts.</p>
+  </details>
+  <details><summary>RiffForge closed unexpectedly. Is my work lost?</summary>
+    <p>Probably not. While a song has unsaved changes, RiffForge keeps a copy every minute. The next time it starts, it asks whether to recover your work. Choose <strong>Recover</strong>, then save the song to keep it.</p>
   </details>
   <details><summary>How do I report a bug?</summary>
     <p>Come to the <a href="https://discord.gg/MGCbetZPn8">RiffForge Discord</a> or open an issue on <a href="https://github.com/WebDevHero2010/RiffForge/issues">GitHub</a>. For audio device problems, switch on the <a href="#settings">diagnostic log</a> first, reproduce the problem, and attach the log file.</p>
