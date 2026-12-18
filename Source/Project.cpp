@@ -162,6 +162,33 @@ juce::int64 Project::audioBytes() const
     return n;
 }
 
+double Project::nativeRate() const
+{
+    std::map<int, int> count;
+    for (auto& id : takesUsed())
+        if (auto t = takes.find (id); t != takes.end() && t->second.audio && t->second.sampleRate > 0) ++count[(int) std::lround (t->second.sampleRate)];
+    int best = 48000, n = 0;
+    for (auto [rate, c] : count) if (c > n) { best = rate; n = c; }
+    return (double) best;
+}
+
+Project Project::withDryTakes() const
+{
+    Project p = *this;
+    for (auto it = p.takes.begin(); it != p.takes.end();)
+    {
+        auto& t = it->second;
+        if (t.dry == nullptr) { it = p.takes.erase (it); continue; }
+        auto st = std::make_shared<juce::AudioBuffer<float>> (2, t.dry->getNumSamples());
+        for (int c = 0; c < 2; ++c) st->copyFrom (c, 0, *t.dry, 0, 0, t.dry->getNumSamples());
+        t.audio = st;
+        ++it;
+    }
+    for (auto& r : p.riffs)
+        for (auto& m : r.mix) { m.volume = 1.0f; m.pan = 0.0f; }
+    return p;
+}
+
 juce::StringArray Project::layerNamesInSong() const
 {
     juce::StringArray out;

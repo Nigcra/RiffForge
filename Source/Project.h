@@ -169,6 +169,10 @@ struct Project
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;
     juce::int64 audioBytes() const;   // the takes (and their dry guitars) in memory
+    double nativeRate() const;        // the rate most of the song's takes were recorded at (48 kHz with none): lossless exports keep it
+    // Dry stems: a copy whose takes play their clean guitar (as recorded, before the amp and effects),
+    // each layer at full volume in the centre. Takes without one (before 2.2, imports) are left out.
+    Project withDryTakes() const;
 
     static Project createDefault();   // clean start: empty song, one "Untitled Riff" with 3 layers
     static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)

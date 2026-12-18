@@ -8,14 +8,14 @@
 // Writes rendered audio (stereo float) to every export format RiffForge supports.
 namespace Export
 {
-    enum class Format { wav24 = 0, wav16, flac, ogg, mp3, opus, aac };
+    enum class Format { wav24 = 0, wav16, flac, ogg, mp3, opus, aac, wav32 };
 
     struct Info
     {
         Format format;
         const char* label;     // shown in the Export dialog
         const char* ext;       // file extension including the dot
-        double sampleRate;     // rate the mix is rendered at for this format
+        double sampleRate;     // rate the mix is rendered at for this format (0: the song's own, Project::nativeRate)
     };
 
     // Formats available on this platform, in menu order (AAC/M4A needs macOS or Windows).

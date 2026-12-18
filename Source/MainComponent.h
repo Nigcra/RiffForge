@@ -101,7 +101,7 @@ private:
     void cmdImport();
     void showImport (std::shared_ptr<Project> src);
     void cmdExport();
-    void runExport (const juce::File& target, int what, int fmt, bool stems);
+    void runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems = false);
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
     void importRiffWorks (const juce::File&, bool asRiffs, const juce::File& songExport = {});
     void chooseSongExport (const juce::File& songFile);

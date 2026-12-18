@@ -26,9 +26,9 @@ const std::vector<Info>& formats()
     static const std::vector<Info> list = []
     {
         std::vector<Info> v {
-            { Format::wav24, "WAV  24-bit",           ".wav",  48000.0 },
-            { Format::wav16, "WAV  16-bit",           ".wav",  48000.0 },
-            { Format::flac,  "FLAC  24-bit",          ".flac", 48000.0 },
+            { Format::wav24, "WAV  24-bit",           ".wav",  0.0 },
+            { Format::wav16, "WAV  16-bit",           ".wav",  0.0 },
+            { Format::flac,  "FLAC  24-bit",          ".flac", 0.0 },
             { Format::mp3,   "MP3  320 kbps",         ".mp3",  44100.0 },
             { Format::opus,  "Opus  192 kbps",        ".opus", 48000.0 },
             { Format::ogg,   "OGG Vorbis",            ".ogg",  44100.0 } };
@@ -37,6 +37,7 @@ const std::vector<Info>& formats()
        #elif JUCE_WINDOWS
         v.push_back ({ Format::aac, "AAC / M4A  192 kbps", ".m4a", 44100.0 });
        #endif
+        v.push_back ({ Format::wav32, "WAV  32-bit float", ".wav", 0.0 });   // (last, so the saved choice of the others stays put)
         return v;
     }();
     return list;
@@ -64,7 +65,8 @@ static bool writeJuce (const juce::AudioBuffer<float>& b, double sr, const juce:
     std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (f);
     if (! static_cast<juce::FileOutputStream*> (os.get())->openedOk()) { err = "Can't write " + f.getFullPathName(); return false; }
     auto opts = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2)
-                                                .withBitsPerSample (fmt == Format::wav16 || fmt == Format::ogg ? 16 : 24);
+                                                .withBitsPerSample (fmt == Format::wav16 || fmt == Format::ogg ? 16 : fmt == Format::wav32 ? 32 : 24);
+    if (fmt == Format::wav32) opts = opts.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
     if (fmt == Format::ogg) opts = opts.withQualityOptionIndex (juce::jmax (0, format->getQualityOptions().size() - 3));
     auto w = format->createWriterFor (os, opts);
     if (! w) { err = "Couldn't create the " + format->getFormatName() + " writer"; return false; }
@@ -158,7 +160,7 @@ bool write (const juce::AudioBuffer<float>& b, double sr, const juce::File& f, F
         case Format::aac:
             if (! aacAvailable()) { err = "AAC export needs macOS or Windows"; return false; }
             return writeAacPlatform (b, sr, f, err);
-        case Format::wav24: case Format::wav16: case Format::flac: case Format::ogg:
+        case Format::wav24: case Format::wav16: case Format::wav32: case Format::flac: case Format::ogg:
         default: return writeJuce (b, sr, f, fmt, err);
     }
 }

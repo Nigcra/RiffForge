@@ -2399,9 +2399,18 @@ struct ImportList : juce::Component
 
 struct StemsToggle : juce::Component
 {
-    StemsToggle() { addAndMakeVisible (t); t.setColour (juce::ToggleButton::textColourId, Theme::text); setSize (380, 30); }
-    void resized() override { t.setBounds (getLocalBounds()); }
-    juce::ToggleButton t { "Also export stems (one file per track + drums)" };
+    StemsToggle()
+    {
+        for (auto* b : { &t, &dry }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
+        t.onClick = [this] { dry.setEnabled (t.getToggleState()); };
+        dry.setEnabled (false);
+        dry.setTooltip ("Each layer's clean guitar as you played it, before the amp and effects, to re-amp in another program. "
+                        "Takes recorded before RiffForge 2.2, and RiffWorks imports, don't have one.");
+        setSize (440, 58);
+    }
+    void resized() override { auto r = getLocalBounds(); t.setBounds (r.removeFromTop (28)); dry.setBounds (r.withTrimmedLeft (24)); }
+    juce::ToggleButton t { "Also export stems (one full-length file per layer name, + drums)" };
+    juce::ToggleButton dry { "Dry stems too (the clean guitar, no amp or effects)" };
 };
 }
 
@@ -2478,6 +2487,7 @@ void MainComponent::cmdExport()
         const int what = aw->getComboBoxComponent ("what")->getSelectedItemIndex();
         const int fmt = aw->getComboBoxComponent ("fmt")->getSelectedItemIndex();
         const bool wantStems = stems->t.getToggleState();
+        const bool wantDry = wantStems && stems->dry.getToggleState();
         dialogContent.reset();
         if (result != 1) return;
         if (what == 0 && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
@@ -2486,15 +2496,15 @@ void MainComponent::cmdExport()
         const auto base = juce::File::createLegalFileName (what == 0 ? st.project.name : st.project.name + " - " + st.riff().name);
         chooser = std::make_unique<juce::FileChooser> ("Export audio", Folders::exports (st.props.getUserSettings()).getChildFile (base + ext), "*" + ext);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, what, fmt, wantStems, ext] (const juce::FileChooser& fc)
+                              [this, what, fmt, wantStems, wantDry, ext] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
-                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems);
+                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry);
                               });
     }), true);
 }
 
-void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems)
+void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems)
 {
     auto proj = std::make_shared<Project> (st.project);
     const auto segs = what == 0 ? proj->songSegments() : std::vector<juce::String> { st.selRiff };
@@ -2502,11 +2512,11 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
     toast.show ("Rendering...");
     const auto info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
     auto* eng = &engine;
-    juce::Thread::launch ([proj, segs, target, info, stems, eng, sp = juce::Component::SafePointer<MainComponent> (this)]
+    juce::Thread::launch ([proj, segs, target, info, stems, dryStems, eng, sp = juce::Component::SafePointer<MainComponent> (this)]
     {
         auto renderOffline = [eng] (const Project& p, const std::vector<juce::String>& sg, int only, double rate, juce::AudioBuffer<float>& out)
         { return eng->renderSong (p, sg, only, rate, out); };    // plays the drum plugin too, if the song uses one
-        const double sr = info.sampleRate;
+        const double sr = info.sampleRate > 0 ? info.sampleRate : proj->nativeRate();   // lossless: the rate it was recorded at
         int files = 0; bool ok = true;
         juce::String error;
         auto writeAudioFile = [&] (const juce::AudioBuffer<float>& b, double rate, const juce::File& f, int) { return Export::write (b, rate, f, info.format, error); };
@@ -2525,13 +2535,22 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
                         if (r->takes[(size_t) i].isNotEmpty()) used.insert (names.indexOf (r->names[(size_t) i]));
             used.erase (-1);
             int stemNo = 0;
+            std::optional<Project> dryProj;
+            if (dryStems) dryProj = proj->withDryTakes();
             for (int i : used)
+            {
+                const auto num = juce::String (++stemNo).paddedLeft ('0', 2);
                 if (renderOffline (*proj, segs, i, sr, buf))
                 {
-                    auto f = target.getSiblingFile (base + " - " + juce::String (++stemNo).paddedLeft ('0', 2) + " "
-                                                    + juce::File::createLegalFileName (names[i]) + ext);
+                    auto f = target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (names[i]) + ext);
                     ok &= writeAudioFile (buf, sr, f, 0); ++files;
                 }
+                if (dryProj && renderOffline (*dryProj, segs, i, sr, buf) && buf.getMagnitude (0, buf.getNumSamples()) > 0.0f)
+                {   // (a layer whose takes have no clean guitar gets no dry stem)
+                    auto f = target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (names[i]) + " (dry)" + ext);
+                    ok &= writeAudioFile (buf, sr, f, 0); ++files;
+                }
+            }
             if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; })
                 && renderOffline (*proj, segs, -2, sr, buf))
             { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Drums" + ext), 0); ++files; }
@@ -2546,8 +2565,6 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
     });
 }
 
-// The layer list grows with the number of layers; it used to be sized only when the window was,
-// so layers past the ones that fit (and the add button) were drawn out of reach.
 void MainComponent::showLayer (int layer)
 {
     // scroll the LAYERS list just enough to show the layer's row (rows: drums, bass, then the layers)
@@ -2560,6 +2577,8 @@ void MainComponent::showLayer (int layer)
     laneScroll.setValue ((double) juce::jlimit (0, maxY, y) / maxY);
 }
 
+// The layer list grows with the number of layers; it used to be sized only when the window was,
+// so layers past the ones that fit (and the add button) were drawn out of reach.
 void MainComponent::sizeLanes()
 {
     lanes.setSize (lanesView.getWidth() - lanesView.getScrollBarThickness(), lanes.preferredHeight());

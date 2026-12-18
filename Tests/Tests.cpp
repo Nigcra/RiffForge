@@ -625,6 +625,37 @@ int main (int argc, char** argv)
             renderOffline (p, p.songSegments(), names.indexOf ("Keys"), 48000, stem);
             CHECK (stem.getMagnitude (0, 0, stem.getNumSamples()) < 1e-4f, "layers 2.4: an empty layer's stem is silent");
             CHECK (p.audioBytes() == 2 * (juce::int64) (2 * 96000 * sizeof (float)), "settings: the song's audio in memory is counted");
+            // exports: lossless at the rate the takes were recorded at; 32-bit float WAV; dry stems
+            CHECK (p.nativeRate() == 48000.0, "export: the song's own rate (48 kHz takes)");
+            p.takes["r1"].sampleRate = p.takes["r2"].sampleRate = 44100.0;
+            CHECK (p.nativeRate() == 44100.0 && Project().nativeRate() == 48000.0, "export: 44.1 kHz takes export at 44.1 kHz; no takes, 48 kHz");
+            p.takes["r1"].sampleRate = p.takes["r2"].sampleRate = 48000.0;
+            {
+                auto dry = std::make_shared<juce::AudioBuffer<float>> (1, 96000);
+                juce::FloatVectorOperations::fill (dry->getWritePointer (0), 0.4f, 96000);
+                p.takes["r1"].dry = dry;   // the verse's Rhythm has a clean guitar; the chorus's doesn't
+                const auto d = p.withDryTakes();
+                CHECK (d.takes.count ("r1") && ! d.takes.count ("r2") && std::abs (d.takes.at ("r1").audio->getSample (1, 100) - 0.4f) < 1e-6f
+                       && d.riffs[0].mix[0].volume == 1.0f, "export: dry stems play the clean guitar at full volume; takes without one are left out");
+                juce::AudioBuffer<float> ds;
+                renderOffline (d, d.songSegments(), names.indexOf ("Rhythm"), 48000, ds);
+                CHECK (ds.getMagnitude (0, 1000, 20000) > 0.3f && ds.getMagnitude (0, seg + 1000, 20000) < 1e-4f, "export: the dry Rhythm stem has the verse's clean guitar");
+                p.takes["r1"].dry = nullptr;
+            }
+            {
+                juce::AudioBuffer<float> b (2, 1000);
+                for (int i = 0; i < 1000; ++i) { b.setSample (0, i, 1.5f); b.setSample (1, i, -0.123456f); }
+                auto wf = dir.getChildFile ("float.wav");
+                juce::String werr;
+                CHECK (Export::find (Export::Format::wav32) != nullptr && Export::write (b, 44100.0, wf, Export::Format::wav32, werr), "export: 32-bit float WAV writes " + werr);
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (new juce::FileInputStream (wf), true));
+                juce::AudioBuffer<float> back (2, 1000);
+                if (rd) rd->read (&back, 0, 1000, 0, true, true);
+                CHECK (rd && rd->usesFloatingPointData && rd->bitsPerSample == 32 && rd->sampleRate == 44100.0
+                       && std::abs (back.getSample (0, 10) - 1.5f) < 1e-6f && std::abs (back.getSample (1, 10) + 0.123456f) < 1e-7f,
+                       "export: 32-bit float WAV keeps the samples exactly (even over 0 dB)");
+            }
         }
         dir.deleteRecursively();
     }
@@ -2158,7 +2189,7 @@ int main (int argc, char** argv)
         dir.createDirectory();
         for (auto& info : Export::formats())
         {
-            const double sr = info.sampleRate;
+            const double sr = info.sampleRate > 0 ? info.sampleRate : 48000.0;   // (lossless: the song's own rate)
             juce::AudioBuffer<float> tone (2, (int) (3 * sr));
             for (int i = 0; i < tone.getNumSamples(); ++i)
             {
