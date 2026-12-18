@@ -201,6 +201,13 @@ private:
     MonitorButton bMonitor;
     std::unique_ptr<Knob> clickKnob, inGainKnob;
     LedMeter levels { 2, 18 };
+    LoadMeter loadMeter;
+    // the heads-up when the audio struggles (timerCallback)
+    float loadSmooth = 0.0f;
+    int highLoadTicks = 0, lastXruns = -1;
+    double lastLoadWarnMs = -1.0e9;
+    void watchLoad();
+    int tooltipTicks = 0;
     juce::ComboBox themeSel;
     juce::TextButton bPanels;
     Ambient ambient;

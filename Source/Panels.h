@@ -195,7 +195,7 @@ private:
     // all (small screens, or Windows display scaling), rather than cutting off what's at the bottom.
     juce::Component settingsBody;
     juce::Viewport settingsView;
-    static constexpr int settingsHeight = 520;
+    static constexpr int settingsHeight = 556;
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;

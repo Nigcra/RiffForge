@@ -1766,6 +1766,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.project.latencyOffsetMs)); };
     offsetLabel.setText ("Extra offset", juce::dontSendNotification);
     latInfo.setColour (juce::Label::textColourId, Theme::text);
+    latInfo.setJustificationType (juce::Justification::topLeft);
     help.setColour (juce::Label::textColourId, Theme::muted);
     help.setFont (juce::FontOptions (12.5f));
     help.setJustificationType (juce::Justification::topLeft);
@@ -1914,9 +1915,10 @@ void SetupPanel::rebuild()
     const double sr = st.engine.getSampleRate();
     const int lat = st.engine.roundTripLatency();
     auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
-    latInfo.setText (dev ? "Driver + plugins: " + juce::String (lat * 1000.0 / sr, 1) + " ms round trip  (" + dev->getTypeName() + ", "
+    latInfo.setText ((dev ? "Driver + plugins: " + juce::String (lat * 1000.0 / sr, 1) + " ms round trip  (" + dev->getTypeName() + ", "
                            + juce::String (dev->getCurrentBufferSizeSamples()) + " samples @ " + juce::String ((int) sr) + " Hz)"
-                         : juce::String ("No audio device open"),
+                         : juce::String ("No audio device open"))
+                     + "\nSong audio in memory: " + juce::String (juce::roundToInt ((double) st.project.audioBytes() / (1024.0 * 1024.0))) + " MB",
                      juce::dontSendNotification);
     offset.setValue (st.project.latencyOffsetMs, juce::dontSendNotification);
     gain->setValue (st.engine.getInputGain());
@@ -1965,7 +1967,7 @@ void SetupPanel::resized()
     footStatus.setBounds (frow);
     r.removeFromLeft (20);
     latHead.setBounds (r.removeFromTop (22));
-    latInfo.setBounds (r.removeFromTop (40));
+    latInfo.setBounds (r.removeFromTop (76));
     auto orow = r.removeFromTop (30);
     offsetLabel.setBounds (orow.removeFromLeft (90));
     offset.setBounds (orow.removeFromLeft (260));

@@ -168,6 +168,7 @@ struct Project
     static void copyMixByName (const Riff& from, Riff& to);
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;
+    juce::int64 audioBytes() const;   // the takes (and their dry guitars) in memory
 
     static Project createDefault();   // clean start: empty song, one "Untitled Riff" with 3 layers
     static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)

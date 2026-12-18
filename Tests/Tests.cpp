@@ -624,6 +624,7 @@ int main (int argc, char** argv)
                    "layers 2.4: the Rhythm stem has the verse's and the chorus's Rhythm");
             renderOffline (p, p.songSegments(), names.indexOf ("Keys"), 48000, stem);
             CHECK (stem.getMagnitude (0, 0, stem.getNumSamples()) < 1e-4f, "layers 2.4: an empty layer's stem is silent");
+            CHECK (p.audioBytes() == 2 * (juce::int64) (2 * 96000 * sizeof (float)), "settings: the song's audio in memory is counted");
         }
         dir.deleteRecursively();
     }

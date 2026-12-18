@@ -510,7 +510,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         auto* us = st.props.getUserSettings();
         setGlow (us->getBoolValue ("glowOn", true), us->getIntValue ("glowLevel", 5), false);
     }
-    for (auto* c : std::initializer_list<juce::Component*> { &bInput, &inChannel, &inMeter, &bMonitor, clickKnob.get(), inGainKnob.get(), &levels })
+    for (auto* c : std::initializer_list<juce::Component*> { &bInput, &inChannel, &inMeter, &bMonitor, clickKnob.get(), inGainKnob.get(), &levels, &loadMeter })
         addAndMakeVisible (c);
 
     // The animated background repaints the window every frame; cache the bigger panels as
@@ -849,6 +849,12 @@ void MainComponent::resized()
         a.removeFromLeft (14);
         a.removeFromRight (6);
         auto lv = a;
+        {   // LOAD, at the right end
+            auto ld = lv.removeFromRight (106);
+            engraving (ld.removeFromLeft (42), "LOAD", 12.0f, true);
+            loadMeter.setBounds (ld.withSizeKeepingCentre (ld.getWidth(), 18));
+            lv.removeFromRight (14);
+        }
         engraving (lv.removeFromLeft (56), "LEVELS", 12.0f, true);
         levels.setBounds (lv.withSizeKeepingCentre (lv.getWidth(), 26));
     }
@@ -1005,7 +1011,7 @@ void MainComponent::repaintGlowAreas()
 {
     if (Theme::glow() <= 0) return;
     const int m = Theme::glowReach() + 2;
-    for (auto* c : std::initializer_list<juce::Component*> { &vuL, &vuR, &inMeter, &levels, &bInput, &bMonitor })
+    for (auto* c : std::initializer_list<juce::Component*> { &vuL, &vuR, &inMeter, &levels, &loadMeter, &bInput, &bMonitor })
         repaint (c->getBounds().expanded (m));
     repaint (gridBox.expanded (m));
 }
@@ -1072,6 +1078,34 @@ int MainComponent::currentBlock() const
     return -1;
 }
 
+// LOAD, and a heads-up when the audio struggles: the load stays near the limit for a few seconds
+// while playing, or the driver reports dropouts. At most once every 2 minutes.
+void MainComponent::watchLoad()
+{
+    const float load = (float) engine.deviceManager.getCpuUsage();
+    loadSmooth += (load > loadSmooth ? 0.3f : 0.05f) * (load - loadSmooth);
+    loadMeter.setFraction (loadSmooth);
+    auto* dev = engine.deviceManager.getCurrentAudioDevice();
+    const int xruns = dev != nullptr ? dev->getXRunCount() : -1;   // -1: the driver doesn't say
+    if (++tooltipTicks % 15 == 0)
+        loadMeter.setTooltip ("LOAD: how hard the audio is working (" + juce::String (juce::roundToInt (loadSmooth * 100)) + "% of the time it has)."
+                              " Near the top, it can crackle: a bigger buffer in SETTINGS gives it more time.");
+    const bool active = engine.isPlaying() || engine.isRecording();
+    highLoadTicks = active && loadSmooth > 0.85f ? highLoadTicks + 1 : 0;
+    const bool newDropouts = active && xruns > 0 && lastXruns >= 0 && xruns > lastXruns;
+    lastXruns = xruns;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if ((highLoadTicks > 30 * 4 || newDropouts) && now - lastLoadWarnMs > 120000.0)
+    {
+        lastLoadWarnMs = now;
+        highLoadTicks = 0;
+        const auto why = newDropouts ? juce::String ("The audio just dropped out") : "The audio is working at " + juce::String (juce::roundToInt (loadSmooth * 100)) + "%";
+        Diagnostics::log ("Heads-up shown: " + why + (dev ? ", buffer " + juce::String (dev->getCurrentBufferSizeSamples()) : juce::String()));
+        toast.show (why + ". If it crackles: a bigger buffer in SETTINGS, plugging in a laptop, or turning off amps and effects you aren't using helps.",
+                    "Settings", [this] { showTab ("SETTINGS"); }, {}, {}, 12000);
+    }
+}
+
 void MainComponent::timerCallback()
 {
     Diagnostics::uiBeat();
@@ -1097,6 +1131,7 @@ void MainComponent::timerCallback()
     engine.takeOutputPeak();
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
+    watchLoad();
     repaintGlowAreas();
     updateTabLights();
     {

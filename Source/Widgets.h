@@ -896,6 +896,13 @@ public:
         l = juce::jmax (v, l - 0.035f);
         repaint();
     }
+    void setFraction (float v, int ch = 0)   // 0..1 straight (the LOAD meter)
+    {
+        auto& l = levels[(size_t) juce::jlimit (0, nch - 1, ch)];
+        if (std::abs (l - v) < 0.004f) return;
+        l = juce::jlimit (0.0f, 1.0f, v);
+        repaint();
+    }
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -921,6 +928,12 @@ public:
 private:
     int nch, segments;
     std::vector<float> levels;
+};
+
+// LOAD: how hard the audio is working (the share of each buffer's time the audio callback takes)
+struct LoadMeter : LedMeter, juce::SettableTooltipClient
+{
+    LoadMeter() : LedMeter (1, 10) {}
 };
 
 // ---------------------------------------------------------------- analog VU meter

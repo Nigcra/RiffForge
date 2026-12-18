@@ -151,6 +151,17 @@ void Project::copyMixByName (const Riff& from, Riff& to)
     }
 }
 
+juce::int64 Project::audioBytes() const
+{
+    juce::int64 n = 0;
+    for (auto& [id, t] : takes)
+    {
+        if (t.audio) n += (juce::int64) t.audio->getNumChannels() * t.audio->getNumSamples() * (juce::int64) sizeof (float);
+        if (t.dry) n += (juce::int64) t.dry->getNumChannels() * t.dry->getNumSamples() * (juce::int64) sizeof (float);
+    }
+    return n;
+}
+
 juce::StringArray Project::layerNamesInSong() const
 {
     juce::StringArray out;
