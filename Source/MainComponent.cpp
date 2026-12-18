@@ -15,6 +15,7 @@
 #include "MicAccess.h"
 #include "StartScreen.h"
 #include "Recovery.h"
+#include "ImportSummary.h"
 #include "SongMidi.h"
 #include "AutoParts.h"
 #include "AiDrummer.h"
@@ -2317,24 +2318,6 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs, const ju
 
 static bool offersExport (const RiffWorks::Import& im) { return im.drumsMatched > 0 && ! im.usedExport; }
 
-juce::String MainComponent::importMessage (const RiffWorks::Import& im)
-{
-    juce::String msg = im.summary();
-    if (offersExport (im))
-        msg << "\n\nThose drums are RiffForge patterns in InstantDrummer's style, not what it played. Still have this song "
-               "exported from RiffWorks (WAV or MP3)? Choose Use the song's export, or put it next to the song file and open "
-               "the song again: RiffForge takes the real drums from it.";
-    if (! im.notes.isEmpty())
-    {
-        msg << "\n\nGood to know:";
-        for (auto& n : im.notes) msg << "\n  - " << n;
-    }
-    msg << "\n\nYour RiffWorks file hasn't been changed. Save to keep this as a RiffForge song."
-        << "\n\nSomething not right? Save import log puts a text file on your Desktop with what was read from the song "
-           "(its settings and file names, no audio) to send with a bug report.";
-    return msg;
-}
-
 bool MainComponent::importRiffWorksForTesting (const juce::File& f)
 {
     juce::String err;
@@ -2349,76 +2332,44 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f)
     return true;
 }
 
-namespace
-{
-// The AI choices under an import's summary (remembered, so later imports do the same)
-struct ImportAiChoices : juce::Component
-{
-    explicit ImportAiChoices (juce::PropertiesFile* s)
-    {
-        for (auto* b : { &drums, &bass }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
-        const bool installed = AiDrummer::Library::isInstalled();
-        drums.setToggleState (installed && s->getBoolValue ("importAiDrummer", false), juce::dontSendNotification);
-        drums.setEnabled (installed);
-        if (! installed) drums.setButtonText (drums.getButtonText() + "  (install it from AI DRUMMER... first)");
-        drums.setTooltip ("Riffs whose real InstantDrummer drums came from the song's export keep them");
-        bass.setToggleState (s->getBoolValue ("importAiBassist", false), juce::dontSendNotification);
-        bass.setTooltip ("Riffs with a bass layer of their own are left as they are");
-        setSize (480, 60);
-    }
-    void resized() override { auto r = getLocalBounds(); drums.setBounds (r.removeFromTop (28)); bass.setBounds (r.removeFromTop (28)); }
-    juce::ToggleButton drums { "AI Drummer: write drums for every riff" };
-    juce::ToggleButton bass { "Virtual Bassist: write a bass line for every riff" };
-};
-}
-
 std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
 {
     if (lastImportForTesting == nullptr) return nullptr;
-    auto w = std::make_unique<juce::AlertWindow> ("Imported from RiffWorks", importMessage (*lastImportForTesting), juce::MessageBoxIconType::NoIcon, this);
-    dialogContent.reset (new ImportAiChoices (st.props.getUserSettings()));
-    w->addCustomComponent (dialogContent.get());
-    w->addButton ("Save now", 1);
-    if (offersExport (*lastImportForTesting)) w->addButton ("Use the song's export...", 2);
-    w->addButton ("Save import log", 3);
-    w->addButton ("Later", 0);
-    return w;
+    return std::make_unique<ImportSummary> (*lastImportForTesting, st.project.name, offersExport (*lastImportForTesting), st.props.getUserSettings());
 }
 
-// The summary after a RiffWorks import. (Built here rather than with MessageBoxOptions, which
-// shows no buttons at all past three.)
+// The summary after a RiffWorks import (ImportSummary.h): tiles, the song map, tempos, where the
+// drums came from and every riff, then the AI choices and what to do next.
 void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
 {
-    const auto msg = importMessage (*im);
-    const bool exportButton = offersExport (*im) && songFile.hasFileExtension ("rws");
-    auto* us = st.props.getUserSettings();
-    auto* choices = new ImportAiChoices (us);
-    dialogContent.reset (choices);
-    auto* aw = new juce::AlertWindow ("Imported from RiffWorks", msg, juce::MessageBoxIconType::NoIcon, this);
-    aw->addCustomComponent (choices);
-    aw->addButton ("Save now", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    if (exportButton) aw->addButton ("Use the song's export...", 2);
-    aw->addButton ("Save import log", 3);
-    aw->addButton ("Later", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<MainComponent> (this), im, songFile, choices] (int r)
+    auto* summary = new ImportSummary (*im, st.project.name, offersExport (*im) && songFile.hasFileExtension ("rws"), st.props.getUserSettings());
+    summary->setLookAndFeel (&getLookAndFeel());
+    summary->onDone = [sp = juce::Component::SafePointer<MainComponent> (this), im, songFile] (int r, bool aiDrums, bool aiBass)
     {
-        if (! sp) return;
-        const bool aiDrums = choices->drums.isEnabled() && choices->drums.getToggleState(), aiBass = choices->bass.getToggleState();
-        auto* s = sp->st.props.getUserSettings();
-        if (choices->drums.isEnabled()) s->setValue ("importAiDrummer", aiDrums);
-        s->setValue ("importAiBassist", aiBass);
-        sp->dialogContent.reset();
-        if (r == 2) { sp->chooseSongExport (songFile); return; }   // (imported again with the export, and asked again)
-        if (r == 3)
+        juce::MessageManager::callAsync ([sp, im, songFile, r, aiDrums, aiBass]
         {
-            const auto f = RiffWorks::saveLog (*im, songFile, currentAppVersion());
-            if (f.existsAsFile()) sp->toast.show ("Import log saved: " + f.getFileName(), "Show", [f] { f.revealToUser(); });
-            else sp->toast.show ("Couldn't save the import log");
-        }
-        const bool save = r == 1;
-        if (aiDrums || aiBass) sp->writeAiParts (aiDrums, aiBass, save ? std::function<void()> ([sp] { if (sp) sp->cmdSave (true); }) : std::function<void()>());
-        else if (save) sp->cmdSave (true);
-    }), true);
+            if (! sp) return;
+            if (r == 2) { sp->chooseSongExport (songFile); return; }   // (imported again with the export, and asked again)
+            if (r == 3)
+            {
+                const auto f = RiffWorks::saveLog (*im, songFile, currentAppVersion());
+                if (f.existsAsFile()) sp->toast.show ("Import log saved: " + f.getFileName(), "Show", [f] { f.revealToUser(); });
+                else sp->toast.show ("Couldn't save the import log");
+            }
+            const bool save = r == 1;
+            if (aiDrums || aiBass) sp->writeAiParts (aiDrums, aiBass, save ? std::function<void()> ([sp] { if (sp) sp->cmdSave (true); }) : std::function<void()>());
+            else if (save) sp->cmdSave (true);
+        });
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (summary);
+    o.dialogTitle = "Imported from RiffWorks";
+    o.dialogBackgroundColour = Theme::modern() ? Theme::bg : juce::Colour (0xff23252e);
+    o.escapeKeyTriggersCloseButton = true;   // (closing it is "Later")
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    if (auto* w = o.launchAsync()) w->setIcon (appIcon());
 }
 
 // The AI Drummer and/or the Virtual Bassist for every riff (AutoParts.h), in the background, with one Undo

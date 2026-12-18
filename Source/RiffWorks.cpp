@@ -175,6 +175,8 @@ struct RwRiff
     double tempo = 120;          // BPM (quarter notes)
     int bars = 4, beats = 4;     // as RiffForge counts them: beats are quarter notes (see parseRiff)
     juce::String meterNote;      // how a RiffWorks time signature that isn't x/4 was brought across
+    juce::String rwMeter = "4/4";   // the time signature as RiffWorks had it
+    double rwTempo = 120;        // the tempo as RiffWorks showed it
     double sampleRate = 44100;
     float riffGain = 1;
     std::vector<Layer> layers;
@@ -266,6 +268,8 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
     if (const double t = get ("transport.tempo").getDoubleValue(); t > 0) r.tempo = t / 1000.0;
     r.bars = juce::jmax (1, get ("transport.length", "4").getIntValue());
     r.beats = juce::jlimit (1, 16, get ("transport.timesignumerator", "4").getIntValue());
+    r.rwTempo = r.tempo;
+    r.rwMeter = juce::String (r.beats) + "/" + juce::String (juce::jmax (1, get ("transport.timesigdenominator", "4").getIntValue()));
     // RiffWorks counts its tempo in quarter notes whatever the time signature: a bar of 4/16 is one
     // quarter note long. RiffForge's riffs are x/4, so other signatures become x/4 riffs exactly as long.
     if (const int den = get ("transport.timesigdenominator", "4").getIntValue(); den > 0 && den != 4)
@@ -985,6 +989,19 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             }
             Project::normalise (r);
             d.enabled = rw.drumsOn && ! countIn;
+            {
+                Import::RiffInfo info;
+                info.riffId = r.id; info.name = r.name;
+                info.bpm = r.bpm; info.rwBpm = rw.rwTempo; info.beats = r.beatsPerBar; info.bars = r.bars;
+                info.rwMeter = rw.rwMeter; info.layers = r.numLayers();
+                info.seconds = r.bars * r.beatsPerBar * 60.0 / r.bpm;
+                if (rw.drummer.isNotEmpty() && rw.drummer != "None") info.drummer = drummerLabel (rw);
+                if (! rw.drumsOn) info.drums = Import::Drums::off;
+                else if (countIn) info.drums = Import::Drums::countIn;
+                else if (transcribed.count (id)) info.drums = stemRiffs.count (id) ? Import::Drums::stems : im.usedExport ? Import::Drums::songExport : Import::Drums::bounce;
+                else if (d.patternId.isNotEmpty()) { info.drums = Import::Drums::pattern; info.pattern = d.style; }
+                im.riffInfo.push_back (info);
+            }
             // InstantDrummer's volume. 1.0 there is about 1.1 here: measured on a song with a bounce, where
             // the drums' real level is known (set from the bounce below, when there is one).
             r.drumVolume = 1.1f * rw.drumGain * rw.riffGain;
@@ -1175,6 +1192,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         log ("Song: " + blocks.joinIntoString (", "));
         log ("Summary: " + im.summary());
     }
+    for (auto& id : p.songSegments())
+        if (auto* r = p.findRiff (id)) im.songMap.push_back ({ id, p.riffSeconds (*r) });
     say (1.0f, "Done");
     return im;
 }

@@ -34,6 +34,7 @@
 #include "Recovery.h"
 #include "Folders.h"
 #include "SongMidi.h"
+#include "ImportSummary.h"
 #include "DrumsFromAudio.h"
 #include "AutoParts.h"
 #include "Folders.h"
@@ -3999,6 +4000,9 @@ int main (int argc, char** argv)
                 bool warned = false;
                 for (auto& n : im->notes) warned = warned || n.contains ("loop slightly off");
                 CHECK (! warned, "riffworks: no 'may loop slightly off' note for a tempo that came across exactly");
+                CHECK (im->riffInfo.size() == 1 && im->riffInfo[0].rwBpm == 117.5 && im->riffInfo[0].layers == 1 && im->riffInfo[0].rwMeter == "4/4"
+                       && im->riffInfo[0].drums == RiffWorks::Import::Drums::off && im->songMap.size() == 1,
+                       "import summary: a riff with no drums, its layer and tempo");
             }
         }
         {
@@ -4033,6 +4037,11 @@ int main (int argc, char** argv)
                 CHECK (p.name == "Test Song" && p.riffs.size() == 3 && im->riffs == 2, "riffworks: the song's riffs come across (a 66-bar riff as two riffs)");
                 const auto& a = p.riffs[0];
                 CHECK (a.name == "riffA" && a.bpm == 120 && a.bars == 2 && a.beatsPerBar == 4, "riffworks: a riff's tempo, length and time signature");
+                CHECK (im->riffInfo.size() == p.riffs.size() && im->riffInfo[0].drums == RiffWorks::Import::Drums::pattern && im->riffInfo[0].pattern.isNotEmpty()
+                       && im->riffInfo[0].drummer.isNotEmpty() && im->riffInfo[1].drums == RiffWorks::Import::Drums::off,
+                       "import summary: InstantDrummer with no bounce is a stand-in pattern; drums off are off");
+                CHECK (ImportSummary::drumsBadge (RiffWorks::Import::Drums::songExport) == "EXPORT" && ImportSummary::drumsBadge (RiffWorks::Import::Drums::pattern) == "PATTERN",
+                       "import summary: drum badges");
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");
                 // (the whole song may be turned down for headroom, so volumes are checked against each other)
@@ -4123,6 +4132,15 @@ int main (int argc, char** argv)
                     CHECK (d && d->beatsPerBar == 4 && d->bars == 2 && d->bpm == 200 && d->notes.contains ("4/16"),
                            "riffworks: 8 bars of 4/16 are 2 bars of 4/4 (RiffWorks' tempo is in quarter notes)");
                     CHECK (o && o->beatsPerBar == 7 && o->bpm == 240 && o->bars == 2, "riffworks: 7/8 is 7/4 at double the tempo (the same length)");
+                    {   // the import summary's details
+                        const RiffWorks::Import::RiffInfo* oi = nullptr; const RiffWorks::Import::RiffInfo* di = nullptr;
+                        for (auto& ri : tim->riffInfo) { if (ri.name == "Odd") oi = &ri; if (ri.name == "D Main") di = &ri; }
+                        CHECK (tim->riffInfo.size() == tp.riffs.size() && oi && oi->rwMeter == "7/8" && oi->rwBpm == 120 && oi->bpm == 240 && oi->beats == 7
+                               && di && di->rwMeter == "4/16" && di->beats == 4,
+                               "import summary: each riff's time signature and tempo, as RiffWorks had them and as they are here");
+                        CHECK (tim->songMap.size() == 4 && std::abs (tim->songMap[3].second * 44100 - oddLen) < 2,
+                               "import summary: the song map has every block, as long as it plays");
+                    }
                     bool lengths = true;
                     for (auto [r, len] : { std::pair<const Riff*, int> { m, mainLen }, { sp, spacerLen }, { d, dLen }, { o, oddLen } })
                         if (r) lengths = lengths && std::abs (tp.riffSeconds (*r) * 44100 - len) < 2 && r->numTakes() == 1

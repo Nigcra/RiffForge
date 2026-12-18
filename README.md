@@ -445,6 +445,8 @@ Each riff's notes say which InstantDrummer part it had, so you can pick another 
 
 Some things work a little differently. RiffWorks' own effect settings aren't in the file, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts, and song blocks that started partway into a riff start at its beginning. A list of anything like this appears when the import finishes.
 
+**The import summary** shows what came across at a glance: the number of riffs, layers and song blocks and the song's length; a **song map** of the arrangement (hover a block for its riff, tempo and length); the song's **tempos and time signatures** (ones RiffWorks had in another meter, like 7/8, are marked); and the **drums**, as a ring of where each riff's drums came from: transcribed from RiffWorks' drum stems, the song's export or its bounce (what InstantDrummer really played), or a RiffForge pattern standing in. Then every riff in a table, with its tempo, time signature, bars, layers and a drums badge.
+
 **If something doesn't import right,** click **Save import log** in the summary when the import finishes. It puts a text file on your Desktop with everything RiffForge read from the song (settings and file names, no audio). Send it with a bug report on Discord or GitHub. With the diagnostic log on (**SETTINGS**), imports are written to it too.
 
 RiffForge only reads what's in your song file. It doesn't use or copy InstantDrummer's library.

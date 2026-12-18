@@ -45,6 +45,21 @@ namespace RiffWorks
         juce::File songExport;             // the export that was tried (given, or found next to the song)
         int drumsMatched = 0;              // riffs given a RiffForge pattern in the drummer's style
         juce::StringArray notes;           // what didn't come across exactly, for the person to know
+        // Each RiffForge riff made, in order, for the import summary (2.4.0).
+        enum class Drums { off, countIn, stems, bounce, songExport, pattern };
+        struct RiffInfo
+        {
+            juce::String riffId, name;
+            double bpm = 120, rwBpm = 120;       // here, and as RiffWorks showed it (they differ for 7/8 and the like)
+            int beats = 4, bars = 4, layers = 0;
+            juce::String rwMeter = "4/4";        // the time signature in RiffWorks
+            double seconds = 0;
+            Drums drums = Drums::off;
+            juce::String drummer;                // InstantDrummer's drummer and part, if it had one
+            juce::String pattern;                // the RiffForge pattern it plays (Drums::pattern)
+        };
+        std::vector<RiffInfo> riffInfo;
+        std::vector<std::pair<juce::String, double>> songMap;   // the arrangement: riff id and seconds, block by block
         // Everything the import read and decided, for a bug report (settings and file names only,
         // no audio). Saved with saveLog when asked.
         juce::StringArray log;

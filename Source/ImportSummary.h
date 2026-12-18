@@ -1,0 +1,57 @@
+#pragma once
+#include <JuceHeader.h>
+#include "RiffWorks.h"
+
+// =====================================================================================
+// The summary after a RiffWorks import (2.4.0): what came across, at a glance.
+//   - tiles: riffs, layers, song blocks, length
+//   - the song map: the arrangement as coloured blocks, as long as they play
+//   - tempos (a bar per tempo, as long as the riffs at it) and time signatures (converted ones marked)
+//   - drums: where each riff's drums came from, as a ring and a verdict (the real drums, or
+//     RiffForge patterns standing in for InstantDrummer)
+//   - every riff in a table, with its drums as a coloured badge
+//   - what didn't come across exactly, the AI choices and the buttons
+// The buttons end the dialog it's in with: 1 Save now, 2 Use the song's export..., 3 Save import log, 0 Later.
+// =====================================================================================
+class ImportSummary : public juce::Component, public juce::TooltipClient
+{
+public:
+    // offerExport: show "Use the song's export..." (the drums are stand-ins and an export could fix them)
+    ImportSummary (const RiffWorks::Import&, const juce::String& songName, bool offerExport, juce::PropertiesFile* settings);
+    ~ImportSummary() override;
+
+    std::function<void (int result, bool aiDrums, bool aiBass)> onDone;
+
+    bool aiDrums() const { return drumsAi.isEnabled() && drumsAi.getToggleState(); }
+    bool aiBass() const { return bassAi.getToggleState(); }
+
+    void paint (juce::Graphics&) override;
+    juce::String getTooltip() override;   // a song map block: its riff, tempo and length
+    void resized() override;
+
+    // What each kind of drums is called, its colour and badge (for the table and tests)
+    static juce::String drumsLabel (RiffWorks::Import::Drums);
+    static juce::String drumsBadge (RiffWorks::Import::Drums);
+    static juce::Colour drumsColour (RiffWorks::Import::Drums);
+
+private:
+    struct Table;
+    void finish (int result);
+
+    RiffWorks::Import im;
+    juce::String song;
+    bool exportOffered;
+    juce::PropertiesFile* props;
+    std::map<juce::String, juce::Colour> colours;   // riff id -> its colour (as in the riff list)
+
+    juce::Rectangle<int> tilesArea, mapArea, tempoArea, drumsArea, tableArea, notesArea, footArea;
+    std::unique_ptr<Table> table;
+    juce::Viewport tableView;
+    juce::TextEditor notes;
+    juce::ToggleButton drumsAi { "AI Drummer: write drums for every riff" };
+    juce::ToggleButton bassAi { "Virtual Bassist: write a bass line for every riff" };
+    juce::TooltipWindow tips { this, 500 };   // (the main window's don't reach a dialog)
+    juce::TextButton saveBtn { "Save now" }, exportBtn { "Use the song's export..." }, logBtn { "Save import log" }, laterBtn { "Later" };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ImportSummary)
+};
