@@ -172,6 +172,10 @@ private:
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
     juce::String lastLanesRiff;
+    // the song's play/pause: where it paused (segment, samples into it) and the song it was then
+    struct SongPause { int seg = -1; juce::int64 samples = 0; std::vector<juce::String> segs; } songPaused;
+    double pausedAt = 0;   // song seconds, for the playhead
+    void toggleSongPause();
     void showLayer (int layer);   // scroll LAYERS to show it
     // crash recovery (Recovery.h): a copy of unsaved work every minute, and the offer to restore one
     juce::ThreadPool recoveryPool { 1 };

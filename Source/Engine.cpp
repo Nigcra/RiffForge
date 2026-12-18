@@ -233,6 +233,7 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
             else idx = t.loopRiff;
             if (idx < 0 || idx >= (int) s.riffs.size() || s.riffs[(size_t) idx].length <= 0) { t.ended = true; continue; }
             t.curRiff = idx; t.pos = 0;
+            if (t.startAt > 0) { t.pos = juce::jmin (t.startAt, (juce::int64) juce::jmax (0, s.riffs[(size_t) idx].length - 1)); t.startAt = 0; }
         }
         const auto& r = s.riffs[(size_t) t.curRiff];
         const int chunk = (int) std::min<juce::int64> (n - done, r.length - t.pos);
@@ -734,7 +735,7 @@ void AudioEngine::projectChanged()
 }
 
 // ---------------------------------------------------------------- transport
-bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment)
+bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment, juce::int64 startAt)
 {
     if (! project) return false;
     stop();
@@ -749,6 +750,9 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
         transport.mode = m;
         transport.loopRiff = juce::jmax (0, s->indexOf (riffId));
         transport.segIndex = startSegment;
+        transport.startAt = juce::jmax ((juce::int64) 0, startAt);
+        if (startAt > 0 && m == PlayMode::song && startSegment > 0 && startSegment - 1 < (int) s->song.size())
+            transport.prevRiff = s->song[(size_t) (startSegment - 1)];   // (so a resumed riff doesn't crash as if it had just started)
         renderer.reset();
         playing.store (true);
     }
@@ -902,6 +906,7 @@ AudioEngine::Position AudioEngine::getPosition()
         p.riffId = r.id; p.segIndex = t.segIndex;
         p.progress = r.length > 0 ? (double) t.pos / r.length : 0;
         p.seconds = t.pos / s->sr;
+        p.samples = t.pos;
         const double beatDur = s->sr * 60.0 / r.bpm;
         const double beats = t.pos / beatDur;
         p.bar = (int) (beats / r.beatsPerBar) + 1;

@@ -540,6 +540,36 @@ int main (int argc, char** argv)
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
     }
 
+    // ---- 2.4.0: the song's play button pauses, and play carries on from there
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        for (auto& r : proj.riffs) { r.bars = 1; r.drums.enabled = false; }
+        proj.song = { { proj.riffs[0].id, 2 }, { proj.riffs[1].id, 1 } };
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        inBuf.clear();
+        const int len = (int) (proj.riffSeconds (proj.riffs[0]) * 48000);
+        eng.play (PlayMode::song, proj.riffs[0].id);
+        for (int done = 0; done < len + 5000; done += 256)   // into the second pass of the first riff
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        const auto at = eng.getPosition();
+        eng.stop();
+        CHECK (at.playing && at.segIndex == 1 && at.samples > 4000 && at.samples < 6000, "pause: where the song was (pass 2, " + juce::String (at.samples) + " samples in)");
+        eng.play (PlayMode::song, proj.riffs[0].id, at.segIndex, at.samples);
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        const auto back = eng.getPosition();
+        CHECK (back.playing && back.segIndex == at.segIndex && back.samples == at.samples + 256, "pause: play carries on from there");
+        eng.stop();
+        eng.play (PlayMode::song, proj.riffs[0].id);
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        CHECK (eng.getPosition().segIndex == 0 && eng.getPosition().samples == 256, "pause: playing from the start still starts at the start");
+        eng.stop();
+    }
+
     // ---- 2.4.0: SESSION + PART, and VARIATION (in the spirit of InstantDrummer)
     {
         const auto rock = *DrumPatterns::get().find ("rf:rock");

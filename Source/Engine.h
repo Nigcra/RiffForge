@@ -63,6 +63,7 @@ struct Transport
     PlayMode mode = PlayMode::loop;
     int segIndex = 0, curRiff = -1, prevRiff = -1, loopRiff = 0;
     juce::int64 pos = 0, preroll = 0, prerollTotal = 0;
+    juce::int64 startAt = 0;   // resuming from pause: the first riff starts this many samples in
     bool ended = false;
 };
 
@@ -160,7 +161,8 @@ public:
     Project* getProject() { return project; }
 
     // ---- transport
-    bool play (PlayMode mode, const juce::String& riffId, int startSegment = 0);
+    // startAt: samples into the first riff (the song play button resuming after a pause)
+    bool play (PlayMode mode, const juce::String& riffId, int startSegment = 0, juce::int64 startAt = 0);
     void stop();
     // loop=false: one pass, the take replaces the armed layer's (onTakeRecorded).
     // loop=true: the riff loops until stop(); each finished pass is a take (onLoopTake, pass 0 first),
@@ -199,6 +201,7 @@ public:
         int countBeat = 0, segIndex = 0, bar = 1, beat = 1, step = 0;
         juce::String riffId;
         double progress = 0, seconds = 0;
+        juce::int64 samples = 0;   // samples into the riff (for pausing)
     };
     Position getPosition();
 

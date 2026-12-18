@@ -160,7 +160,7 @@ Builds you make yourself aren't code-signed. The first time, right-click the app
 The window follows the classic RiffWorks layout: three hardware-style sections, plus an input/monitor strip along the bottom.
 
 **SONG (top)**
-- The transport buttons are back to start, stop, play song, and next block.
+- The transport buttons are back to start, stop, play/pause, and next block. While the song plays, the play button is a pause button: press it again (or Space) and the song carries on from where it paused. **STOP** goes back to the start.
 - The file keys are NEW, RECENTS (your recent songs, see [Recent projects](#recent-projects)), OPEN, SAVE, SAVE AS... and MIX DOWN (export).
 - The **song timeline** shows your arrangement as a row of riff blocks on a time ruler:
   - **Drag a riff tile** from the riff bank onto the timeline to add it.
@@ -225,7 +225,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export.
 
-**Keyboard:** Space = play/stop · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
+**Keyboard:** Space = play/stop (pause/carry on while the song plays) · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
 
 **If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
 

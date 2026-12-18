@@ -228,12 +228,12 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     // ---------------- SONG section
     bRewind.setTooltip ("Back to the start of the song");
     bSongStop.setTooltip ("Stop (Esc)");
-    bSongPlay.setTooltip ("Play the song arrangement");
+    bSongPlay.setTooltip ("Play or pause the song (play again carries on where it paused; stop goes back to the start)");
     bForward.setTooltip ("Skip to the next block of the song");
-    bRewind.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::song) playSong (0); else { engine.stop(); timeline.setPlayhead (0); } };
-    bSongStop.onClick = [this] { engine.stop(); };
-    bSongPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::song) engine.stop(); else playSong (0); };
-    bForward.onClick = [this] { const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
+    bRewind.onClick = [this] { songPaused = {}; if (engine.isPlaying() && engine.mode() == PlayMode::song) playSong (0); else { engine.stop(); timeline.setPlayhead (0); } };
+    bSongStop.onClick = [this] { songPaused = {}; engine.stop(); };
+    bSongPlay.onClick = [this] { toggleSongPause(); };
+    bForward.onClick = [this] { songPaused = {}; const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
     bNew.onClick = [this] { cmdNew(); };
     bRecents.onClick = [this] { showRecentsWindow(); };
     bRecents.setTooltip ("Your recent songs: open one, show it in its folder, or tidy the list");
@@ -270,7 +270,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     // ---------------- RIFF RECORDER section
     rStop.setTooltip ("Stop (Esc)"); rPlay.setTooltip ("Loop the selected riff (Space)"); rRec.setTooltip ("Record the armed track (R)");
     rStop.onClick = [this] { engine.stop(); };
-    rPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::loop) engine.stop(); else playRiff(); };
+    rPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::loop) engine.stop(); else { songPaused = {}; playRiff(); } };
     rRec.onClick = [this] { toggleRecord(); };
     riffName.getProperties().set ("lcd", true);
     riffName.setFont (Skin::mono (13.0f));
@@ -579,6 +579,7 @@ void MainComponent::applyRefresh (int f)
         const bool song = playing && ! rec && engine.mode() == PlayMode::song;
         const bool loop = playing && ! rec && engine.mode() == PlayMode::loop;
         bSongPlay.setToggleState (song, juce::dontSendNotification);
+        bSongPlay.setIcon (song ? RoundButton::pause : RoundButton::play);   // a play/pause toggle
         bSongStop.setToggleState (! playing, juce::dontSendNotification);
         rPlay.setToggleState (loop, juce::dontSendNotification);
         rStop.setToggleState (! playing, juce::dontSendNotification);
@@ -1215,7 +1216,7 @@ void MainComponent::timerCallback()
         grid.setLive ({});
         drumPanel->setPlayStep (-1);
         bassPanel->setPlayStep (-1);
-        timeline.setPlayhead (-1);
+        timeline.setPlayhead (songPaused.seg >= 0 ? pausedAt : -1.0);   // paused: the playhead stays where it stopped
         return;
     }
     if (pos.countIn) { progress.set (0, true, true); return; }
@@ -1246,6 +1247,34 @@ void MainComponent::playRiff()
 {
     st.mode = PlayMode::loop;
     engine.play (PlayMode::loop, st.selRiff);
+}
+
+// The song's play button: playing, it pauses (remembering where); paused, it carries on from there.
+// STOP, rewind, skip, playing a riff or changing the song forget the pause.
+void MainComponent::toggleSongPause()
+{
+    if (engine.isPlaying() && engine.mode() == PlayMode::song && ! engine.isRecording())
+    {
+        const auto pos = engine.getPosition();
+        engine.stop();
+        songPaused = { pos.segIndex, pos.samples, st.project.songSegments() };
+        double t = 0;
+        for (int i = 0; i < pos.segIndex && i < (int) songPaused.segs.size(); ++i)
+            if (auto* r = st.project.findRiff (songPaused.segs[(size_t) i])) t += st.project.riffSeconds (*r);
+        pausedAt = t + pos.seconds;
+        timeline.setPlayhead (pausedAt);
+        return;
+    }
+    // carry on, if the song's still the one that was paused
+    if (songPaused.seg >= 0 && songPaused.segs == st.project.songSegments() && songPaused.seg < (int) songPaused.segs.size())
+    {
+        st.mode = PlayMode::song;
+        const auto p = songPaused;
+        songPaused = {};
+        if (engine.play (PlayMode::song, st.selRiff, p.seg, p.samples)) return;
+    }
+    songPaused = {};
+    playSong (0);
 }
 
 void MainComponent::playSong (int fromBlock)
@@ -1918,12 +1947,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     }
     if (k == juce::KeyPress::spaceKey)
     {
-        if (engine.isPlaying()) engine.stop();
-        else if (st.mode == PlayMode::song) playSong (0);
+        if (engine.isPlaying() && engine.mode() == PlayMode::song && ! engine.isRecording()) toggleSongPause();   // the song: pause
+        else if (engine.isPlaying()) engine.stop();
+        else if (st.mode == PlayMode::song) toggleSongPause();   // and carry on
         else playRiff();
         return true;
     }
-    if (k == juce::KeyPress::escapeKey) { engine.stop(); return true; }
+    if (k == juce::KeyPress::escapeKey) { songPaused = {}; engine.stop(); refresh (R_TRANSPORT); return true; }
     // page-turner foot pedals send these
     if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
     if (k == juce::KeyPress::leftKey || k == juce::KeyPress::pageUpKey) { stepRiff (-1); return true; }
@@ -2722,8 +2752,9 @@ void MainComponent::footAction (FootSwitch::Action a)
     {
         case A::record:   toggleRecord(); break;
         case A::playStop:
-            if (engine.isPlaying()) engine.stop();
-            else if (st.mode == PlayMode::song) playSong (0);
+            if (engine.isPlaying() && engine.mode() == PlayMode::song && ! engine.isRecording()) toggleSongPause();
+            else if (engine.isPlaying()) engine.stop();
+            else if (st.mode == PlayMode::song) toggleSongPause();
             else playRiff();
             break;
         case A::stop:     engine.stop(); break;
