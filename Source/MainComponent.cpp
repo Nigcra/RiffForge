@@ -14,6 +14,7 @@
 #include "Drums.h"
 #include "MicAccess.h"
 #include "StartScreen.h"
+#include "Recovery.h"
 #include "Encoders.h"
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
@@ -532,6 +533,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
 MainComponent::~MainComponent()
 {
     stopTimer();
+    recoveryPool.removeAllJobs (true, 10000);
+    Recovery::clear();   // closing normally: nothing to recover next time
     Diagnostics::stopWatchdog();
     juce::Desktop::getInstance().removeGlobalMouseListener (&inputLag);
     KitLibrary::get().removeChangeListener (&kitWatcher);
@@ -1106,6 +1109,54 @@ void MainComponent::watchLoad()
     }
 }
 
+// Every minute, while there are unsaved changes, a copy of the song goes to the recovery folder (on
+// a background thread: the takes are shared, not copied). Not while recording.
+void MainComponent::autosaveTick()
+{
+    if (++autosaveTicks < 30 * 60) return;
+    if (! recoveryAsked || ! st.dirty || st.changeCount == autosavedChange || autosaving || engine.isRecording()) return;
+    autosaveTicks = 0;
+    autosavedChange = st.changeCount;
+    autosaving = true;
+    engine.storePluginStates();   // (plugins' settings are read here, on the message thread)
+    auto copy = std::make_shared<Project> (st.project);
+    const auto original = st.file;
+    recoveryPool.addJob ([this, copy, original]
+    {
+        juce::String err;
+        const bool ok = Recovery::save (*copy, original, err);
+        if (! ok && err.isNotEmpty()) Diagnostics::log ("Couldn't save the recovery copy: " + err);
+        autosaving = false;
+    });
+}
+
+// At launch: a copy left behind means RiffForge didn't close properly last time
+void MainComponent::offerRecovery (std::function<void (bool recovered)> then)
+{
+    const auto info = Recovery::pending();
+    if (! info) { recoveryAsked = true; if (then) then (false); return; }
+    recoveryOffered = true;
+    Diagnostics::log ("Found unsaved work from " + info->savedAt.toString (true, true) + " (" + info->name + ")");
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::WarningIcon, "Recover unsaved work?",
+                                  "RiffForge didn't close properly last time. Your unsaved work on \"" + info->name + "\" was kept from "
+                                  + info->savedAt.toString (true, true, false) + ".\n\nRecover it? (Save it afterwards to keep it.)",
+                                  "Recover", "Discard", this),
+                                  [this, info = *info, then] (int r)
+                                  {
+                                      recoveryAsked = true;
+                                      if (r != 1) { Recovery::clear(); if (then) then (false); return; }
+                                      Project p; juce::String err;
+                                      if (! loadProjectFile (p, info.copy, err)) { st.say ("Couldn't recover it: " + err); if (then) then (false); return; }
+                                      if (auto* w = startWindow.getComponent()) w->exitModalState (0);
+                                      p.name = info.name;
+                                      loadProject (std::move (p), info.original.existsAsFile() ? info.original : juce::File(), true);
+                                      st.dirty = true;   // still unsaved: SAVE puts it back where it was
+                                      updateTitle();
+                                      toast.show ("Recovered " + info.name + ". Save it to keep it.", "Save", [this] { cmdSave (false); }, {}, {}, 12000);
+                                      if (then) then (true);
+                                  });
+}
+
 void MainComponent::timerCallback()
 {
     Diagnostics::uiBeat();
@@ -1132,6 +1183,7 @@ void MainComponent::timerCallback()
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
     watchLoad();
+    autosaveTick();
     repaintGlowAreas();
     updateTabLights();
     {
@@ -1358,6 +1410,12 @@ void MainComponent::saveRecent()
 void MainComponent::showStartWindow (bool atLaunch)
 {
     if (startWindow != nullptr) { startWindow->toFront (true); return; }
+    // unsaved work from a session that didn't close properly: ask about it first
+    if (atLaunch && ! recoveryAsked && Recovery::pending())
+    {
+        offerRecovery ([this] (bool recovered) { if (! recovered) showStartWindow (true); });
+        return;
+    }
     auto* screen = new StartScreen (recent.getAllFilenames(), appIcon());
     auto finish = [this] (std::function<void()> then)
     {
@@ -1635,6 +1693,7 @@ static juce::String currentAppVersion()
 
 void MainComponent::launchedNormally()
 {
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp && ! sp->recoveryAsked && ! sp->recoveryOffered) sp->offerRecovery ({}); });
     auto* us = st.props.getUserSettings();
     // Did we just restart after installing an update?
     const auto pending = us->getValue ("pendingUpdate");
@@ -1936,8 +1995,9 @@ void MainComponent::requestQuit (std::function<void()> quit)
                                   });
 }
 
-void MainComponent::loadProject (Project&& p, const juce::File& f)
+void MainComponent::loadProject (Project&& p, const juce::File& f, bool recovering)
 {
+    if (! recovering && recoveryAsked) Recovery::clear();   // the work before is saved, or was let go
     engine.stop();
     pluginPanel->closeAllEditors();
     st.project = std::move (p);
@@ -2317,7 +2377,7 @@ void MainComponent::saveTo (const juce::File& f)
     // Saving as "test" makes the song "test": in the title bar, the start window and exported files.
     const auto oldName = st.project.name;
     st.project.name = f.getFileNameWithoutExtension();
-    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
+    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
     else { st.project.name = oldName; st.say ("Couldn't save: " + err); }
 }
 

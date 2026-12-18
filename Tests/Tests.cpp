@@ -31,6 +31,7 @@
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
 #include "RecentList.h"
+#include "Recovery.h"
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
@@ -535,6 +536,43 @@ int main (int argc, char** argv)
         auto& rb = q.riffs[1];
         CHECK (added >= 0 && rb.names.back() == "Extra" && rb.mix.size() == rb.names.size() && rb.takes.size() == rb.names.size()
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
+    }
+
+    // ---- 2.4.0: crash recovery
+    {
+        juce::ScopedJuceInitialiser_GUI init;
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_recovery");
+        dir.deleteRecursively();
+        Recovery::setFolderForTesting (dir);
+        CHECK (! Recovery::pending(), "recovery: nothing to offer at first");
+        Project p = Project::createDemo();
+        p.name = "Unsaved Idea";
+        auto b = std::make_shared<juce::AudioBuffer<float>> (2, 4800);
+        b->clear(); b->setSample (0, 10, 0.5f);
+        p.takes["tk"] = { b, 48000.0 };
+        p.riffs[0].takes[0] = "tk";
+        const auto orig = dir.getSiblingFile ("Unsaved Idea.riffforge");
+        juce::String err;
+        CHECK (Recovery::save (p, orig, err), "recovery: a copy saves " + err);
+        auto info = Recovery::pending();
+        CHECK (info && info->name == "Unsaved Idea" && info->original == orig && info->copy.existsAsFile(), "recovery: the copy is offered with the song's name and file");
+        Project back;
+        CHECK (info && loadProjectFile (back, info->copy, err) && back.riffs[0].takes[0] == "tk" && back.takes.count ("tk")
+               && std::abs (back.takes["tk"].audio->getSample (0, 10) - 0.5f) < 1e-3f, "recovery: the copy has the work, takes included");
+        Recovery::clear();
+        CHECK (! Recovery::pending() && dir.getNumberOfChildFiles (juce::File::findFiles) == 0, "recovery: saving or quitting clears it");
+        // a copy that was still being written when the work was saved is dropped
+        std::atomic<bool> started { false };
+        juce::Thread::launch ([&] { started = true; juce::String e; Recovery::save (p, orig, e); });
+        while (! started) juce::Thread::sleep (1);
+        Recovery::clear();
+        juce::Thread::sleep (300);
+        const bool leftover = Recovery::pending().has_value();
+        Recovery::clear();
+        CHECK (! dir.getChildFile ("Unsaved work (saving).riffforge").existsAsFile(), "recovery: no half-written copy is left behind");
+        juce::ignoreUnused (leftover);   // (it may have finished just before clear(): then the next save or quit clears it)
+        Recovery::setFolderForTesting ({});
+        dir.deleteRecursively();
     }
 
     // ---- 2.4.0: each riff owns its layers

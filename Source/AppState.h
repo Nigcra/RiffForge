@@ -50,9 +50,11 @@ struct AppState
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
 
     // Call after editing the project. playback=false for edits that don't affect audio (names etc.)
+    int changeCount = 0;   // counts changes (the background copy for crash recovery saves when it moves)
     void changed (int flags, bool playback = true)
     {
         dirty = true;
+        ++changeCount;
         if (playback) engine.projectChanged();
         if (onDirty) onDirty();
         if (refresh && flags) refresh (flags);

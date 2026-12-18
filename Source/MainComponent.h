@@ -120,7 +120,7 @@ public:
 private:
     std::shared_ptr<const RiffWorks::Import> lastImportForTesting;
     bool importing = false;
-    void loadProject (Project&& p, const juce::File& f);
+    void loadProject (Project&& p, const juce::File& f, bool recovering = false);
     void createRiff();
     void deleteRiff();
     void duplicateRiff();
@@ -172,7 +172,15 @@ private:
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
     juce::String lastLanesRiff;
-    void showLayer (int layer);   // scroll LAYERS to show it   // the riff the LAYERS list last showed
+    void showLayer (int layer);   // scroll LAYERS to show it
+    // crash recovery (Recovery.h): a copy of unsaved work every minute, and the offer to restore one
+    juce::ThreadPool recoveryPool { 1 };
+    std::atomic<bool> autosaving { false };
+    int autosaveTicks = 0, autosavedChange = -1;
+    bool recoveryAsked = false;      // (no copies until the offer at launch is answered)
+    bool recoveryOffered = false;
+    void autosaveTick();
+    void offerRecovery (std::function<void (bool recovered)> then);   // the riff the LAYERS list last showed
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
     juce::TextButton tLoopMute { "MUTE" };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording
