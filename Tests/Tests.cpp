@@ -34,6 +34,7 @@
 #include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
+#include "AutoParts.h"
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
@@ -538,6 +539,48 @@ int main (int argc, char** argv)
         auto& rb = q.riffs[1];
         CHECK (added >= 0 && rb.names.back() == "Extra" && rb.mix.size() == rb.names.size() && rb.takes.size() == rb.names.size()
                && q.riffs[0].numLayers() == otherBefore && rb.mix[0].pan == 0.0f, "riffs: a layer added or removed in one riff leaves the others alone");
+    }
+
+    // ---- 2.4.0: the AI parts for every riff (after a RiffWorks import)
+    {
+        const double sr = 48000, step = 60.0 / 110 / 4;
+        Project p = Project::createDefault();
+        auto guitar = std::make_shared<juce::AudioBuffer<float>> (makeGuitarRiff (testSingleNotes(), sr, step, 32, 4.0f));
+        auto st = std::make_shared<juce::AudioBuffer<float>> (2, guitar->getNumSamples());
+        for (int c = 0; c < 2; ++c) st->copyFrom (c, 0, *guitar, 0, 0, guitar->getNumSamples());
+        p.takes["g"] = { st, sr };
+        auto mk = [&] (const juce::String& name, std::vector<juce::String> names, std::vector<juce::String> takes)
+        {
+            auto r = p.makeRiff (name);
+            r.bpm = 110; r.bars = 2; r.beatsPerBar = 4;
+            r.names = names; r.takes = takes; r.mix.assign (names.size(), {});
+            p.riffs.push_back (r);
+            return r.id;
+        };
+        p.riffs.clear();
+        const auto plain = mk ("Verse", { "Rhythm Guitar" }, { "g" });
+        const auto withBass = mk ("Chorus", { "Rhythm Guitar", "Bass" }, { "g", "g" });
+        const auto empty = mk ("Intro", {}, {});
+        const auto real = mk ("Bridge", { "Rhythm Guitar" }, { "g" });
+        p.findRiff (real)->drums.patternId = "riffworks:drums";
+        const auto plan = AutoParts::plan (p, true, true);
+        auto has = [] (const std::vector<juce::String>& v, const juce::String& id) { return std::find (v.begin(), v.end(), id) != v.end(); };
+        CHECK (has (plan.drums, plain) && has (plan.drums, withBass) && ! has (plan.drums, empty) && ! has (plan.drums, real),
+               "ai parts: drums for riffs with recordings, not ones with their real drums or none");
+        CHECK (has (plan.bass, plain) && ! has (plan.bass, withBass) && ! has (plan.bass, empty) && has (plan.bass, real),
+               "ai parts: bass for riffs with recordings and no bass of their own");
+        AutoParts::Plan bassOnly; bassOnly.bass = plan.bass;
+        const auto w = AutoParts::write (p, bassOnly, 28);
+        CHECK (w.bass.size() == 2 && w.failed == 0 && ! w.bass.at (plain).notes.empty(), "ai parts: the bassist writes a line for each (" + juce::String ((int) w.bass.size()) + ")");
+        const auto before = p.findRiff (plain)->drums.intensity;
+        CHECK (AutoParts::apply (p, w) == 2 && p.findRiff (plain)->bass.enabled && ! p.findRiff (empty)->bass.enabled
+               && p.findRiff (plain)->drums.intensity == before, "ai parts: put in the riffs, nothing else changed");
+        // the AI Drummer when it isn't installed: says so, and nothing is half done
+        AiDrummer::Library::setFolderForTesting (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_no_ai_drummer"));
+        AutoParts::Plan drumsOnly; drumsOnly.drums = plan.drums;
+        const auto wd = AutoParts::write (p, drumsOnly, 28);
+        CHECK (wd.drums.empty() && wd.error.isNotEmpty() && wd.failed == (int) plan.drums.size(), "ai parts: without the AI Drummer installed, it says so");
+        AiDrummer::Library::setFolderForTesting ({});
     }
 
     // ---- 2.4.0: the song's play button pauses, and play carries on from there

@@ -669,7 +669,7 @@ private:
         for (auto arg : juce::StringArray::fromTokens (cmd, true))
         {
             arg = arg.unquoted();
-            if (arg.endsWithIgnoreCase (".riffforge") && ! arg.startsWith ("--") && window && window->main)
+            if ((arg.endsWithIgnoreCase (".riffforge") || arg.endsWithIgnoreCase (".rws") || arg.endsWithIgnoreCase (".rwr")) && ! arg.startsWith ("--") && window && window->main)
                 if (juce::File::isAbsolutePath (arg)) { window->main->openFile (juce::File (arg)); opened = true; }
         }
         return opened;

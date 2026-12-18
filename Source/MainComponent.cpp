@@ -16,6 +16,9 @@
 #include "StartScreen.h"
 #include "Recovery.h"
 #include "SongMidi.h"
+#include "AutoParts.h"
+#include "AiDrummer.h"
+#include "Bass.h"
 #include "Encoders.h"
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
@@ -2340,10 +2343,35 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f)
     return true;
 }
 
+namespace
+{
+// The AI choices under an import's summary (remembered, so later imports do the same)
+struct ImportAiChoices : juce::Component
+{
+    explicit ImportAiChoices (juce::PropertiesFile* s)
+    {
+        for (auto* b : { &drums, &bass }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
+        const bool installed = AiDrummer::Library::isInstalled();
+        drums.setToggleState (installed && s->getBoolValue ("importAiDrummer", false), juce::dontSendNotification);
+        drums.setEnabled (installed);
+        if (! installed) drums.setButtonText (drums.getButtonText() + "  (install it from AI DRUMMER... first)");
+        drums.setTooltip ("Riffs whose real InstantDrummer drums came from the song's export keep them");
+        bass.setToggleState (s->getBoolValue ("importAiBassist", false), juce::dontSendNotification);
+        bass.setTooltip ("Riffs with a bass layer of their own are left as they are");
+        setSize (480, 60);
+    }
+    void resized() override { auto r = getLocalBounds(); drums.setBounds (r.removeFromTop (28)); bass.setBounds (r.removeFromTop (28)); }
+    juce::ToggleButton drums { "AI Drummer: write drums for every riff" };
+    juce::ToggleButton bass { "Virtual Bassist: write a bass line for every riff" };
+};
+}
+
 std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
 {
     if (lastImportForTesting == nullptr) return nullptr;
     auto w = std::make_unique<juce::AlertWindow> ("Imported from RiffWorks", importMessage (*lastImportForTesting), juce::MessageBoxIconType::NoIcon, this);
+    dialogContent.reset (new ImportAiChoices (st.props.getUserSettings()));
+    w->addCustomComponent (dialogContent.get());
     w->addButton ("Save now", 1);
     if (offersExport (*lastImportForTesting)) w->addButton ("Use the song's export...", 2);
     w->addButton ("Save import log", 3);
@@ -2351,32 +2379,77 @@ std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
     return w;
 }
 
+// The summary after a RiffWorks import. (Built here rather than with MessageBoxOptions, which
+// shows no buttons at all past three.)
 void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
 {
     const auto msg = importMessage (*im);
     const bool exportButton = offersExport (*im) && songFile.hasFileExtension ("rws");
-    auto options = juce::MessageBoxOptions()
-                       .withIconType (juce::MessageBoxIconType::NoIcon)
-                       .withTitle ("Imported from RiffWorks")
-                       .withMessage (msg)
-                       .withButton ("Save now");
-    if (exportButton) options = options.withButton ("Use the song's export...");
-    options = options.withButton ("Save import log").withButton ("Later").withAssociatedComponent (this);
-    juce::AlertWindow::showAsync (options,
-                                  [sp = juce::Component::SafePointer<MainComponent> (this), im, songFile, exportButton] (int r)
-                                  {
-                                      if (! sp) return;
-                                      // (the last button, Later, returns 0; the others count from 1)
-                                      if (exportButton && r == 2) { sp->chooseSongExport (songFile); return; }
-                                      if (exportButton && r == 3) r = 2;
-                                      if (r == 1) sp->cmdSave (true);
-                                      else if (r == 2)
-                                      {
-                                          const auto f = RiffWorks::saveLog (*im, songFile, currentAppVersion());
-                                          if (f.existsAsFile()) sp->toast.show ("Import log saved: " + f.getFileName(), "Show", [f] { f.revealToUser(); });
-                                          else sp->toast.show ("Couldn't save the import log");
-                                      }
-                                  });
+    auto* us = st.props.getUserSettings();
+    auto* choices = new ImportAiChoices (us);
+    dialogContent.reset (choices);
+    auto* aw = new juce::AlertWindow ("Imported from RiffWorks", msg, juce::MessageBoxIconType::NoIcon, this);
+    aw->addCustomComponent (choices);
+    aw->addButton ("Save now", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (exportButton) aw->addButton ("Use the song's export...", 2);
+    aw->addButton ("Save import log", 3);
+    aw->addButton ("Later", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<MainComponent> (this), im, songFile, choices] (int r)
+    {
+        if (! sp) return;
+        const bool aiDrums = choices->drums.isEnabled() && choices->drums.getToggleState(), aiBass = choices->bass.getToggleState();
+        auto* s = sp->st.props.getUserSettings();
+        if (choices->drums.isEnabled()) s->setValue ("importAiDrummer", aiDrums);
+        s->setValue ("importAiBassist", aiBass);
+        sp->dialogContent.reset();
+        if (r == 2) { sp->chooseSongExport (songFile); return; }   // (imported again with the export, and asked again)
+        if (r == 3)
+        {
+            const auto f = RiffWorks::saveLog (*im, songFile, currentAppVersion());
+            if (f.existsAsFile()) sp->toast.show ("Import log saved: " + f.getFileName(), "Show", [f] { f.revealToUser(); });
+            else sp->toast.show ("Couldn't save the import log");
+        }
+        const bool save = r == 1;
+        if (aiDrums || aiBass) sp->writeAiParts (aiDrums, aiBass, save ? std::function<void()> ([sp] { if (sp) sp->cmdSave (true); }) : std::function<void()>());
+        else if (save) sp->cmdSave (true);
+    }), true);
+}
+
+// The AI Drummer and/or the Virtual Bassist for every riff (AutoParts.h), in the background, with one Undo
+void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> then)
+{
+    const auto plan = AutoParts::plan (st.project, drums, bass);
+    if (plan.drums.empty() && plan.bass.empty()) { st.say ("No riffs to write parts for"); if (then) then(); return; }
+    auto proj = std::make_shared<Project> (st.project);   // (the recordings are shared, not copied)
+    const auto* inst = Basses::find (st.project.bassInstrument);
+    const int lowest = inst != nullptr ? inst->lowest : 28;
+    toast.show ("Listening to " + juce::String ((int) juce::jmax (plan.drums.size(), plan.bass.size())) + " riffs...", {}, {}, {}, {}, 60000);
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), proj, plan, lowest, then]
+    {
+        auto written = std::make_shared<AutoParts::Written> (AutoParts::write (*proj, plan, lowest));
+        juce::MessageManager::callAsync ([sp, written, then]
+        {
+            if (! sp) return;
+            auto& st = sp->st;
+            std::vector<Riff> before = st.project.riffs;
+            const int n = AutoParts::apply (st.project, *written);
+            st.changed (R_ALL);
+            juce::String msg;
+            if (! written->drums.empty()) msg << "The AI Drummer wrote " << (int) written->drums.size() << " drum parts";
+            if (! written->bass.empty()) msg << (msg.isEmpty() ? "The Virtual Bassist wrote " : ", the bassist ") << (int) written->bass.size() << " bass lines";
+            if (msg.isEmpty()) msg = written->error.isNotEmpty() ? written->error : juce::String ("No parts were written");
+            else if (written->failed > 0) msg << " (" << written->failed << " riffs had too little to go on)";
+            Diagnostics::log ("AI parts for every riff: " + msg);
+            sp->toast.show (msg, n > 0 ? "Undo" : juce::String(), [sp, before]
+            {
+                if (! sp) return;
+                for (auto& old : before)
+                    if (auto* r = sp->st.project.findRiff (old.id)) { r->drums = old.drums; r->bass = old.bass; }
+                sp->st.changed (R_ALL);
+            }, {}, {}, 12000);
+            if (then) then();
+        });
+    });
 }
 
 void MainComponent::chooseSongExport (const juce::File& songFile)

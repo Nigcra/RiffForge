@@ -176,6 +176,7 @@ private:
     struct SongPause { int seg = -1; juce::int64 samples = 0; std::vector<juce::String> segs; } songPaused;
     double pausedAt = 0;   // song seconds, for the playhead
     void toggleSongPause();
+    void writeAiParts (bool drums, bool bass, std::function<void()> then = {});   // AI Drummer / Virtual Bassist for every riff
     void showLayer (int layer);   // scroll LAYERS to show it
     // crash recovery (Recovery.h): a copy of unsaved work every minute, and the offer to restore one
     juce::ThreadPool recoveryPool { 1 };

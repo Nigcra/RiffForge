@@ -413,6 +413,8 @@ A progress window shows what it's doing while it works (a few seconds for a song
 
 **Lots of songs?** In the start window, click **IMPORT FROM RIFFWORKS...** and choose **A folder of songs...**, or drop the folder onto the RiffForge window. Every `.rws` in it (and in its subfolders) is saved as a RiffForge song in RiffForge's projects folder, under *From RiffWorks*, with one summary at the end and one import log for them all.
 
+**AI parts for every riff.** Under the summary, tick **AI Drummer: write drums for every riff** and/or **Virtual Bassist: write a bass line for every riff**, and RiffForge listens to each riff and writes them in the background (one Undo puts them all back). Riffs whose real InstantDrummer drums came from the song's export keep them, and riffs with a bass layer of their own get no bass line. Your choice is remembered, so the next imports do the same. (The AI Drummer needs its one-time download first: **VIRTUAL DRUMMER > AI DRUMMER...**.)
+
 **Moving a whole archive to a DAW?** Import the songs, then **MIX DOWN** with stems: layers with the same name across the riffs become one full-length file each, lined up with the song (see [Stems](#stems)).
 
 **Riffs on their own.** RiffWorks could also export a single riff (`.rwr`). OPEN one to get a song with just that riff, or use **IMPORT** in the riff bank to add it to the song you have open (that works for `.rws` songs too, if you only want some of their riffs).
