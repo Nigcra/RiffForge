@@ -623,6 +623,183 @@
    }
   },
   {
+   "id": "rf:ride",
+   "name": "Ride",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "X.x.X.x.X.x.X.x.",
+    "snare": "....X.......X...",
+    "kick": "X.....x.X.x....."
+   }
+  },
+  {
+   "id": "rf:ride-double-kick",
+   "name": "Ride & Double Kick",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "crash": "X...............",
+    "ride": "X.x.X.x.X.x.X.x.",
+    "snare": "....X.......X...",
+    "kick": "xxxxxxxxxxxxxxxx"
+   }
+  },
+  {
+   "id": "rf:ride-bell-gallop",
+   "name": "Ride Bell Gallop",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "X...X...X...X...",
+    "snare": "....X.......X...",
+    "kick": "X.xxX.xxX.xxX.xx"
+   }
+  },
+  {
+   "id": "rf:thrash-ride",
+   "name": "Thrash Ride",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "crash": "X...............",
+    "ride": "X.x.X.x.X.x.X.x.",
+    "snare": "..X...X...X...X.",
+    "kick": "X...X...X...X..."
+   }
+  },
+  {
+   "id": "rf:half-time-ride",
+   "name": "Half-Time Ride",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "X.x.X.x.X.x.X.x.",
+    "snare": "........X.......",
+    "kick": "X.....x...x....."
+   }
+  },
+  {
+   "id": "rf:ride-sixteenths",
+   "name": "16th Ride Drive",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "XxxxXxxxXxxxXxxx",
+    "snare": "....X.......X...",
+    "kick": "X.x.....X.x...x."
+   }
+  },
+  {
+   "id": "rf:groove-metal-ride",
+   "name": "Groove Metal Ride",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 2,
+   "lanes": {
+    "crash": "X...............................",
+    "ride": "..x.X.x.X.x.X.x.X.x.X.x.X.x.X.x.",
+    "snare": "....X.......X.......X.......X...",
+    "kick": "X..x..x...x.x...X..x..x.x.x.xx.x"
+   }
+  },
+  {
+   "id": "rf:ride-blast",
+   "name": "Ride Blast",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "x.x.x.x.x.x.x.x.",
+    "snare": ".x.x.x.x.x.x.x.x",
+    "kick": "X.x.x.x.x.x.x.x."
+   }
+  },
+  {
+   "id": "rf:ride-shuffle",
+   "name": "Ride Shuffle",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "crash": "X...............",
+    "ride": "X.x.X.x.X.x.X.x.",
+    "snare": "....X.......X...",
+    "kick": "X.......X.x....."
+   },
+   "swing": 0.66,
+   "unit": 8
+  },
+  {
+   "id": "rf:ride-offbeat-bell",
+   "name": "Offbeat Ride Bell",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 1,
+   "lanes": {
+    "ride": "x.X.x.X.x.X.x.X.",
+    "snare": "....X.......X...",
+    "kick": "X..xX....x.X..x."
+   }
+  },
+  {
+   "id": "rf:mosh-ride",
+   "name": "Mosh Ride",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 2,
+   "lanes": {
+    "crash": "X...............................",
+    "ride": "X...X...X...X...X...X...X...X...",
+    "snare": "........X...............X.......",
+    "kick": "X..X..X...X.....X..X..X...X.X.X."
+   }
+  },
+  {
+   "id": "rf:double-kick-ride-fill",
+   "name": "Ride, Double Kick & Fill",
+   "genre": "Metal",
+   "source": "riffforge",
+   "credit": "RiffForge",
+   "beats": 4,
+   "bars": 2,
+   "lanes": {
+    "crash": "X...............................",
+    "ride": "X.x.X.x.X.x.X.x.X.x.X.x.........",
+    "snare": "....X.......X.......X.......XxXX",
+    "kick": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxX...",
+    "tom": "........................XxXx...."
+   }
+  },
+  {
    "id": "rf:d-beat",
    "name": "D-Beat",
    "genre": "Punk",
