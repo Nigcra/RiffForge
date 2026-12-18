@@ -1115,9 +1115,14 @@ void MainComponent::watchLoad()
 }
 
 // Every minute, while there are unsaved changes, a copy of the song goes to the recovery folder (on
-// a background thread: the takes are shared, not copied). Not while recording.
+// a background thread: the takes are shared, not copied), and right after each take. Not while recording.
 void MainComponent::autosaveTick()
 {
+    // a take just finished (a single take, a loop session or a punch-in): keep a copy now rather than
+    // up to a minute later, so a crash then doesn't lose it
+    const bool recording = engine.isRecording();
+    if (wasRecording && ! recording) autosaveTicks = 30 * 60;
+    wasRecording = recording;
     if (++autosaveTicks < 30 * 60) return;
     if (! recoveryAsked || ! st.dirty || st.changeCount == autosavedChange || autosaving || engine.isRecording()) return;
     autosaveTicks = 0;

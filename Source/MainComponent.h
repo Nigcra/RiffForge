@@ -182,6 +182,7 @@ private:
     juce::ThreadPool recoveryPool { 1 };
     std::atomic<bool> autosaving { false };
     int autosaveTicks = 0, autosavedChange = -1;
+    bool wasRecording = false;
     bool recoveryAsked = false;      // (no copies until the offer at launch is answered)
     bool recoveryOffered = false;
     void autosaveTick();
