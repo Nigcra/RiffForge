@@ -234,6 +234,8 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 *Dry stems too* adds each layer's clean guitar as you played it (before the amp and effects), at full volume in the centre, to re-amp in another program. Takes recorded before RiffForge 2.2, and RiffWorks imports, don't have a clean guitar.
 
+*Drums as MIDI too* adds the drums as a MIDI file. You can also export it on its own: **VIRTUAL DRUMMER > PATTERN > Export the song's drums as MIDI...**. It holds the whole arrangement, repeats included, as the Virtual Drummer plays it (swing, intensity, accents and ghost notes, fills, the crash where a new riff starts), with each riff's tempo and time signature and a marker at each riff. General MIDI notes work with BFD, Superior Drummer, EZdrummer, Addictive Drums and most others; or choose your drum plugin's notes (as set under **NOTES...**). For an imported RiffWorks song, that's its transcribed InstantDrummer performance, ready for your own drum sounds.
+
 WAV and FLAC keep the sample rate the song was recorded at, and **WAV 32-bit float** keeps every sample exactly as it was mixed.
 
 ### Re-amping
