@@ -172,8 +172,9 @@ struct Layer
 struct RwRiff
 {
     juce::String id, title, notes;
-    double tempo = 120;          // BPM
-    int bars = 4, beats = 4;
+    double tempo = 120;          // BPM (quarter notes)
+    int bars = 4, beats = 4;     // as RiffForge counts them: beats are quarter notes (see parseRiff)
+    juce::String meterNote;      // how a RiffWorks time signature that isn't x/4 was brought across
     double sampleRate = 44100;
     float riffGain = 1;
     std::vector<Layer> layers;
@@ -253,7 +254,8 @@ std::shared_ptr<juce::AudioBuffer<float>> decode (const juce::MemoryBlock& mb, c
     return buf;
 }
 
-RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::String>& k)
+// folder: where the .rif is in the song (riffs/<folder>/<id>.rif), for takes listed without their path
+RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::String>& k, const juce::String& folder = {})
 {
     const auto pre = "." + id + ".";
     auto get = [&] (const juce::String& key, const juce::String& def = {}) { auto it = k.find (pre + key); return it == k.end() ? def : it->second; };
@@ -264,6 +266,25 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
     if (const double t = get ("transport.tempo").getDoubleValue(); t > 0) r.tempo = t / 1000.0;
     r.bars = juce::jmax (1, get ("transport.length", "4").getIntValue());
     r.beats = juce::jlimit (1, 16, get ("transport.timesignumerator", "4").getIntValue());
+    // RiffWorks counts its tempo in quarter notes whatever the time signature: a bar of 4/16 is one
+    // quarter note long. RiffForge's riffs are x/4, so other signatures become x/4 riffs exactly as long.
+    if (const int den = get ("transport.timesigdenominator", "4").getIntValue(); den > 0 && den != 4)
+    {
+        const auto was = juce::String (r.beats) + "/" + juce::String (den);
+        const double quarters = r.beats * 4.0 / den;   // per bar
+        if (std::abs (quarters - std::round (quarters)) < 1e-9 && quarters >= 1)
+        {
+            r.beats = (int) std::lround (quarters);                                       // 6/8 -> 3/4, 4/16 -> 1/4
+            if (r.beats == 1 && r.bars % 4 == 0) { r.beats = 4; r.bars /= 4; }            // ... 4 bars of 1/4 -> 1 bar of 4/4
+            else if (r.beats == 2 && r.bars % 2 == 0 && den > 8) { r.beats = 4; r.bars /= 2; }
+            r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here (same length)";
+        }
+        else
+        {   // 7/8, 9/8...: counted in eighths (or 16ths) at double (or 4x) the tempo
+            r.tempo *= den / 4.0;
+            r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here at " + juce::String (r.tempo, 1) + " BPM (same length)";
+        }
+    }
     if (const double sr = get ("transport.samplerate").getDoubleValue(); sr > 1000) r.sampleRate = sr;
     if (auto g = get ("riffgain.riffgain"); g.isNotEmpty()) r.riffGain = (float) g.getDoubleValue();
 
@@ -282,7 +303,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
         l.index = i;
         l.path = get ("recorder." + L + ".fullpath");
         if (l.path.isEmpty())
-            if (auto file = get ("recorder." + L); file.isNotEmpty()) l.path = "riffs/" + id + "/" + file;
+            if (auto file = get ("recorder." + L); file.isNotEmpty()) l.path = "riffs/" + (folder.isNotEmpty() ? folder : id) + "/" + file;
         if (l.path.isEmpty()) continue;
         l.icon = get (L + ".icon");
         if (auto g = get (L + ".gain.gain"); g.isNotEmpty()) l.gain = (float) g.getDoubleValue();
@@ -449,19 +470,28 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
 
     // ---------------------------------------------------------------- riffs
     std::map<juce::String, RwRiff> riffs;
+    // Two riffs can have the same id in a song (riffs/riff5/riff5.rif and riffs/riff39/riff5.rif): both
+    // are kept (the second as riff5~2), and each song block is matched to the one its length fits.
+    std::map<juce::String, std::vector<juce::String>> sameId;
     for (int i = 0; i < zip.getNumEntries(); ++i)
     {
         const auto name = zip.getEntry (i)->filename.replaceCharacter ('\\', '/');
         if (! name.endsWithIgnoreCase (".rif")) continue;
-        const auto id = name.fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false);
+        const auto fileId = name.fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false);
+        const auto folder = name.upToLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("/", false, false);
+        auto id = fileId;
+        for (int n = 2; riffs.count (id); ++n) id = fileId + "~" + juce::String (n);
         if (id.equalsIgnoreCase ("TAPERIFF"))   // the song's own layers (across the whole song)
         {
             if (! parseRiff (id, readKeys (rd.text (i))).layers.empty())
                 note ("Song layers (recorded across the whole song rather than in a riff) aren't imported.");
             continue;
         }
-        riffs[id] = parseRiff (id, readKeys (rd.text (i)));
+        riffs[id] = parseRiff (fileId, readKeys (rd.text (i)), folder);
         auto& r = riffs[id];
+        r.id = id;
+        sameId[fileId].push_back (id);
+        if (r.meterNote.isNotEmpty()) log ("  " + r.meterNote);
         log ("Riff " + id + " \"" + r.title + "\": " + juce::String (r.tempo, 3) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beats)
              + ", " + juce::String (r.sampleRate, 0) + " Hz, riff gain " + juce::String (r.riffGain, 3) + (r.isBounce() ? ", a Mix To Riff bounce" : ""));
         for (auto& l : r.layers)
@@ -485,6 +515,19 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             const auto pre = ".app.lb.rs.edit" + juce::String (n) + ".";
             auto get = [&] (const char* k) { auto it = song.find (pre + k); return it == song.end() ? juce::String() : it->second; };
             Edit e { get ("riff"), get ("start").getLargeIntValue(), get ("length").getLargeIntValue(), get ("offset").getLargeIntValue() };
+            if (auto same = sameId.find (e.riff); same != sameId.end() && same->second.size() > 1)
+            {
+                // the riff with this id whose length the block's length fits (a whole number of passes)
+                double best = 1e18;
+                for (auto& cand : same->second)
+                {
+                    const double len = riffs[cand].lengthSamples();
+                    if (len <= 0) continue;
+                    const double times = (double) e.length / len;
+                    const double miss = std::abs (times - std::max (1.0, std::round (times))) * len;
+                    if (miss < best) { best = miss; e.riff = cand; }
+                }
+            }
             if (riffs.count (e.riff) && e.length > 0) edits.push_back (e);
         }
         std::sort (edits.begin(), edits.end(), [] (auto& a, auto& b) { return a.start < b.start; });
@@ -859,6 +902,11 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             Riff r = p.makeRiff (pieces > 1 ? rw.title + " (" + juce::String (piece + 1) + "/" + juce::String (pieces) + ")" : rw.title);
             r.bars = bars; r.bpm = bpm; r.beatsPerBar = rw.beats;
             r.notes = rw.notes;
+            if (rw.meterNote.isNotEmpty())
+            {
+                r.notes = r.notes.isEmpty() ? rw.meterNote + "." : r.notes + "\n" + rw.meterNote + ".";
+                note ("Riffs in time signatures like 4/16 or 9/8 come across as x/4 riffs of the same length (see their notes).");
+            }
             const auto from = pieces > 1 ? (juce::int64) std::llround (piece * maxBars * rw.samplesPerBar()) : 0;
             const auto length = pieces > 1 ? (juce::int64) std::llround (bars * rw.samplesPerBar()) : -1;
             r.names.clear(); r.takes.clear(); r.mix.clear();

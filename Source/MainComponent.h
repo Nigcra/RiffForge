@@ -164,7 +164,7 @@ private:
     // ---- RIFF RECORDER section
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
-    LcdNumber tempo { 40, 300, 1 }, length { 1, 32, 1 }, signature { 2, 7, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
+    LcdNumber tempo { 40, 300, 1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
     juce::ComboBox leadIn, armSel, takesSel;
     // loop recording: what this session changed, for its Undo
     struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; bool mute = true; } loopSession;

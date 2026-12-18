@@ -265,7 +265,7 @@ static void bassFromVar (Riff& r, const juce::var& v)
     b.enabled = v.getProperty ("enabled", false);
     b.style = v.getProperty ("style", "").toString();
     b.bars = juce::jlimit (1, 8, (int) v.getProperty ("bars", 1));
-    b.stepsPerBar = juce::jlimit (8, 28, (int) v.getProperty ("stepsPerBar", r.beatsPerBar * 4));
+    b.stepsPerBar = juce::jlimit (4, 64, (int) v.getProperty ("stepsPerBar", r.beatsPerBar * 4));
     b.notes.clear();
     if (auto* a = v["notes"].getArray())
         for (auto& n : *a)
@@ -462,7 +462,7 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.loadedVersion = (int) v.getProperty ("version", 1);
     p.name = v.getProperty ("name", "Untitled Song").toString();
     p.bpm = juce::jlimit (40, 300, (int) v.getProperty ("bpm", 120));
-    p.beatsPerBar = juce::jlimit (2, 7, (int) v.getProperty ("beatsPerBar", 4));
+    p.beatsPerBar = juce::jlimit (1, 16, (int) v.getProperty ("beatsPerBar", 4));   // (2.4.0: 1 to 16, for RiffWorks songs; was 2 to 7)
     p.metronome = v.getProperty ("metronome", true);
     // Songs saved before the sampled kits keep the drums they were made with.
     p.drumKit = v.getProperty ("drumKit", "Classic").toString();
@@ -516,7 +516,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.bars = juce::jlimit (1, 64, (int) rv.getProperty ("bars", 4));
             r.notes = rv.getProperty ("notes", "").toString();
             r.bpm = juce::jlimit (40, 300, (int) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo
-            r.beatsPerBar = juce::jlimit (2, 7, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
+            r.beatsPerBar = juce::jlimit (1, 16, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
             if (auto* layers = rv["layers"].getArray())

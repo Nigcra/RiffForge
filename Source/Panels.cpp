@@ -1246,9 +1246,9 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
         + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("bpm", juce::String (detected > 0 ? detected : (double) r.bpm, 1), "Its tempo (BPM)");
-    juce::StringArray sigs; for (int b = 2; b <= 7; ++b) sigs.add (juce::String (b) + " / 4");
+    juce::StringArray sigs; for (int b = 1; b <= 16; ++b) sigs.add (juce::String (b) + " / 4");
     aw->addComboBox ("sig", sigs, "Time signature");
-    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 5, r.beatsPerBar - 2));
+    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, r.beatsPerBar - 1));
     aw->addComboBox ("start", { "At the first hit (" + juce::String (start, 2) + " s in)", "At the very start of the file" }, "Bar 1 starts");
     aw->addComboBox ("tempo", { "Keep " + r.name + " at " + juce::String (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
     aw->addButton ("TRANSCRIBE", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1257,7 +1257,7 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
     {
         if (res != 1 || sp == nullptr) return;
         const double bpm = aw->getTextEditorContents ("bpm").getDoubleValue();
-        const int beats = aw->getComboBoxComponent ("sig")->getSelectedItemIndex() + 2;
+        const int beats = aw->getComboBoxComponent ("sig")->getSelectedItemIndex() + 1;
         const double from = aw->getComboBoxComponent ("start")->getSelectedItemIndex() == 0 ? start : 0.0;
         const bool setTempo = aw->getComboBoxComponent ("tempo")->getSelectedItemIndex() == 1;
         const auto riffId = sp->st.selRiff;

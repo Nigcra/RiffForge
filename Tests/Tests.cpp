@@ -4007,6 +4007,65 @@ int main (int argc, char** argv)
                        && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
                        "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
             }
+            {
+                // 2.4.0: time signatures that aren't x/4, and two riffs with the same id (from "Storm after the Calm")
+                RwSong t;
+                const int spacerLen = 13926, mainLen = 238140, dLen = 105840, oddLen = 154350;
+                auto take = [&] (const juce::String& path, int len) { t.data[path] = int16Stereo ([] (int i, int) { return 0.2f * std::sin (i * 0.02f); }, len); };
+                take ("riffs/riff5/s.psi", spacerLen); take ("riffs/riff39/m.psi", mainLen); take ("riffs/riff17/d.psf", dLen); take ("riffs/riff7/o.psi", oddLen);
+                t.data["riffs/riff17/d.psf"] = floatStereo ([] (int i, int) { return 0.2f * std::sin (i * 0.02f); }, dLen);
+                auto withSig = [&] (const juce::String& id, int bpm, int bars, int num, int den, const juce::String& file, const juce::String& title)
+                {
+                    return riffText (id, bpm, bars, num, "@recorder.layer0\":\"" + file + "\"\r\n@title\":\"" + title + "\"\r\n")
+                               .replace ("timesigdenominator\":4", "timesigdenominator\":" + juce::String (den))
+                               .replace ("\"." + id + ".title\":\"" + id + "\"\r\n", "");
+                };
+                t.text["riffs/riff5/riff5.rif"] = withSig ("riff5", 190, 1, 1, 4, "s.psi", "Spacer");
+                t.text["riffs/riff39/riff5.rif"] = withSig ("riff5", 200, 2, 9, 4, "m.psi", "A Main(1)");
+                t.text["riffs/riff17/riff17.rif"] = withSig ("riff17", 200, 8, 4, 16, "d.psf", "D Main");
+                t.text["riffs/riff7/riff7.rif"] = withSig ("riff7", 120, 2, 7, 8, "o.psi", "Odd");
+                juce::String sng = "\".app.currentsongname\":\"Storm\"\r\n";
+                juce::int64 at = 0; int n = 0;
+                for (auto [id, len] : { std::pair<const char*, int> { "riff5", mainLen }, { "riff5", spacerLen }, { "riff17", dLen }, { "riff7", oddLen } })
+                {
+                    const auto pre = "\".app.lb.rs.edit" + juce::String (n++) + ".";
+                    sng << pre << "riff\":\"" << id << "\"\r\n" << pre << "start\":" << at << "\r\n" << pre << "length\":" << len << "\r\n" << pre << "offset\":0\r\n";
+                    at += len;
+                }
+                t.text["song.sng"] = sng;
+                const auto tb = t.zip();
+                juce::MemoryInputStream tin (tb, false);
+                auto tim = RiffWorks::importSong (tin, "Storm.rws", err);
+                CHECK (tim.has_value(), "riffworks meters: imports " + err);
+                if (tim)
+                {
+                    auto& tp = tim->project;
+                    juce::StringArray order;
+                    for (auto& b : tp.song) order.add (tp.findRiff (b.riffId)->name + (b.repeats > 1 ? " x" + juce::String (b.repeats) : juce::String()));
+                    CHECK (order.joinIntoString (", ") == "A Main(1), Spacer, D Main, Odd",
+                           "riffworks: two riffs with the same id are both kept, each song block played by the one it fits (" + order.joinIntoString (", ") + ")");
+                    auto find = [&] (const juce::String& name) -> const Riff* { for (auto& r : tp.riffs) if (r.name == name) return &r; return nullptr; };
+                    const auto* m = find ("A Main(1)"); const auto* sp = find ("Spacer"); const auto* d = find ("D Main"); const auto* o = find ("Odd");
+                    CHECK (m && m->beatsPerBar == 9 && m->bars == 2 && sp && sp->beatsPerBar == 1 && sp->bars == 1,
+                           "riffworks: 9/4 and 1/4 riffs come across as they are");
+                    CHECK (d && d->beatsPerBar == 4 && d->bars == 2 && d->bpm == 200 && d->notes.contains ("4/16"),
+                           "riffworks: 8 bars of 4/16 are 2 bars of 4/4 (RiffWorks' tempo is in quarter notes)");
+                    CHECK (o && o->beatsPerBar == 7 && o->bpm == 240 && o->bars == 2, "riffworks: 7/8 is 7/4 at double the tempo (the same length)");
+                    bool lengths = true;
+                    for (auto [r, len] : { std::pair<const Riff*, int> { m, mainLen }, { sp, spacerLen }, { d, dLen }, { o, oddLen } })
+                        if (r) lengths = lengths && std::abs (tp.riffSeconds (*r) * 44100 - len) < 2 && r->numTakes() == 1
+                                         && std::abs (tp.takes[r->takes[0]].audio->getNumSamples() - len) < 2;
+                    CHECK (lengths, "riffworks: every riff is as long as in RiffWorks, its take read as stereo");
+                    CHECK (std::abs (tp.songSeconds() * 44100 - (double) at) < 8, "riffworks: the song is as long as in RiffWorks");
+                    // and they stay that way when saved
+                    auto sf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_meters.riffforge");
+                    saveProjectFile (tp, sf, err);
+                    Project back; loadProjectFile (back, sf, err);
+                    CHECK (back.riffs.size() == tp.riffs.size() && back.findRiff (m->id)->beatsPerBar == 9 && back.findRiff (sp->id)->beatsPerBar == 1,
+                           "riffworks: 9/4 and 1/4 riffs save and load (1 to 16 beats a bar)");
+                    sf.deleteFile();
+                }
+            }
             juce::MemoryBlock junk ("not a zip", 9);
             juce::MemoryInputStream bad (junk, false);
             CHECK (! RiffWorks::importSong (bad, "junk.rws", err) && err.isNotEmpty(), "riffworks: a file that isn't a RiffWorks song says so");
