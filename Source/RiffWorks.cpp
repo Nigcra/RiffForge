@@ -1091,13 +1091,17 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 if (auto pat = DrumPatterns::get().find (matchPattern (rw.drummer, rw.part, rw.beats)))
                 {
                     pat->applyTo (d, rw.beats);
+                    // InstantDrummer's "No Kick" part plays its groove without the bass drum: so does the stand-in
+                    const bool noKick = rw.part.removeCharacters (" -_").containsIgnoreCase ("nokick");
+                    if (noKick)
+                        std::fill (d.pattern[(size_t) Lane::kick].begin(), d.pattern[(size_t) Lane::kick].end(), (uint8_t) 0);
                     // InstantDrummer's intensity picked busier or calmer grooves, not how hard they're hit:
                     // a little of it carries over, so a low setting doesn't leave the drummer whispering
                     d.intensity = 0.35f + 0.3f * rw.intensity;
                     d.fill = rw.part.containsIgnoreCase ("fill");
                     if (rw.drumsOn)
                         drumNote = countIn ? "Drums: InstantDrummer played a count-in here (" + drummerLabel (rw) + "), so the Virtual Drummer is off."
-                                           : "Drums: " + pat->name + ", a RiffForge pattern close to InstantDrummer's " + drummerLabel (rw) + ".";
+                                           : "Drums: " + pat->name + (noKick ? " without the kick" : "") + ", a RiffForge pattern close to InstantDrummer's " + drummerLabel (rw) + ".";
                     if (rw.drumsOn && ! countIn && piece == 0) ++im.drumsMatched;
                 }
             }
@@ -1113,7 +1117,11 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 if (! rw.drumsOn) info.drums = Import::Drums::off;
                 else if (countIn) info.drums = Import::Drums::countIn;
                 else if (transcribed.count (id)) info.drums = stemRiffs.count (id) ? Import::Drums::stems : im.usedExport ? Import::Drums::songExport : Import::Drums::bounce;
-                else if (d.patternId.isNotEmpty()) { info.drums = Import::Drums::pattern; info.pattern = d.style; }
+                else if (d.patternId.isNotEmpty())
+                {
+                    info.drums = Import::Drums::pattern;
+                    info.pattern = d.style + (rw.part.removeCharacters (" -_").containsIgnoreCase ("nokick") ? ", no kick" : "");
+                }
                 im.riffInfo.push_back (info);
             }
             // InstantDrummer's volume. 1.0 there is about 1.1 here: measured on a song with a bounce, where

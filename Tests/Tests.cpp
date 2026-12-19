@@ -4181,6 +4181,20 @@ int main (int argc, char** argv)
                 CHECK (rim && rim->project.riffs.size() == 1 && rim->project.name == "My Riff" && rim->project.riffs[0].takes[0].isNotEmpty()
                        && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
                        "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
+                {   // InstantDrummer's "No Kick" part: the stand-in pattern has no kick either
+                    RwSong nk;
+                    nk.text["riffs/riffK/riffK.rif"] = riffText ("riffK", 92, 2, 4, "@drumbay.drummer.power\":\"on\"\r\n@drumbay.Drummer\":\"DiscreteDrums.ChillFactor3\"\r\n@drumbay.Part\":\"No Kick\"\r\n");
+                    const auto kb = nk.zip();
+                    juce::MemoryInputStream kin (kb, false);
+                    auto kim = RiffWorks::importSong (kin, "No Kick.rwr", err);
+                    bool none = kim && kim->project.riffs.size() == 1 && kim->project.riffs[0].drums.enabled;
+                    int otherHits = 0;
+                    if (none)
+                        for (int l = 0; l < Lane::count; ++l)
+                            for (auto v : kim->project.riffs[0].drums.pattern[(size_t) l]) { if (l == Lane::kick) none = none && v == 0; else otherHits += v > 0; }
+                    CHECK (none && otherHits > 0 && kim->riffInfo[0].pattern.contains ("no kick") && kim->project.riffs[0].notes.contains ("without the kick"),
+                           "riffworks: InstantDrummer's No Kick part gets a stand-in pattern without the kick (the rest of the groove kept)");
+                }
                 CHECK (rim && rim->riffFile && rim->songMap.size() == 1 && rim->exportsTried.isEmpty(),
                        "import summary: a .rwr is a riff on its own (no song export looked for), in the song map once");
             }
