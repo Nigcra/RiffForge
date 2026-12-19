@@ -4019,6 +4019,37 @@ int main (int argc, char** argv)
                        "import summary: a riff with no drums, its layer and tempo");
                 CHECK (! im->exportChosen && ! im->exportRejected && im->exportsTried.isEmpty(), "import summary: no export chosen or found");
             }
+            {   // 2.4.1: WavPack takes (RiffWorks 2.6.1 saved them as .wv), stereo and mono, read sample for sample.
+                // Tests/wavpack: 0.25 s of sine, made with WavPack 5.7.0 (left 0.25, right 0.125; mono = the left)
+                const auto dir = juce::File (__FILE__).getSiblingFile ("wavpack");
+                juce::MemoryBlock st, mo;
+                const bool have = dir.getChildFile ("sine_stereo.wv").loadFileAsData (st) && dir.getChildFile ("sine_mono.wv").loadFileAsData (mo);
+                RwSong w;
+                w.data["riffs/riffV/v0.wv"] = st;
+                w.data["riffs/riffV/v1.wv"] = mo;
+                w.text["riffs/riffV/riffV.rif"] = riffText ("riffV", 240, 1, 1, "@recorder.layer0.fullpath\":\"riffs/riffV/v0.wv\"\r\n@recorder.layer1.fullpath\":\"riffs/riffV/v1.wv\"\r\n");
+                w.text["song.sng"] = "\".app.currentsongname\":\"Wv\"\r\n\".app.lb.rs.edit0.riff\":\"riffV\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":11025\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+                const auto wb = w.zip();
+                juce::MemoryInputStream win (wb, false);
+                auto wim = RiffWorks::importSong (win, "Wv.rws", err);
+                bool exact = have && wim && wim->project.riffs.size() == 1 && wim->project.riffs[0].numTakes() == 2 && wim->takesMissing == 0;
+                if (exact)
+                {
+                    auto& rv = wim->project.riffs[0];
+                    for (int k = 0; k < 2 && exact; ++k)
+                    {
+                        const auto& a = wim->project.takes.at (rv.takes[(size_t) k]).audio;
+                        exact = a != nullptr && a->getNumChannels() == 2 && a->getNumSamples() == 11025;
+                        for (int i = 0; exact && i < 11025; ++i)
+                        {
+                            const float l = (float) std::lround (0.25 * std::sin (i * 0.0314) * 32767) / 32768.0f;
+                            const float r = k == 0 ? (float) std::lround (0.125 * std::sin (i * 0.0314) * 32767) / 32768.0f : l;   // (mono: the same on both sides)
+                            exact = std::abs (a->getSample (0, i) - l) < 1e-6f && std::abs (a->getSample (1, i) - r) < 1e-6f;
+                        }
+                    }
+                }
+                CHECK (exact, "riffworks: WavPack takes (stereo and mono) are read sample for sample");
+            }
             {   // 2.4.1: a WavPack take (RiffWorks 2.6.1 saved them as .wv) that's damaged is reported, not a crash
                 RwSong w;
                 juce::MemoryOutputStream bad;
