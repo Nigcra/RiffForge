@@ -201,6 +201,8 @@ ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::Strin
         notes.setReadOnly (true);
         notes.setScrollbarsShown (true);
         notes.setCaretVisible (false);
+        notes.setWantsKeyboardFocus (false);          // (it was focused when the window opened, its text all selected)
+        notes.setMouseClickGrabsKeyboardFocus (false);
         notes.setFont (juce::FontOptions (12.5f));
         notes.setColour (juce::TextEditor::backgroundColourId, Theme::screen);
         notes.setColour (juce::TextEditor::textColourId, Theme::text);

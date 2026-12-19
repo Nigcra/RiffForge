@@ -488,7 +488,7 @@ Source/AiDrummer*.*       The AI Drummer: hearing a riff's rhythm, the Drumify m
 Source/VirtualBassist.*   The Virtual Bassist: hearing a riff's notes and chords, writing bass lines
 Source/Bass*.*            The bass sounds (built in and downloaded) and the VIRTUAL BASSIST tab
 Tools/basses/             Makes the built-in Growlybass Lite from Growlybass
-ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT)
+ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT), WavPack decoding (BSD)
 Source/NamAmp.*           Plays NAM captures (A1 and A2), resampling when the device isn't at the capture's rate
 Source/ToneLibrary.*      Your NAM captures and IRs, with where they came from
 Source/Tone3000.*         TONE3000 sign-in (OAuth with PKCE), browsing and downloads
@@ -523,6 +523,8 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 **Bundled libraries:** [shine](https://github.com/toots/shine) MP3 encoder (LGPL-2.0), [libopus](https://github.com/xiph/opus) and [libopusenc](https://github.com/xiph/libopusenc) (BSD), and the [sfizz](https://github.com/sfztools/sfizz) SFZ player (BSD-2-Clause; the build makes one small change so exports wait for every sample to load, see [cmake/Sfizz.cmake](cmake/Sfizz.cmake)) with the libraries it includes (permissive licences; see its repository). All are downloaded at build time. AAC/M4A uses the encoder built into Windows (Media Foundation) and macOS (AudioToolbox).
 
 **Effects:** the Amp Rack's Airwindows effects (SoftGate, DigitalBlack, Gatelope, ChorusEnsemble, StereoChorus, Vibrato, TapeDelay2, Doublelay, kPlateA, kGuitarHall2, Chamber2) are by Chris Johnson ([airwindows.com](https://www.airwindows.com), MIT), in the [airwin2rack](https://github.com/baconpaul/airwin2rack) form by Paul Walker and contributors (MIT). The Cloud reverb is the [Cloud Seed core](https://github.com/GhostNoteAudio/CloudSeedCore) by Ghost Note Audio (MIT); RiffForge isn't made by Ghost Note Audio. Both are in [ThirdParty](ThirdParty) with their licences.
+
+**WavPack:** RiffWorks takes saved as WavPack (`.wv`) are read with the decoding part of [WavPack](https://www.wavpack.com) by David Bryant (Copyright (c) 1998–2024 David Bryant, BSD 3-Clause licence), in [ThirdParty/wavpack](ThirdParty/wavpack) with its licence.
 
 **Amp modeling:** NAM captures are played by [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) by Steven Atkinson (MIT), with [Eigen](https://eigen.tuxfamily.org) (MPL-2.0) and [nlohmann/json](https://github.com/nlohmann/json) (MIT). They're downloaded at build time. The example capture that comes with RiffForge is NeuralAmpModelerCore's own example model (MIT), in [Resources/Tones](Resources/Tones) with its licence.
 

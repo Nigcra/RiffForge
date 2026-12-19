@@ -40,6 +40,19 @@ else()
     target_compile_options(riffforge_airwin PRIVATE -O2 -w)
 endif()
 
+# WavPack decoding (BSD 3-Clause, see ThirdParty/wavpack): takes RiffWorks saved as .wv inside its songs
+file(GLOB _wavpack_sources ThirdParty/wavpack/src/*.c)
+add_library(riffforge_wavpack STATIC ${_wavpack_sources})
+set_target_properties(riffforge_wavpack PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 99)
+target_include_directories(riffforge_wavpack SYSTEM PUBLIC ThirdParty/wavpack/include)
+target_compile_definitions(riffforge_wavpack PRIVATE ENABLE_LEGACY)
+if(MSVC)
+    target_compile_options(riffforge_wavpack PRIVATE /O2 /w)
+    target_compile_definitions(riffforge_wavpack PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(riffforge_wavpack PRIVATE -O2 -w)
+endif()
+
 # Steinberg ASIO SDK for the lowest-latency drivers on Windows. Official release builds download it from
 # Steinberg (see .github/workflows/build.yml) and use it under its GPLv3 option, which fits RiffForge's AGPL-3.0.
 set(RIFFFORGE_ASIO_SDK "" CACHE PATH "Path to the Steinberg ASIO SDK folder (Windows only, optional)")
@@ -186,6 +199,7 @@ target_link_libraries(RiffForge
         RiffForgeTones
         RiffForgePatterns
         riffforge_airwin
+        riffforge_wavpack
         sfizz::sfizz
         riffforge_nam
         juce::juce_cryptography
@@ -218,7 +232,7 @@ if(RIFFFORGE_TESTS)
     target_include_directories(RiffForgeTests PRIVATE Source)
     target_compile_definitions(RiffForgeTests PRIVATE JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1 JUCE_MODAL_LOOPS_PERMITTED=1 DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=0
         JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-    target_link_libraries(RiffForgeTests PRIVATE RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
+    target_link_libraries(RiffForgeTests PRIVATE RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin riffforge_wavpack sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
     # A tiny real VST3 so the tests can prove plugin hosting end to end

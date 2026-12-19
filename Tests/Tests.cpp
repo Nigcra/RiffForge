@@ -4019,6 +4019,23 @@ int main (int argc, char** argv)
                        "import summary: a riff with no drums, its layer and tempo");
                 CHECK (! im->exportChosen && ! im->exportRejected && im->exportsTried.isEmpty(), "import summary: no export chosen or found");
             }
+            {   // 2.4.1: a WavPack take (RiffWorks 2.6.1 saved them as .wv) that's damaged is reported, not a crash
+                RwSong w;
+                juce::MemoryOutputStream bad;
+                bad.write ("wvpk", 4);
+                for (int i = 0; i < 400; ++i) bad.writeByte ((char) (i * 37));
+                w.data["riffs/riffW/w0.wv"] = bad.getMemoryBlock();
+                w.text["riffs/riffW/riffW.rif"] = riffText ("riffW", 120, 2, 4, "@recorder.layer0.fullpath\":\"riffs/riffW/w0.wv\"\r\n");
+                w.text["song.sng"] = "\".app.currentsongname\":\"Wv\"\r\n\".app.lb.rs.edit0.riff\":\"riffW\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":176400\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+                const auto wb = w.zip();
+                juce::MemoryInputStream win (wb, false);
+                auto wim = RiffWorks::importSong (win, "Wv.rws", err);
+                bool said = false;
+                for (auto& n : (wim ? wim->notes : juce::StringArray())) said = said || n.contains ("w0.wv");
+                bool logged = false;
+                for (auto& l : (wim ? wim->log : juce::StringArray())) logged = logged || l.contains ("WavPack");
+                CHECK (wim && wim->takesMissing == 1 && said && logged, "riffworks: a damaged WavPack take is reported (as WavPack), not a crash");
+            }
             {   // an export chosen by hand that isn't this song (noise as long as it): read, said so, not used
                 juce::AudioBuffer<float> noise (2, len + 2205);
                 juce::Random rnd (7);

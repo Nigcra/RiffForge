@@ -6,6 +6,7 @@
 #include "DrumPatterns.h"
 #include "DrumTranscriber.h"
 #include "Engine.h"
+#include <wavpack.h>
 
 namespace RiffWorks
 {
@@ -253,9 +254,83 @@ struct Reader
     }
 };
 
-// A take's audio: 16-bit (.psi) or 32-bit float (.psf), stereo unless its length says mono.
+// WavPack (.wv): how some RiffWorks versions (2.6.1, for one) saved takes. Read from memory with the
+// WavPack library (ThirdParty/wavpack). Mono comes out on both sides.
+struct WvMemory { const char* data = nullptr; int64_t size = 0, pos = 0; int pushed = -1; };
+
+static int32_t wvRead (void* id, void* out, int32_t n)
+{
+    auto& m = *static_cast<WvMemory*> (id);
+    int32_t done = 0;
+    auto* dst = static_cast<char*> (out);
+    if (m.pushed >= 0 && n > 0) { *dst++ = (char) m.pushed; m.pushed = -1; ++done; --n; }
+    const auto take = (int32_t) juce::jlimit ((int64_t) 0, (int64_t) n, m.size - m.pos);
+    std::memcpy (dst, m.data + m.pos, (size_t) take);
+    m.pos += take;
+    return done + take;
+}
+static int64_t wvGetPos (void* id) { auto& m = *static_cast<WvMemory*> (id); return m.pos - (m.pushed >= 0 ? 1 : 0); }
+static int wvSetAbs (void* id, int64_t p) { auto& m = *static_cast<WvMemory*> (id); if (p < 0 || p > m.size) return -1; m.pos = p; m.pushed = -1; return 0; }
+static int wvSetRel (void* id, int64_t d, int mode)
+{
+    auto& m = *static_cast<WvMemory*> (id);
+    const int64_t base = mode == SEEK_SET ? 0 : mode == SEEK_CUR ? wvGetPos (id) : m.size;
+    return wvSetAbs (id, base + d);
+}
+static int wvPushBack (void* id, int c) { auto& m = *static_cast<WvMemory*> (id); m.pushed = c; return c; }
+static int64_t wvLength (void* id) { return static_cast<WvMemory*> (id)->size; }
+static int wvCanSeek (void*) { return 1; }
+
+std::shared_ptr<juce::AudioBuffer<float>> decodeWavPack (const juce::MemoryBlock& mb, juce::String& found)
+{
+    WvMemory mem { static_cast<const char*> (mb.getData()), (int64_t) mb.getSize() };
+    WavpackStreamReader64 reader {};
+    reader.read_bytes = wvRead; reader.get_pos = wvGetPos; reader.set_pos_abs = wvSetAbs; reader.set_pos_rel = wvSetRel;
+    reader.push_back_byte = wvPushBack; reader.get_length = wvLength; reader.can_seek = wvCanSeek;
+    char error[128] = {};
+    auto* wpc = WavpackOpenFileInputEx64 (&reader, &mem, nullptr, error, 0, 0);
+    if (wpc == nullptr) { found = "WavPack it couldn't open (" + juce::String (error) + ")"; return nullptr; }
+    const int channels = WavpackGetNumChannels (wpc);
+    const int64_t frames = WavpackGetNumSamples64 (wpc);
+    const bool isFloat = (WavpackGetMode (wpc) & MODE_FLOAT) != 0;
+    const int bits = WavpackGetBytesPerSample (wpc) * 8;
+    found = "WavPack, " + juce::String (isFloat ? "32-bit float" : juce::String (WavpackGetBitsPerSample (wpc)) + "-bit") + (channels == 1 ? " mono, " : " stereo, ")
+          + juce::String ((juce::int64) frames) + " frames";
+    std::shared_ptr<juce::AudioBuffer<float>> buf;
+    if (channels >= 1 && frames > 0 && frames < std::numeric_limits<int>::max())
+    {
+        buf = std::make_shared<juce::AudioBuffer<float>> (2, (int) frames);
+        buf->clear();
+        const float scale = isFloat ? 1.0f : 1.0f / (float) (1u << (bits - 1));
+        std::vector<int32_t> block ((size_t) 4096 * (size_t) channels);
+        int64_t at = 0;
+        while (at < frames)
+        {
+            const auto got = (int64_t) WavpackUnpackSamples (wpc, block.data(), 4096);
+            if (got <= 0) break;
+            for (int64_t i = 0; i < got && at + i < frames; ++i)
+                for (int c = 0; c < juce::jmin (2, channels); ++c)
+                {
+                    const int32_t s = block[(size_t) (i * channels + c)];
+                    float v;
+                    if (isFloat) std::memcpy (&v, &s, 4); else v = (float) s * scale;
+                    if (! std::isfinite (v)) v = 0;
+                    buf->setSample (c, (int) (at + i), v);
+                    if (channels == 1) buf->setSample (1, (int) (at + i), v);
+                }
+            at += got;
+        }
+        if (at < frames) found << " (only " << juce::String ((juce::int64) at) << " could be read)";
+        if (at == 0) buf.reset();
+    }
+    WavpackCloseFile (wpc);
+    return buf;
+}
+
+// A take's audio: 16-bit (.psi) or 32-bit float (.psf), stereo unless its length says mono; or WavPack (.wv).
 std::shared_ptr<juce::AudioBuffer<float>> decode (const juce::MemoryBlock& mb, const juce::String& name, double expectedFrames, juce::String& found)
 {
+    if (mb.getSize() >= 4 && std::memcmp (mb.getData(), "wvpk", 4) == 0) return decodeWavPack (mb, found);
     const bool isFloat = name.endsWithIgnoreCase (".psf");
     if (! isFloat && ! name.endsWithIgnoreCase (".psi")) return nullptr;
     const int bytesPerSample = isFloat ? 4 : 2;
@@ -611,9 +686,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             if (idx < 0 || ! rd.read (idx, mb)) { if (! r.isBounce()) ++im.takesMissing; note ("A take in " + r.title + " is missing from the file (" + l.path.fromLastOccurrenceOf ("/", false, false) + ")."); audio[l.path] = nullptr; continue; }
             juce::String found;
             auto buf = decode (mb, l.path, r.lengthSamples(), found);
-            log ("Read " + l.path + ": " + (buf != nullptr ? found : juce::String ("unknown format, ") + juce::String ((juce::int64) mb.getSize()) + " bytes"));
+            log ("Read " + l.path + ": " + (buf != nullptr || found.isNotEmpty() ? found : juce::String ("unknown format, ") + juce::String ((juce::int64) mb.getSize()) + " bytes"));
             if (buf == nullptr && ! r.isBounce()) ++im.takesMissing;
-            if (buf == nullptr) note ("A take in " + r.title + " is in a format RiffForge doesn't know (" + l.path.fromLastOccurrenceOf ("/", false, false) + ").");
+            if (buf == nullptr && found.startsWith ("WavPack")) note ("A take in " + r.title + " is WavPack that couldn't be read, maybe damaged (" + l.path.fromLastOccurrenceOf ("/", false, false) + ").");
+            else if (buf == nullptr) note ("A take in " + r.title + " is in a format RiffForge doesn't know (" + l.path.fromLastOccurrenceOf ("/", false, false) + ").");
             audio[l.path] = buf;
         }
 
