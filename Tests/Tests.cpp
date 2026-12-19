@@ -4150,6 +4150,8 @@ int main (int argc, char** argv)
                 CHECK (rim && rim->project.riffs.size() == 1 && rim->project.name == "My Riff" && rim->project.riffs[0].takes[0].isNotEmpty()
                        && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
                        "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
+                CHECK (rim && rim->riffFile && rim->songMap.size() == 1 && rim->exportsTried.isEmpty(),
+                       "import summary: a .rwr is a riff on its own (no song export looked for), in the song map once");
             }
             {
                 // 2.4.0: time signatures that aren't x/4, and two riffs with the same id (from "Storm after the Calm")

@@ -565,6 +565,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     const auto song = riffFile ? std::map<juce::String, juce::String>() : readKeys (rd.text (songIndex));
 
     Import im;
+    im.riffFile = riffFile;
     auto& p = im.project;
     auto log = [&] (const juce::String& s) { im.log.add (s); };
     auto note = [&] (const juce::String& s) { if (im.notes.addIfNotAlreadyThere (s)) log ("NOTE: " + s); };

@@ -2335,7 +2335,7 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::
 std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
 {
     if (lastImportForTesting == nullptr) return nullptr;
-    return std::make_unique<ImportSummary> (*lastImportForTesting, st.project.name, offersExport (*lastImportForTesting), st.props.getUserSettings());
+    return std::make_unique<ImportSummary> (*lastImportForTesting, st.project.name, offersExport (*lastImportForTesting) && ! lastImportForTesting->riffFile, st.props.getUserSettings());
 }
 
 // The summary after a RiffWorks import (ImportSummary.h): tiles, the song map, tempos, where the

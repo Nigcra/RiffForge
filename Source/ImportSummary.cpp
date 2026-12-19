@@ -615,7 +615,7 @@ void ImportSummary::paintBody (juce::Graphics& g)
             const int stand = withDrums - real;
             text = plural (stand, "riff plays", "riffs play") + " RiffForge patterns in InstantDrummer's style. "
                  + (im.exportRejected ? "The export doesn't have this song's takes in it (another mix or version?)."
-                    : exportOffered ? "Use the song's export for the real drums." : "They're close, not what it played.");
+                    : exportOffered && ! im.riffFile ? "Use the song's export for the real drums." : "They're close, not what it played.");
             c = juce::Colour (0xfff5a623); kind = '!';
         }
         icon (g, v.removeFromLeft (18).withSizeKeepingCentre (18, 18).toFloat(), c, kind);
@@ -626,6 +626,21 @@ void ImportSummary::paintBody (juce::Graphics& g)
 
         // what RiffForge looked for, best first: found (a tick) or not (a dash)
         lookedTips.clear();
+        if (im.riffFile)
+        {   // a riff on its own: there's no song export or bounce to look for
+            g.setColour (Theme::line); g.fillRect (looked.removeFromTop (1));
+            looked.removeFromTop (6);
+            auto tip = looked;
+            icon (g, tip.removeFromLeft (14).withSizeKeepingCentre (12, 12).withY (tip.getY() + 2).toFloat(), Theme::thumb, 'i');
+            tip.removeFromLeft (6);
+            g.setColour (Theme::text);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawFittedText (withDrums > real ? "A riff on its own. Have a WAV of it from RiffWorks? VIRTUAL DRUMMER > SESSION > Drums from audio... transcribes its drums."
+                                               : "A riff on its own, exported from RiffWorks.",
+                              tip, juce::Justification::topLeft, 3, 1.0f);
+        }
+        else
+        {
         g.setColour (Theme::line); g.fillRect (looked.removeFromTop (1));
         looked.removeFromTop (4);
         g.setColour (Theme::muted);
@@ -665,6 +680,7 @@ void ImportSummary::paintBody (juce::Graphics& g)
             g.setFont (juce::FontOptions (11.5f));
             g.drawText (t, line, juce::Justification::centredLeft, true);
             lookedTips.push_back ({ line, t });   // (the whole line on hover, when it doesn't fit)
+        }
         }
     }
 

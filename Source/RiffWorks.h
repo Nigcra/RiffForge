@@ -62,6 +62,7 @@ namespace RiffWorks
         // What was looked for to get InstantDrummer's real drums (the summary's Drums section)
         juce::String bounceRiff;           // the Mix To Riff bounce of the whole song in the file, if any
         juce::StringArray exportsTried;    // audio files next to the song that could have been its export
+        bool riffFile = false;             // a riff RiffWorks exported on its own (.rwr): no song, export or bounce to look for
         bool exportChosen = false;         // the person chose the export (Use the song's export...)
         bool exportRejected = false;       // an export was read, but its guitars aren't this song's (a different mix or version?)
         bool layersFolder = false;         // a Layers folder (RiffWorks' layer export) next to the song
