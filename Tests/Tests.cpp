@@ -4017,6 +4017,18 @@ int main (int argc, char** argv)
                 CHECK (im->riffInfo.size() == 1 && im->riffInfo[0].rwBpm == 117.5 && im->riffInfo[0].layers == 1 && im->riffInfo[0].rwMeter == "4/4"
                        && im->riffInfo[0].drums == RiffWorks::Import::Drums::off && im->songMap.size() == 1,
                        "import summary: a riff with no drums, its layer and tempo");
+                CHECK (! im->exportChosen && ! im->exportRejected && im->exportsTried.isEmpty(), "import summary: no export chosen or found");
+            }
+            {   // an export chosen by hand that isn't this song (noise as long as it): read, said so, not used
+                juce::AudioBuffer<float> noise (2, len + 2205);
+                juce::Random rnd (7);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < noise.getNumSamples(); ++i) noise.setSample (c, i, 0.3f * (rnd.nextFloat() * 2 - 1));
+                auto wrong = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_wrong_export.wav");
+                juce::String werr; Export::write (noise, sr, wrong, Export::Format::wav16, werr);
+                juce::MemoryInputStream in2 (mb, false);
+                auto im2 = RiffWorks::importSong (in2, "Frac.rws", err, {}, wrong);
+                CHECK (im2 && im2->exportChosen && im2->exportRejected && ! im2->usedExport && im2->songExport == wrong,
+                       "import summary: an export chosen by hand that doesn't match is read, marked as not matching, and not used");
             }
         }
         {

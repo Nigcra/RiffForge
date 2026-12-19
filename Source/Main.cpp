@@ -173,7 +173,11 @@ public:
                 if (arg == "--theme=modern") window->main->setThemeForTesting (Theme::Style::modernDark);
             }
             if (arg.startsWith ("--import-rws=") && window && window->main)   // a RiffWorks song instead of the one opened
-                window->main->importRiffWorksForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()));
+            {
+                juce::File songExport;   // (--import-export=<file>: as if chosen with "Use the song's export...")
+                for (auto a2 : juce::StringArray::fromTokens (commandLine, true)) if (a2.startsWith ("--import-export=")) songExport = juce::File (a2.fromFirstOccurrenceOf ("=", false, false).unquoted());
+                window->main->importRiffWorksForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()), songExport);
+            }
             if (arg.startsWith ("--drum-page=") && window && window->main)   // a long drum part's page (after --riff)
             {
                 const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();

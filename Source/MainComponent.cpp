@@ -2318,10 +2318,10 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs, const ju
 
 static bool offersExport (const RiffWorks::Import& im) { return im.drumsMatched > 0 && ! im.usedExport; }
 
-bool MainComponent::importRiffWorksForTesting (const juce::File& f)
+bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::File& songExport)
 {
     juce::String err;
-    auto im = RiffWorks::importSong (f, err);
+    auto im = RiffWorks::importSong (f, err, {}, songExport);
     if (! im) return false;
     auto keep = std::make_shared<RiffWorks::Import> (*im);
     keep->project = {};

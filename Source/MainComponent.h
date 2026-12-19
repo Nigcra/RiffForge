@@ -114,7 +114,7 @@ private:
     void cancelImport();
 public:
     // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
-    bool importRiffWorksForTesting (const juce::File&);
+    bool importRiffWorksForTesting (const juce::File&, const juce::File& songExport = {});
     void showDrumPageForTesting (int page) { if (drumPanel) drumPanel->showDrumPageForTesting (page); }
     std::unique_ptr<juce::Component> importSummaryForTesting();
 private:

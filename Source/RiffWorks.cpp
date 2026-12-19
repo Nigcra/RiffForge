@@ -657,6 +657,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                                  : "Possible exports of the song next to it: " + [&] { juce::StringArray n; for (auto& f : tries) n.add (f.getFileName()); return n.joinIntoString (", "); }());
         }
         for (auto& f : tries) im.exportsTried.add (f.getFileName());
+        im.exportChosen = songExport != juce::File();
         // the guitars as RiffWorks played them, for lining up (the first 45 s at most)
         std::vector<float> guitars;
         if (! tries.isEmpty())
@@ -745,6 +746,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         log ("Bounce check: guitars at " + juce::String (typicalGain, 3) + "x in the bounce, " + juce::String (100.0 * leftEnergy / juce::jmax (1e-12, bounceEnergy), 1)
              + "% of its energy left once they're taken away -> " + (matches ? "used for the drums" : "not used"));
         im.usedExport = matches && exportAudio != nullptr;
+        im.exportRejected = ! matches && exportAudio != nullptr;
         if (! matches)
             note (exportAudio != nullptr
                   ? "The export (" + exportFile.getFileName() + ") doesn't match this song's riffs, so the drums are a RiffForge pattern in the drummer's style."

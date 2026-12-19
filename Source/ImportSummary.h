@@ -68,6 +68,7 @@ private:
     juce::HyperlinkButton tipsLink;
     RiffWorks::Import::Grade grade;
     juce::Rectangle<int> gradeArea;
+    std::vector<std::pair<juce::Rectangle<int>, juce::String>> lookedTips;   // LOOKED FOR lines, for their tooltips
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ImportSummary)
 };

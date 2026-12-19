@@ -314,6 +314,8 @@ void ImportSummary::layoutBody (int width)
 
 juce::String ImportSummary::tooltipAt (juce::Point<int> pos)
 {
+    for (auto& [r, t] : lookedTips)
+        if (r.contains (pos)) return t;
     const auto bar = mapArea.withTrimmedTop (28).reduced (12, 0).withTrimmedBottom (12);
     if (! bar.contains (pos)) return {};
     double total = 0;
@@ -559,7 +561,7 @@ void ImportSummary::paintBody (juce::Graphics& g)
         for (auto& r : rows) { ++kinds[r.drums]; if (r.drums != Drums::off && r.drums != Drums::countIn) ++withDrums; if (isReal (r.drums)) ++real; }
         auto body = drumsArea.withTrimmedTop (26).reduced (12, 0);
         auto a = body.removeFromTop (92);                       // the ring and its legend
-        auto verdictArea = body.removeFromTop (40);
+        auto verdictArea = body.removeFromTop (44);
         auto looked = body.withTrimmedBottom (6);               // what was looked for
         auto ringArea = a.removeFromLeft (96).withSizeKeepingCentre (80, 80).toFloat();
         // the ring: a slice per kind, by riffs
@@ -610,46 +612,57 @@ void ImportSummary::paintBody (juce::Graphics& g)
         {
             const int stand = withDrums - real;
             text = plural (stand, "riff plays", "riffs play") + " RiffForge patterns in InstantDrummer's style. "
-                 + (exportOffered ? "Use the song's export for the real drums." : "They're close, not what it played.");
+                 + (im.exportRejected ? "The export doesn't have this song's takes in it (another mix or version?)."
+                    : exportOffered ? "Use the song's export for the real drums." : "They're close, not what it played.");
             c = juce::Colour (0xfff5a623); kind = '!';
         }
         icon (g, v.removeFromLeft (18).withSizeKeepingCentre (18, 18).toFloat(), c, kind);
         v.removeFromLeft (8);
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawFittedText (text, v, juce::Justification::centredLeft, 2, 1.0f);
+        g.drawFittedText (text, v, juce::Justification::centredLeft, 3, 1.0f);
 
         // what RiffForge looked for, best first: found (a tick) or not (a dash)
+        lookedTips.clear();
         g.setColour (Theme::line); g.fillRect (looked.removeFromTop (1));
         looked.removeFromTop (4);
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.14f));
         g.drawText ("LOOKED FOR", looked.removeFromTop (16), juce::Justification::centredLeft);
         const int stems = kinds.count (Drums::stems) ? kinds[Drums::stems] : 0;
+        // each: 2 found and used (a tick), 1 found but not usable (a "!"), 0 not found (a dash)
         juce::String exportText;
-        bool exportFound = im.songExport != juce::File() && im.usedExport;
+        int exportState = 0;
+        const auto exportName = im.songExport != juce::File() ? im.songExport.getFileName() : im.exportsTried.joinIntoString (", ");
         if (! im.bounceRiff.isEmpty()) exportText = "Song's export: not needed (the bounce has the drums)";
-        else if (exportFound) exportText = "Song's export: " + im.songExport.getFileName();
-        else if (! im.exportsTried.isEmpty()) exportText = "Song's export: " + im.exportsTried.joinIntoString (", ") + (im.exportsTried.size() == 1 ? " isn't" : " aren't") + " this song";
+        else if (im.usedExport) { exportText = "Song's export: " + exportName + (im.exportChosen ? " (you chose it)" : juce::String()); exportState = 2; }
+        else if (im.exportRejected || im.exportChosen)
+        {
+            exportText = "Song's export: " + exportName + " doesn't match the takes";
+            exportState = 1;
+        }
+        else if (! im.exportsTried.isEmpty()) { exportText = "Song's export: " + exportName + (im.exportsTried.size() == 1 ? " isn't" : " aren't") + " this song"; exportState = 1; }
         else exportText = "Song's export: none next to the song";
-        const std::array<std::pair<bool, juce::String>, 3> items {{
-            { stems > 0, stems > 0 ? "Drum stems (Layers folder): used for " + plural (stems, "riff", "riffs")
-                                    : im.layersFolder ? juce::String ("Drum stems: a Layers folder, but no drums in it for these riffs")
-                                                      : juce::String ("Drum stems: no Layers folder next to the song") },
-            { im.bounceRiff.isNotEmpty(), im.bounceRiff.isNotEmpty() ? "Bounce in the song (Mix To Riff): found, " + im.bounceRiff
-                                                                     : juce::String ("Bounce in the song (Mix To Riff): not found") },
-            { exportFound, exportText } }};
-        for (auto& [found, t] : items)
+        const std::array<std::pair<int, juce::String>, 3> items {{
+            { stems > 0 ? 2 : im.layersFolder ? 1 : 0,
+              stems > 0 ? "Drum stems (Layers folder): used for " + plural (stems, "riff", "riffs")
+                        : im.layersFolder ? juce::String ("Drum stems: a Layers folder, but no drums in it for these riffs")
+                                          : juce::String ("Drum stems: no Layers folder next to the song") },
+            { im.bounceRiff.isNotEmpty() ? 2 : 0, im.bounceRiff.isNotEmpty() ? "Bounce in the song (Mix To Riff): found, " + im.bounceRiff
+                                                                             : juce::String ("Bounce in the song (Mix To Riff): not found") },
+            { exportState, exportText } }};
+        for (auto& [state, t] : items)
         {
             auto line = looked.removeFromTop (17);
-            const auto c = found ? juce::Colour (0xff57e36c) : juce::Colour (0xff6a6d7e);
             auto dot = line.removeFromLeft (14).withSizeKeepingCentre (12, 12).toFloat();
-            if (found) icon (g, dot, c, 'v');
-            else { g.setColour (c); g.drawEllipse (dot.reduced (0.5f), 1.2f); g.fillRect (dot.withSizeKeepingCentre (6, 1.5f)); }
+            if (state == 2) icon (g, dot, juce::Colour (0xff57e36c), 'v');
+            else if (state == 1) icon (g, dot, juce::Colour (0xfff5a623), '!');
+            else { const auto c = juce::Colour (0xff6a6d7e); g.setColour (c); g.drawEllipse (dot.reduced (0.5f), 1.2f); g.fillRect (dot.withSizeKeepingCentre (6, 1.5f)); }
             line.removeFromLeft (6);
-            g.setColour (found ? Theme::text : Theme::muted);
+            g.setColour (state > 0 ? Theme::text : Theme::muted);
             g.setFont (juce::FontOptions (11.5f));
             g.drawText (t, line, juce::Justification::centredLeft, true);
+            lookedTips.push_back ({ line, t });   // (the whole line on hover, when it doesn't fit)
         }
     }
 
