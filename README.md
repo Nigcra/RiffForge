@@ -441,7 +441,7 @@ Want a different fill when a riff comes round again? **DUPLICATE** the riff in t
 
 Each riff's notes say which InstantDrummer part it had, so you can pick another pattern or use the AI Drummer.
 
-![Drums transcribed from a RiffWorks bounce in the Virtual Drummer](docs/screenshots/riffworks-drums.png)
+![Drums transcribed from RiffWorks' drum stem in the Virtual Drummer](docs/screenshots/riffworks-drums.png)
 
 Some things work a little differently. RiffWorks' own effect settings aren't in the file, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts, and song blocks that started partway into a riff start at its beginning. A list of anything like this appears when the import finishes.
 
