@@ -10,6 +10,21 @@
 #include "Pedals.h"
 
 // Settings for the built-in guitar rack. Knob values are 0..10 unless noted.
+// The amp and cab, as blocks (AMP FORGE can have a second of each, 2.4.3)
+struct AmpBlock
+{
+    // The amp is either one of the built-in "classic" models or a NAM capture from the tone library
+    // (nam = its id, namName = its name, so a song can say what's missing on another computer).
+    // With a capture, GAIN drives its input, the EQ knobs shape its output and VOLUME sets the level.
+    bool on = false; juce::String source = "classic", model = "crunch", nam, namName;
+    float gain = 5, bass = 5, mid = 5, treble = 6, presence = 5, volume = 6;
+};
+struct CabBlock
+{
+    // The cab is a built-in "classic" voicing or an impulse response ("ir") from the tone library.
+    bool on = false; juce::String source = "classic", type = "4x12", ir, irName;
+};
+
 struct RackSettings
 {
     // Every effect starts OFF so plugin users hear their plugins untouched; knob settings are kept.
@@ -17,21 +32,49 @@ struct RackSettings
     // RackFx's (RackEffects.h).
     struct { bool on = false; float threshold = -58; juce::String type = "classic"; } gate;
     struct { bool on = false; float amount = 4; } comp;
-    // Up to four pedals between the compressor and the amp, in order (2.4.2; Pedals.h)
+    // Pedals (2.4.2; Pedals.h), in the order they play: up to four in the AMP RACK, eight in AMP FORGE
     std::vector<PedalSettings> pedals;
-    // The amp is either one of the built-in "classic" models or a NAM capture from the tone library
-    // (nam = its id, namName = its name, so a song can say what's missing on another computer).
-    // With a capture, GAIN drives its input, the EQ knobs shape its output and VOLUME sets the level.
-    struct { bool on = false; juce::String source = "classic", model = "crunch", nam, namName;
-             float gain = 5, bass = 5, mid = 5, treble = 6, presence = 5, volume = 6; } amp;
-    // The cab is a built-in "classic" voicing or an impulse response ("ir") from the tone library.
-    struct { bool on = false; juce::String source = "classic", type = "4x12", ir, irName; } cab;
+    AmpBlock amp, amp2;   // amp2, cab2: AMP FORGE's second amp and cab (only when in `order`)
+    CabBlock cab, cab2;
     struct { bool on = false; float rate = 3, depth = 4, mix = 4; juce::String type = "classic"; } chorus;
     struct { bool on = false; float time = 380, feedback = 3, mix = 3; juce::String sync = "off", type = "classic"; } delay;
     struct { bool on = false; float size = 4, mix = 2; juce::String type = "classic"; } reverb;
 
+    // ---- AMP FORGE (2.4.3): the blocks in any order
+    // Block ids: "gate", "comp", "p0".."p7" (pedals[i]), "amp", "amp2", "cab", "cab2", "chorus", "delay", "reverb".
+    // `order` is the chain as AMP FORGE left it; empty: the standard order (the AMP RACK's).
+    // The guitar is mono until the first of chorus, delay and reverb, which make it stereo, so those
+    // three always come last (in any order among themselves).
+    juce::StringArray order;
+    static constexpr int kRackPedals = 4;
+
+    // The chain as it plays: `order`, cleaned up (unknown ids dropped), with any block switched on
+    // that isn't in it put back where it goes, every pedal in it, and the stereo effects last.
+    juce::StringArray chain() const;
+    static juce::StringArray standardChain (int pedalCount);
+    // True if the AMP RACK can show this chain: the standard order (blocks taken out are fine, they're
+    // off), no second amp or cab, at most four pedals.
+    bool isStandard() const;
+    static bool isStereo (const juce::String& id) { return id == "chorus" || id == "delay" || id == "reverb"; }
+    static bool isPedal (const juce::String& id) { return id.length() == 2 && id[0] == 'p' && juce::CharacterFunctions::isDigit (id[1]); }
+    bool* onFlag (const juce::String& id);        // the block's switch (null: no such block)
+    bool isOn (const juce::String& id) const;
+
+    // AMP FORGE's edits (each leaves `order` set and the pedals numbered in chain order)
+    bool moveBlock (const juce::String& id, int toIndex);   // to that place in chain(); false if it can't go there
+    void removeBlock (const juce::String& id);              // out of the chain (switched off; a pedal is deleted)
+    // kind: "pedal" (with `pedal`), "gate", "comp", "amp", "amp2", "cab", "cab2", "chorus", "delay", "reverb".
+    // Returns the new block's id, or {} if it's already there (or eight pedals are).
+    juce::String addBlock (const juce::String& kind, int atIndex, const PedalSettings& pedal = {});
+    juce::StringArray addable() const;                       // kinds addBlock would take now
+    // The AMP RACK's pedal edits, keeping `order` in step
+    void removePedal (int index);
+    void swapPedals (int a, int b);
+
     juce::var toVar() const;
     static RackSettings fromVar (const juce::var&);
+private:
+    void setOrder (const juce::StringArray& chainNow);   // stores it, renumbering pedals to their order in it
 };
 
 struct AmpModelInfo { const char* id; const char* label; float hp; float kBase, kPerGain, asym, mid, level; };
@@ -110,15 +153,40 @@ private:
     std::atomic<ToneTable*> live { nullptr };
     std::atomic<int> audioGen { 0 }, pendingJobs { 0 };
     int nextGen = 1, maxBlockSize = 512;
+    // ---- the chain as stages, in order (AMP FORGE, 2.4.3), worked out off the audio thread
+    enum Stage : juce::uint8 { stGate = 0, stComp = 1, stPedal = 10, stAmp = 30, stCab = 40, stChorus = 50, stDelay = 51, stReverb = 52 };
+    struct Plan { std::array<juce::uint8, 24> stages {}; int count = 0; };
+    static Plan planFor (const RackSettings&);
+    // an amp (classic model or capture) and a cab (classic voicing or IR): two of each for AMP FORGE
+    struct AmpStage
+    {
+        rf::Biquad preHP, preMid, bass, mid, treble, presence;
+        float k = 1, kNorm = 1, asym = 0, level = 1, namIn = 1, namOut = 1;
+        std::unique_ptr<juce::dsp::Oversampling<float>> os;
+        NamCapture* cap = nullptr;   // its capture, when it plays one and it's loaded (else the classic model plays)
+        bool blocked = false;        // its capture plays in the other amp already: bypassed
+        void set (const AmpBlock&, double sampleRate);
+    };
+    struct CabStage
+    {
+        rf::Biquad hp, peak, notch, lp, lp2;
+        juce::dsp::Convolution* ir = nullptr;
+        bool blocked = false;        // its IR plays in the other cab already: bypassed
+        void set (const CabBlock&, double sampleRate);
+    };
+    int processAmp (int which, const AmpBlock&, int n);   // returns the delay it added
+    void processCab (int which, const CabBlock&, int n);
+    void processChorus (float* L, float* R, int n);
+    void processDelay (float* L, float* R, int n, bool classicOn);
+
     // audio thread
     int resolvedGen = -1;
-    juce::String resolvedNam, resolvedIr;
-    NamCapture* curNam = nullptr;
     std::array<NamCapture*, PedalSettings::kMax> curPedalNam {};
     PedalChain pedalChain;
+    std::array<AmpStage, 2> amps;
+    std::array<CabStage, 2> cabs;
+    Plan plan, pendingPlan;   // plan goes with `cur`, pendingPlan with `pending`
     std::atomic<int> reportedLatency { 0 };
-    juce::dsp::Convolution* curIr = nullptr;
-    float namIn = 1, namOut = 1;
     std::vector<float> padBuf; int padPos = 0, rackLatency = 0, osLatency = 0;
 
     mutable juce::SpinLock lock;
@@ -130,13 +198,7 @@ private:
     // gate / comp
     float gateEnv = 0, gateGain = 0, gateThr = 0, gAtk = 0, gRel = 0, gEnvRel = 0;
     float compEnv = 0, compThrDb = -24, compMakeup = 1, cAtk = 0, cRel = 0;
-    // amp
-    rf::Biquad preHP, preMid, bass, mid, treble, presence;
-    float k = 1, kNorm = 1, asym = 0, ampLevel = 1;
-    std::unique_ptr<juce::dsp::Oversampling<float>> os;
     juce::AudioBuffer<float> mono;
-    // cab
-    rf::Biquad cabHP, cabPeak, cabNotch, cabLP, cabLP2;
     // chorus
     std::vector<float> chBuf; int chPos = 0; double lfoPhase = 0; float lfoInc = 0, chDepth = 0, chMix = 0;
     // delay

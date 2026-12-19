@@ -1190,8 +1190,10 @@ void MainComponent::timerCallback()
             Diagnostics::log (what);
         }
     }
-    inMeter.push (engine.takeInputPeak());
+    st.meterIn = engine.takeInputPeak();
+    inMeter.push (st.meterIn);
     const float l = engine.takeOutputPeakL(), r = engine.takeOutputPeakR();
+    st.meterOut = juce::jmax (l, r);
     engine.takeOutputPeak();
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
@@ -2081,14 +2083,24 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     auto& R = st.riff().rack;
     if (slot == "pedal")
     {
-        // a new pedal at the end of the chain (just before the amp)
-        if ((int) R.pedals.size() >= PedalSettings::kMax)
+        // a new pedal after the others (just before the amp). The AMP RACK holds four; a chain
+        // arranged in AMP FORGE, eight.
+        const int most = R.isStandard() ? RackSettings::kRackPedals : PedalSettings::kMax;
+        if ((int) R.pedals.size() >= most)
         {
-            st.say (st.riff().name + " has " + juce::String (PedalSettings::kMax) + " pedals already: take one out in the AMP RACK first");
+            st.say (st.riff().name + " has " + juce::String (most) + " pedals already: take one out first"
+                    + (most < PedalSettings::kMax ? juce::String (", or add it in AMP FORGE (up to eight)") : juce::String()));
             return;
         }
         PedalSettings p; p.source = "nam"; p.nam = t.id; p.namName = t.name;
         R.pedals.push_back (p);
+        if (! R.order.isEmpty())   // in AMP FORGE's chain: after the last pedal
+        {
+            const auto c = R.chain();   // (the new pedal is put before the amp; move it after the last of the others)
+            int last = -1;
+            for (int i = 0; i < c.size(); ++i) if (RackSettings::isPedal (c[i]) && c[i] != "p" + juce::String ((int) R.pedals.size() - 1)) last = i;
+            if (last >= 0) R.moveBlock ("p" + juce::String ((int) R.pedals.size() - 1), last + 1);
+        }
         engine.rackChanged();
         st.changed (R_AMP, false);
         st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
@@ -2480,6 +2492,11 @@ void MainComponent::importRiffWorks (const juce::File& file, bool asRiffs, const
 }
 
 static bool offersExport (const RiffWorks::Import& im) { return im.drumsMatched > 0 && ! im.usedExport; }
+
+void MainComponent::setAmpForgeForTesting (bool on, const juce::String& select)
+{
+    if (ampPanel != nullptr) ampPanel->setForgeForTesting (on, select);
+}
 
 bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::File& songExport)
 {

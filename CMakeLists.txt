@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RiffForge VERSION 2.4.2 LANGUAGES C CXX)
+project(RiffForge VERSION 2.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -108,6 +108,7 @@ target_sources(RiffForge PRIVATE
     Source/Recovery.cpp
     Source/ImportSummary.cpp
     Source/RiffImportDialogs.cpp
+    Source/AmpForge.cpp
     Source/GroovePacks.cpp
     Source/SongMidi.cpp
     Source/DrumsFromAudio.cpp

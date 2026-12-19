@@ -36,6 +36,7 @@ struct AppState
     } punch;
 
     FootSwitch* footSwitch = nullptr;   // MIDI pedals (owned by MainComponent)
+    float meterIn = 0, meterOut = 0;    // the latest input and output peaks (MainComponent's meters; AMP FORGE shows them too)
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;

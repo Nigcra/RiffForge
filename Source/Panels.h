@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include "AmpForge.h"
 #include "AppState.h"
 #include "DrumPatterns.h"
 
@@ -21,7 +22,11 @@ private:
     void applyPreset (int id);
     void savePreset();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void addToneFile (bool cab, int pedal = -1);   // pedal >= 0: into that pedal
+    void addToneFile (bool cab, int pedal = -1, bool second = false);   // pedal >= 0: into that pedal; second: the second amp / cab
+    void setForge (bool on);
+public:
+    void setForgeForTesting (bool on, const juce::String& select) { forgeSel = select; setForge (on); }
+private:
     void printTone();
     void setHearIt (bool on);
     AppState& st;
@@ -43,6 +48,13 @@ private:
     juce::Viewport view;
     juce::Component rack;
     juce::OwnedArray<juce::Component> units;
+    // AMP FORGE (2.4.3): the chain to arrange (AmpForge.h), and the clicked block's knobs under it
+    bool forge = false;
+    juce::TextButton rackView { "AMP RACK" }, forgeView { "AMP FORGE" };
+    std::unique_ptr<ForgeChain> chainView;
+    juce::String forgeSel = "amp";
+    juce::Label forgeHint, customNote;
+    juce::TextButton openForge { "OPEN AMP FORGE" }, standardOrder { "BACK TO THE STANDARD ORDER" };
 };
 
 // ---------------------------------------------------------------- VST3 / AU plugin chain

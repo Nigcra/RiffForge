@@ -24,7 +24,7 @@ struct PedalSettings
     juce::String nam, namName;         // nam: the capture's id and name (so a song can say what's missing)
     float drive = 5, tone = 5, level = 5;   // 0..10
 
-    static constexpr int kMax = 4;
+    static constexpr int kMax = 8;   // (AMP FORGE; the AMP RACK shows four)
     bool isNam() const { return source == "nam" && nam.isNotEmpty(); }
     juce::var toVar() const;
     static PedalSettings fromVar (const juce::var&);
@@ -46,6 +46,8 @@ public:
     void setCaptures (const std::array<NamCapture*, PedalSettings::kMax>& captures) { caps = captures; }
     // Audio thread: n mono samples in place. Returns the delay the captures added (resampling), in samples.
     int process (float* io, int n) noexcept;
+    // Audio thread: just pedal i (AMP FORGE puts pedals anywhere in the chain). Returns its capture's delay.
+    int processOne (int i, float* io, int n) noexcept;
     void reset();
 
     // The delay pedals with these settings add at this rate, assuming captures made at 48 kHz

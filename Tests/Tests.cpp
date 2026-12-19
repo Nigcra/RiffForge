@@ -3161,12 +3161,92 @@ int main (int argc, char** argv)
             auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (s.toVar())));
             CHECK (back.pedals == s.pedals, "pedals: saved and loaded with the riff, in order, with their captures");
             auto v = s.toVar();
-            juce::Array<juce::var> six;
-            for (int i = 0; i < 6; ++i) six.add (pedal ("fuzz").toVar());
-            v.getDynamicObject()->setProperty ("pedals", six);
+            juce::Array<juce::var> ten;
+            for (int i = 0; i < 10; ++i) ten.add (pedal ("fuzz").toVar());
+            v.getDynamicObject()->setProperty ("pedals", ten);
             auto odd = PedalSettings::fromVar (juce::JSON::parse ("{\"type\":\"wah\",\"drive\":42}"));
-            CHECK (RackSettings::fromVar (v).pedals.size() == 4 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
-                   "pedals: at most four; an unknown type plays an overdrive; songs from before 2.4.2 have none");
+            CHECK (RackSettings::fromVar (v).pedals.size() == 8 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
+                   "pedals: at most eight (AMP FORGE); an unknown type plays an overdrive; songs from before 2.4.2 have none");
+
+            // ---- 2.4.3: AMP FORGE, the blocks in any order
+            {
+                auto join = [] (const juce::StringArray& a) { return a.joinIntoString (" "); };
+                RackSettings f;
+                f.pedals = { pedal ("boost"), pedal ("fuzz") };
+                CHECK (join (f.chain()) == "gate comp p0 p1 amp cab chorus delay reverb" && f.isStandard() && f.order.isEmpty(),
+                       "forge: with no order of its own, a rack plays in the standard order (" + join (f.chain()) + ")");
+                // a pedal after the amp (an effects loop): the pedals are renumbered in the order they play
+                auto loop = f;
+                CHECK (loop.moveBlock ("p0", loop.chain().indexOf ("cab")) && join (loop.chain()) == "gate comp p0 amp p1 cab chorus delay reverb"
+                       && loop.pedals[0].type == "fuzz" && loop.pedals[1].type == "boost" && ! loop.isStandard(),
+                       "forge: a pedal moved after the amp plays there, pedals numbered in playing order (" + join (loop.chain()) + ")");
+                auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (loop.toVar())));
+                CHECK (join (back.chain()) == join (loop.chain()) && back.pedals == loop.pedals, "forge: the chain is saved and loaded with the riff");
+                // the guitar is mono until chorus, delay or reverb, so those stay last (in any order among themselves)
+                auto st = f;
+                const bool refused = ! st.moveBlock ("reverb", 0) && ! st.moveBlock ("amp", st.chain().size() - 1);
+                const bool swapped = st.moveBlock ("reverb", st.chain().indexOf ("chorus"));
+                CHECK (refused && swapped && join (st.chain()).endsWith ("cab reverb chorus delay"), "forge: chorus, delay and reverb stay after the mono blocks, in any order (" + join (st.chain()) + ")");
+                // taking blocks out, adding a second amp and cab
+                auto ed = f;
+                ed.removeBlock ("gate");
+                ed.removeBlock ("p0");
+                const auto a2 = ed.addBlock ("amp2", ed.chain().indexOf ("cab") + 1);
+                const auto c2 = ed.addBlock ("cab2", ed.chain().size());
+                CHECK (a2 == "amp2" && c2 == "cab2" && join (ed.chain()) == "comp p0 amp cab amp2 cab2 chorus delay reverb" && ed.pedals.size() == 1 && ed.pedals[0].type == "fuzz"
+                       && ! ed.gate.on && ed.amp2.on && ! ed.addable().contains ("amp2") && ed.addable().contains ("gate"),
+                       "forge: blocks taken out and a second amp and cab added (" + join (ed.chain()) + ")");
+                ed.gate.on = true;   // switched on in the AMP RACK: back where it goes
+                CHECK (ed.chain()[0] == "gate", "forge: a block switched back on returns to its place");
+                const auto np = ed.addBlock ("pedal", 0, pedal ("distortion"));
+                CHECK (np == "p0" && ed.pedals[0].type == "distortion" && ed.chain()[0] == "p0", "forge: a pedal added first plays first (" + join (ed.chain()) + ")");
+                // the AMP RACK can show a chain only in its own order
+                auto off = f; off.removeBlock ("gate"); off.removeBlock ("chorus");
+                CHECK (off.isStandard() && ! ed.isStandard(), "forge: blocks only taken out still show in the AMP RACK; a second amp doesn't");
+
+                // the engine plays it in that order: the standard order spelled out sounds exactly like none,
+                // and a fuzz after the amp doesn't sound like one before it
+                auto render = [&] (const RackSettings& rs)
+                {
+                    AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                    r.setSettings (rs); r.useTones ({ rs }); r.waitForTones (30000);
+                    juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+                    std::vector<float> out;
+                    for (int blk = 0; blk < 120; ++blk)
+                    {
+                        sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
+                        b.copyFrom (1, 0, b, 0, 0, 256);
+                        r.processBlock (b, midi);
+                        for (int i = 0; i < 256; ++i) out.push_back (b.getSample (0, i) + b.getSample (1, i));
+                    }
+                    return out;
+                };
+                RackSettings tone; tone.amp.on = true; tone.cab.on = true; tone.chorus.on = true; tone.delay.on = true; tone.reverb.on = true; tone.gate.on = true;
+                tone.pedals = { pedal ("fuzz", 6) };
+                auto spelled = tone; spelled.order = spelled.chain();
+                CHECK (render (tone) == render (spelled), "forge: the standard order spelled out plays exactly like the AMP RACK");
+                auto after = tone; after.moveBlock ("p0", after.chain().indexOf ("amp") + 1);
+                const auto x = render (tone), y = render (after);
+                double d = 0; for (size_t i = 0; i < x.size(); ++i) d += std::abs (x[i] - y[i]);
+                CHECK (d / (double) x.size() > 0.005, "forge: a fuzz after the amp sounds different from one before it");
+                auto fxOrder = tone; fxOrder.moveBlock ("reverb", fxOrder.chain().indexOf ("chorus"));
+                const auto z = render (fxOrder);
+                double dz = 0; bool fin = true; for (size_t i = 0; i < x.size(); ++i) { dz += std::abs (x[i] - z[i]); fin = fin && std::isfinite (z[i]); }
+                CHECK (fin && dz > 0, "forge: reverb before chorus and delay plays (and differs)");
+
+                // two amps: the rack's latency covers both, and a click still comes out exactly that late
+                RackSettings two; two.amp.on = true; two.amp.model = "clean"; two.amp.gain = 1;
+                two.addBlock ("amp2", two.chain().indexOf ("amp") + 1); two.amp2.model = "clean"; two.amp2.gain = 1;
+                RackSettings one; one.amp = two.amp;
+                const auto [twoAt, twoLat] = impulseDelay (two);
+                const auto [oneAt, oneLat] = impulseDelay (one);
+                // (the click's peak moves a few samples through a second amp's tone stack and filters: far less than its delay)
+                CHECK (twoLat == 2 * oneLat && oneLat > 8 && std::abs ((twoAt - twoLat) - (oneAt - oneLat)) <= 4,
+                       "forge: two amps double the rack's latency, and the guitar comes out that late (" + juce::String (twoAt - twoLat) + " / " + juce::String (oneAt - oneLat)
+                       + ", latency " + juce::String (oneLat) + ")");
+                auto twoOff = two; twoOff.amp2.on = false;
+                CHECK (impulseDelay (twoOff).second == oneLat, "forge: a second amp switched off adds no delay");
+            }
 
             // a pedal that plays a capture: the rack's latency grows by the capture's resampling at 44.1 kHz,
             // and the guitar still comes out exactly that late

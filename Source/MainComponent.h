@@ -275,6 +275,7 @@ private:
 public:
     void showToneBrowser (const juce::String& tab);
     AppState& stateForTesting() { return st; }
+    void setAmpForgeForTesting (bool on, const juce::String& select);
     void tone3000Returned();                       // a riffforge://tone3000 link came back from the browser
     std::unique_ptr<juce::Component> toneBrowserForTesting();
     void useTone (const ToneInfo&, const juce::String& slot);   // "amp" or "cab", in the riff that's showing
