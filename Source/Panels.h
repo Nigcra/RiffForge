@@ -21,7 +21,7 @@ private:
     void applyPreset (int id);
     void savePreset();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void addToneFile (bool cab);
+    void addToneFile (bool cab, int pedal = -1);   // pedal >= 0: into that pedal
     void printTone();
     void setHearIt (bool on);
     AppState& st;

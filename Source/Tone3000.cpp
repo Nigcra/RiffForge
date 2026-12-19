@@ -188,7 +188,7 @@ juce::URL authorizeUrl (const juce::String& challenge, const juce::String& state
                  .withParameter ("code_challenge", challenge)
                  .withParameter ("code_challenge_method", "S256")
                  .withParameter ("state", state);
-    if (prompt.isNotEmpty()) u = u.withParameter ("prompt", prompt).withParameter ("gears", "amp_amp-cab_cab").withParameter ("format", "nam_ir");
+    if (prompt.isNotEmpty()) u = u.withParameter ("prompt", prompt).withParameter ("gears", "amp_amp-cab_cab_pedal").withParameter ("format", "nam_ir");
     return u;
 }
 

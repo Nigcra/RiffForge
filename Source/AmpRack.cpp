@@ -69,6 +69,15 @@ const std::vector<std::pair<juce::String, RackSettings>>& factoryPresets()
         set ("Modern Metal",   [] (RackSettings& r) { r.gate.type = "tight"; });
         set ("Soaring Lead",   [] (RackSettings& r) { r.delay.type = "tape"; r.reverb.type = "hall"; });
         set ("Ambient Swells", [] (RackSettings& r) { r.chorus.type = "stereo"; r.delay.type = "pingpong"; r.reverb.type = "cloud"; });
+        // pedals (2.4.2): an overdrive pushing a crunchy amp, and a fuzz into a clean one
+        auto withPedals = [&v] (const char* name, const char* from, std::vector<PedalSettings> ps, std::function<void (RackSettings&)> f = {})
+        {
+            for (auto& p : v)
+                if (p.first == from) { auto s = p.second; s.pedals = std::move (ps); if (f) f (s); v.insert (v.end() - 1, { name, s }); return; }   // (DI stays last)
+        };
+        auto pedal = [] (const char* type, float drive, float tone, float level) { PedalSettings p; p.type = type; p.drive = drive; p.tone = tone; p.level = level; return p; };
+        withPedals ("Pushed Crunch", "Classic Rock", { pedal ("overdrive", 3, 6, 7) }, [] (RackSettings& r) { r.amp.gain = 5; });
+        withPedals ("Fuzz Lead", "Blues Crunch", { pedal ("boost", 2, 6, 5), pedal ("fuzz", 7, 5, 5) }, [] (RackSettings& r) { r.amp.model = "clean"; r.amp.gain = 4; r.delay.on = true; });
         return v;
     }();
     return list;
@@ -81,6 +90,12 @@ juce::var RackSettings::toVar() const
     auto* root = obj();
     auto* g = obj(); g->setProperty ("on", gate.on); g->setProperty ("threshold", gate.threshold); g->setProperty ("type", gate.type); root->setProperty ("gate", g);
     auto* c = obj(); c->setProperty ("on", comp.on); c->setProperty ("amount", comp.amount); root->setProperty ("comp", c);
+    if (! pedals.empty())
+    {
+        juce::Array<juce::var> ps;
+        for (auto& p : pedals) ps.add (p.toVar());
+        root->setProperty ("pedals", ps);
+    }
     auto* a = obj(); a->setProperty ("on", amp.on); a->setProperty ("model", amp.model); a->setProperty ("gain", amp.gain); a->setProperty ("bass", amp.bass);
     a->setProperty ("mid", amp.mid); a->setProperty ("treble", amp.treble); a->setProperty ("presence", amp.presence); a->setProperty ("volume", amp.volume);
     a->setProperty ("source", amp.source); if (amp.nam.isNotEmpty()) { a->setProperty ("nam", amp.nam); a->setProperty ("namName", amp.namName); }
@@ -102,6 +117,9 @@ RackSettings RackSettings::fromVar (const juce::var& v)
     auto str = [] (const juce::var& o, const char* k, const juce::String& def) { return o.hasProperty (k) ? o[k].toString() : def; };
     auto g = v["gate"];   s.gate.on = b (g, "on", s.gate.on); s.gate.threshold = f (g, "threshold", s.gate.threshold);
     auto c = v["comp"];   s.comp.on = b (c, "on", s.comp.on); s.comp.amount = f (c, "amount", s.comp.amount);
+    if (auto* ps = v["pedals"].getArray())
+        for (auto& p : *ps)
+            if ((int) s.pedals.size() < PedalSettings::kMax) s.pedals.push_back (PedalSettings::fromVar (p));
     auto a = v["amp"];    s.amp.on = b (a, "on", s.amp.on); s.amp.model = str (a, "model", s.amp.model); s.amp.gain = f (a, "gain", s.amp.gain);
     s.amp.bass = f (a, "bass", s.amp.bass); s.amp.mid = f (a, "mid", s.amp.mid); s.amp.treble = f (a, "treble", s.amp.treble);
     s.amp.presence = f (a, "presence", s.amp.presence); s.amp.volume = f (a, "volume", s.amp.volume);
@@ -134,6 +152,19 @@ void AmpRackProcessor::setSettings (const RackSettings& s)
 {
     { const juce::SpinLock::ScopedLockType l (lock); pending = s; }
     dirty.store (true);
+    // pedals playing captures add resampling delay at rates other than 48 kHz: say so, so takes still line up
+    // (riffs switch their rack from the audio thread mid-song: only the message thread tells the host)
+    if (prepared.load())
+    {
+        const int lat = latencyFor (s);
+        reportedLatency.store (lat);
+        if (lat != getLatencySamples() && juce::MessageManager::existsAndIsCurrentThread()) setLatencySamples (lat);
+    }
+}
+
+int AmpRackProcessor::latencyFor (const RackSettings& s) const
+{
+    return fixedLatency() + PedalChain::latencyFor (s.pedals, sr);
 }
 
 RackSettings AmpRackProcessor::getSettings() const
@@ -172,7 +203,12 @@ void AmpRackProcessor::prepareToPlay (double sampleRate, int maxBlock)
         }
     }
     rackLatency = fixedLatency();
-    setLatencySamples (rackLatency);
+    {
+        const int lat = latencyFor (getSettings());
+        reportedLatency.store (lat);
+        setLatencySamples (lat);
+    }
+    pedalChain.prepare (sr);
     padBuf.assign (4096, 0.0f); padPos = 0;
     resolvedGen = -1;
     prepared.store (true);
@@ -236,6 +272,7 @@ void AmpRackProcessor::applySettings()
     mid.set (Biquad::peaking, sr, 750, 0.8, (s.amp.mid - 5) * 2.4);
     treble.set (Biquad::highshelf, sr, 3000, 0.707, (s.amp.treble - 5) * 2.4);
     presence.set (Biquad::highshelf, sr, 6000, 0.707, (s.amp.presence - 5) * 1.8);
+    pedalChain.set (s.pedals);
     namIn = dbToGain ((s.amp.gain - 5.0f) * 2.4f);
     namOut = dbToGain ((s.amp.volume - 6.0f) * 3.0f);
     resolvedGen = -1;   // look the capture / IR up again
@@ -307,21 +344,26 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             const float gr = over > 0 ? over * 0.75f : 0.0f;   // 4:1
             x *= dbToGain (-gr) * compMakeup;
         }
-        if (classicAmp) x = preMid.process (preHP.process (x));
-        else if (namAmp != nullptr) x *= namIn;
         m[i] = x;
     }
 
+    // 1b. the pedals, in order (Pedals.h)
+    const int pedalLatency = s.pedals.empty() ? 0 : pedalChain.process (m, n);
+
+    // 1c. into the amp
+    if (classicAmp) for (int i = 0; i < n; ++i) m[i] = preMid.process (preHP.process (m[i]));
+    else if (namAmp != nullptr) juce::FloatVectorOperations::multiply (m, namIn, n);
+
     // 2. the amp: a NAM capture, or the classic 4x oversampled drive stage
-    int pathLatency = 0;
+    int pathLatency = pedalLatency;
     if (namAmp != nullptr)
     {
         namAmp->process (m, n);
-        pathLatency = namAmp->latencySamples();
+        pathLatency += namAmp->latencySamples();
     }
     else if (classicAmp)
     {
-        pathLatency = osLatency;
+        pathLatency += osLatency;
         juce::dsp::AudioBlock<float> block (mono);
         auto sub = block.getSubBlock (0, (size_t) n);
         auto up = os->processSamplesUp (sub);
@@ -336,7 +378,7 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
 
     // 3. tone stack (+ the padding that keeps every path at the same latency)
-    const int pad = juce::jlimit (0, (int) padBuf.size() - 1, rackLatency - pathLatency);
+    const int pad = juce::jlimit (0, (int) padBuf.size() - 1, reportedLatency.load() - pathLatency);
     const int padMask = (int) padBuf.size() - 1;
     const float level = namAmp != nullptr ? namOut : ampLevel;
     for (int i = 0; i < n; ++i)
@@ -455,13 +497,26 @@ void AmpRackProcessor::resolveTones (const ToneTable* table)
 {
     // audio thread: find this tone's capture and IR in the loaded set (no allocation)
     curNam = nullptr; curIr = nullptr;
+    curPedalNam.fill (nullptr);
     resolvedGen = table != nullptr ? table->gen : 0;
-    if (table == nullptr) return;
-    for (auto& t : table->tones)
+    if (table != nullptr)
+        for (auto& t : table->tones)
+        {
+            if (cur.amp.source == "nam" && t->nam && t->id == cur.amp.nam) curNam = t->nam.get();
+            if (cur.cab.source == "ir" && t->ir && t->id == cur.cab.ir) curIr = t->ir.get();
+            for (int i = 0; i < juce::jmin ((int) cur.pedals.size(), PedalSettings::kMax); ++i)
+                if (cur.pedals[(size_t) i].isNam() && t->nam && t->id == cur.pedals[(size_t) i].nam) curPedalNam[(size_t) i] = t->nam.get();
+        }
+    // a capture keeps its own state, so it can play in one place only: a pedal that uses the amp's
+    // capture, or an earlier pedal's, is bypassed
+    for (int i = 0; i < PedalSettings::kMax; ++i)
     {
-        if (cur.amp.source == "nam" && t->nam && t->id == cur.amp.nam) curNam = t->nam.get();
-        if (cur.cab.source == "ir" && t->ir && t->id == cur.cab.ir) curIr = t->ir.get();
+        if (curPedalNam[(size_t) i] == nullptr) continue;
+        bool taken = cur.amp.on && curPedalNam[(size_t) i] == curNam;
+        for (int j = 0; j < i; ++j) taken = taken || curPedalNam[(size_t) j] == curPedalNam[(size_t) i];
+        if (taken) curPedalNam[(size_t) i] = nullptr;
     }
+    pedalChain.setCaptures (curPedalNam);
 }
 
 void AmpRackProcessor::useTones (const std::vector<RackSettings>& tones)
@@ -471,6 +526,7 @@ void AmpRackProcessor::useTones (const std::vector<RackSettings>& tones)
     {
         if (r.amp.source == "nam" && r.amp.nam.isNotEmpty()) wanted[r.amp.nam] = "nam";
         if (r.cab.source == "ir" && r.cab.ir.isNotEmpty()) wanted[r.cab.ir] = "ir";
+        for (auto& p : r.pedals) if (p.isNam()) wanted[p.nam] = "nam";
     }
     std::vector<std::pair<juce::String, juce::String>> toLoad;
     {

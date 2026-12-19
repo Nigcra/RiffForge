@@ -7,6 +7,7 @@
 #include "DSP.h"
 #include "NamAmp.h"
 #include "RackEffects.h"
+#include "Pedals.h"
 
 // Settings for the built-in guitar rack. Knob values are 0..10 unless noted.
 struct RackSettings
@@ -16,6 +17,8 @@ struct RackSettings
     // RackFx's (RackEffects.h).
     struct { bool on = false; float threshold = -58; juce::String type = "classic"; } gate;
     struct { bool on = false; float amount = 4; } comp;
+    // Up to four pedals between the compressor and the amp, in order (2.4.2; Pedals.h)
+    std::vector<PedalSettings> pedals;
     // The amp is either one of the built-in "classic" models or a NAM capture from the tone library
     // (nam = its id, namName = its name, so a song can say what's missing on another computer).
     // With a capture, GAIN drives its input, the EQ knobs shape its output and VOLUME sets the level.
@@ -45,6 +48,10 @@ public:
     void setSettings (const RackSettings& s);
     RackSettings getSettings() const;
     void setTempo (double bpm) { tempo.store (bpm); dirty.store (true); }
+    // The delay the rack adds with these settings at the current rate (the pedals' captures change it).
+    int latencyFor (const RackSettings&) const;
+    // The rack's delay for the settings it has now (safe from any thread; follows riff changes mid-song).
+    int latencyNow() const { return reportedLatency.load(); }
 
     // ---- NAM captures and impulse responses (message thread)
     // Loads (in the background) every capture and IR these tones use, and lets go of the rest,
@@ -107,6 +114,9 @@ private:
     int resolvedGen = -1;
     juce::String resolvedNam, resolvedIr;
     NamCapture* curNam = nullptr;
+    std::array<NamCapture*, PedalSettings::kMax> curPedalNam {};
+    PedalChain pedalChain;
+    std::atomic<int> reportedLatency { 0 };
     juce::dsp::Convolution* curIr = nullptr;
     float namIn = 1, namOut = 1;
     std::vector<float> padBuf; int padPos = 0, rackLatency = 0, osLatency = 0;

@@ -3075,6 +3075,120 @@ int main (int argc, char** argv)
             CHECK (diAt == lat, "rack: with the amp off the dry signal is delayed by exactly the reported latency (" + juce::String (diAt) + " / " + juce::String (lat) + ")");
         }
 
+        // ---- 2.4.2: pedals before the amp
+        {
+            // a 110 Hz sine through the rack (amp and cab off) with these pedals: the level of the
+            // fundamental and of its 3rd harmonic (Goertzel), after it settles
+            auto play = [&] (const std::vector<PedalSettings>& pedals, std::vector<float>* keep = nullptr)
+            {
+                AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                RackSettings s; s.pedals = pedals;
+                r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+                std::vector<float> out;
+                bool finite = true;
+                for (int blk = 0; blk < 300; ++blk)
+                {
+                    sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
+                    b.copyFrom (1, 0, b, 0, 0, 256);
+                    r.processBlock (b, midi);
+                    if (blk >= 100) for (int i = 0; i < 256; ++i) { out.push_back (b.getSample (0, i)); finite = finite && std::isfinite (b.getSample (0, i)); }
+                }
+                auto goertzel = [&out] (double f)
+                {
+                    const double w = 2 * juce::MathConstants<double>::pi * f / 48000, c = 2 * std::cos (w);
+                    double s1 = 0, s2 = 0;
+                    for (auto x : out) { const double s0 = x + c * s1 - s2; s2 = s1; s1 = s0; }
+                    return std::sqrt (s1 * s1 + s2 * s2 - c * s1 * s2) / (double) out.size();
+                };
+                if (keep) *keep = out;
+                return std::tuple<double, double, bool> (goertzel (110), goertzel (330), finite);
+            };
+            auto pedal = [] (const char* type, float drive = 5, bool on = true) { PedalSettings p; p.type = type; p.drive = drive; p.on = on; return p; };
+            auto impulseDelay = [&] (const RackSettings& s)   // (as above) where a click comes out, and the latency reported
+            {
+                AmpRackProcessor r; r.prepareToPlay (44100, 128);
+                r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 128); juce::MidiBuffer midi;
+                for (int k = 0; k < 40; ++k) { b.clear(); r.processBlock (b, midi); }
+                int at = -1; float best = 0;
+                for (int k = 0; k < 16; ++k)
+                {
+                    b.clear(); if (k == 0) { b.setSample (0, 0, 0.5f); b.setSample (1, 0, 0.5f); }
+                    r.processBlock (b, midi);
+                    for (int i = 0; i < 128; ++i) if (std::abs (b.getSample (0, i)) > best) { best = std::abs (b.getSample (0, i)); at = k * 128 + i; }
+                }
+                return std::pair<int, int> (at, r.latencyNow());
+            };
+
+            std::vector<float> none, offOne;
+            const auto [f0, h0, ok0] = play ({}, &none);
+            const auto [f1, h1, ok1] = play ({ pedal ("fuzz", 8, false) }, &offOne);
+            CHECK (ok0 && ok1 && none == offOne, "pedals: a pedal that's switched off leaves the guitar exactly as it was");
+            for (auto& t : pedalTypes())
+            {
+                const auto [f, h, ok] = play ({ pedal (t.id, 7) });
+                const bool clean = juce::String (t.id) == "boost";
+                CHECK (ok && f > 0.01 && (clean ? h / f < 0.02 : h / f > 3 * h0 / f0 + 0.02),
+                       juce::String ("pedals: ") + t.label + (clean ? " is louder and clean" : " adds harmonics") + " (3rd harmonic " + juce::String (h / juce::jmax (1e-9, f), 3) + " of the note)");
+            }
+            const auto [fb, hb, okb] = play ({ pedal ("boost", 8) });
+            CHECK (okb && fb > f0 * 2, "pedals: BOOST at 8 turns the guitar up (x" + juce::String (fb / f0, 1) + ")");
+            const auto [fd1, hd1, okd1] = play ({ pedal ("overdrive", 2) });
+            const auto [fd9, hd9, okd9] = play ({ pedal ("overdrive", 9) });
+            CHECK (okd1 && okd9 && hd9 / fd9 > hd1 / fd1, "pedals: more DRIVE, more distortion");
+            std::vector<float> ab, ba;
+            play ({ pedal ("boost", 9), pedal ("fuzz", 3) }, &ab);
+            play ({ pedal ("fuzz", 3), pedal ("boost", 9) }, &ba);
+            double diff = 0;
+            for (size_t i = 0; i < juce::jmin (ab.size(), ba.size()); ++i) diff += std::abs (ab[i] - ba[i]);
+            CHECK (diff / (double) juce::jmax ((size_t) 1, ab.size()) > 0.01, "pedals: their order matters (a boost into a fuzz isn't a fuzz into a boost)");
+
+            // saved with the song; at most four; anything unknown plays an overdrive
+            RackSettings s;
+            for (auto* t : { "boost", "fuzz", "overdrive", "distortion" }) s.pedals.push_back (pedal (t, 3));
+            s.pedals[1].on = false; s.pedals[2].source = "nam"; s.pedals[2].nam = exId; s.pedals[2].namName = "NAM Example (A2)";
+            auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (s.toVar())));
+            CHECK (back.pedals == s.pedals, "pedals: saved and loaded with the riff, in order, with their captures");
+            auto v = s.toVar();
+            juce::Array<juce::var> six;
+            for (int i = 0; i < 6; ++i) six.add (pedal ("fuzz").toVar());
+            v.getDynamicObject()->setProperty ("pedals", six);
+            auto odd = PedalSettings::fromVar (juce::JSON::parse ("{\"type\":\"wah\",\"drive\":42}"));
+            CHECK (RackSettings::fromVar (v).pedals.size() == 4 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
+                   "pedals: at most four; an unknown type plays an overdrive; songs from before 2.4.2 have none");
+
+            // a pedal that plays a capture: the rack's latency grows by the capture's resampling at 44.1 kHz,
+            // and the guitar still comes out exactly that late
+            RackSettings withCap; PedalSettings cp; cp.source = "nam"; cp.nam = exId; cp.namName = "NAM Example (A2)"; withCap.pedals.push_back (cp);
+            const auto [capAt, capLat] = impulseDelay (withCap);
+            const auto [plainAt, plainLat] = impulseDelay (RackSettings());
+            // (the same capture as the amp, flat EQ: where its own sound puts a click's peak)
+            RackSettings asAmp; asAmp.amp.on = true; asAmp.amp.source = "nam"; asAmp.amp.nam = exId;
+            asAmp.amp.bass = asAmp.amp.mid = asAmp.amp.treble = asAmp.amp.presence = 5;
+            const auto [ampAt, ampLat] = impulseDelay (asAmp);
+            CHECK (capLat == plainLat + NamCapture::resampleLatency (44100, 48000) && std::abs ((capAt - capLat) - (ampAt - ampLat)) <= 1,
+                   "pedals: a capture pedal adds its resampling delay to the rack's latency, and lines up like the same capture as the amp ("
+                   + juce::String (capAt - capLat) + " / " + juce::String (ampAt - ampLat) + ")");
+            CHECK (PedalChain::latencyFor ({ cp }, 48000) == 0 && PedalChain::latencyFor ({ pedal ("fuzz") }, 44100) == 0,
+                   "pedals: no extra delay at 48 kHz, or for built-in pedals");
+            // one capture as the amp and a pedal at once: the pedal is skipped (a capture plays in one place)
+            RackSettings both = withCap; both.amp.on = true; both.amp.source = "nam"; both.amp.nam = exId;
+            float bothRms = 0;
+            {
+                AmpRackProcessor r; r.prepareToPlay (48000, 256); r.setSettings (both); r.useTones ({ both }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; double sum = 0; int cnt = 0; bool fin = true;
+                for (int blk = 0; blk < 200; ++blk)
+                {
+                    sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000); b.copyFrom (1, 0, b, 0, 0, 256);
+                    r.processBlock (b, midi);
+                    if (blk > 60) for (int i = 0; i < 256; ++i) { const float x = b.getSample (0, i); fin = fin && std::isfinite (x); sum += x * x; ++cnt; }
+                }
+                bothRms = fin ? (float) std::sqrt (sum / juce::jmax (1, cnt)) : -1.0f;
+            }
+            CHECK (bothRms > 0.005f, "pedals: the amp's own capture as a pedal too plays safely (rms " + juce::String (bothRms, 3) + ")");
+        }
+
         // songs remember which capture and IR (and their names, for a computer without them)
         {
             RackSettings s; s.amp.source = "nam"; s.amp.nam = exId; s.amp.namName = "NAM Example (A2)"; s.cab.source = "ir"; s.cab.ir = irId; s.cab.irName = "cab";

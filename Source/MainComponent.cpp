@@ -2078,6 +2078,21 @@ void MainComponent::warnAboutMissingTones()
 void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
 {
     auto& R = st.riff().rack;
+    if (slot == "pedal")
+    {
+        // a new pedal at the end of the chain (just before the amp)
+        if ((int) R.pedals.size() >= PedalSettings::kMax)
+        {
+            st.say (st.riff().name + " has " + juce::String (PedalSettings::kMax) + " pedals already: take one out in the AMP RACK first");
+            return;
+        }
+        PedalSettings p; p.source = "nam"; p.nam = t.id; p.namName = t.name;
+        R.pedals.push_back (p);
+        engine.rackChanged();
+        st.changed (R_AMP, false);
+        st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
+        return;
+    }
     if (slot == "cab") { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = t.id; R.cab.irName = t.name; }
     else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = t.id; R.amp.namName = t.name; }
     engine.rackChanged();
