@@ -9,6 +9,10 @@
 //
 //   cmake --build build --target MakePatterns
 //   MakePatterns <groove folder with info.csv> Resources/Patterns/groove.json
+//
+// And the downloadable groove packs (2.4.2, "Get more grooves..."), from the same dataset:
+//   MakePatterns --fills   <groove folder> gmd-fills.json     one-bar fills, by genre
+//   MakePatterns --phrases <groove folder> gmd-phrases.json   4-bar phrases: three bars of groove, then the drummer's fill
 
 #include <JuceHeader.h>
 #include "../Source/DrumPatterns.h"
@@ -75,9 +79,152 @@ static float likeness (const DrumPattern& a, const DrumPattern& b)
     return either ? (float) both / (float) either : 1.0f;
 }
 
+// ---------------------------------------------------------------- groove packs
+static juce::var packAbout (const char* what)
+{
+    return juce::String (what) + " from the Groove MIDI Dataset by Google Magenta (Gillick et al., ICML 2019, "
+           "https://magenta.tensorflow.org/datasets/groove), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). "
+           "Changed by RiffForge: quantised to 16th notes and cut by Tools/MakePatterns.cpp. Lanes: one character per 16th: . off, x hit, X accent, g ghost.";
+}
+
+static int makePack (bool fills, const juce::File& root, const juce::File& out)
+{
+    auto rows = juce::StringArray::fromLines (root.getChildFile ("info.csv").loadFileAsString());
+    if (rows.size() < 2) { std::cerr << "no info.csv in " << root.getFullPathName() << "\n"; return 1; }
+    const auto head = juce::StringArray::fromTokens (rows[0], ",", "");
+    auto col = [&] (const juce::String& n) { return head.indexOf (n); };
+    auto barOf = [] (const MidiDrums::Grid& g, int b) { MidiDrums::Loop l; l.barIndex = { b }; return MidiDrums::cut (g, l); };
+    auto hits = [] (const DrumPattern& p, std::initializer_list<int> lanes)
+    {
+        int n = 0;
+        for (int l : lanes) for (auto v : p.steps[(size_t) l]) n += v != 0;
+        return n;
+    };
+    struct Cand { DrumPattern p; float score; juce::String style; };
+    std::vector<Cand> cands;
+    int read = 0, skipped = 0;
+    for (int r = 1; r < rows.size(); ++r)
+    {
+        const auto f = juce::StringArray::fromTokens (rows[r], ",", "");
+        if (f.size() < head.size() || f[col ("time_signature")] != "4-4") continue;
+        if (f[col ("beat_type")] != (fills ? "fill" : "beat")) continue;
+        const auto style = f[col ("style")], genre = genreFor (style);
+        if (genre.isEmpty()) { ++skipped; continue; }
+        juce::FileInputStream in (root.getChildFile (f[col ("midi_filename")]));
+        juce::MidiFile mf;
+        if (! in.openedOk() || ! mf.readFrom (in)) { ++skipped; continue; }
+        juce::String err;
+        const double bpm = f[col ("bpm")].getDoubleValue();
+        auto perf = MidiDrums::read (mf, err, bpm);
+        if (! perf) { ++skipped; continue; }
+        perf->beats = 4;
+        auto grid = MidiDrums::quantise (*perf);
+        if (grid.bars < 1) { ++skipped; continue; }
+        const auto drummer = f[col ("drummer")].fromFirstOccurrenceOf ("drummer", false, false);
+        const auto baseId = f[col ("id")].replace ("/", "-").replace ("drummer", "d").replace ("session", "s");
+        auto finish = [&] (DrumPattern p, const juce::String& id, float score)
+        {
+            p.id = id; p.genre = genre; p.source = "pack"; p.bpm = (int) std::lround (bpm);
+            p.credit = "Groove MIDI Dataset (Google Magenta), drummer " + drummer + ", CC BY 4.0";
+            cands.push_back ({ p, score, style });
+            ++read;
+        };
+        if (fills)
+        {
+            // the bar where most happens on the snare and toms: the fill (most of these files are one bar)
+            int best = -1, bestScore = 0;
+            for (int b = 0; b < grid.bars; ++b)
+            {
+                const auto p = barOf (grid, b);
+                const int s = hits (p, { Lane::snare, Lane::tom }) * 2 + hits (p, { Lane::kick, Lane::crash });
+                if (s > bestScore) { bestScore = s; best = b; }
+            }
+            if (best < 0) { ++skipped; continue; }
+            const auto p = barOf (grid, best);
+            // a fill: busy on the snare or toms, and not a bar of plain groove
+            if (p.hitCount() < 8 || hits (p, { Lane::snare, Lane::tom }) < 5) { ++skipped; continue; }
+            finish (p, "gmdfill:" + baseId, (float) hits (p, { Lane::tom }) + 0.1f * (float) hits (p, { Lane::snare }));
+        }
+        else
+        {
+            // 4-bar phrases: three bars of the groove, then a bar that breaks from it (the drummer's fill)
+            MidiDrums::alignDownbeat (grid);
+            const auto loop = MidiDrums::findLoop (grid, 4);
+            if (loop.typicality < 0.5f || loop.bars() == 0) { ++skipped; continue; }
+            const auto groove = MidiDrums::cut (grid, loop);
+            auto likeGroove = [&] (int b, int k)
+            {
+                // bar b against the groove's bar k (the loop repeats)
+                DrumPattern g1; g1.beats = groove.beats; g1.bars = 1;
+                const int spb = groove.stepsPerBar(), gb = k % groove.bars;
+                for (int l = 0; l < Lane::count; ++l)
+                    g1.steps[(size_t) l].assign (groove.steps[(size_t) l].begin() + gb * spb, groove.steps[(size_t) l].begin() + (gb + 1) * spb);
+                return likeness (barOf (grid, b), g1);
+            };
+            std::vector<std::pair<float, int>> windows;
+            for (int s = 0; s + 4 <= grid.bars; s += 4)
+            {
+                float settled = 1.0f;
+                for (int k = 0; k < 3; ++k) settled = juce::jmin (settled, likeGroove (s + k, k));
+                const auto last = barOf (grid, s + 3);
+                const float breaks = 1.0f - likeGroove (s + 3, 3);
+                if (settled < 0.6f || breaks < 0.4f || last.hitCount() < 8 || hits (last, { Lane::snare, Lane::tom }) < 4) continue;
+                windows.push_back ({ settled + breaks, s });
+            }
+            std::sort (windows.begin(), windows.end(), [] (auto& a, auto& b) { return a.first > b.first; });
+            for (int w = 0; w < juce::jmin (2, (int) windows.size()); ++w)
+            {
+                MidiDrums::Loop l;
+                for (int k = 0; k < 4; ++k) l.barIndex.push_back (windows[(size_t) w].second + k);
+                finish (MidiDrums::cut (grid, l), "gmdphrase:" + baseId + "-" + juce::String (windows[(size_t) w].second), windows[(size_t) w].first);
+            }
+            if (windows.empty()) ++skipped;
+        }
+    }
+    // the best first; drop near-copies within a genre; a fair number of each
+    std::stable_sort (cands.begin(), cands.end(), [] (auto& a, auto& b) { return a.score > b.score; });
+    std::map<juce::String, std::vector<DrumPattern>> byGenre;
+    std::map<juce::String, juce::String> styleOf;
+    for (auto& c : cands)
+    {
+        auto& list = byGenre[c.p.genre];
+        if (list.size() >= (c.p.genre == "Rock" ? 40u : 24u)) continue;
+        if (std::any_of (list.begin(), list.end(), [&] (auto& o) { return likeness (o, c.p) >= 0.8f; })) continue;
+        styleOf[c.p.id] = c.style;
+        list.push_back (c.p);
+    }
+    juce::Array<juce::var> all;
+    for (auto& g : DrumPatterns::genres())
+    {
+        auto it = byGenre.find (g);
+        if (it == byGenre.end()) continue;
+        auto& list = it->second;
+        for (auto& p : list) p.name = nameFor (styleOf[p.id]) + (fills ? " Fill" : " Phrase");
+        std::stable_sort (list.begin(), list.end(), [] (auto& a, auto& b) { return a.name != b.name ? a.name < b.name : a.bpm < b.bpm; });
+        std::map<juce::String, int> total, seen;
+        for (auto& p : list) ++total[p.name];
+        for (auto& p : list)
+        {
+            if (total[p.name] > 1) p.name << " " << ++seen[p.name];
+            all.add (p.toVar());
+        }
+        std::cout << g << ": " << list.size() << "\n";
+    }
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("about", packAbout (fills ? "One-bar drum fills" : "Four-bar drum phrases (three bars of groove, then the drummer's fill)"));
+    o->setProperty ("version", 1);
+    o->setProperty ("patterns", all);
+    out.replaceWithText (juce::JSON::toString (juce::var (o), true));
+    std::cout << "read " << read << ", skipped " << skipped << ", kept " << all.size() << " -> " << out.getFullPathName() << "\n";
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (argc == 4 && (juce::String (argv[1]) == "--fills" || juce::String (argv[1]) == "--phrases"))
+        return makePack (juce::String (argv[1]) == "--fills",
+                         juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]));
     if (argc < 3) { std::cerr << "MakePatterns <groove folder> <out.json>\n"; return 1; }
     const juce::File root (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));

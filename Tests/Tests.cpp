@@ -35,6 +35,7 @@
 #include "Folders.h"
 #include "SongMidi.h"
 #include "ImportSummary.h"
+#include "GroovePacks.h"
 #include "DrumsFromAudio.h"
 #include "AutoParts.h"
 #include "Folders.h"
@@ -3430,6 +3431,67 @@ int main (int argc, char** argv)
             for (auto& l : empty.steps) l.assign (16, 0);
             juce::String e;
             CHECK (lib.addUser (empty, e).isEmpty() && e.isNotEmpty(), "patterns: an empty pattern isn't saved");
+            lib.setUserFolder ({});
+        }
+        // 2.4.2: groove packs ("Get more grooves..."): the catalogue, checked downloads, installing and removing
+        {
+            const auto folder = tmp.getChildFile ("PackPatterns");
+            lib.setUserFolder (folder);
+            // a pack file: two patterns (one Rock, one Funk)
+            auto fill = *lib.find ("rf:rock"); fill.id = "gmdfill:test-1"; fill.name = "Rock Fill 1"; fill.genre = "Rock";
+            auto fill2 = *lib.find ("rf:rock"); fill2.id = "gmdfill:test-2"; fill2.name = "Funk Fill 1"; fill2.genre = "Funk";
+            juce::Array<juce::var> pats; pats.add (fill.toVar()); pats.add (fill2.toVar());
+            auto* po = new juce::DynamicObject(); po->setProperty ("version", 1); po->setProperty ("patterns", pats);
+            const auto packJson = juce::JSON::toString (juce::var (po));
+            juce::MemoryBlock packData (packJson.toRawUTF8(), packJson.getNumBytesAsUTF8());
+            const auto sha = juce::SHA256 (packData).toHexString();
+
+            auto entry = [&] (const char* id, const char* url, const juce::String& s, const char* licence, const char* minApp = "")
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("id", id); o->setProperty ("name", "Test Fills"); o->setProperty ("url", url); o->setProperty ("sha256", s);
+                o->setProperty ("licence", licence); o->setProperty ("credit", "Somebody, CC BY 4.0"); o->setProperty ("patterns", 2);
+                o->setProperty ("minApp", minApp);
+                return juce::var (o);
+            };
+            juce::Array<juce::var> entries;
+            entries.add (entry ("test-fills", "https://example.com/fills.json", sha, "CC BY 4.0"));
+            entries.add (entry ("plain-http", "http://example.com/x.json", sha, "CC BY 4.0"));       // not https
+            entries.add (entry ("no-licence", "https://example.com/y.json", sha, ""));                // no licence
+            entries.add (entry ("no-check", "https://example.com/z.json", "abc", "CC0"));             // no checksum
+            entries.add (entry ("future", "https://example.com/f.json", sha, "CC0", "9.0"));
+            auto* co = new juce::DynamicObject(); co->setProperty ("packs", entries);
+            const auto cat = GroovePacks::parseCatalogue (juce::var (co));
+            CHECK (cat.size() == 2 && cat[0].id == "test-fills" && cat[0].patterns == 2 && cat[1].id == "future",
+                   "groove packs: the catalogue lists only packs over https, with a checksum and a licence");
+            CHECK (GroovePacks::supported (cat[0], "2.4.2") && ! GroovePacks::supported (cat[1], "2.4.2") && GroovePacks::supported (cat[1], "9.0.1"),
+                   "groove packs: a pack can ask for a newer RiffForge");
+            CHECK (GroovePacks::catalogueUrl().startsWith ("https://raw.githubusercontent.com/WebDevHero2010/RiffForge/grooves/"),
+                   "groove packs: the catalogue comes from RiffForge's GitHub");
+
+            juce::String err;
+            juce::MemoryBlock tampered (packData); static_cast<char*> (tampered.getData())[10] ^= 1;
+            CHECK (! GroovePacks::install (cat[0], tampered, err) && err.contains ("didn't match") && lib.installedPacks().empty(),
+                   "groove packs: a download that doesn't match its checksum isn't installed");
+            CHECK (GroovePacks::install (cat[0], packData, err), "groove packs: a pack installs (" + err + ")");
+            const auto inst = lib.installedPacks();
+            CHECK (inst.size() == 1 && inst[0].name == "Test Fills" && inst[0].count == 2 && inst[0].licence == "CC BY 4.0" && lib.inPack ("test-fills").size() == 2
+                   && lib.find ("gmdfill:test-2") && lib.find ("gmdfill:test-2")->source == "pack",
+                   "groove packs: its patterns are in the library, with its name, credit and licence");
+            bool inGenres = false;
+            for (auto& g : DrumPatterns::genres()) for (auto& p : lib.inGenre (g)) inGenres = inGenres || p.source == "pack";
+            CHECK (! inGenres, "groove packs: their patterns keep to their own menu (not the genre lists)");
+            lib.setUserFolder (folder);   // as on the next start
+            CHECK (lib.installedPacks().size() == 1 && lib.find ("gmdfill:test-1"), "groove packs: installed packs are there after a restart");
+            auto v2 = cat[0]; v2.version = 2; v2.name = "Test Fills II";
+            CHECK (GroovePacks::install (v2, packData, err) && lib.installedPacks().size() == 1 && lib.installedPacks()[0].version == 2,
+                   "groove packs: an update replaces the pack");
+            juce::MemoryBlock notPack ("{\"hello\":1}", 11);
+            auto np = cat[0]; np.sha256 = juce::SHA256 (notPack).toHexString();
+            CHECK (! GroovePacks::install (np, notPack, err) && err.isNotEmpty(), "groove packs: a file that isn't patterns is refused");
+            auto bad = cat[0]; bad.id = "../evil"; bad.sha256 = sha;
+            CHECK (! GroovePacks::install (bad, packData, err), "groove packs: a pack id can't reach outside the packs folder");
+            CHECK (lib.removePack ("test-fills") && lib.installedPacks().empty() && ! lib.find ("gmdfill:test-1"), "groove packs: removing a pack");
             lib.setUserFolder ({});
         }
         tmp.deleteRecursively();

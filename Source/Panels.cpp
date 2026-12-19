@@ -6,6 +6,7 @@
 #include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
+#include "GroovePacks.h"
 #include "Panels.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
@@ -1023,6 +1024,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9003) later ([] (DrumPanel& p) { p.exportMidi(); });
         else if (id == 9005) later ([] (DrumPanel& p) { p.exportSongMidi(); });
         else if (id == 9006) later ([] (DrumPanel& p) { p.drumsFromAudio(); });
+        else if (id == 9007) later ([] (DrumPanel& p) { p.getMoreGrooves(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1155,8 +1157,41 @@ void DrumPanel::fillPatternList()
         const bool current = d.genre == genre && d.style != "Custom";
         root->addSubMenu (genre + "  (" + juce::String ((int) list.size()) + ")", sub, true, nullptr, current);
     }
+    // downloaded packs (2.4.2): each in its own sub-menu, its patterns by genre
+    {
+        int pk = 0;
+        for (auto& pack : DrumPatterns::get().installedPacks())
+        {
+            ++pk;
+            const auto list = DrumPatterns::get().inPack (pack.id, beats);
+            juce::PopupMenu packMenu;
+            std::map<juce::String, juce::PopupMenu> byGenre;
+            bool current = false;
+            for (auto& p : list)
+            {
+                shownPatterns.push_back (p);
+                juce::PopupMenu::Item it (p.name);
+                it.itemID = (int) shownPatterns.size();
+                juce::StringArray info;
+                if (p.bpm > 0) info.add (juce::String (p.bpm) + " BPM");
+                if (p.bars > 1) info.add (juce::String (p.bars) + " bars");
+                it.shortcutKeyDescription = info.joinIntoString ("  ");
+                if (p.id == d.patternId && d.style != "Custom") { it.isTicked = true; selected = it.itemID; current = true; }
+                byGenre[p.genre].addItem (it);
+            }
+            for (auto& genre : DrumPatterns::genres())
+                if (byGenre.count (genre)) packMenu.addSubMenu (genre, byGenre[genre]);
+            if (list.empty())
+                packMenu.addItem (juce::PopupMenu::Item ("No " + juce::String (beats) + "/4 patterns in this pack").setID (8500 + pk).setEnabled (false));
+            packMenu.addSeparator();
+            packMenu.addItem (juce::PopupMenu::Item (pack.credit + ", " + pack.licence).setID (8600 + pk).setEnabled (false));
+            if (pk == 1) root->addSeparator();
+            root->addSubMenu (pack.name + "  (" + juce::String ((int) list.size()) + ")", packMenu, true, nullptr, current);
+        }
+    }
     root->addSeparator();
     if (d.style == "Custom") root->addItem (9999, "Custom (your edits)");
+    root->addItem (9007, "Get more grooves... (free packs to download)");
     root->addItem (9006, "Drums from audio... (a recording of drums)");
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9002, "Save this pattern to My Patterns...");
@@ -1308,6 +1343,22 @@ void DrumPanel::saveAsMine()
 
 // Drums from audio (DrumsFromAudio.h): a drum recording becomes this riff's Virtual Drummer part.
 // Reading the file and finding its tempo, then transcribing, run off the message thread.
+void DrumPanel::getMoreGrooves()
+{
+    auto* panel = new GroovePacksPanel();
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "More grooves";
+    o.dialogBackgroundColour = Theme::modern() ? Theme::bg : juce::Colour (0xff23252e);
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.componentToCentreAround = getTopLevelComponent();
+    auto* w = o.launchAsync();
+    juce::Component::SafePointer<juce::DialogWindow> safe (w);
+    panel->onClose = [safe] { if (safe) safe->exitModalState (0); };
+}
+
 void DrumPanel::drumsFromAudio()
 {
     chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums", Folders::projects (st.props.getUserSettings()),

@@ -504,8 +504,96 @@ void DrumPatterns::setUserFolder (const juce::File& folder)
         if (auto* a = v["patterns"].getArray())
             for (auto& x : *a)
                 if (auto p = DrumPattern::fromVar (x)) { p->source = "user"; user.push_back (*p); }
+        loadPacks();
     }
     sendChangeMessage();
+}
+
+// ---------------------------------------------------------------- groove packs
+static DrumPatterns::InstalledPack packInfoFrom (const juce::var& v)
+{
+    DrumPatterns::InstalledPack i;
+    i.id = v["id"].toString(); i.name = v["name"].toString(); i.credit = v["credit"].toString(); i.licence = v["licence"].toString();
+    i.version = juce::jmax (1, (int) v.getProperty ("version", 1));
+    return i;
+}
+
+void DrumPatterns::loadPacks()
+{
+    packs.clear();
+    if (userFolder == juce::File()) return;
+    for (auto& f : userFolder.getChildFile ("Packs").findChildFiles (juce::File::findFiles, false, "*.json"))
+    {
+        const auto v = juce::JSON::parse (f.loadFileAsString());
+        auto info = packInfoFrom (v["pack"]);
+        if (info.id.isEmpty()) continue;
+        std::vector<DrumPattern> list;
+        if (auto* a = v["patterns"].getArray())
+            for (auto& x : *a)
+                if (auto p = DrumPattern::fromVar (x)) { p->source = "pack"; list.push_back (*p); }
+        info.count = (int) list.size();
+        packs.push_back ({ info, std::move (list) });
+    }
+    std::sort (packs.begin(), packs.end(), [] (auto& a, auto& b) { return a.first.name < b.first.name; });
+}
+
+std::vector<DrumPatterns::InstalledPack> DrumPatterns::installedPacks() const
+{
+    const juce::ScopedLock sl (lock);
+    std::vector<InstalledPack> out;
+    for (auto& [info, list] : packs) out.push_back (info);
+    return out;
+}
+
+std::vector<DrumPattern> DrumPatterns::inPack (const juce::String& packId, int beats) const
+{
+    const juce::ScopedLock sl (lock);
+    std::vector<DrumPattern> out;
+    for (auto& [info, list] : packs)
+        if (info.id == packId)
+            for (auto& p : list) if (beats == 0 || p.beats == beats) out.push_back (p);
+    return out;
+}
+
+bool DrumPatterns::installPack (const InstalledPack& info, const juce::String& json, juce::String& error)
+{
+    const auto v = juce::JSON::parse (json);
+    int good = 0;
+    if (auto* a = v["patterns"].getArray())
+        for (auto& x : *a) good += DrumPattern::fromVar (x).has_value() ? 1 : 0;
+    if (good == 0) { error = "It isn't a pack of drum patterns RiffForge can read."; return false; }
+    if (info.id.isEmpty() || ! info.id.containsOnly ("abcdefghijklmnopqrstuvwxyz0123456789-_"))
+    { error = "The pack's name isn't one RiffForge can keep."; return false; }
+    {
+        const juce::ScopedLock sl (lock);
+        if (userFolder == juce::File()) { error = "There's no folder for your patterns yet."; return false; }
+        auto dir = userFolder.getChildFile ("Packs");
+        dir.createDirectory();
+        auto* o = new juce::DynamicObject();
+        auto* pk = new juce::DynamicObject();
+        pk->setProperty ("id", info.id); pk->setProperty ("name", info.name); pk->setProperty ("credit", info.credit);
+        pk->setProperty ("licence", info.licence); pk->setProperty ("version", info.version);
+        o->setProperty ("pack", juce::var (pk));
+        o->setProperty ("about", v["about"]);
+        o->setProperty ("patterns", v["patterns"]);
+        if (! dir.getChildFile (info.id + ".json").replaceWithText (juce::JSON::toString (juce::var (o))))
+        { error = "Couldn't save it in " + dir.getFullPathName(); return false; }
+        loadPacks();
+    }
+    sendChangeMessage();
+    return true;
+}
+
+bool DrumPatterns::removePack (const juce::String& packId)
+{
+    {
+        const juce::ScopedLock sl (lock);
+        if (userFolder == juce::File() || packId.isEmpty()) return false;
+        if (! userFolder.getChildFile ("Packs").getChildFile (packId + ".json").deleteFile()) return false;
+        loadPacks();
+    }
+    sendChangeMessage();
+    return true;
 }
 
 void DrumPatterns::saveUser() const
@@ -548,6 +636,8 @@ std::optional<DrumPattern> DrumPatterns::find (const juce::String& id) const
     const juce::ScopedLock sl (lock);
     for (auto* list : { &builtIn, &user })
         for (auto& p : *list) if (p.id == id) return p;
+    for (auto& [info, list] : packs)
+        for (auto& p : list) if (p.id == id) return p;
     return std::nullopt;
 }
 

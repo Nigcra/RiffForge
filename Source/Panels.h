@@ -119,6 +119,7 @@ private:
     void exportMidi();
     void exportSongMidi();
     void drumsFromAudio();
+    void getMoreGrooves();   // the "More grooves" window (GroovePacks.h)
     void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit);
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]
