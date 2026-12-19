@@ -4169,6 +4169,30 @@ int main (int argc, char** argv)
                  + p + "riffgain.riffgain\":1.000000\r\n" + rest.replace ("@", p);
         };
         constexpr double sr = 44100;
+        // 2.4.3: layers keep their RiffWorks names ("Acoustic L", or their take's, "take011"), in slot order
+        {
+            RwSong s;
+            const int len = (int) std::llround (1 * 4 * 60.0 / 120.0 * sr);
+            juce::String layers;
+            for (int k : { 2, 5, 18, 20 })
+            {
+                s.data["riffs/riffN/n" + juce::String (k) + ".psi"] = int16Stereo ([k] (int i, int) { return 0.1f * std::sin (i * 0.01f * (float) k); }, len);
+                layers << "@recorder.layer" << k << ".fullpath\":\"riffs/riffN/n" << k << ".psi\"\r\n@layer" << k << ".icon\":\"Guitar_Rhythm.png\"\r\n";
+            }
+            layers << "@layer2.title\":\"Chords L\"\r\n@layer5.title\":\"Chords R\"\r\n@layer18.title\":\"take011\"\r\n@layer20.title\":\"Chords L\"\r\n";
+            s.text["riffs/riffN/riffN.rif"] = riffText ("riffN", 120, 1, 4, layers);
+            s.text["song.sng"] = "\".app.currentsongname\":\"Names\"\r\n\".app.lb.rs.edit0.riff\":\"riffN\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"
+                + juce::String (len) + "\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+            const auto mb = s.zip();
+            juce::MemoryInputStream in (mb, false);
+            juce::String err;
+            auto im = RiffWorks::importSong (in, "Names.rws", err);
+            const auto names = im && ! im->project.riffs.empty() ? im->project.riffs[0].names : std::vector<juce::String>();
+            const std::vector<juce::String> expected { "Chords L", "Chords R", "take011", "Chords L 2" };
+            juce::StringArray got;
+            for (auto& n : names) got.add (n);
+            CHECK (names == expected, "riffworks: layers keep their RiffWorks names, in slot order (" + got.joinIntoString (", ") + ")");
+        }
         // 2.4.0: a fractional tempo comes across exactly, so the riff loops as long as its audio
         {
             RwSong s;

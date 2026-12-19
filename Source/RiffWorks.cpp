@@ -192,7 +192,7 @@ namespace
 struct Layer
 {
     int index = 0;
-    juce::String path, icon;
+    juce::String path, icon, title;   // title: the layer's name in RiffWorks (its take's, "take011", until renamed)
     float gain = 1, pan = 0;
     bool mute = false, solo = false;
     juce::int64 startOffset = 0;
@@ -413,6 +413,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
             if (auto file = get ("recorder." + L); file.isNotEmpty()) l.path = "riffs/" + (folder.isNotEmpty() ? folder : id) + "/" + file;
         if (l.path.isEmpty()) continue;
         l.icon = get (L + ".icon");
+        l.title = get (L + ".title").trim();
         if (auto g = get (L + ".gain.gain"); g.isNotEmpty()) l.gain = (float) g.getDoubleValue();
         if (get (L + ".Panner.power", "on") != "off") l.pan = juce::jlimit (-1.0f, 1.0f, (float) get (L + ".Panner.pan.pan").getDoubleValue());
         l.mute = get (L + ".mute") == "on";
@@ -627,7 +628,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         log ("Riff " + id + " \"" + r.title + "\": " + juce::String (r.tempo, 3) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beats)
              + ", " + juce::String (r.sampleRate, 0) + " Hz, riff gain " + juce::String (r.riffGain, 3) + (r.isBounce() ? ", a Mix To Riff bounce" : ""));
         for (auto& l : r.layers)
-            log ("  layer " + juce::String (l.index) + ": " + l.path.fromLastOccurrenceOf ("/", false, false) + ", gain " + juce::String (l.gain, 3) + ", pan " + juce::String (l.pan, 2)
+            log ("  layer " + juce::String (l.index) + (l.title.isNotEmpty() ? " \"" + l.title + "\"" : juce::String()) + ": " + l.path.fromLastOccurrenceOf ("/", false, false) + ", gain " + juce::String (l.gain, 3) + ", pan " + juce::String (l.pan, 2)
                  + (l.mute ? ", muted" : "") + (l.solo ? ", solo" : "") + (l.startOffset != 0 ? ", starts at " + juce::String (l.startOffset) : juce::String())
                  + (l.icon.isNotEmpty() ? ", icon " + l.icon : juce::String()));
         log ("  InstantDrummer: " + juce::String (r.drumsOn ? "on" : "off") + ", " + (r.drummer.isEmpty() ? juce::String ("none") : r.drummer)
@@ -1066,8 +1067,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 auto take = takeFor (l, from, length, level);
                 if (take.isEmpty()) continue;
                 p.takes[take].sampleRate = rw.sampleRate;
-                // named after its RiffWorks icon (Guitar, Bass...), unique in the riff
-                const auto base = l.icon.isNotEmpty() ? layerName (l.icon) : "Layer " + juce::String (l.index + 1);
+                // named as in RiffWorks: the layer's own name ("Acoustic L", or its take's, "take011"); if it
+                // has none, after its icon (Guitar, Bass...). Unique in the riff.
+                const auto base = l.title.isNotEmpty() ? l.title.substring (0, 40)
+                                : l.icon.isNotEmpty() ? layerName (l.icon) : "Layer " + juce::String (l.index + 1);
                 auto unique = base;
                 for (int k = 2; std::find (r.names.begin(), r.names.end(), unique) != r.names.end(); ++k) unique = base + " " + juce::String (k);
                 const int at = Project::addLayer (r, unique);
