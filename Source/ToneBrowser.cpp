@@ -517,7 +517,7 @@ void ToneBrowserPanel::load (int newPage)
         {
             *triedQuery = true;
             auto q = params; q.remove ("tags"); q.set ("query", genre);
-            T3k::Session::get().request ("/tones/search", q, *handle);
+            T3k::Session::get().search (q, *handle);
             return;
         }
         self.loading = false;
@@ -536,7 +536,8 @@ void ToneBrowserPanel::load (int newPage)
         self.showRemote (p);
         self.repaint();
     };
-    T3k::Session::get().request (path, params, *handle);
+    if (path == "/tones/search") T3k::Session::get().search (params, *handle);
+    else T3k::Session::get().request (path, params, *handle);
 }
 
 void ToneBrowserPanel::addFiles()

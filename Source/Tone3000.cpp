@@ -61,6 +61,29 @@ Page parsePage (const juce::var& v)
     return p;
 }
 
+juce::var mergePages (const juce::var& a, const juce::var& b, bool byDownloads)
+{
+    juce::Array<juce::var> all, as, bs;
+    if (auto* x = a["data"].getArray()) as = *x;
+    if (auto* x = b["data"].getArray()) bs = *x;
+    std::set<juce::String> seen;
+    auto add = [&] (const juce::var& t) { const auto id = t.getProperty ("id", {}).toString(); if (id.isEmpty() || seen.insert (id).second) all.add (t); };
+    for (int i = 0; i < juce::jmax (as.size(), bs.size()); ++i)
+    {
+        if (i < as.size()) add (as[i]);
+        if (i < bs.size()) add (bs[i]);
+    }
+    if (byDownloads)
+        std::stable_sort (all.begin(), all.end(), [] (const juce::var& x, const juce::var& y)
+                          { return (int) x.getProperty ("downloads_count", 0) > (int) y.getProperty ("downloads_count", 0); });
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("data", all);
+    o->setProperty ("page", juce::jmax ((int) a.getProperty ("page", 1), (int) b.getProperty ("page", 1)));
+    o->setProperty ("total_pages", juce::jmax ((int) a.getProperty ("total_pages", 1), (int) b.getProperty ("total_pages", 1)));
+    o->setProperty ("total", (int) a.getProperty ("total", as.size()) + (int) b.getProperty ("total", bs.size()));
+    return juce::var (o);
+}
+
 std::vector<Model> parseModels (const juce::var& v)
 {
     std::vector<Model> out;
@@ -225,8 +248,7 @@ juce::StringPairArray searchParams (const juce::String& genre, const juce::Strin
     p.set ("tags", genre.toLowerCase().replace (" ", "-"));
     p.set ("format", "nam");
     p.set ("gears", "amp_amp-cab");
-    if (arch == "1" || arch == "2") p.set ("architecture", arch);
-    else p.set ("architecture", "1_2");
+    if (arch == "1" || arch == "2") p.set ("architecture", arch);   // (none: both, see Session::search; TONE3000 takes one at a time)
     p.set ("sort", "downloads-all-time");
     p.set ("page", juce::String (juce::jmax (1, page)));
     p.set ("page_size", "24");
@@ -503,6 +525,30 @@ void Session::request (const juce::String& path, const juce::StringPairArray& pa
     {
         juce::String err; int status = 0;
         auto json = getJson (path, params, err, status);
+        juce::MessageManager::callAsync ([cb, json, err] { if (cb) cb (json, err); });
+    });
+}
+
+void Session::search (const juce::StringPairArray& params, JsonCallback cb)
+{
+    if (params.containsKey ("architecture") || params["format"] == "ir") { request ("/tones/search", params, std::move (cb)); return; }
+    addJob ([this, params, cb]
+    {
+        const int size = juce::jmax (2, params["page_size"].getIntValue() > 0 ? params["page_size"].getIntValue() : 24);
+        juce::var pages[2]; juce::String errs[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            auto p = params;
+            p.set ("architecture", k == 0 ? "1" : "2");
+            p.set ("page_size", juce::String ((size + 1) / 2));
+            int status = 0;
+            pages[k] = getJson ("/tones/search", p, errs[k], status);
+        }
+        juce::var json; juce::String err;
+        if (errs[0].isNotEmpty() && errs[1].isNotEmpty()) err = errs[1];
+        else if (errs[0].isNotEmpty()) json = pages[1];
+        else if (errs[1].isNotEmpty()) json = pages[0];
+        else json = mergePages (pages[0], pages[1], params["sort"] == "downloads-all-time");
         juce::MessageManager::callAsync ([cb, json, err] { if (cb) cb (json, err); });
     });
 }

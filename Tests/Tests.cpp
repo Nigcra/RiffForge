@@ -3259,8 +3259,19 @@ int main (int argc, char** argv)
             const auto toks = T3k::parseTokens (juce::JSON::parse (R"({"access_token":"a","refresh_token":"r","token_type":"bearer","expires_in":3600})"), 1000);
             CHECK (toks.valid() && toks.refresh == "r" && toks.expiresAt == 1000 + 3600000, "t3k: reads tokens");
             const auto q = T3k::searchParams ("Hard Rock", "both", 3);
-            CHECK (q["tags"] == "hard-rock" && q["format"] == "nam" && q["page"] == "3" && q["sort"] == "downloads-all-time" && q["architecture"] == "1_2"
-                   && T3k::genres().contains ("Metal") && T3k::genres().contains ("Jazz") && T3k::genres().contains ("Country"), "t3k: genre searches");
+            CHECK (q["tags"] == "hard-rock" && q["format"] == "nam" && q["page"] == "3" && q["sort"] == "downloads-all-time" && ! q.containsKey ("architecture")
+                   && T3k::searchParams ({}, "1", 1)["architecture"] == "1"
+                   && T3k::genres().contains ("Metal") && T3k::genres().contains ("Jazz") && T3k::genres().contains ("Country"),
+                   "t3k: genre searches (both architectures: none sent, TONE3000 takes one per search)");
+            {   // 2.4.2: A1 and A2 searched separately and put together, most downloaded first, without repeats
+                const auto a1 = juce::JSON::parse (R"({"data":[{"id":1,"title":"Old TS9","downloads_count":500},{"id":3,"title":"Fuzz","downloads_count":20}],"page":1,"total_pages":4,"total":40})");
+                const auto a2 = juce::JSON::parse (R"({"data":[{"id":2,"title":"New Klon","downloads_count":900},{"id":1,"title":"Old TS9","downloads_count":500}],"page":1,"total_pages":2,"total":18})");
+                const auto m = T3k::parsePage (T3k::mergePages (a1, a2, true));
+                juce::StringArray titles;
+                for (auto& t : m.tones) titles.add (t.title);
+                CHECK (titles.joinIntoString (",") == "New Klon,Old TS9,Fuzz" && m.totalPages == 4 && m.total == 58,
+                       "t3k: A1 and A2 results put together, most downloaded first, no repeats (" + titles.joinIntoString (",") + ")");
+            }
         }
         ToneLibrary::get().setRoot ({});
         tmp.deleteRecursively();
