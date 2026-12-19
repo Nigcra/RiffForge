@@ -6,6 +6,7 @@
 #include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
+#include "GroovePacks.h"
 #include "Panels.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
@@ -60,6 +61,9 @@ struct Unit : juce::Component
         led.onClick = [this, onToggle] { onToggle (led.getToggleState()); repaint(); };
         addAndMakeVisible (led);
     }
+    // small buttons in the title bar, left of the switch (a pedal's move and remove)
+    void addHeaderButton (juce::Button* b) { header.add (b); addAndMakeVisible (b); }
+    void hideSwitch() { led.setVisible (false); led.setToggleState (true, juce::dontSendNotification); }
     // isCombo: a drop-down (116 wide, or comboWidth)
     void add (juce::Component* c, bool isCombo = false, int comboWidth = 116) { kids.add (c); combos.push_back (isCombo ? comboWidth : 0); addAndMakeVisible (c); }
     int preferredWidth() const
@@ -79,7 +83,7 @@ struct Unit : juce::Component
             g.setColour (amp ? Theme::ampBorder : Theme::line2); g.drawRoundedRectangle (r, 12, 1);
             g.setColour (amp ? Theme::ampTitle : Theme::muted);
             g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
-            g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70), 18, juce::Justification::centredLeft);
+            g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
             if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> ((float) getWidth() - 88, 8, 34, 14));
             if (! led.getToggleState()) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (r.withTrimmedTop (28), 12); }
             return;
@@ -102,7 +106,7 @@ struct Unit : juce::Component
             Skin::screw (g, p, 3.5f, p.x * 0.1f);
         g.setColour (juce::Colour (0xfff4efe2));
         g.setFont (juce::FontOptions (amp ? 15.0f : 13.0f, juce::Font::bold).withKerningFactor (0.08f));
-        g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70), 18, juce::Justification::centredLeft);
+        g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
         if (mark.isValid())
         {
             auto mr = juce::Rectangle<float> ((float) getWidth() - 90, 7, 38, 16);
@@ -114,6 +118,8 @@ struct Unit : juce::Component
     void resized() override
     {
         led.setBounds (getWidth() - 46, 7, 26, 16);
+        for (int i = 0; i < header.size(); ++i)
+            header[i]->setBounds (getWidth() - (led.isVisible() ? 52 : 22) - (header.size() - i) * 26, 6, 24, 18);
         int x = 14;
         for (int i = 0; i < kids.size(); ++i)
         {
@@ -124,6 +130,7 @@ struct Unit : juce::Component
     juce::String title; bool amp; LedToggle led;
     juce::Image mark;   // the T3K mark, when this unit plays a tone from TONE3000
     juce::OwnedArray<juce::Component> kids; std::vector<int> combos;
+    juce::OwnedArray<juce::Button> header;
 };
 
 juce::var loadUserPresets (juce::ApplicationProperties& p)
@@ -137,12 +144,12 @@ AmpPanel::~AmpPanel() { ToneLibrary::get().removeChangeListener (this); }
 
 void AmpPanel::changeListenerCallback (juce::ChangeBroadcaster*) { rebuild(); }
 
-void AmpPanel::addToneFile (bool cab)
+void AmpPanel::addToneFile (bool cab, int pedal)
 {
     chooser = std::make_unique<juce::FileChooser> (cab ? "Add a cab impulse response (.wav)" : "Add a NAM capture (.nam)",
                                                    juce::File::getSpecialLocation (juce::File::userHomeDirectory), cab ? "*.wav;*.aif;*.aiff;*.flac" : "*.nam");
     juce::Component::SafePointer<AmpPanel> safe (this);
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, cab] (const juce::FileChooser& fc)
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, cab, pedal] (const juce::FileChooser& fc)
     {
         if (safe == nullptr || fc.getResult() == juce::File()) return;
         juce::String err;
@@ -153,6 +160,7 @@ void AmpPanel::addToneFile (bool cab)
         if ((info->type == "ir") != cab) { safe->st.say ("Added " + info->name + " to your tones"); return; }
         auto& R = safe->st.riff().rack;
         if (cab) { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = id; R.cab.irName = info->name; }
+        else if (pedal >= 0 && pedal < (int) R.pedals.size()) { auto& Pd = R.pedals[(size_t) pedal]; Pd.on = true; Pd.source = "nam"; Pd.nam = id; Pd.namName = info->name; }
         else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = id; R.amp.namName = info->name; }
         safe->st.engine.rackChanged();
         safe->st.changed (R_AMP, false);
@@ -318,6 +326,97 @@ void AmpPanel::rebuild()
     gt->add (typeBox (RackFx::gateTypes(), R.gate.type), true, 92);
     gt->add (knob ("Thresh", R.gate.threshold, -90, -20, 1, -58, dB));
     unit ("Comp", R.comp.on)->add (knob ("Squeeze", R.comp.amount, 0, 10, 0.1, 4));
+
+    // ---- pedals (2.4.2): up to four before the amp, built in or NAM captures (Pedals.h)
+    auto later = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->rebuild(); }); };
+    const auto pedalCaps = ToneLibrary::get().list ("nam");
+    for (int pi = 0; pi < (int) R.pedals.size() && pi < PedalSettings::kMax; ++pi)
+    {
+        auto& P = R.pedals[(size_t) pi];
+        const auto capTone = P.isNam() ? ToneLibrary::get().find (P.nam) : std::optional<ToneInfo>();
+        const bool capMissing = P.isNam() && ! capTone;
+        auto* u = unit ("Pedal " + juce::String (pi + 1) + "  /  " + (capMissing ? juce::String ("capture missing") : pedalLabel (P)), P.on);
+        if (capTone && capTone->source == "tone3000") u->mark = T3kBrand::mark();
+        // title bar: move it earlier or later in the chain, or take it out
+        auto headerBtn = [&] (const juce::String& text, const juce::String& tip, bool enabled, std::function<void (std::vector<PedalSettings>&)> fn)
+        {
+            auto* b = new juce::TextButton (text);
+            small (*b);
+            b->setTooltip (tip);
+            b->setEnabled (enabled);
+            b->onClick = [this, fn, push, later] { fn (st.riff().rack.pedals); push(); later(); };
+            u->addHeaderButton (b);
+        };
+        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x80")), "Earlier in the chain (closer to your guitar)", pi > 0,
+                   [pi] (std::vector<PedalSettings>& v) { if (pi > 0 && pi < (int) v.size()) std::swap (v[(size_t) pi], v[(size_t) pi - 1]); });
+        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6")), "Later in the chain (closer to the amp)", pi + 1 < (int) R.pedals.size(),
+                   [pi] (std::vector<PedalSettings>& v) { if (pi + 1 < (int) v.size()) std::swap (v[(size_t) pi], v[(size_t) pi + 1]); });
+        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), "Take this pedal out", true,
+                   [pi] (std::vector<PedalSettings>& v) { if (pi < (int) v.size()) v.erase (v.begin() + pi); });
+
+        auto* pick = new juce::ComboBox();
+        pick->getProperties().set ("lcd", true);
+        pick->setTooltip (capMissing ? "\"" + P.namName + "\" isn't in your tones on this computer, so this pedal is bypassed. Add it (or get it from TONE3000) to hear it."
+                                     : "Pick a built-in pedal, or a NAM capture of a pedal from your tones");
+        pick->addSectionHeading ("Pedals");
+        for (int i = 0; i < (int) pedalTypes().size(); ++i)
+        {
+            pick->addItem (pedalTypes()[(size_t) i].label, i + 1);
+            if (! P.isNam() && P.type == pedalTypes()[(size_t) i].id) pick->setSelectedId (i + 1, juce::dontSendNotification);
+        }
+        // pedal captures first (TONE3000 says what gear a capture is), then any other capture
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            bool heading = false;
+            for (int i = 0; i < (int) pedalCaps.size(); ++i)
+            {
+                const auto& t = pedalCaps[(size_t) i];
+                if ((t.gear == "pedal") != (pass == 0)) continue;
+                if (! heading) { pick->addSectionHeading (pass == 0 ? "Pedal captures" : "Other captures"); heading = true; }
+                pick->addItem (t.name + (t.arch == "A2" ? "  [NAM2]" : ""), 100 + i);
+                if (capTone && capTone->id == t.id) pick->setSelectedId (100 + i, juce::dontSendNotification);
+            }
+        }
+        if (capMissing) { pick->addItem ((P.namName.isNotEmpty() ? P.namName : juce::String ("Capture")) + " (missing)", 50); pick->setSelectedId (50, juce::dontSendNotification); }
+        pick->addSeparator();
+        pick->addItem ("Add a .nam file...", 900);
+        pick->addItem ("Browse TONE3000 pedals...", 901);
+        pick->onChange = [this, pick, pi, push, later, pedalCaps]
+        {
+            const int id = pick->getSelectedId();
+            auto& v = st.riff().rack.pedals;
+            if (pi >= (int) v.size()) return;
+            auto& Pd = v[(size_t) pi];
+            if (id >= 1 && id <= (int) pedalTypes().size()) { Pd.source = "classic"; Pd.type = pedalTypes()[(size_t) id - 1].id; Pd.nam = {}; Pd.namName = {}; }
+            else if (id >= 100 && id < 100 + (int) pedalCaps.size()) { const auto& t = pedalCaps[(size_t) id - 100]; Pd.source = "nam"; Pd.nam = t.id; Pd.namName = t.name; Pd.on = true; }
+            else if (id == 900) addToneFile (false, pi);
+            else if (id == 901) { if (onBrowseTones) onBrowseTones ("t3k-pedals"); }
+            if (id < 900 && id != 50) push();
+            later();
+        };
+        u->add (pick, true, 150);
+        u->add (knob ("Drive", P.drive, 0, 10, 0.1, 5));
+        u->add (knob ("Tone", P.tone, 0, 10, 0.1, 5));
+        u->add (knob ("Level", P.level, 0, 10, 0.1, 5));
+    }
+    if ((int) R.pedals.size() < PedalSettings::kMax)
+    {
+        static bool always = true;   // (no switch on this one)
+        auto* addU = unit ("Pedals", always);
+        addU->hideSwitch();
+        auto* addBtn = new juce::TextButton ("+ ADD PEDAL");
+        addBtn->setTooltip ("Add a pedal before the amp: a boost, overdrive, distortion or fuzz, or a NAM capture of a pedal (up to "
+                            + juce::String (PedalSettings::kMax) + ")");
+        addBtn->onClick = [this, push, later]
+        {
+            auto& v = st.riff().rack.pedals;
+            if ((int) v.size() >= PedalSettings::kMax) return;
+            v.push_back ({});
+            push();
+            later();
+        };
+        addU->add (addBtn, true, 104);
+    }
 
     // ---- amp: a classic model or a NAM capture from the tone library
     const auto namTone = R.amp.source == "nam" ? ToneLibrary::get().find (R.amp.nam) : std::optional<ToneInfo>();
@@ -925,6 +1024,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9003) later ([] (DrumPanel& p) { p.exportMidi(); });
         else if (id == 9005) later ([] (DrumPanel& p) { p.exportSongMidi(); });
         else if (id == 9006) later ([] (DrumPanel& p) { p.drumsFromAudio(); });
+        else if (id == 9007) later ([] (DrumPanel& p) { p.getMoreGrooves(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1057,8 +1157,41 @@ void DrumPanel::fillPatternList()
         const bool current = d.genre == genre && d.style != "Custom";
         root->addSubMenu (genre + "  (" + juce::String ((int) list.size()) + ")", sub, true, nullptr, current);
     }
+    // downloaded packs (2.4.2): each in its own sub-menu, its patterns by genre
+    {
+        int pk = 0;
+        for (auto& pack : DrumPatterns::get().installedPacks())
+        {
+            ++pk;
+            const auto list = DrumPatterns::get().inPack (pack.id, beats);
+            juce::PopupMenu packMenu;
+            std::map<juce::String, juce::PopupMenu> byGenre;
+            bool current = false;
+            for (auto& p : list)
+            {
+                shownPatterns.push_back (p);
+                juce::PopupMenu::Item it (p.name);
+                it.itemID = (int) shownPatterns.size();
+                juce::StringArray info;
+                if (p.bpm > 0) info.add (juce::String (p.bpm) + " BPM");
+                if (p.bars > 1) info.add (juce::String (p.bars) + " bars");
+                it.shortcutKeyDescription = info.joinIntoString ("  ");
+                if (p.id == d.patternId && d.style != "Custom") { it.isTicked = true; selected = it.itemID; current = true; }
+                byGenre[p.genre].addItem (it);
+            }
+            for (auto& genre : DrumPatterns::genres())
+                if (byGenre.count (genre)) packMenu.addSubMenu (genre, byGenre[genre]);
+            if (list.empty())
+                packMenu.addItem (juce::PopupMenu::Item ("No " + juce::String (beats) + "/4 patterns in this pack").setID (8500 + pk).setEnabled (false));
+            packMenu.addSeparator();
+            packMenu.addItem (juce::PopupMenu::Item (pack.credit + ", " + pack.licence).setID (8600 + pk).setEnabled (false));
+            if (pk == 1) root->addSeparator();
+            root->addSubMenu (pack.name + "  (" + juce::String ((int) list.size()) + ")", packMenu, true, nullptr, current);
+        }
+    }
     root->addSeparator();
     if (d.style == "Custom") root->addItem (9999, "Custom (your edits)");
+    root->addItem (9007, "Get more grooves... (free packs to download)");
     root->addItem (9006, "Drums from audio... (a recording of drums)");
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9002, "Save this pattern to My Patterns...");
@@ -1210,6 +1343,22 @@ void DrumPanel::saveAsMine()
 
 // Drums from audio (DrumsFromAudio.h): a drum recording becomes this riff's Virtual Drummer part.
 // Reading the file and finding its tempo, then transcribing, run off the message thread.
+void DrumPanel::getMoreGrooves()
+{
+    auto* panel = new GroovePacksPanel();
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (panel);
+    o.dialogTitle = "More grooves";
+    o.dialogBackgroundColour = Theme::modern() ? Theme::bg : juce::Colour (0xff23252e);
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.componentToCentreAround = getTopLevelComponent();
+    auto* w = o.launchAsync();
+    juce::Component::SafePointer<juce::DialogWindow> safe (w);
+    panel->onClose = [safe] { if (safe) safe->exitModalState (0); };
+}
+
 void DrumPanel::drumsFromAudio()
 {
     chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums", Folders::projects (st.props.getUserSettings()),

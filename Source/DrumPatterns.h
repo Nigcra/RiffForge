@@ -105,11 +105,23 @@ public:
     bool removeUser (const juce::String& id);
     bool renameUser (const juce::String& id, const juce::String& name, const juce::String& genre);
 
+    // ---- groove packs (2.4.2, "Get more grooves...": GroovePacks.h), kept in the user folder's Packs.
+    // Their patterns aren't in the genre lists (there are hundreds): each pack has its own place in
+    // the menu. A riff that plays one keeps it, by id, like any other pattern.
+    struct InstalledPack { juce::String id, name, credit, licence; int version = 1, count = 0; };
+    std::vector<InstalledPack> installedPacks() const;
+    std::vector<DrumPattern> inPack (const juce::String& packId, int beats = 0) const;
+    // Installs a pack from its file's contents (replacing an older version). False, with a reason, if it isn't one.
+    bool installPack (const InstalledPack& info, const juce::String& json, juce::String& error);
+    bool removePack (const juce::String& packId);
+
 private:
     DrumPatterns();
     void saveUser() const;
+    void loadPacks();   // lock held
     mutable juce::CriticalSection lock;
     std::vector<DrumPattern> builtIn, user;
+    std::vector<std::pair<InstalledPack, std::vector<DrumPattern>>> packs;
     juce::File userFolder;
 };
 

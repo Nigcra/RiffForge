@@ -130,7 +130,8 @@ public:
             if (arg.startsWith ("--ai-drummer=")) aiDrummerForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // the model folder: shows the AI DRUMMER and its part
             if (arg.startsWith ("--add-layers=")) addLayersForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // presses "add layer" N times
             if (arg.startsWith ("--drum-pattern=")) drumPatternForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);
-            if (arg.startsWith ("--drum-room=")) drumRoomForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // the AMP RACK shot plays the example NAM capture
+            if (arg.startsWith ("--drum-room=")) drumRoomForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);
+            if (arg.startsWith ("--rack-preset=")) rackPresetForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");   // the AMP RACK shot with a factory preset   // the AMP RACK shot plays the example NAM capture
         }
         if (! openedFile && ! screenshotMode && ! Update::autoInstallForTesting)
             juce::MessageManager::callAsync ([this] { if (window && window->main) window->main->showStartWindow(); });
@@ -607,6 +608,15 @@ public:
                 p->applyTo (window->main->stateForTesting().riff().drums, window->main->stateForTesting().riff().beatsPerBar);
                 window->main->stateForTesting().changed (R_ALL);
             }
+        if (tab == 2 && rackPresetForScreenshots.isNotEmpty())
+            for (auto& [name, rack] : factoryPresets())
+                if (name == rackPresetForScreenshots)
+                {
+                    auto& st = window->main->stateForTesting();
+                    st.riff().rack = rack;
+                    st.engine.rackChanged();
+                    st.changed (R_ALL);
+                }
         if (tab == 2 && toneExampleForScreenshots)
             if (auto nams = ToneLibrary::get().list ("nam"); ! nams.empty()) window->main->useTone (nams.front(), "amp");
         window->main->showTab (names[tab]);
@@ -733,7 +743,7 @@ private:
     bool toneExampleForScreenshots = false;
     int addLayersForScreenshots = 0;
     juce::String aiDrummerForScreenshots, bassForScreenshots;
-    juce::String drumPatternForScreenshots, drumRoomForScreenshots;
+    juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

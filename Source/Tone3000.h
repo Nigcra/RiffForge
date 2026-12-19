@@ -61,6 +61,9 @@ namespace T3k
     User parseUser (const juce::var&);
     Tone parseTone (const juce::var&);
     Page parsePage (const juce::var&);                    // {data, page, total_pages, total} or {data}
+    // Two pages of search results as one (A1 and A2 searched separately: TONE3000 takes one
+    // architecture per search). byDownloads: most downloaded first, else taken in turn.
+    juce::var mergePages (const juce::var& a, const juce::var& b, bool byDownloads);
     std::vector<Model> parseModels (const juce::var&);
     Tokens parseTokens (const juce::var&, juce::int64 nowMs);
     // Which file to download from a tone: NAM2 (A2) standard first, then A1 standard, then anything.
@@ -119,6 +122,9 @@ namespace T3k
         using JsonCallback = std::function<void (juce::var json, juce::String error)>;
         // GET /path?params with the user's token (refreshed when it has expired).
         void request (const juce::String& path, const juce::StringPairArray& params, JsonCallback);
+        // /tones/search. With no "architecture" in params: NAM captures of both A1 and A2, as one page
+        // (each searched with half the page size, then put together).
+        void search (const juce::StringPairArray& params, JsonCallback);
         // Downloads a tone's model into the tone library. done(toneId in library or {}, error)
         void download (const Tone&, std::function<void (juce::String libraryId, juce::String error)> done, bool preferA2 = true);
         // Fetches an image (tone pictures, avatars); kept in memory only.

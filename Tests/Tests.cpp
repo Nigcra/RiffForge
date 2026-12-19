@@ -35,6 +35,7 @@
 #include "Folders.h"
 #include "SongMidi.h"
 #include "ImportSummary.h"
+#include "GroovePacks.h"
 #include "DrumsFromAudio.h"
 #include "AutoParts.h"
 #include "Folders.h"
@@ -188,7 +189,16 @@ int main (int argc, char** argv)
         juce::ScopedJuceInitialiser_GUI init;
         juce::String err;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        auto im = RiffWorks::importSong (juce::File (argv[2]), err, {}, argc == 5 ? juce::File (argv[4]) : juce::File());
+        std::optional<RiffWorks::Import> im;
+        if (juce::File (argv[2]).isDirectory())   // a folder of .rwr riffs, put together in one song
+        {
+            auto found = juce::File (argv[2]).findChildFiles (juce::File::findFiles, false, "*.rwr");
+            std::sort (found.begin(), found.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+            std::vector<RiffWorks::Import> parts;
+            for (auto& f : found) if (auto p = RiffWorks::importSong (f, err)) parts.push_back (std::move (*p)); else std::cout << f.getFileName() << ": " << err << "\n";
+            if (! parts.empty()) im = RiffWorks::combine (std::move (parts), juce::File (argv[2]).getFileName());
+        }
+        else im = RiffWorks::importSong (juce::File (argv[2]), err, {}, argc == 5 ? juce::File (argv[4]) : juce::File());
         if (! im) { std::cout << err << "\n"; return 1; }
         std::cout << im->log.joinIntoString ("\n") << "\nimported in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 << " s\n";
         if (std::getenv ("RF_LEVELS") != nullptr)   // each riff's drums and guitars, as RiffForge plays them
@@ -3075,6 +3085,120 @@ int main (int argc, char** argv)
             CHECK (diAt == lat, "rack: with the amp off the dry signal is delayed by exactly the reported latency (" + juce::String (diAt) + " / " + juce::String (lat) + ")");
         }
 
+        // ---- 2.4.2: pedals before the amp
+        {
+            // a 110 Hz sine through the rack (amp and cab off) with these pedals: the level of the
+            // fundamental and of its 3rd harmonic (Goertzel), after it settles
+            auto play = [&] (const std::vector<PedalSettings>& pedals, std::vector<float>* keep = nullptr)
+            {
+                AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                RackSettings s; s.pedals = pedals;
+                r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+                std::vector<float> out;
+                bool finite = true;
+                for (int blk = 0; blk < 300; ++blk)
+                {
+                    sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
+                    b.copyFrom (1, 0, b, 0, 0, 256);
+                    r.processBlock (b, midi);
+                    if (blk >= 100) for (int i = 0; i < 256; ++i) { out.push_back (b.getSample (0, i)); finite = finite && std::isfinite (b.getSample (0, i)); }
+                }
+                auto goertzel = [&out] (double f)
+                {
+                    const double w = 2 * juce::MathConstants<double>::pi * f / 48000, c = 2 * std::cos (w);
+                    double s1 = 0, s2 = 0;
+                    for (auto x : out) { const double s0 = x + c * s1 - s2; s2 = s1; s1 = s0; }
+                    return std::sqrt (s1 * s1 + s2 * s2 - c * s1 * s2) / (double) out.size();
+                };
+                if (keep) *keep = out;
+                return std::tuple<double, double, bool> (goertzel (110), goertzel (330), finite);
+            };
+            auto pedal = [] (const char* type, float drive = 5, bool on = true) { PedalSettings p; p.type = type; p.drive = drive; p.on = on; return p; };
+            auto impulseDelay = [&] (const RackSettings& s)   // (as above) where a click comes out, and the latency reported
+            {
+                AmpRackProcessor r; r.prepareToPlay (44100, 128);
+                r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 128); juce::MidiBuffer midi;
+                for (int k = 0; k < 40; ++k) { b.clear(); r.processBlock (b, midi); }
+                int at = -1; float best = 0;
+                for (int k = 0; k < 16; ++k)
+                {
+                    b.clear(); if (k == 0) { b.setSample (0, 0, 0.5f); b.setSample (1, 0, 0.5f); }
+                    r.processBlock (b, midi);
+                    for (int i = 0; i < 128; ++i) if (std::abs (b.getSample (0, i)) > best) { best = std::abs (b.getSample (0, i)); at = k * 128 + i; }
+                }
+                return std::pair<int, int> (at, r.latencyNow());
+            };
+
+            std::vector<float> none, offOne;
+            const auto [f0, h0, ok0] = play ({}, &none);
+            const auto [f1, h1, ok1] = play ({ pedal ("fuzz", 8, false) }, &offOne);
+            CHECK (ok0 && ok1 && none == offOne, "pedals: a pedal that's switched off leaves the guitar exactly as it was");
+            for (auto& t : pedalTypes())
+            {
+                const auto [f, h, ok] = play ({ pedal (t.id, 7) });
+                const bool clean = juce::String (t.id) == "boost";
+                CHECK (ok && f > 0.01 && (clean ? h / f < 0.02 : h / f > 3 * h0 / f0 + 0.02),
+                       juce::String ("pedals: ") + t.label + (clean ? " is louder and clean" : " adds harmonics") + " (3rd harmonic " + juce::String (h / juce::jmax (1e-9, f), 3) + " of the note)");
+            }
+            const auto [fb, hb, okb] = play ({ pedal ("boost", 8) });
+            CHECK (okb && fb > f0 * 2, "pedals: BOOST at 8 turns the guitar up (x" + juce::String (fb / f0, 1) + ")");
+            const auto [fd1, hd1, okd1] = play ({ pedal ("overdrive", 2) });
+            const auto [fd9, hd9, okd9] = play ({ pedal ("overdrive", 9) });
+            CHECK (okd1 && okd9 && hd9 / fd9 > hd1 / fd1, "pedals: more DRIVE, more distortion");
+            std::vector<float> ab, ba;
+            play ({ pedal ("boost", 9), pedal ("fuzz", 3) }, &ab);
+            play ({ pedal ("fuzz", 3), pedal ("boost", 9) }, &ba);
+            double diff = 0;
+            for (size_t i = 0; i < juce::jmin (ab.size(), ba.size()); ++i) diff += std::abs (ab[i] - ba[i]);
+            CHECK (diff / (double) juce::jmax ((size_t) 1, ab.size()) > 0.01, "pedals: their order matters (a boost into a fuzz isn't a fuzz into a boost)");
+
+            // saved with the song; at most four; anything unknown plays an overdrive
+            RackSettings s;
+            for (auto* t : { "boost", "fuzz", "overdrive", "distortion" }) s.pedals.push_back (pedal (t, 3));
+            s.pedals[1].on = false; s.pedals[2].source = "nam"; s.pedals[2].nam = exId; s.pedals[2].namName = "NAM Example (A2)";
+            auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (s.toVar())));
+            CHECK (back.pedals == s.pedals, "pedals: saved and loaded with the riff, in order, with their captures");
+            auto v = s.toVar();
+            juce::Array<juce::var> six;
+            for (int i = 0; i < 6; ++i) six.add (pedal ("fuzz").toVar());
+            v.getDynamicObject()->setProperty ("pedals", six);
+            auto odd = PedalSettings::fromVar (juce::JSON::parse ("{\"type\":\"wah\",\"drive\":42}"));
+            CHECK (RackSettings::fromVar (v).pedals.size() == 4 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
+                   "pedals: at most four; an unknown type plays an overdrive; songs from before 2.4.2 have none");
+
+            // a pedal that plays a capture: the rack's latency grows by the capture's resampling at 44.1 kHz,
+            // and the guitar still comes out exactly that late
+            RackSettings withCap; PedalSettings cp; cp.source = "nam"; cp.nam = exId; cp.namName = "NAM Example (A2)"; withCap.pedals.push_back (cp);
+            const auto [capAt, capLat] = impulseDelay (withCap);
+            const auto [plainAt, plainLat] = impulseDelay (RackSettings());
+            // (the same capture as the amp, flat EQ: where its own sound puts a click's peak)
+            RackSettings asAmp; asAmp.amp.on = true; asAmp.amp.source = "nam"; asAmp.amp.nam = exId;
+            asAmp.amp.bass = asAmp.amp.mid = asAmp.amp.treble = asAmp.amp.presence = 5;
+            const auto [ampAt, ampLat] = impulseDelay (asAmp);
+            CHECK (capLat == plainLat + NamCapture::resampleLatency (44100, 48000) && std::abs ((capAt - capLat) - (ampAt - ampLat)) <= 1,
+                   "pedals: a capture pedal adds its resampling delay to the rack's latency, and lines up like the same capture as the amp ("
+                   + juce::String (capAt - capLat) + " / " + juce::String (ampAt - ampLat) + ")");
+            CHECK (PedalChain::latencyFor ({ cp }, 48000) == 0 && PedalChain::latencyFor ({ pedal ("fuzz") }, 44100) == 0,
+                   "pedals: no extra delay at 48 kHz, or for built-in pedals");
+            // one capture as the amp and a pedal at once: the pedal is skipped (a capture plays in one place)
+            RackSettings both = withCap; both.amp.on = true; both.amp.source = "nam"; both.amp.nam = exId;
+            float bothRms = 0;
+            {
+                AmpRackProcessor r; r.prepareToPlay (48000, 256); r.setSettings (both); r.useTones ({ both }); r.waitForTones (30000);
+                juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; double sum = 0; int cnt = 0; bool fin = true;
+                for (int blk = 0; blk < 200; ++blk)
+                {
+                    sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000); b.copyFrom (1, 0, b, 0, 0, 256);
+                    r.processBlock (b, midi);
+                    if (blk > 60) for (int i = 0; i < 256; ++i) { const float x = b.getSample (0, i); fin = fin && std::isfinite (x); sum += x * x; ++cnt; }
+                }
+                bothRms = fin ? (float) std::sqrt (sum / juce::jmax (1, cnt)) : -1.0f;
+            }
+            CHECK (bothRms > 0.005f, "pedals: the amp's own capture as a pedal too plays safely (rms " + juce::String (bothRms, 3) + ")");
+        }
+
         // songs remember which capture and IR (and their names, for a computer without them)
         {
             RackSettings s; s.amp.source = "nam"; s.amp.nam = exId; s.amp.namName = "NAM Example (A2)"; s.cab.source = "ir"; s.cab.ir = irId; s.cab.irName = "cab";
@@ -3135,8 +3259,19 @@ int main (int argc, char** argv)
             const auto toks = T3k::parseTokens (juce::JSON::parse (R"({"access_token":"a","refresh_token":"r","token_type":"bearer","expires_in":3600})"), 1000);
             CHECK (toks.valid() && toks.refresh == "r" && toks.expiresAt == 1000 + 3600000, "t3k: reads tokens");
             const auto q = T3k::searchParams ("Hard Rock", "both", 3);
-            CHECK (q["tags"] == "hard-rock" && q["format"] == "nam" && q["page"] == "3" && q["sort"] == "downloads-all-time" && q["architecture"] == "1_2"
-                   && T3k::genres().contains ("Metal") && T3k::genres().contains ("Jazz") && T3k::genres().contains ("Country"), "t3k: genre searches");
+            CHECK (q["tags"] == "hard-rock" && q["format"] == "nam" && q["page"] == "3" && q["sort"] == "downloads-all-time" && ! q.containsKey ("architecture")
+                   && T3k::searchParams ({}, "1", 1)["architecture"] == "1"
+                   && T3k::genres().contains ("Metal") && T3k::genres().contains ("Jazz") && T3k::genres().contains ("Country"),
+                   "t3k: genre searches (both architectures: none sent, TONE3000 takes one per search)");
+            {   // 2.4.2: A1 and A2 searched separately and put together, most downloaded first, without repeats
+                const auto a1 = juce::JSON::parse (R"({"data":[{"id":1,"title":"Old TS9","downloads_count":500},{"id":3,"title":"Fuzz","downloads_count":20}],"page":1,"total_pages":4,"total":40})");
+                const auto a2 = juce::JSON::parse (R"({"data":[{"id":2,"title":"New Klon","downloads_count":900},{"id":1,"title":"Old TS9","downloads_count":500}],"page":1,"total_pages":2,"total":18})");
+                const auto m = T3k::parsePage (T3k::mergePages (a1, a2, true));
+                juce::StringArray titles;
+                for (auto& t : m.tones) titles.add (t.title);
+                CHECK (titles.joinIntoString (",") == "New Klon,Old TS9,Fuzz" && m.totalPages == 4 && m.total == 58,
+                       "t3k: A1 and A2 results put together, most downloaded first, no repeats (" + titles.joinIntoString (",") + ")");
+            }
         }
         ToneLibrary::get().setRoot ({});
         tmp.deleteRecursively();
@@ -3316,6 +3451,67 @@ int main (int argc, char** argv)
             for (auto& l : empty.steps) l.assign (16, 0);
             juce::String e;
             CHECK (lib.addUser (empty, e).isEmpty() && e.isNotEmpty(), "patterns: an empty pattern isn't saved");
+            lib.setUserFolder ({});
+        }
+        // 2.4.2: groove packs ("Get more grooves..."): the catalogue, checked downloads, installing and removing
+        {
+            const auto folder = tmp.getChildFile ("PackPatterns");
+            lib.setUserFolder (folder);
+            // a pack file: two patterns (one Rock, one Funk)
+            auto fill = *lib.find ("rf:rock"); fill.id = "gmdfill:test-1"; fill.name = "Rock Fill 1"; fill.genre = "Rock";
+            auto fill2 = *lib.find ("rf:rock"); fill2.id = "gmdfill:test-2"; fill2.name = "Funk Fill 1"; fill2.genre = "Funk";
+            juce::Array<juce::var> pats; pats.add (fill.toVar()); pats.add (fill2.toVar());
+            auto* po = new juce::DynamicObject(); po->setProperty ("version", 1); po->setProperty ("patterns", pats);
+            const auto packJson = juce::JSON::toString (juce::var (po));
+            juce::MemoryBlock packData (packJson.toRawUTF8(), packJson.getNumBytesAsUTF8());
+            const auto sha = juce::SHA256 (packData).toHexString();
+
+            auto entry = [&] (const char* id, const char* url, const juce::String& s, const char* licence, const char* minApp = "")
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("id", id); o->setProperty ("name", "Test Fills"); o->setProperty ("url", url); o->setProperty ("sha256", s);
+                o->setProperty ("licence", licence); o->setProperty ("credit", "Somebody, CC BY 4.0"); o->setProperty ("patterns", 2);
+                o->setProperty ("minApp", minApp);
+                return juce::var (o);
+            };
+            juce::Array<juce::var> entries;
+            entries.add (entry ("test-fills", "https://example.com/fills.json", sha, "CC BY 4.0"));
+            entries.add (entry ("plain-http", "http://example.com/x.json", sha, "CC BY 4.0"));       // not https
+            entries.add (entry ("no-licence", "https://example.com/y.json", sha, ""));                // no licence
+            entries.add (entry ("no-check", "https://example.com/z.json", "abc", "CC0"));             // no checksum
+            entries.add (entry ("future", "https://example.com/f.json", sha, "CC0", "9.0"));
+            auto* co = new juce::DynamicObject(); co->setProperty ("packs", entries);
+            const auto cat = GroovePacks::parseCatalogue (juce::var (co));
+            CHECK (cat.size() == 2 && cat[0].id == "test-fills" && cat[0].patterns == 2 && cat[1].id == "future",
+                   "groove packs: the catalogue lists only packs over https, with a checksum and a licence");
+            CHECK (GroovePacks::supported (cat[0], "2.4.2") && ! GroovePacks::supported (cat[1], "2.4.2") && GroovePacks::supported (cat[1], "9.0.1"),
+                   "groove packs: a pack can ask for a newer RiffForge");
+            CHECK (GroovePacks::catalogueUrl().startsWith ("https://raw.githubusercontent.com/WebDevHero2010/RiffForge/grooves/"),
+                   "groove packs: the catalogue comes from RiffForge's GitHub");
+
+            juce::String err;
+            juce::MemoryBlock tampered (packData); static_cast<char*> (tampered.getData())[10] ^= 1;
+            CHECK (! GroovePacks::install (cat[0], tampered, err) && err.contains ("didn't match") && lib.installedPacks().empty(),
+                   "groove packs: a download that doesn't match its checksum isn't installed");
+            CHECK (GroovePacks::install (cat[0], packData, err), "groove packs: a pack installs (" + err + ")");
+            const auto inst = lib.installedPacks();
+            CHECK (inst.size() == 1 && inst[0].name == "Test Fills" && inst[0].count == 2 && inst[0].licence == "CC BY 4.0" && lib.inPack ("test-fills").size() == 2
+                   && lib.find ("gmdfill:test-2") && lib.find ("gmdfill:test-2")->source == "pack",
+                   "groove packs: its patterns are in the library, with its name, credit and licence");
+            bool inGenres = false;
+            for (auto& g : DrumPatterns::genres()) for (auto& p : lib.inGenre (g)) inGenres = inGenres || p.source == "pack";
+            CHECK (! inGenres, "groove packs: their patterns keep to their own menu (not the genre lists)");
+            lib.setUserFolder (folder);   // as on the next start
+            CHECK (lib.installedPacks().size() == 1 && lib.find ("gmdfill:test-1"), "groove packs: installed packs are there after a restart");
+            auto v2 = cat[0]; v2.version = 2; v2.name = "Test Fills II";
+            CHECK (GroovePacks::install (v2, packData, err) && lib.installedPacks().size() == 1 && lib.installedPacks()[0].version == 2,
+                   "groove packs: an update replaces the pack");
+            juce::MemoryBlock notPack ("{\"hello\":1}", 11);
+            auto np = cat[0]; np.sha256 = juce::SHA256 (notPack).toHexString();
+            CHECK (! GroovePacks::install (np, notPack, err) && err.isNotEmpty(), "groove packs: a file that isn't patterns is refused");
+            auto bad = cat[0]; bad.id = "../evil"; bad.sha256 = sha;
+            CHECK (! GroovePacks::install (bad, packData, err), "groove packs: a pack id can't reach outside the packs folder");
+            CHECK (lib.removePack ("test-fills") && lib.installedPacks().empty() && ! lib.find ("gmdfill:test-1"), "groove packs: removing a pack");
             lib.setUserFolder ({});
         }
         tmp.deleteRecursively();
@@ -3993,6 +4189,30 @@ int main (int argc, char** argv)
                  + p + "riffgain.riffgain\":1.000000\r\n" + rest.replace ("@", p);
         };
         constexpr double sr = 44100;
+        // 2.4.3: layers keep their RiffWorks names ("Acoustic L", or their take's, "take011"), in slot order
+        {
+            RwSong s;
+            const int len = (int) std::llround (1 * 4 * 60.0 / 120.0 * sr);
+            juce::String layers;
+            for (int k : { 2, 5, 18, 20 })
+            {
+                s.data["riffs/riffN/n" + juce::String (k) + ".psi"] = int16Stereo ([k] (int i, int) { return 0.1f * std::sin (i * 0.01f * (float) k); }, len);
+                layers << "@recorder.layer" << k << ".fullpath\":\"riffs/riffN/n" << k << ".psi\"\r\n@layer" << k << ".icon\":\"Guitar_Rhythm.png\"\r\n";
+            }
+            layers << "@layer2.title\":\"Chords L\"\r\n@layer5.title\":\"Chords R\"\r\n@layer18.title\":\"take011\"\r\n@layer20.title\":\"Chords L\"\r\n";
+            s.text["riffs/riffN/riffN.rif"] = riffText ("riffN", 120, 1, 4, layers);
+            s.text["song.sng"] = "\".app.currentsongname\":\"Names\"\r\n\".app.lb.rs.edit0.riff\":\"riffN\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"
+                + juce::String (len) + "\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+            const auto mb = s.zip();
+            juce::MemoryInputStream in (mb, false);
+            juce::String err;
+            auto im = RiffWorks::importSong (in, "Names.rws", err);
+            const auto names = im && ! im->project.riffs.empty() ? im->project.riffs[0].names : std::vector<juce::String>();
+            const std::vector<juce::String> expected { "Chords L", "Chords R", "take011", "Chords L 2" };
+            juce::StringArray got;
+            for (auto& n : names) got.add (n);
+            CHECK (names == expected, "riffworks: layers keep their RiffWorks names, in slot order (" + got.joinIntoString (", ") + ")");
+        }
         // 2.4.0: a fractional tempo comes across exactly, so the riff loops as long as its audio
         {
             RwSong s;
@@ -4181,6 +4401,32 @@ int main (int argc, char** argv)
                 CHECK (rim && rim->project.riffs.size() == 1 && rim->project.name == "My Riff" && rim->project.riffs[0].takes[0].isNotEmpty()
                        && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
                        "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
+                {   // 2.4.2: several .rwr riffs put together in one song (the same riff id twice, and a riff at another tempo)
+                    RwSong r2;
+                    r2.data["h.psi"] = s.data["riffs/riffA/a0.psi"];
+                    r2.text["Verse.rif"] = riffText ("Verse", 96, 2, 4, "@recorder.layer0\":\"h.psi\"\r\n@recorder.layer0.fullpath\":\"riffs/riff7/h.psi\"\r\n@layer0.title\":\"Chug\"\r\n");
+                    std::vector<RiffWorks::Import> parts;
+                    for (auto& [zip, name] : std::vector<std::pair<juce::MemoryBlock, juce::String>> { { rb, "1 Intro.rwr" }, { r2.zip(), "2 Verse.rwr" }, { rb, "3 Outro.rwr" } })
+                    {
+                        juce::MemoryInputStream pin (zip, false);
+                        if (auto p = RiffWorks::importSong (pin, name, err)) parts.push_back (std::move (*p));
+                    }
+                    const auto all = RiffWorks::combine (std::move (parts), "Riff Folder");
+                    const auto& pr = all.project;
+                    std::set<juce::String> ids;
+                    bool songOk = pr.song.size() == 3, takesOk = true;
+                    for (auto& rr : pr.riffs) { ids.insert (rr.id); for (auto& t : rr.takes) takesOk = takesOk && (t.isEmpty() || pr.takes.count (t) == 1); }
+                    for (size_t i = 0; songOk && i < 3; ++i) songOk = pr.riffs.size() == 3 && pr.song[i].riffId == pr.riffs[i].id;
+                    bool infoOk = all.riffInfo.size() == 3;
+                    for (size_t i = 0; infoOk && i < 3; ++i) infoOk = all.riffInfo[i].riffId == pr.riffs[i].id;
+                    const bool tempos = pr.riffs.size() == 3 && pr.riffs[0].bpm == 120 && pr.riffs[1].bpm == 96 && pr.riffs[2].bpm == 120;
+                    CHECK (pr.riffs.size() == 3 && ids.size() == 3 && songOk && takesOk && infoOk && tempos && pr.name == "Riff Folder"
+                           && all.riffs == 3 && all.files.size() == 3 && all.riffFile,
+                           "riffworks: several .rwr riffs make one song, each once, in order, with their own tempos (clashing riff ids renewed)");
+                    const bool named = pr.riffs.size() == 3 && pr.riffs[1].names.size() == 1 && pr.riffs[1].names[0] == "Chug";
+                    CHECK (pr.riffs.size() == 3 && pr.riffs[0].name != pr.riffs[2].name, "riffworks: riffs put together with the same name are told apart (" + (pr.riffs.size() == 3 ? pr.riffs[2].name : juce::String()) + ")");
+                    CHECK (named && all.log.joinIntoString ("\n").contains ("2 Verse.rwr"), "riffworks: riffs put together keep their layer names, and the log says which file each came from");
+                }
                 {   // InstantDrummer's "No Kick" part: the stand-in pattern has no kick either
                     RwSong nk;
                     nk.text["riffs/riffK/riffK.rif"] = riffText ("riffK", 92, 2, 4, "@drumbay.drummer.power\":\"on\"\r\n@drumbay.Drummer\":\"DiscreteDrums.ChillFactor3\"\r\n@drumbay.Part\":\"No Kick\"\r\n");

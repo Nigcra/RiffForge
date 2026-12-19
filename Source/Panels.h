@@ -21,7 +21,7 @@ private:
     void applyPreset (int id);
     void savePreset();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void addToneFile (bool cab);
+    void addToneFile (bool cab, int pedal = -1);   // pedal >= 0: into that pedal
     void printTone();
     void setHearIt (bool on);
     AppState& st;
@@ -119,6 +119,7 @@ private:
     void exportMidi();
     void exportSongMidi();
     void drumsFromAudio();
+    void getMoreGrooves();   // the "More grooves" window (GroovePacks.h)
     void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit);
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]

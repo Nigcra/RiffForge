@@ -11,6 +11,58 @@
 namespace RiffWorks
 {
 bool isSongFile (const juce::File& f) { return f.hasFileExtension ("rws;rwr"); }
+bool isRiffFile (const juce::File& f) { return f.hasFileExtension ("rwr"); }
+
+Import combine (std::vector<Import> parts, const juce::String& songName)
+{
+    Import out;
+    if (parts.empty()) return out;
+    {   // the song's settings from the first riff's file (its riffs, song and recordings are added below, like the rest)
+        auto& first = parts.front().project;
+        auto riffs = std::move (first.riffs); auto song = std::move (first.song); auto takes = std::move (first.takes); auto comps = std::move (first.comps);
+        out.project = first;
+        first.riffs = std::move (riffs); first.song = std::move (song); first.takes = std::move (takes); first.comps = std::move (comps);
+        out.project.riffs.clear(); out.project.song.clear(); out.project.takes.clear(); out.project.comps.clear();
+    }
+    out.project.name = songName;
+    out.riffFile = true;
+    std::set<juce::String> used;
+    for (auto& part : parts)
+    {
+        auto& p = part.project;
+        const auto from = part.files.isEmpty() ? juce::String() : part.files[0];
+        // renew riff ids already taken by an earlier file (each file's riffs are often "riff1"...)
+        std::map<juce::String, juce::String> renamed;
+        for (auto& r : p.riffs)
+            if (used.count (r.id)) { const auto id = newId(); renamed[r.id] = id; r.id = id; }
+        auto idOf = [&renamed] (const juce::String& id) { auto it = renamed.find (id); return it != renamed.end() ? it->second : id; };
+        for (auto& r : p.riffs)
+        {
+            used.insert (r.id);
+            const auto base = r.name;   // the same riff name twice (riffs exported from different songs): "Riff 2"
+            for (int k = 2; std::any_of (out.project.riffs.begin(), out.project.riffs.end(), [&] (const Riff& o) { return o.name == r.name; }); ++k)
+                r.name = base + " " + juce::String (k);
+            out.project.riffs.push_back (std::move (r));
+        }
+        for (auto& b : p.song) out.project.song.push_back ({ idOf (b.riffId), b.repeats });
+        for (auto& [id, t] : p.takes) out.project.takes[id] = std::move (t);
+        for (auto& [id, c] : p.comps) out.project.comps[id] = std::move (c);
+        for (auto i : part.riffInfo) { i.riffId = idOf (i.riffId); out.riffInfo.push_back (i); }
+        for (auto& [id, s] : part.songMap) out.songMap.push_back ({ idOf (id), s });
+        for (auto& n : part.notes) out.notes.add (from.isNotEmpty() ? from + ": " + n : n);
+        out.log.add ("======== " + (from.isNotEmpty() ? from : juce::String ("riff")));
+        out.log.addArray (part.log);
+        out.files.addArray (part.files);
+        out.riffs += part.riffs; out.layers += part.layers; out.blocks += part.blocks;
+        out.drumsFromBounce += part.drumsFromBounce; out.drumsFromStems += part.drumsFromStems; out.drumsMatched += part.drumsMatched;
+        out.takesTotal += part.takesTotal; out.takesMissing += part.takesMissing; out.tempoRounded += part.tempoRounded;
+        out.tooManyLayers = out.tooManyLayers || part.tooManyLayers;
+        out.layersFolder = out.layersFolder || part.layersFolder;
+    }
+    out.blocks = (int) out.project.song.size();
+    out.log.insert (0, "RiffWorks riffs put together in one song: " + out.files.joinIntoString (", "));
+    return out;
+}
 
 static juce::File& logFolderOverride() { static juce::File f; return f; }
 void setLogFolderForTesting (const juce::File& f) { logFolderOverride() = f; }
@@ -192,7 +244,7 @@ namespace
 struct Layer
 {
     int index = 0;
-    juce::String path, icon;
+    juce::String path, icon, title;   // title: the layer's name in RiffWorks (its take's, "take011", until renamed)
     float gain = 1, pan = 0;
     bool mute = false, solo = false;
     juce::int64 startOffset = 0;
@@ -413,6 +465,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
             if (auto file = get ("recorder." + L); file.isNotEmpty()) l.path = "riffs/" + (folder.isNotEmpty() ? folder : id) + "/" + file;
         if (l.path.isEmpty()) continue;
         l.icon = get (L + ".icon");
+        l.title = get (L + ".title").trim();
         if (auto g = get (L + ".gain.gain"); g.isNotEmpty()) l.gain = (float) g.getDoubleValue();
         if (get (L + ".Panner.power", "on") != "off") l.pan = juce::jlimit (-1.0f, 1.0f, (float) get (L + ".Panner.pan.pan").getDoubleValue());
         l.mute = get (L + ".mute") == "on";
@@ -590,6 +643,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
 
     Import im;
     im.riffFile = riffFile;
+    im.files.add (fileName);
     auto& p = im.project;
     auto log = [&] (const juce::String& s) { im.log.add (s); };
     auto note = [&] (const juce::String& s) { if (im.notes.addIfNotAlreadyThere (s)) log ("NOTE: " + s); };
@@ -627,7 +681,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         log ("Riff " + id + " \"" + r.title + "\": " + juce::String (r.tempo, 3) + " BPM, " + juce::String (r.bars) + " bars of " + juce::String (r.beats)
              + ", " + juce::String (r.sampleRate, 0) + " Hz, riff gain " + juce::String (r.riffGain, 3) + (r.isBounce() ? ", a Mix To Riff bounce" : ""));
         for (auto& l : r.layers)
-            log ("  layer " + juce::String (l.index) + ": " + l.path.fromLastOccurrenceOf ("/", false, false) + ", gain " + juce::String (l.gain, 3) + ", pan " + juce::String (l.pan, 2)
+            log ("  layer " + juce::String (l.index) + (l.title.isNotEmpty() ? " \"" + l.title + "\"" : juce::String()) + ": " + l.path.fromLastOccurrenceOf ("/", false, false) + ", gain " + juce::String (l.gain, 3) + ", pan " + juce::String (l.pan, 2)
                  + (l.mute ? ", muted" : "") + (l.solo ? ", solo" : "") + (l.startOffset != 0 ? ", starts at " + juce::String (l.startOffset) : juce::String())
                  + (l.icon.isNotEmpty() ? ", icon " + l.icon : juce::String()));
         log ("  InstantDrummer: " + juce::String (r.drumsOn ? "on" : "off") + ", " + (r.drummer.isEmpty() ? juce::String ("none") : r.drummer)
@@ -1066,8 +1120,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 auto take = takeFor (l, from, length, level);
                 if (take.isEmpty()) continue;
                 p.takes[take].sampleRate = rw.sampleRate;
-                // named after its RiffWorks icon (Guitar, Bass...), unique in the riff
-                const auto base = l.icon.isNotEmpty() ? layerName (l.icon) : "Layer " + juce::String (l.index + 1);
+                // named as in RiffWorks: the layer's own name ("Acoustic L", or its take's, "take011"); if it
+                // has none, after its icon (Guitar, Bass...). Unique in the riff.
+                const auto base = l.title.isNotEmpty() ? l.title.substring (0, 40)
+                                : l.icon.isNotEmpty() ? layerName (l.icon) : "Layer " + juce::String (l.index + 1);
                 auto unique = base;
                 for (int k = 2; std::find (r.names.begin(), r.names.end(), unique) != r.names.end(); ++k) unique = base + " " + juce::String (k);
                 const int at = Project::addLayer (r, unique);

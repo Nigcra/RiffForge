@@ -112,14 +112,16 @@ struct ToneBrowserPanel::Row : public juce::Component
     juce::String slot() const
     {
         const auto fmt = isLocal ? local.type : remote.format;
-        return fmt == "ir" ? "cab" : "amp";
+        const auto gear = isLocal ? local.gear : remote.gear;
+        return fmt == "ir" ? "cab" : gear == "pedal" ? "pedal" : "amp";
     }
+    juce::String useText() const { return slot() == "cab" ? "USE AS CAB" : slot() == "pedal" ? "ADD AS PEDAL" : "USE AS AMP"; }
 
     void update()
     {
         if (isLocal)
         {
-            primary.setButtonText (slot() == "cab" ? "USE AS CAB" : "USE AS AMP");
+            primary.setButtonText (useText());
             secondary.setButtonText ("REMOVE");
             secondary.setVisible (local.source != "example");
             primary.onClick = [this] { if (panel.onUse) panel.onUse (local, slot()); };
@@ -128,7 +130,8 @@ struct ToneBrowserPanel::Row : public juce::Component
                 const auto id = local.id, name = local.name;
                 juce::Component::SafePointer<ToneBrowserPanel> safe (&panel);
                 juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Remove \"" + name + "\"?",
-                    "It's deleted from your tone library. Songs that use it will play the classic " + juce::String (slot() == "cab" ? "cab" : "amp") + " until you add it again.",
+                    slot() == "pedal" ? juce::String ("It's deleted from your tone library. Songs that use it skip that pedal until you add it again.")
+                                       : "It's deleted from your tone library. Songs that use it will play the classic " + juce::String (slot() == "cab" ? "cab" : "amp") + " until you add it again.",
                     "REMOVE", "KEEP", &panel, juce::ModalCallbackFunction::create ([safe, id, name] (int r)
                     {
                         if (r != 1 || safe == nullptr) return;
@@ -142,7 +145,7 @@ struct ToneBrowserPanel::Row : public juce::Component
         inLibrary.reset();
         for (auto& t : ToneLibrary::get().list()) if (t.t3kTone == remote.id) { inLibrary = t; break; }
         const bool playable = remote.format == "nam" || remote.format == "ir";
-        if (inLibrary) primary.setButtonText (slot() == "cab" ? "USE AS CAB" : "USE AS AMP");
+        if (inLibrary) primary.setButtonText (useText());
         else if (downloading) primary.setButtonText ("GETTING...");
         else primary.setButtonText (playable ? "GET" : "NOT A NAM / IR");
         primary.setEnabled (! downloading && (playable || inLibrary.has_value()));
@@ -295,9 +298,11 @@ ToneBrowserPanel::ToneBrowserPanel (AppState& s) : st (s)
     };
     addTab ("my-all", "All my tones");
     addTab ("my-nam", "Amps (NAM)");
+    addTab ("my-pedal", "Pedals (NAM)");
     addTab ("my-ir", "Cabs (IR)");
     addTab ("t3k-trending", "Trending");
     addTab ("t3k-latest", "Latest");
+    addTab ("t3k-pedals", "Pedals");
     if (T3k::genreBrowsing)
         for (auto& g : T3k::genres()) addTab ("genre-" + g, g);
     addTab ("t3k-fav", "My favorites");
@@ -427,12 +432,18 @@ void ToneBrowserPanel::showTab (const juce::String& id)
 void ToneBrowserPanel::showLocal()
 {
     rows.clear();
-    const auto type = tab == "my-nam" ? juce::String ("nam") : tab == "my-ir" ? juce::String ("ir") : juce::String();
+    const auto type = tab == "my-nam" || tab == "my-pedal" ? juce::String ("nam") : tab == "my-ir" ? juce::String ("ir") : juce::String();
     for (auto& t : ToneLibrary::get().list (type))
+    {
+        // (TONE3000 says which captures are pedals; the rest count as amps)
+        if (tab == "my-pedal" && t.gear != "pedal") continue;
+        if (tab == "my-nam" && t.gear == "pedal") continue;
         list.addAndMakeVisible (rows.add (new Row (*this, t)));
+    }
     totalPages = 1;
     if (rows.isEmpty()) message = type == "ir" ? "No cab IRs yet. Add your own .wav impulse responses, or get some from TONE3000."
-                                               : "No tones yet. Add your own .nam files, or get some from TONE3000.";
+                                : tab == "my-pedal" ? "No pedal captures yet. Get some from TONE3000 (Pedals, on the left), or pick any capture straight from a pedal in the AMP RACK."
+                                                    : "No tones yet. Add your own .nam files, or get some from TONE3000.";
     layoutRows();
 }
 
@@ -476,6 +487,14 @@ void ToneBrowserPanel::load (int newPage)
     else if (tab == "t3k-dl") path = "/tones/downloaded";
     else if (tab == "t3k-created") path = "/tones/created";
     if (paged) { params.set ("page", juce::String (page)); params.set ("page_size", "24"); }
+    if (tab == "t3k-pedals")
+    {
+        // the most downloaded pedal captures (NAM, A1 or A2)
+        path = "/tones/search";
+        params = T3k::searchParams ({}, archFilter, page);
+        params.remove ("tags");
+        params.set ("gears", "pedal");
+    }
     juce::String genre;
     if (tab.startsWith ("genre-"))
     {
@@ -498,7 +517,7 @@ void ToneBrowserPanel::load (int newPage)
         {
             *triedQuery = true;
             auto q = params; q.remove ("tags"); q.set ("query", genre);
-            T3k::Session::get().request ("/tones/search", q, *handle);
+            T3k::Session::get().search (q, *handle);
             return;
         }
         self.loading = false;
@@ -517,7 +536,8 @@ void ToneBrowserPanel::load (int newPage)
         self.showRemote (p);
         self.repaint();
     };
-    T3k::Session::get().request (path, params, *handle);
+    if (path == "/tones/search") T3k::Session::get().search (params, *handle);
+    else T3k::Session::get().request (path, params, *handle);
 }
 
 void ToneBrowserPanel::addFiles()

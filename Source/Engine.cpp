@@ -989,7 +989,7 @@ int AudioEngine::roundTripLatency() const
 {
     // The guitar goes through the rack and then each plugin in turn, so their delays simply add up.
     // (Counted here rather than asking the graph, which only re-reads them when it rebuilds.)
-    int lat = deviceLatency.load() + (rackProc != nullptr ? rackProc->getLatencySamples() : 0);
+    int lat = deviceLatency.load() + (rackProc != nullptr ? rackProc->latencyNow() : 0);
     for (auto& s : slots)
         if (! s.bypassed && s.node != nullptr)
             if (auto* p = s.node->getProcessor(); p->getTotalNumInputChannels() > 0 && p->getTotalNumOutputChannels() > 0)
@@ -1009,7 +1009,7 @@ juce::String AudioEngine::latencyReport (int extraOffsetMs, juce::AudioIODevice*
     const int in = dev->getInputLatencyInSamples(), out = dev->getOutputLatencyInSamples(), buffer = dev->getCurrentBufferSizeSamples();
     r << "  driver (" << type << ", \"" << dev->getName() << "\"): input " << part (in) << " + output " << part (out)
       << "; buffer " << part (buffer) << " at " << juce::String ((int) sr) << " Hz\n";
-    const int rack = rackProc != nullptr ? rackProc->getLatencySamples() : 0;
+    const int rack = rackProc != nullptr ? rackProc->latencyNow() : 0;
     r << "  amp rack: " << part (rack) << "\n";
     int plugins = 0;
     juce::StringArray rows;
@@ -1501,7 +1501,7 @@ bool AudioEngine::reamp (const Take& in, const RackSettings& rack, double bpm, c
     {
         juce::AudioBuffer<float> warm (2, block); warm.clear(); juce::MidiBuffer m;
         rp.processBlock (warm, m);
-        latency = rp.getLatencySamples();
+        latency = rp.latencyNow();
         for (auto* p : plugins) { p->processBlock (warm, m); latency += p->getLatencySamples(); }
         rp.reset();
         for (auto* p : plugins) p->reset();
