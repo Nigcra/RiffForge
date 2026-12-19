@@ -2658,73 +2658,140 @@ void MainComponent::cmdExport()
     }), true);
 }
 
-void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi)
+namespace
 {
-    auto proj = std::make_shared<Project> (st.project);
-    const auto segs = what == 0 ? proj->songSegments() : std::vector<juce::String> { st.selRiff };
-    exporting = true;
-    toast.show ("Rendering...");
-    const auto info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
-    auto* eng = &engine;
-    juce::Thread::launch ([proj, segs, target, info, stems, dryStems, drumMidi, eng, sp = juce::Component::SafePointer<MainComponent> (this)]
+// Renders and writes an export on a background thread, in a window with a progress bar, what it's
+// on ("Rendering stem 3 of 8: Rhythm") and Cancel. Each file is one render; the bar moves through
+// each as it plays the song.
+struct ExportJob : juce::ThreadWithProgressWindow
+{
+    struct Plan
     {
-        auto renderOffline = [eng] (const Project& p, const std::vector<juce::String>& sg, int only, double rate, juce::AudioBuffer<float>& out)
-        { return eng->renderSong (p, sg, only, rate, out); };    // plays the drum plugin too, if the song uses one
-        const double sr = info.sampleRate > 0 ? info.sampleRate : proj->nativeRate();   // lossless: the rate it was recorded at
-        int files = 0; bool ok = true;
-        juce::String error;
-        auto writeAudioFile = [&] (const juce::AudioBuffer<float>& b, double rate, const juce::File& f, int) { return Export::write (b, rate, f, info.format, error); };
+        std::shared_ptr<Project> proj;
+        std::vector<juce::String> segs;
+        juce::File target;
+        Export::Info info;
+        bool stems = false, dryStems = false, drumMidi = false;
+    };
+    ExportJob (Plan p, AudioEngine& e, juce::Component* over, std::function<void (bool ok, bool cancelled, int files, const juce::String& error)> whenDone)
+        : juce::ThreadWithProgressWindow ("Exporting", true, true, -1, "Cancel", over),   // (cancel waits for the render to stop: it checks often)
+          plan (std::move (p)), engine (e), done (std::move (whenDone)) {}
+
+    void run() override
+    {
+        auto& proj = *plan.proj;
+        const auto& segs = plan.segs;
+        const double sr = plan.info.sampleRate > 0 ? plan.info.sampleRate : proj.nativeRate();   // lossless: the rate it was recorded at
+        auto anyRiff = [&] (auto pred) { return std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj.findRiff (id); return r && pred (*r); }); };
+
+        // what will be rendered, so the bar knows how far along it is
+        struct Step { juce::String label; std::function<bool (const RenderProgress&)> run; };
+        std::vector<Step> steps;
         juce::AudioBuffer<float> buf;
-        if (renderOffline (*proj, segs, -1, sr, buf)) { ok &= writeAudioFile (buf, sr, target, 0); ++files; }
-        if (stems && ok)
+        auto writeFile = [&] (const juce::File& f) { ++files; setStatusMessage ("Writing " + f.getFileName()); return Export::write (buf, sr, f, plan.info.format, error); };
+        auto render = [&] (const Project& p, int only, const RenderProgress& pr) { return engine.renderSong (p, segs, only, sr, buf, pr); };
+        steps.push_back ({ "Rendering the mix", [&] (const RenderProgress& pr) { return render (proj, -1, pr) && writeFile (plan.target); } });
+        std::optional<Project> dryProj;
+        if (plan.stems)
         {
-            const auto base = target.getFileNameWithoutExtension();
-            const auto ext = target.getFileExtension();
+            const auto base = plan.target.getFileNameWithoutExtension(), ext = plan.target.getFileExtension();
             // one stem per layer name: "Rhythm" in the verse and in the chorus is one Rhythm stem
-            const auto names = proj->layerNamesInSong();
+            const auto names = proj.layerNamesInSong();
             std::set<int> used;
             for (auto& id : segs)
-                if (auto* r = proj->findRiff (id))
+                if (auto* r = proj.findRiff (id))
                     for (int i = 0; i < r->numLayers(); ++i)
                         if (r->takes[(size_t) i].isNotEmpty()) used.insert (names.indexOf (r->names[(size_t) i]));
             used.erase (-1);
+            if (plan.dryStems) dryProj = proj.withDryTakes();
             int stemNo = 0;
-            std::optional<Project> dryProj;
-            if (dryStems) dryProj = proj->withDryTakes();
             for (int i : used)
             {
                 const auto num = juce::String (++stemNo).paddedLeft ('0', 2);
-                if (renderOffline (*proj, segs, i, sr, buf))
+                const auto name = names[i];
+                const auto f = plan.target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (name) + ext);
+                steps.push_back ({ "Rendering the " + name + " stem", [&, i, f] (const RenderProgress& pr) { return render (proj, i, pr) && writeFile (f); } });
+                if (dryProj)
                 {
-                    auto f = target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (names[i]) + ext);
-                    ok &= writeAudioFile (buf, sr, f, 0); ++files;
-                }
-                if (dryProj && renderOffline (*dryProj, segs, i, sr, buf) && buf.getMagnitude (0, buf.getNumSamples()) > 0.0f)
-                {   // (a layer whose takes have no clean guitar gets no dry stem)
-                    auto f = target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (names[i]) + " (dry)" + ext);
-                    ok &= writeAudioFile (buf, sr, f, 0); ++files;
+                    const auto fd = plan.target.getSiblingFile (base + " - " + num + " " + juce::File::createLegalFileName (name) + " (dry)" + ext);
+                    steps.push_back ({ "Rendering the dry " + name + " stem", [&, i, fd] (const RenderProgress& pr)
+                    {
+                        if (! render (*dryProj, i, pr)) return ! threadShouldExit();   // (a layer with no clean guitar gets no dry stem)
+                        return buf.getMagnitude (0, buf.getNumSamples()) <= 0.0f || writeFile (fd);
+                    } });
                 }
             }
-            if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; })
-                && renderOffline (*proj, segs, -2, sr, buf))
-            { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Drums" + ext), 0); ++files; }
-            if (drumMidi && std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->drums.enabled; }))
+            if (anyRiff ([] (const Riff& r) { return r.drums.enabled; }))
             {
-                const auto map = proj->drumKit == Kits::pluginKit ? SongMidi::Mapping::drumPlugin : SongMidi::Mapping::generalMidi;
-                ok &= SongMidi::write (SongMidi::drums (*proj, segs, map), target.getSiblingFile (base + " - Drums.mid"), error); ++files;
+                const auto f = plan.target.getSiblingFile (base + " - Drums" + ext);
+                steps.push_back ({ "Rendering the drums stem", [&, f] (const RenderProgress& pr) { return render (proj, -2, pr) && writeFile (f); } });
+                if (plan.drumMidi)
+                {
+                    const auto fm = plan.target.getSiblingFile (base + " - Drums.mid");
+                    steps.push_back ({ "Writing the drums as MIDI", [&, fm] (const RenderProgress&)
+                    {
+                        const auto map = proj.drumKit == Kits::pluginKit ? SongMidi::Mapping::drumPlugin : SongMidi::Mapping::generalMidi;
+                        ++files;
+                        return SongMidi::write (SongMidi::drums (proj, segs, map), fm, error);
+                    } });
+                }
             }
-            if (std::any_of (segs.begin(), segs.end(), [&] (auto& id) { auto* r = proj->findRiff (id); return r && r->bass.enabled && ! r->bass.notes.empty(); })
-                && renderOffline (*proj, segs, -3, sr, buf))
-            { ok &= writeAudioFile (buf, sr, target.getSiblingFile (base + " - Virtual Bassist" + ext), 0); ++files; }
+            if (anyRiff ([] (const Riff& r) { return r.bass.enabled && ! r.bass.notes.empty(); }))
+            {
+                const auto f = plan.target.getSiblingFile (base + " - Virtual Bassist" + ext);
+                steps.push_back ({ "Rendering the Virtual Bassist stem", [&, f] (const RenderProgress& pr) { return render (proj, -3, pr) && writeFile (f); } });
+            }
         }
-        juce::MessageManager::callAsync ([sp, ok, files, target, error]
+
+        const int n = (int) steps.size();
+        for (int k = 0; k < n && ok && ! threadShouldExit(); ++k)
         {
-            if (! sp) return;
-            sp->exporting = false;
-            if (ok) sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files"), "Show", [target] { target.revealToUser(); });
-            else sp->toast.show ("Export failed: " + (error.isNotEmpty() ? error : juce::String ("check the folder is writable")));
-        });
+            setStatusMessage (steps[(size_t) k].label + (n > 1 ? " (" + juce::String (k + 1) + " of " + juce::String (n) + ")" : juce::String()));
+            setProgress ((double) k / n);
+            const bool stepOk = steps[(size_t) k].run ([this, k, n] (double f)
+            {
+                setProgress ((k + juce::jlimit (0.0, 1.0, f)) / n);
+                return ! threadShouldExit();
+            });
+            if (threadShouldExit()) break;
+            ok = stepOk;
+        }
+        setProgress (1.0);
+    }
+    void threadComplete (bool userPressedCancel) override
+    {
+        if (done) done (ok && ! userPressedCancel, userPressedCancel, files, error);
+        delete this;
+    }
+
+    Plan plan;
+    AudioEngine& engine;
+    std::function<void (bool, bool, int, const juce::String&)> done;
+    bool ok = true;
+    int files = 0;
+    juce::String error;
+};
+}
+
+void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi)
+{
+    ExportJob::Plan plan;
+    plan.proj = std::make_shared<Project> (st.project);
+    plan.segs = what == 0 ? plan.proj->songSegments() : std::vector<juce::String> { st.selRiff };
+    plan.target = target;
+    plan.info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
+    plan.stems = stems; plan.dryStems = dryStems; plan.drumMidi = drumMidi;
+    exporting = true;
+    auto* job = new ExportJob (std::move (plan), engine, this, [sp = juce::Component::SafePointer<MainComponent> (this), target] (bool ok, bool cancelled, int files, const juce::String& error)
+    {
+        if (! sp) return;
+        sp->exporting = false;
+        if (cancelled) sp->toast.show ("Export cancelled" + (files > 0 ? " (" + juce::String (files) + (files == 1 ? " file was" : " files were") + " already written)" : juce::String()),
+                                       files > 0 ? "Show" : juce::String(), [target] { target.revealToUser(); });
+        else if (ok) sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files"), "Show", [target] { target.revealToUser(); });
+        else sp->toast.show ("Export failed: " + (error.isNotEmpty() ? error : juce::String ("check the folder is writable")));
     });
+    job->launchThread();
 }
 
 void MainComponent::showLayer (int layer)

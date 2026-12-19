@@ -223,7 +223,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 3. Pick a drum groove on **VIRTUAL DRUMMER** (open **SESSION** and choose a genre).
 4. Choose a layer with **ARM** (or keys 1–9) and press the red record button. Set **TAKES** to **LOOP** to keep recording takes until you press stop.
 5. Drag riffs onto the song timeline and press the song play button.
-6. Use **MIX DOWN** to export.
+6. Use **MIX DOWN** to export. An **Exporting** window shows how far along it is and which file it's on (the mix, then each stem), with **Cancel**; a message with **Show** says when it's done.
 
 **Keyboard:** Space = play/stop (pause/carry on while the song plays) · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
 

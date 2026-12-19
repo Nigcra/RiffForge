@@ -126,8 +126,10 @@ private:
 };
 
 // drumPlugin: the song's drum instrument, if it uses one (the caller owns it for the render).
+// progress (optional): told how far it is (0..1) as it goes; returning false stops the render, which then returns false.
+using RenderProgress = std::function<bool (double)>;
 bool renderOffline (const Project&, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
-                    juce::AudioPluginInstance* drumPlugin = nullptr);
+                    juce::AudioPluginInstance* drumPlugin = nullptr, const RenderProgress& progress = {});
 
 class AudioEngine : public juce::AudioIODeviceCallback, private juce::Timer
 {
@@ -256,7 +258,8 @@ public:
     juce::String drumPluginName() const { return drumInstReady.load() ? drumInstDesc.name : juce::String(); }
     // Like renderOffline, but plays the song's drum plugin when it has one (the live drum plugin
     // pauses meanwhile). Any thread.
-    bool renderSong (const Project&, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out);
+    bool renderSong (const Project&, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
+                     const RenderProgress& progress = {});
 
     // test aids
     RackSettings rackForTesting() const { return rackProc->getSettings(); }

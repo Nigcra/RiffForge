@@ -433,7 +433,7 @@ static bool loadBass (const BassInstrument& b, BassPlayer& player, juce::String&
 }
 
 bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
-                    juce::AudioPluginInstance* drumPlugin)
+                    juce::AudioPluginInstance* drumPlugin, const RenderProgress& progress)
 {
     // A downloaded kit gets its own player for the render (the live one belongs to the audio thread).
     std::shared_ptr<SfzKitPlayer> player;
@@ -485,6 +485,7 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
         r.render (*s, t, L, R, n);
         if (usePlugin) addPluginOutput (*drumPlugin, scratch, midi, L, R, n, r.pluginGain);
         done += n;
+        if (progress && (done % (4096 * 16) == 0 || done >= total) && ! progress ((double) done / (double) total)) return false;   // (stopped)
     }
     if (only == -1)
         PeakLimiter::processOffline (out, sr);   // peaks over -1 dB only (see PeakLimiter.h)
@@ -1441,14 +1442,15 @@ void AudioEngine::restoreDrumPlugin (std::shared_ptr<juce::StringArray> missing,
     });
 }
 
-bool AudioEngine::renderSong (const Project& p, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out)
+bool AudioEngine::renderSong (const Project& p, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
+                              const RenderProgress& progress)
 {
-    if (p.drumKit != Kits::pluginKit || ! drumInstReady.load()) return renderOffline (p, segs, only, sr, out);
+    if (p.drumKit != Kits::pluginKit || ! drumInstReady.load()) return renderOffline (p, segs, only, sr, out, nullptr, progress);
     const juce::CriticalSection::ScopedLockType dl (drumInstLock);      // live playback of the drum plugin pauses
-    if (drumInst == nullptr) return renderOffline (p, segs, only, sr, out);
+    if (drumInst == nullptr) return renderOffline (p, segs, only, sr, out, nullptr, progress);
     drumInst->setNonRealtime (true);
     drumInst->prepareToPlay (sr, 4096);
-    const bool ok = renderOffline (p, segs, only, sr, out, drumInst.get());
+    const bool ok = renderOffline (p, segs, only, sr, out, drumInst.get(), progress);
     drumInst->setNonRealtime (false);
     drumInst->prepareToPlay (sampleRate.load(), maxBlock);
     drumInst->reset();

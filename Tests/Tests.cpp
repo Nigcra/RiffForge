@@ -1537,6 +1537,20 @@ int main (int argc, char** argv)
                && r2.riffs[1].drums.length() == 12, "each riff's tempo and time signature save and load");
     }
 
+    // 2.4.0: an export's render tells how far along it is, and can be stopped
+    {
+        Project q = Project::createDemo();
+        std::vector<double> seen;
+        juce::AudioBuffer<float> b;
+        const bool whole = renderOffline (q, q.songSegments(), -1, 22050, b, nullptr, [&seen] (double f) { seen.push_back (f); return true; });
+        bool rising = whole && seen.size() > 1 && std::abs (seen.back() - 1.0) < 1e-9;
+        for (size_t i = 1; i < seen.size(); ++i) rising = rising && seen[i] > seen[i - 1];
+        CHECK (rising, "export progress: rises to 1 as the song renders (" + juce::String ((int) seen.size()) + " updates)");
+        int calls = 0;
+        const bool stopped = ! renderOffline (q, q.songSegments(), -1, 22050, b, nullptr, [&calls] (double) { return ++calls < 2; });
+        CHECK (stopped && calls == 2, "export progress: Cancel stops the render part-way");
+    }
+
     // 2.4.0: tempos to 0.01 BPM
     {
         CHECK (Project::clampBpm (117.504) == 117.5 && Project::clampBpm (93.256) == 93.26 && Project::clampBpm (20) == 40 && Project::clampBpm (999) == 300,
