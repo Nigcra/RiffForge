@@ -187,7 +187,7 @@ struct Project
     // each layer at full volume in the centre. Takes without one (before 2.2, imports) are left out.
     Project withDryTakes() const;
 
-    static Project createDefault();   // clean start: empty song, one "Untitled Riff" with no layers yet
+    static Project createDefault();   // clean start: empty song, one "Riff 1" with no layers yet
     static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)
 };
 

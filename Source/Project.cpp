@@ -198,7 +198,7 @@ juce::StringArray Project::layerNamesInSong() const
 Project Project::createDefault()
 {
     Project p;
-    p.riffs = { p.makeRiff ("Untitled Riff") };
+    p.riffs = { p.makeRiff ("Riff 1") };
     p.song.clear();
     return p;
 }
@@ -703,7 +703,7 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
         reader->read (buf.get(), 0, (int) reader->lengthInSamples, 0, true, false);
         t->second.dry = buf;
     }
-    if (p.riffs.empty()) p.riffs.push_back (p.makeRiff ("Untitled Riff"));
+    if (p.riffs.empty()) p.riffs.push_back (p.makeRiff ("Riff 1"));
     p.normalise();
     return true;
 }

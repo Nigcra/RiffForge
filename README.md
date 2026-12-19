@@ -73,7 +73,7 @@ The **GLOW** switch next to the theme menu adds a soft light to the riff bank, t
 ![Glow in Modern Dark](docs/screenshots/glow.png)
 
 ### Start window
-Every launch opens a start window: start a **New Project**, **Open** one, **Import from RiffWorks** (a song, a riff or a whole folder of songs, see [Coming from RiffWorks](#coming-from-riffworks)), or pick from your **10 most recent projects**. Each recent project has a folder button to **show it in its folder**, and an **×** to take it off the list (the file stays where it is). If a project has been moved or deleted, it shows as *File not found*; clicking it offers to remove it from the list (or keep it, if the drive is just unplugged). New projects start clean, with an empty song, one "Untitled Riff", and three layers: Rhythm 1, Rhythm 2 and Lead.
+Every launch opens a start window: start a **New Project**, **Open** one, **Import from RiffWorks** (a song, a riff or a whole folder of songs, see [Coming from RiffWorks](#coming-from-riffworks)), or pick from your **10 most recent projects**. Each recent project has a folder button to **show it in its folder**, and an **×** to take it off the list (the file stays where it is). If a project has been moved or deleted, it shows as *File not found*; clicking it offers to remove it from the list (or keep it, if the drive is just unplugged). New projects start clean, with an empty song and one riff, "Riff 1", with no layers yet (recording makes the first, like RiffWorks). **CREATE** adds Riff 2, Riff 3 and so on.
 
 <img src="docs/screenshots/start-window.png" width="420" alt="Start window">
 

@@ -2590,7 +2590,7 @@ int main (int argc, char** argv)
     // ---- 1.2.0: clean new projects + variable layers
     {
         auto d = Project::createDefault();
-        CHECK (d.song.empty() && d.riffs.size() == 1 && d.riffs[0].name == "Untitled Riff", "new project: empty song, one Untitled Riff");
+        CHECK (d.song.empty() && d.riffs.size() == 1 && d.riffs[0].name == "Riff 1", "new project: empty song, one riff called Riff 1 (like the riffs CREATE makes)");
         auto& d0 = d.riffs[0];
         CHECK (d0.numLayers() == 0 && d0.takes.empty() && d0.mix.empty(), "new project: no layers yet, like RiffWorks (recording makes the first)");
         for (auto n : { "Rhythm 1", "Rhythm 2", "Lead" }) Project::addLayer (d0, n);
