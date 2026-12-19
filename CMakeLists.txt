@@ -107,6 +107,7 @@ target_sources(RiffForge PRIVATE
     Source/RecentList.cpp
     Source/Recovery.cpp
     Source/ImportSummary.cpp
+    Source/RiffImportDialogs.cpp
     Source/GroovePacks.cpp
     Source/SongMidi.cpp
     Source/DrumsFromAudio.cpp

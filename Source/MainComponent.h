@@ -103,13 +103,18 @@ private:
     void cmdExport();
     void runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems = false, bool drumMidi = false);
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
-    void importRiffWorks (const juce::File&, bool asRiffs, const juce::File& songExport = {});
+    void importRiffWorks (const juce::File&, bool asRiffs, const juce::File& songExport = {},
+                          std::vector<juce::File> riffsTogether = {}, const juce::String& togetherName = {});   // several .rwr as one song
     void chooseSongExport (const juce::File& songFile);
     // Every RiffWorks song in a folder (and its subfolders), saved as RiffForge songs in the
     // projects folder's "From RiffWorks".
     void cmdImportRiffWorksFolder();
     void cmdOpenRiffWorksSong();
     void importRiffWorksFolder (const juce::File& folder);
+    // More than one RiffWorks file at once (picked, dropped or in a folder): asks how .rwr riffs come in (2.4.2)
+    void importRiffWorksFiles (juce::Array<juce::File> files, const juce::File& folder);
+    void askHowToImportRiffs (const juce::StringArray& riffFiles, const juce::String& songName, bool opens, int songsToo, std::function<void (bool together)> then);
+    void importRiffWorksBatch (std::vector<std::vector<juce::File>> groups, std::vector<juce::String> names, const juce::File& logFolder);
     void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
     void cancelImport();
 public:

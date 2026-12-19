@@ -34,6 +34,7 @@
 namespace RiffWorks
 {
     bool isSongFile (const juce::File&);   // .rws songs, and .rwr riffs (exported one at a time)
+    bool isRiffFile (const juce::File&);   // .rwr
 
     struct Import
     {
@@ -76,6 +77,7 @@ namespace RiffWorks
         // Everything the import read and decided, for a bug report (settings and file names only,
         // no audio). Saved with saveLog when asked.
         juce::StringArray log;
+        juce::StringArray files;           // the RiffWorks files it came from (more than one: riffs put together in one song)
         juce::String summary() const;      // "4 riffs, 9 layers, 13 song blocks. Drums ..."
     };
 
@@ -88,6 +90,9 @@ namespace RiffWorks
     std::optional<Import> importSong (const juce::File&, juce::String& error,
                                       std::function<void (float, const juce::String&)> progress = {},
                                       const juce::File& songExport = {});
+    // Several imports of .rwr riffs (in order) as one song: every riff once in the song, in that
+    // order, each with its own tempo, layers and drums (2.4.2). Riff ids that clash are renewed.
+    Import combine (std::vector<Import> parts, const juce::String& songName);
     std::optional<Import> importSong (juce::InputStream&, const juce::String& fileName, juce::String& error,
                                       std::function<void (float, const juce::String&)> progress = {},
                                       const juce::File& songExport = {});

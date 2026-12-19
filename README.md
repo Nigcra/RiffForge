@@ -428,6 +428,12 @@ A progress window shows what it's doing while it works (a few seconds for a song
 
 **Riffs on their own.** RiffWorks could also export a single riff (`.rwr`). OPEN one to get a song with just that riff, or use **IMPORT** in the riff bank to add it to the song you have open (that works for `.rws` songs too, if you only want some of their riffs).
 
+**A pile of riffs?** Pick several `.rwr` files at once in **A song or riff...** (or drop them, or a folder of them, onto the window) and RiffForge asks how they should come in:
+- **One song**: all the riffs in one song, in file name order, each keeping its own tempo, layers and drums. Riffs picked or dropped on their own open straight away, with the import summary; in a folder, the riffs in each folder make one song named after it.
+- **A song for each riff**: each is saved as its own song under *From RiffWorks*.
+
+Any `.rws` songs alongside them are saved as songs of their own either way, and a window at the end shows each song that was made.
+
 ![The summary after importing a RiffWorks song](docs/screenshots/riffworks-import.png)
 
 ![An imported RiffWorks song: its riffs, layers and timeline, with notes saying where the drums came from](docs/screenshots/riffworks-song.png)

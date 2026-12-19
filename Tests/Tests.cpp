@@ -189,7 +189,16 @@ int main (int argc, char** argv)
         juce::ScopedJuceInitialiser_GUI init;
         juce::String err;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        auto im = RiffWorks::importSong (juce::File (argv[2]), err, {}, argc == 5 ? juce::File (argv[4]) : juce::File());
+        std::optional<RiffWorks::Import> im;
+        if (juce::File (argv[2]).isDirectory())   // a folder of .rwr riffs, put together in one song
+        {
+            auto found = juce::File (argv[2]).findChildFiles (juce::File::findFiles, false, "*.rwr");
+            std::sort (found.begin(), found.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+            std::vector<RiffWorks::Import> parts;
+            for (auto& f : found) if (auto p = RiffWorks::importSong (f, err)) parts.push_back (std::move (*p)); else std::cout << f.getFileName() << ": " << err << "\n";
+            if (! parts.empty()) im = RiffWorks::combine (std::move (parts), juce::File (argv[2]).getFileName());
+        }
+        else im = RiffWorks::importSong (juce::File (argv[2]), err, {}, argc == 5 ? juce::File (argv[4]) : juce::File());
         if (! im) { std::cout << err << "\n"; return 1; }
         std::cout << im->log.joinIntoString ("\n") << "\nimported in " << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 << " s\n";
         if (std::getenv ("RF_LEVELS") != nullptr)   // each riff's drums and guitars, as RiffForge plays them
@@ -4381,6 +4390,32 @@ int main (int argc, char** argv)
                 CHECK (rim && rim->project.riffs.size() == 1 && rim->project.name == "My Riff" && rim->project.riffs[0].takes[0].isNotEmpty()
                        && rim->project.song.size() == 1 && RiffWorks::isSongFile (juce::File ("/x/My Riff.rwr")),
                        "riffworks: a riff exported on its own (.rwr) opens as a one-riff song");
+                {   // 2.4.2: several .rwr riffs put together in one song (the same riff id twice, and a riff at another tempo)
+                    RwSong r2;
+                    r2.data["h.psi"] = s.data["riffs/riffA/a0.psi"];
+                    r2.text["Verse.rif"] = riffText ("Verse", 96, 2, 4, "@recorder.layer0\":\"h.psi\"\r\n@recorder.layer0.fullpath\":\"riffs/riff7/h.psi\"\r\n@layer0.title\":\"Chug\"\r\n");
+                    std::vector<RiffWorks::Import> parts;
+                    for (auto& [zip, name] : std::vector<std::pair<juce::MemoryBlock, juce::String>> { { rb, "1 Intro.rwr" }, { r2.zip(), "2 Verse.rwr" }, { rb, "3 Outro.rwr" } })
+                    {
+                        juce::MemoryInputStream pin (zip, false);
+                        if (auto p = RiffWorks::importSong (pin, name, err)) parts.push_back (std::move (*p));
+                    }
+                    const auto all = RiffWorks::combine (std::move (parts), "Riff Folder");
+                    const auto& pr = all.project;
+                    std::set<juce::String> ids;
+                    bool songOk = pr.song.size() == 3, takesOk = true;
+                    for (auto& rr : pr.riffs) { ids.insert (rr.id); for (auto& t : rr.takes) takesOk = takesOk && (t.isEmpty() || pr.takes.count (t) == 1); }
+                    for (size_t i = 0; songOk && i < 3; ++i) songOk = pr.riffs.size() == 3 && pr.song[i].riffId == pr.riffs[i].id;
+                    bool infoOk = all.riffInfo.size() == 3;
+                    for (size_t i = 0; infoOk && i < 3; ++i) infoOk = all.riffInfo[i].riffId == pr.riffs[i].id;
+                    const bool tempos = pr.riffs.size() == 3 && pr.riffs[0].bpm == 120 && pr.riffs[1].bpm == 96 && pr.riffs[2].bpm == 120;
+                    CHECK (pr.riffs.size() == 3 && ids.size() == 3 && songOk && takesOk && infoOk && tempos && pr.name == "Riff Folder"
+                           && all.riffs == 3 && all.files.size() == 3 && all.riffFile,
+                           "riffworks: several .rwr riffs make one song, each once, in order, with their own tempos (clashing riff ids renewed)");
+                    const bool named = pr.riffs.size() == 3 && pr.riffs[1].names.size() == 1 && pr.riffs[1].names[0] == "Chug";
+                    CHECK (pr.riffs.size() == 3 && pr.riffs[0].name != pr.riffs[2].name, "riffworks: riffs put together with the same name are told apart (" + (pr.riffs.size() == 3 ? pr.riffs[2].name : juce::String()) + ")");
+                    CHECK (named && all.log.joinIntoString ("\n").contains ("2 Verse.rwr"), "riffworks: riffs put together keep their layer names, and the log says which file each came from");
+                }
                 {   // InstantDrummer's "No Kick" part: the stand-in pattern has no kick either
                     RwSong nk;
                     nk.text["riffs/riffK/riffK.rif"] = riffText ("riffK", 92, 2, 4, "@drumbay.drummer.power\":\"on\"\r\n@drumbay.Drummer\":\"DiscreteDrums.ChillFactor3\"\r\n@drumbay.Part\":\"No Kick\"\r\n");
