@@ -2299,7 +2299,12 @@ void MainComponent::importRiffWorks (const juce::File& f, bool asRiffs, const ju
             if (cancelled || results.empty()) { sp->st.say ("Import stopped"); return; }
             auto im = results.front().import;
             const auto error = results.front().error;
-            if (im == nullptr) { sp->st.say ("Couldn't import " + f.getFileName() + ": " + error); return; }
+            if (im == nullptr)
+            {   // (in a box: the reason can be a few sentences, more than a message at the bottom shows)
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOk (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + f.getFileName(),
+                                                                                    error.isNotEmpty() ? error : juce::String ("Something went wrong reading it."), "OK", sp.getComponent()), nullptr);
+                return;
+            }
             if (Diagnostics::isOn()) Diagnostics::log ("RiffWorks import of " + f.getFileName() + ":\n  " + im->log.joinIntoString ("\n  "));
             if (asRiffs) { sp->showImport (std::make_shared<Project> (im->project)); return; }
             auto shown = std::make_shared<RiffWorks::Import> (*im);

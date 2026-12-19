@@ -4195,6 +4195,18 @@ int main (int argc, char** argv)
                     CHECK (none && otherHits > 0 && kim->riffInfo[0].pattern.contains ("no kick") && kim->project.riffs[0].notes.contains ("without the kick"),
                            "riffworks: InstantDrummer's No Kick part gets a stand-in pattern without the kick (the rest of the groove kept)");
                 }
+                {   // 2.4.1: a song whose every byte is zero (a damaged copy) says so
+                    juce::MemoryBlock zeros (300000, true);
+                    juce::MemoryInputStream zin (zeros, false);
+                    juce::String zerr;
+                    auto zim = RiffWorks::importSong (zin, "Sidewinder.rws", zerr);
+                    juce::MemoryBlock junk ("not a song at all", 17);
+                    juce::MemoryInputStream jin (junk, false);
+                    juce::String jerr;
+                    auto jim = RiffWorks::importSong (jin, "notes.rws", jerr);
+                    CHECK (! zim && zerr.contains ("blank") && zerr.contains ("backup") && ! jim && jerr.contains ("isn't a RiffWorks song"),
+                           "riffworks: a blank (all zeros) song file is reported as damaged, other junk as not a song (" + zerr.substring (0, 60) + ")");
+                }
                 CHECK (rim && rim->riffFile && rim->songMap.size() == 1 && rim->exportsTried.isEmpty(),
                        "import summary: a .rwr is a riff on its own (no song export looked for), in the song map once");
             }

@@ -560,7 +560,31 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     const int songIndex = rd.find ("song.sng");
     bool hasRiff = false;
     for (int i = 0; i < zip.getNumEntries(); ++i) hasRiff |= zip.getEntry (i)->filename.endsWithIgnoreCase (".rif");
-    if (zip.getNumEntries() == 0 || (songIndex < 0 && ! hasRiff)) { error = fileName + " isn't a RiffWorks song or riff."; return std::nullopt; }
+    if (zip.getNumEntries() == 0)
+    {
+        // Not a zip at all. A file that's nothing but zeros (or empty) was a song once, most likely:
+        // a copy or save that didn't finish, a failing drive, or a cloud file that never downloaded.
+        bool blank = true;
+        juce::int64 size = 0;
+        if (in.setPosition (0))
+        {
+            char buf[65536];
+            for (int got; blank && (got = in.read (buf, (int) sizeof (buf))) > 0;)
+            {
+                size += got;
+                for (int i = 0; i < got; ++i) if (buf[i] != 0) { blank = false; break; }
+            }
+        }
+        else blank = false;
+        if (blank)
+            error = fileName + (size == 0 ? juce::String (" is empty") : " is blank: all " + juce::File::descriptionOfSizeInBytes (size) + " of it are zeros")
+                  + ", so there's no song left in it to open. This happens when a file is damaged: a copy or save that didn't finish, "
+                    "a failing drive, or a cloud-synced file that never finished downloading. Try another copy of the song, or a backup.";
+        else
+            error = fileName + " isn't a RiffWorks song or riff, or it's damaged (it isn't the kind of file RiffWorks saves).";
+        return std::nullopt;
+    }
+    if (songIndex < 0 && ! hasRiff) { error = fileName + " isn't a RiffWorks song or riff."; return std::nullopt; }
     const bool riffFile = songIndex < 0;
     const auto song = riffFile ? std::map<juce::String, juce::String>() : readKeys (rd.text (songIndex));
 
