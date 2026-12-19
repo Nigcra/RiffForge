@@ -11,13 +11,17 @@
 //     RiffForge patterns standing in for InstantDrummer)
 //   - every riff in a table, with its drums as a coloured badge
 //   - what didn't come across exactly, the AI choices and the buttons
-// The buttons end the dialog it's in with: 1 Save now, 2 Use the song's export..., 3 Save import log, 0 Later.
+// The buttons end the dialog it's in with: 1 Save now, 2 Use the song's export..., 3 Save import log,
+// 4 Cancel import (back to the start window, nothing kept), 0 Save later.
 // =====================================================================================
-class ImportSummary : public juce::Component, public juce::TooltipClient
+class ImportSummary : public juce::Component
 {
 public:
+    static constexpr const char* tipsUrl = "https://webdevhero2010.github.io/RiffForge/#riffworks-best-import";
     // offerExport: show "Use the song's export..." (the drums are stand-ins and an export could fix them)
-    ImportSummary (const RiffWorks::Import&, const juce::String& songName, bool offerExport, juce::PropertiesFile* settings);
+    // maxHeight: the most the screen has room for (0: any). Past it, everything above the AI choices
+    // and the buttons scrolls.
+    ImportSummary (const RiffWorks::Import&, const juce::String& songName, bool offerExport, juce::PropertiesFile* settings, int maxHeight = 0);
     ~ImportSummary() override;
 
     std::function<void (int result, bool aiDrums, bool aiBass)> onDone;
@@ -26,7 +30,7 @@ public:
     bool aiBass() const { return bassAi.getToggleState(); }
 
     void paint (juce::Graphics&) override;
-    juce::String getTooltip() override;   // a song map block: its riff, tempo and length
+    bool scrolls() const { return bodyHeight > viewHeight; }
     void resized() override;
 
     // What each kind of drums is called, its colour and badge (for the table and tests)
@@ -36,7 +40,11 @@ public:
 
 private:
     struct Table;
+    struct Body;
     void finish (int result);
+    void layoutBody (int width);
+    void paintBody (juce::Graphics&);
+    juce::String tooltipAt (juce::Point<int>);   // a song map block: its riff, tempo and length
 
     RiffWorks::Import im;
     juce::String song;
@@ -45,13 +53,21 @@ private:
     std::map<juce::String, juce::Colour> colours;   // riff id -> its colour (as in the riff list)
 
     juce::Rectangle<int> tilesArea, mapArea, tempoArea, drumsArea, tableArea, notesArea, footArea;
+    std::unique_ptr<Body> body;
+    juce::Viewport bodyView;
+    int bodyHeight = 0, viewHeight = 0;
+    static constexpr int footerHeight = 140;
     std::unique_ptr<Table> table;
     juce::Viewport tableView;
     juce::TextEditor notes;
     juce::ToggleButton drumsAi { "AI Drummer: write drums for every riff" };
     juce::ToggleButton bassAi { "Virtual Bassist: write a bass line for every riff" };
     juce::TooltipWindow tips { this, 500 };   // (the main window's don't reach a dialog)
-    juce::TextButton saveBtn { "Save now" }, exportBtn { "Use the song's export..." }, logBtn { "Save import log" }, laterBtn { "Later" };
+    juce::TextButton saveBtn { "Save now" }, exportBtn { "Use the song's export..." }, logBtn { "Save import log" }, laterBtn { "Save later" },
+                     cancelBtn { "Cancel import" };
+    juce::HyperlinkButton tipsLink;
+    RiffWorks::Import::Grade grade;
+    juce::Rectangle<int> gradeArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ImportSummary)
 };

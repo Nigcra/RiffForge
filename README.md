@@ -406,7 +406,7 @@ RiffWorks (by Sonoma Wire Works) stopped being sold in 2022. RiffForge opens Rif
 1. Find your RiffWorks song. It's a `.rws` file, wherever RiffWorks saved your songs.
 2. In RiffForge's start window, click **IMPORT FROM RIFFWORKS...**, choose **A song or riff...** and pick the `.rws` file. **OPEN** works too, and so does dragging the file onto the RiffForge window.
 3. Wait a moment while RiffForge reads the takes. A song with a bounce takes a few seconds more while its drums are worked out.
-4. A summary shows what came across and anything that works a little differently. Click **Save now** to keep it as a RiffForge song (your RiffWorks file isn't changed), or **Later** to look around first.
+4. A summary shows what came across and anything that works a little differently. Click **Save now** to keep it as a RiffForge song (your RiffWorks file isn't changed), **Save later** to look around first, or **Cancel import** to let it go.
 5. Press play. Check each riff's **RIFF NOTES** to see where its drums came from, and the **VIRTUAL DRUMMER** tab to change them.
 
 A progress window shows what it's doing while it works (a few seconds for a song with a bounce), and **Cancel** stops it.
@@ -446,6 +446,15 @@ Each riff's notes say which InstantDrummer part it had, so you can pick another 
 Some things work a little differently. RiffWorks' own effect settings aren't in the file, but your takes were recorded with the tone you heard, so they sound as they did. Riffs over 64 bars are split into parts, and song blocks that started partway into a riff start at its beginning. A list of anything like this appears when the import finishes.
 
 **The import summary** shows what came across at a glance: the number of riffs, layers and song blocks and the song's length; a **song map** of the arrangement (hover a block for its riff, tempo and length); the song's **tempos and time signatures** (ones RiffWorks had in another meter, like 7/8, are marked); and the **drums**, as a ring of where each riff's drums came from: transcribed from RiffWorks' drum stems, the song's export or its bounce (what InstantDrummer really played), or a RiffForge pattern standing in. Then every riff in a table, with its tempo, time signature, bars, layers and a drums badge.
+
+It also gives the import a **grade** (A+ to F) from its takes (40%), drums (40%: InstantDrummer's real drums count fully, a stand-in pattern half) and timing (20%), and says which of the drum stems, a bounce in the song and the song's export it found. **Cancel import** lets the import go and returns to the start window; **Save later** keeps it open, unsaved, to look around first.
+
+**For the best import**, bring a recording of the song so RiffForge can hear InstantDrummer's real drums (the [user guide's checklist](https://webdevhero2010.github.io/RiffForge/#riffworks-best-import) has the details):
+1. Export each song's layers from RiffWorks and keep the `Layers` folder next to the song (each riff's drums on their own: the cleanest source).
+2. Or export the whole song as audio (WAV or MP3), from the very start, untrimmed and unmastered, in the same folder as the `.rws` and named like it.
+3. Or keep a Mix To Riff bounce of the whole song in the song, left out of its timeline.
+4. Keep the `.rws`, its export and its `Layers` folder together when you move them.
+5. Found the export later? **Use the song's export...** in the summary imports the song again with the real drums.
 
 **If something doesn't import right,** click **Save import log** in the summary when the import finishes. It puts a text file on your Desktop with everything RiffForge read from the song (settings and file names, no audio). Send it with a bug report on Discord or GitHub. With the diagnostic log on (**SETTINGS**), imports are written to it too.
 

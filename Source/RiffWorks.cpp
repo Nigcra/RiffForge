@@ -43,6 +43,34 @@ juce::String Import::summary() const
     return s;
 }
 
+Import::Grade Import::grade() const
+{
+    Grade g;
+    // the takes: all there and readable
+    g.takes = takesTotal > 0 ? (int) std::lround (100.0 * (takesTotal - takesMissing) / takesTotal) : 100;
+    if (tooManyLayers) g.takes = juce::jmin (g.takes, 90);
+    // the drums: InstantDrummer's real drums (transcribed) count fully, a stand-in pattern half.
+    // Riffs with the drums off or a count-in don't count.
+    double drumPoints = 0; int drumRiffs = 0;
+    for (auto& r : riffInfo)
+    {
+        if (r.drums == Drums::off || r.drums == Drums::countIn) continue;
+        ++drumRiffs;
+        drumPoints += r.drums == Drums::pattern ? 0.5 : 1.0;
+    }
+    g.drums = drumRiffs > 0 ? (int) std::lround (100.0 * drumPoints / drumRiffs) : 100;
+    // the timing: exact, or a time signature shown another way (the same length), or a tempo changed
+    double timePoints = 0;
+    for (auto& r : riffInfo)
+        timePoints += std::abs (r.rwBpm - r.bpm) > 0.005 && r.rwMeter == juce::String (r.beats) + "/4" ? 0.6     // tempo changed
+                    : r.rwMeter != juce::String (r.beats) + "/4" ? 0.9                                           // 7/8 as 7/4 (same length)
+                    : 1.0;
+    g.timing = riffInfo.empty() ? 100 : (int) std::lround (100.0 * timePoints / (double) riffInfo.size());
+    g.percent = (int) std::lround (0.4 * g.takes + 0.4 * g.drums + 0.2 * g.timing);
+    g.letter = g.percent >= 97 ? "A+" : g.percent >= 90 ? "A" : g.percent >= 80 ? "B" : g.percent >= 70 ? "C" : g.percent >= 60 ? "D" : "F";
+    return g;
+}
+
 std::map<juce::String, juce::String> readKeys (const juce::String& text)
 {
     std::map<juce::String, juce::String> keys;
@@ -565,6 +593,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         if (r.isBounce() && ! usedInSong.count (id) && songLength > 0 && std::abs (r.lengthSamples() - (double) songLength) < r.samplesPerBar())
             bounceId = id;
     log (bounceId.isNotEmpty() ? "Bounce of the whole song: " + bounceId : juce::String ("No bounce of the whole song"));
+    if (bounceId.isNotEmpty()) im.bounceRiff = riffs[bounceId].title;
 
     // ---------------------------------------------------------------- audio
     say (0.05f, "Reading the takes");
@@ -576,12 +605,14 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         {
             say (0.05f + 0.35f * (float) done++ / (float) juce::jmax (1, numFiles), "Reading the takes");
             if (audio.count (l.path)) continue;
+            if (! r.isBounce()) ++im.takesTotal;
             const int idx = rd.find (l.path);
             juce::MemoryBlock mb;
-            if (idx < 0 || ! rd.read (idx, mb)) { note ("A take in " + r.title + " is missing from the file (" + l.path.fromLastOccurrenceOf ("/", false, false) + ")."); audio[l.path] = nullptr; continue; }
+            if (idx < 0 || ! rd.read (idx, mb)) { if (! r.isBounce()) ++im.takesMissing; note ("A take in " + r.title + " is missing from the file (" + l.path.fromLastOccurrenceOf ("/", false, false) + ")."); audio[l.path] = nullptr; continue; }
             juce::String found;
             auto buf = decode (mb, l.path, r.lengthSamples(), found);
             log ("Read " + l.path + ": " + (buf != nullptr ? found : juce::String ("unknown format, ") + juce::String ((juce::int64) mb.getSize()) + " bytes"));
+            if (buf == nullptr && ! r.isBounce()) ++im.takesMissing;
             if (buf == nullptr) note ("A take in " + r.title + " is in a format RiffForge doesn't know (" + l.path.fromLastOccurrenceOf ("/", false, false) + ").");
             audio[l.path] = buf;
         }
@@ -625,6 +656,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             log (tries.isEmpty() ? juce::String ("No export of the song next to it (an audio file as long as the song)")
                                  : "Possible exports of the song next to it: " + [&] { juce::StringArray n; for (auto& f : tries) n.add (f.getFileName()); return n.joinIntoString (", "); }());
         }
+        for (auto& f : tries) im.exportsTried.add (f.getFileName());
         // the guitars as RiffWorks played them, for lining up (the first 45 s at most)
         std::vector<float> guitars;
         if (! tries.isEmpty())
@@ -781,6 +813,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     {
         const auto base = songExport != juce::File() ? songExport.getParentDirectory() : exportSearchFolder();
         const auto layersDir = base.getChildFile ("Layers");
+        im.layersFolder = base != juce::File() && layersDir.isDirectory() && ! riffFile;
         if (base != juce::File() && layersDir.isDirectory() && ! riffFile)
         {
             for (auto& [id, r] : riffs)
@@ -895,6 +928,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     {
         auto& rw = riffs[id];
         const double bpm = Project::clampBpm (rw.tempo);   // 2.4.0: to 0.01 BPM, so it loops exactly as it did
+        if (std::abs (rw.tempo - bpm) > 0.005)
+            ++im.tempoRounded;
         if (std::abs (rw.tempo - bpm) > 0.005)
             note (rw.title + ": tempo " + juce::String (rw.tempo, 3) + " BPM became " + Project::bpmText (bpm) + " (RiffForge tempos go from 40 to 300 BPM in steps of 0.01), so it may loop slightly off.");
         if (first) { p.bpm = bpm; p.beatsPerBar = rw.beats; first = false; }
@@ -1014,6 +1049,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         ++im.riffs;
     }
     if (p.riffs.empty()) { error = fileName + " has no riffs RiffForge can use."; return std::nullopt; }
+    im.tooManyLayers = tooManyLayers;
     if (tooManyLayers) note ("Only the first " + juce::String (kMaxLayers) + " layers of a riff were imported (RiffForge's limit).");
 
     // song blocks: each RiffWorks block is a riff played some number of times

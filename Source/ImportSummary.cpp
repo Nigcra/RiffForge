@@ -168,16 +168,30 @@ struct ImportSummary::Table : juce::Component
     ImportSummary& owner;
 };
 
-ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::String& songName, bool offerExport, juce::PropertiesFile* settings)
+// ---- everything above the AI choices and the buttons (it scrolls on a small screen)
+struct ImportSummary::Body : juce::Component, juce::TooltipClient
+{
+    explicit Body (ImportSummary& o) : owner (o) {}
+    void paint (juce::Graphics& g) override { owner.paintBody (g); }
+    juce::String getTooltip() override { return owner.tooltipAt (getMouseXYRelative()); }
+    ImportSummary& owner;
+};
+
+ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::String& songName, bool offerExport, juce::PropertiesFile* settings, int maxHeight)
     : im (import), song (songName), exportOffered (offerExport), props (settings)
 {
     im.project = {};   // (not needed here)
     for (size_t i = 0; i < im.riffInfo.size(); ++i) colours[im.riffInfo[i].riffId] = Theme::trackColour ((int) (i % 6));   // as AppState::riffColour
 
+    body = std::make_unique<Body> (*this);
+    bodyView.setViewedComponent (body.get(), false);
+    bodyView.setScrollBarsShown (true, false);
+    bodyView.setScrollBarThickness (10);
+    addAndMakeVisible (bodyView);
     table = std::make_unique<Table> (*this);
     tableView.setViewedComponent (table.get(), false);
     tableView.setScrollBarsShown (true, false);
-    addAndMakeVisible (tableView);
+    body->addAndMakeVisible (tableView);
 
     if (! im.notes.isEmpty())
     {
@@ -192,7 +206,7 @@ ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::Strin
         notes.setColour (juce::TextEditor::textColourId, Theme::text);
         notes.setColour (juce::TextEditor::outlineColourId, Theme::line);
         notes.setText (t.trimEnd(), false);
-        addAndMakeVisible (notes);
+        body->addAndMakeVisible (notes);
     }
 
     for (auto* b : { &drumsAi, &bassAi }) { addAndMakeVisible (b); b->setColour (juce::ToggleButton::textColourId, Theme::text); }
@@ -209,20 +223,34 @@ ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::Strin
     exportBtn.onClick = [this] { finish (2); };
     logBtn.onClick = [this] { finish (3); };
     laterBtn.onClick = [this] { finish (0); };
+    cancelBtn.onClick = [this] { finish (4); };
+    cancelBtn.setTooltip ("Leave this import: nothing of it is kept, and you're back at the start window. Your RiffWorks file is never changed.");
+    laterBtn.setTooltip ("Look around first: save it as a RiffForge song when you're ready");
+    tipsLink.setButtonText (juce::String (juce::CharPointer_UTF8 ("How to get the best RiffWorks import \xe2\x86\x92")));
+    tipsLink.setURL (juce::URL (tipsUrl));
+    tipsLink.setFont (juce::FontOptions (12.5f, juce::Font::bold), false, juce::Justification::centredRight);
+    tipsLink.setColour (juce::HyperlinkButton::textColourId, Theme::accent);
+    tipsLink.setTooltip ("The user guide's checklist: what to bring from RiffWorks for the real drums and every take");
+    addAndMakeVisible (tipsLink);
+    grade = im.grade();
     exportBtn.setTooltip ("RiffWorks' own export of this song (WAV, MP3...): RiffForge takes the real drums from it");
     logBtn.setTooltip ("A text file on your Desktop with what was read from the song (settings and file names, no audio), for a bug report");
-    for (auto* b : { &saveBtn, &exportBtn, &logBtn, &laterBtn }) addAndMakeVisible (b);
+    for (auto* b : { &saveBtn, &exportBtn, &logBtn, &laterBtn, &cancelBtn }) addAndMakeVisible (b);
     exportBtn.setVisible (exportOffered);
     saveBtn.addShortcut (juce::KeyPress (juce::KeyPress::returnKey));
 
     const int rows = juce::jlimit (1, kMaxRows, (int) im.riffInfo.size());
-    const int h = 70 + 84 + 80 + 168 + (30 + rows * kRowH + 18) + (im.notes.isEmpty() ? 0 : 92) + 62 + 24 + 48;
-    setSize (kWidth, h);
+    bodyHeight = 76 + 84 + 80 + 244 + (30 + rows * kRowH + 18) + (im.notes.isEmpty() ? 0 : 92);
+    viewHeight = maxHeight > 0 ? juce::jlimit (200, bodyHeight, maxHeight - footerHeight) : bodyHeight;
+    setSize (kWidth, viewHeight + footerHeight);
 }
 
 ImportSummary::~ImportSummary()
 {
+    tableView.setViewedComponent (nullptr, false);
+    bodyView.setViewedComponent (nullptr, false);
     table.reset();
+    body.reset();
 }
 
 void ImportSummary::finish (int result)
@@ -242,12 +270,33 @@ void ImportSummary::finish (int result)
 
 void ImportSummary::resized()
 {
-    auto r = getLocalBounds().reduced (kPad, 0);
-    r.removeFromTop (70);                                  // title
+    bodyView.setBounds (0, 0, getWidth(), viewHeight);
+    body->setSize (getWidth() - (scrolls() ? bodyView.getScrollBarThickness() : 0), bodyHeight);
+    layoutBody (body->getWidth());
+
+    auto r = getLocalBounds().withTrimmedTop (viewHeight + 8).reduced (kPad, 0);
+    auto ai = r.removeFromTop (60);
+    drumsAi.setBounds (ai.removeFromTop (28));
+    bassAi.setBounds (ai.removeFromTop (28));
+    tipsLink.setBounds (r.removeFromTop (24).removeFromRight (300));   // (beside the line about the RiffWorks file)
+    footArea = r.removeFromTop (48);
+    auto f = footArea.withSizeKeepingCentre (footArea.getWidth(), 32);
+    saveBtn.setBounds (f.removeFromRight (110)); f.removeFromRight (8);
+    laterBtn.setBounds (f.removeFromRight (100)); f.removeFromRight (8);
+    cancelBtn.setBounds (f.removeFromRight (120)); f.removeFromRight (8);
+    logBtn.setBounds (f.removeFromLeft (132)); f.removeFromLeft (8);
+    if (exportOffered) exportBtn.setBounds (f.removeFromLeft (juce::jmin (180, f.getWidth())));
+}
+
+void ImportSummary::layoutBody (int width)
+{
+    auto r = juce::Rectangle<int> (0, 0, width, bodyHeight).reduced (kPad, 0);
+    gradeArea = r.withHeight (76).removeFromRight (330).withTrimmedTop (8).withTrimmedBottom (8);
+    r.removeFromTop (76);                                  // title and grade
     tilesArea = r.removeFromTop (84).withTrimmedBottom (12);
     mapArea = r.removeFromTop (80).withTrimmedBottom (12);
     {
-        auto mid = r.removeFromTop (168).withTrimmedBottom (12);
+        auto mid = r.removeFromTop (244).withTrimmedBottom (12);
         tempoArea = mid.removeFromLeft ((mid.getWidth() - 12) / 2);
         mid.removeFromLeft (12);
         drumsArea = mid;
@@ -261,21 +310,10 @@ void ImportSummary::resized()
         notesArea = r.removeFromTop (92).withTrimmedBottom (12);
         notes.setBounds (notesArea.withTrimmedTop (26).reduced (8, 0).withTrimmedBottom (8));
     }
-    auto ai = r.removeFromTop (62);
-    drumsAi.setBounds (ai.removeFromTop (28));
-    bassAi.setBounds (ai.removeFromTop (28));
-    r.removeFromTop (24);                                  // the line about the RiffWorks file
-    footArea = r.removeFromTop (48);
-    auto f = footArea.withSizeKeepingCentre (footArea.getWidth(), 32);
-    laterBtn.setBounds (f.removeFromRight (90)); f.removeFromRight (8);
-    saveBtn.setBounds (f.removeFromRight (120)); f.removeFromRight (8);
-    logBtn.setBounds (f.removeFromLeft (140)); f.removeFromLeft (8);
-    if (exportOffered) exportBtn.setBounds (f.removeFromLeft (190));
 }
 
-juce::String ImportSummary::getTooltip()
+juce::String ImportSummary::tooltipAt (juce::Point<int> pos)
 {
-    const auto pos = getMouseXYRelative();
     const auto bar = mapArea.withTrimmedTop (28).reduced (12, 0).withTrimmedBottom (12);
     if (! bar.contains (pos)) return {};
     double total = 0;
@@ -302,17 +340,66 @@ juce::String ImportSummary::getTooltip()
 void ImportSummary::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::modern() ? Theme::bg : juce::Colour (0xff23252e));
+    if (scrolls())   // (where the scrolling part ends)
+    {
+        g.setColour (Theme::line);
+        g.fillRect (0, viewHeight, getWidth(), 1);
+    }
+    // ---- the RiffWorks file
+    g.setColour (Theme::muted);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText ("Your RiffWorks file hasn't been changed. Save to keep this as a RiffForge song.",
+                footArea.withY (footArea.getY() - 24).withHeight (22), juce::Justification::centredLeft);
+}
+
+void ImportSummary::paintBody (juce::Graphics& g)
+{
+    g.fillAll (Theme::modern() ? Theme::bg : juce::Colour (0xff23252e));
     const auto& rows = im.riffInfo;
 
     // ---- title
     {
-        auto t = getLocalBounds().reduced (kPad, 0).removeFromTop (62);
+        auto t = body->getLocalBounds().reduced (kPad, 0).removeFromTop (68).withTrimmedRight (gradeArea.getWidth() + 12);
         g.setColour (Theme::accent);
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.16f));
         g.drawText ("IMPORTED FROM RIFFWORKS", t.removeFromTop (30).withTrimmedTop (10), juce::Justification::bottomLeft);
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
         g.drawText (song, t, juce::Justification::centredLeft, true);
+    }
+
+    // ---- the grade: a letter, the percent and its three parts
+    {
+        const auto gc = grade.percent >= 90 ? juce::Colour (0xff57e36c) : grade.percent >= 80 ? juce::Colour (0xff9fd356)
+                      : grade.percent >= 70 ? juce::Colour (0xfff5c518) : grade.percent >= 60 ? juce::Colour (0xfff5a623) : juce::Colour (0xffff5a4e);
+        auto a = gradeArea;
+        auto disc = a.removeFromRight (60).withSizeKeepingCentre (56, 56).toFloat();
+        g.setColour (gc.withAlpha (0.18f)); g.fillEllipse (disc);
+        g.setColour (gc); g.drawEllipse (disc.reduced (1.5f), 3.0f);
+        g.setColour (Theme::isLight ? gc.darker (0.6f) : gc);
+        g.setFont (juce::FontOptions (grade.letter.length() > 1 ? 24.0f : 28.0f, juce::Font::bold));
+        g.drawText (grade.letter, disc.toNearestInt(), juce::Justification::centred);
+        a.removeFromRight (10);
+        auto head = a.removeFromTop (18);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.14f));
+        g.drawText ("IMPORT QUALITY", head, juce::Justification::centredLeft);
+        g.setColour (Theme::text);
+        g.setFont (Skin::mono (14.0f));
+        g.drawText (juce::String (grade.percent) + "%", head, juce::Justification::centredRight);
+        a.removeFromTop (2);
+        for (auto [label, v] : { std::pair<const char*, int> { "TAKES", grade.takes }, { "DRUMS", grade.drums }, { "TIMING", grade.timing } })
+        {
+            auto line = a.removeFromTop (13); a.removeFromTop (1);
+            g.setColour (Theme::muted);
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold).withKerningFactor (0.1f));
+            g.drawText (label, line.removeFromLeft (50), juce::Justification::centredLeft);
+            g.drawText (juce::String (v) + "%", line.removeFromRight (36), juce::Justification::centredRight);
+            auto track = line.reduced (4, 3).toFloat();
+            g.setColour (Theme::screen); g.fillRoundedRectangle (track, 2);
+            const auto c = v >= 90 ? juce::Colour (0xff57e36c) : v >= 70 ? juce::Colour (0xfff5c518) : juce::Colour (0xfff5a623);
+            g.setColour (c); g.fillRoundedRectangle (track.withWidth (juce::jmax (3.0f, track.getWidth() * v / 100.0f)), 2);
+        }
     }
 
     // ---- tiles
@@ -407,6 +494,47 @@ void ImportSummary::paint (juce::Graphics& g)
             g.setColour (Theme::muted); g.setFont (juce::FontOptions (11.5f));
             g.drawText ("+ " + plural ((int) list.size() - shown, "more tempo", "more tempos"), a.removeFromTop (16), juce::Justification::centredLeft);
         }
+        // the tempo across the song: a step line under the arrangement's colours
+        {
+            auto chart = juce::Rectangle<int> (tempoArea.getX() + 12, a.getY() + 6, tempoArea.getWidth() - 24, tempoArea.getBottom() - 46 - (a.getY() + 6));
+            double total = 0;
+            for (auto& [id, s] : im.songMap) total += s;
+            if (chart.getHeight() > 50 && total > 0)
+            {
+                std::map<juce::String, double> bpmOf;
+                for (auto& r : rows) bpmOf[r.riffId] = r.bpm;
+                double lo = 1e9, hi = 0;
+                for (auto& [id, s] : im.songMap) { lo = juce::jmin (lo, bpmOf[id]); hi = juce::jmax (hi, bpmOf[id]); }
+                g.setColour (Theme::muted);
+                g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.14f));
+                g.drawText ("TEMPO ACROSS THE SONG", chart.removeFromTop (16), juce::Justification::centredLeft);
+                auto plot = chart.withTrimmedLeft (34).withTrimmedBottom (2).toFloat();
+                g.setColour (Theme::screen); g.fillRoundedRectangle (plot, 4);
+                const double span = juce::jmax (1.0, hi - lo);
+                auto yOf = [&] (double bpm) { return plot.getBottom() - 8 - (float) ((bpm - lo) / span) * (plot.getHeight() - 16); };
+                g.setColour (Theme::muted);
+                g.setFont (Skin::mono (9.5f));
+                g.drawText (Project::bpmText (hi), juce::Rectangle<float> (chart.getX() - 2.0f, yOf (hi) - 7, 34, 14), juce::Justification::centredLeft);
+                if (hi - lo > 0.5)
+                    g.drawText (Project::bpmText (lo), juce::Rectangle<float> (chart.getX() - 2.0f, yOf (lo) - 7, 34, 14), juce::Justification::centredLeft);
+                juce::Path line;
+                double t = 0;
+                for (size_t i = 0; i < im.songMap.size(); ++i)
+                {
+                    const auto& [id, s] = im.songMap[i];
+                    const float x0 = plot.getX() + (float) (t / total) * plot.getWidth(), x1 = plot.getX() + (float) ((t + s) / total) * plot.getWidth();
+                    t += s;
+                    const float y = yOf (bpmOf[id]);
+                    // the riff's colour under its stretch
+                    g.setColour ((colours.count (id) ? colours[id] : Theme::muted).withAlpha (0.28f));
+                    g.fillRect (juce::Rectangle<float> (x0, y, x1 - x0, plot.getBottom() - y).reduced (0.5f, 0));
+                    if (i == 0) line.startNewSubPath (x0, y); else line.lineTo (x0, y);
+                    line.lineTo (x1, y);
+                }
+                g.setColour (Theme::accent);
+                g.strokePath (line, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::square));
+            }
+        }
         // the time signatures as chips
         std::map<juce::String, int> meters;
         for (auto& r : rows) ++meters[meterText (r)];
@@ -429,8 +557,11 @@ void ImportSummary::paint (juce::Graphics& g)
         std::map<Drums, int> kinds;
         int withDrums = 0, real = 0;
         for (auto& r : rows) { ++kinds[r.drums]; if (r.drums != Drums::off && r.drums != Drums::countIn) ++withDrums; if (isReal (r.drums)) ++real; }
-        auto a = drumsArea.withTrimmedTop (26).reduced (12, 0);
-        auto ringArea = a.removeFromLeft (96).withTrimmedBottom (46).withSizeKeepingCentre (78, 78).toFloat();
+        auto body = drumsArea.withTrimmedTop (26).reduced (12, 0);
+        auto a = body.removeFromTop (92);                       // the ring and its legend
+        auto verdictArea = body.removeFromTop (40);
+        auto looked = body.withTrimmedBottom (6);               // what was looked for
+        auto ringArea = a.removeFromLeft (96).withSizeKeepingCentre (80, 80).toFloat();
         // the ring: a slice per kind, by riffs
         const float total = (float) juce::jmax (1, (int) rows.size());
         float angle = 0;
@@ -452,7 +583,7 @@ void ImportSummary::paint (juce::Graphics& g)
         g.drawText ("REAL", ringArea.translated (0, 10).toNearestInt(), juce::Justification::centred);
         // the legend
         a.removeFromLeft (6);
-        auto legend = a.withTrimmedBottom (46);
+        auto legend = a;
         for (auto k : kOrder)
         {
             if (! kinds.count (k)) continue;
@@ -466,13 +597,13 @@ void ImportSummary::paint (juce::Graphics& g)
             g.drawText (juce::String (n), line, juce::Justification::centredRight);
         }
         // the verdict
-        auto v = drumsArea.withTrimmedTop (drumsArea.getHeight() - 46).reduced (12, 6);
+        auto v = verdictArea.reduced (0, 4);
         juce::String text; juce::Colour c; char kind;
         if (withDrums == 0) { text = "InstantDrummer was off in this song, so the Virtual Drummer is too."; c = Theme::muted; kind = 'i'; }
         else if (real == withDrums)
         {
             text = "These are the drums InstantDrummer played, transcribed from "
-                 + juce::String (kinds.count (Drums::stems) ? "its drum stems." : im.usedExport ? "the song's export." : "the song's bounce.");
+                 + (kinds.count (Drums::stems) ? juce::String ("its drum stems.") : im.usedExport ? "the song's export, " + im.songExport.getFileName() + "." : juce::String ("the song's bounce."));
             c = juce::Colour (0xff57e36c); kind = 'v';
         }
         else
@@ -487,6 +618,39 @@ void ImportSummary::paint (juce::Graphics& g)
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (12.0f));
         g.drawFittedText (text, v, juce::Justification::centredLeft, 2, 1.0f);
+
+        // what RiffForge looked for, best first: found (a tick) or not (a dash)
+        g.setColour (Theme::line); g.fillRect (looked.removeFromTop (1));
+        looked.removeFromTop (4);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.14f));
+        g.drawText ("LOOKED FOR", looked.removeFromTop (16), juce::Justification::centredLeft);
+        const int stems = kinds.count (Drums::stems) ? kinds[Drums::stems] : 0;
+        juce::String exportText;
+        bool exportFound = im.songExport != juce::File() && im.usedExport;
+        if (! im.bounceRiff.isEmpty()) exportText = "Song's export: not needed (the bounce has the drums)";
+        else if (exportFound) exportText = "Song's export: " + im.songExport.getFileName();
+        else if (! im.exportsTried.isEmpty()) exportText = "Song's export: " + im.exportsTried.joinIntoString (", ") + (im.exportsTried.size() == 1 ? " isn't" : " aren't") + " this song";
+        else exportText = "Song's export: none next to the song";
+        const std::array<std::pair<bool, juce::String>, 3> items {{
+            { stems > 0, stems > 0 ? "Drum stems (Layers folder): used for " + plural (stems, "riff", "riffs")
+                                    : im.layersFolder ? juce::String ("Drum stems: a Layers folder, but no drums in it for these riffs")
+                                                      : juce::String ("Drum stems: no Layers folder next to the song") },
+            { im.bounceRiff.isNotEmpty(), im.bounceRiff.isNotEmpty() ? "Bounce in the song (Mix To Riff): found, " + im.bounceRiff
+                                                                     : juce::String ("Bounce in the song (Mix To Riff): not found") },
+            { exportFound, exportText } }};
+        for (auto& [found, t] : items)
+        {
+            auto line = looked.removeFromTop (17);
+            const auto c = found ? juce::Colour (0xff57e36c) : juce::Colour (0xff6a6d7e);
+            auto dot = line.removeFromLeft (14).withSizeKeepingCentre (12, 12).toFloat();
+            if (found) icon (g, dot, c, 'v');
+            else { g.setColour (c); g.drawEllipse (dot.reduced (0.5f), 1.2f); g.fillRect (dot.withSizeKeepingCentre (6, 1.5f)); }
+            line.removeFromLeft (6);
+            g.setColour (found ? Theme::text : Theme::muted);
+            g.setFont (juce::FontOptions (11.5f));
+            g.drawText (t, line, juce::Justification::centredLeft, true);
+        }
     }
 
     // ---- the riffs
@@ -511,10 +675,4 @@ void ImportSummary::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.14f));
         g.drawText ("GOOD TO KNOW", h, juce::Justification::centredLeft);
     }
-
-    // ---- the RiffWorks file
-    g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("Your RiffWorks file hasn't been changed. Save to keep this as a RiffForge song.",
-                footArea.withY (footArea.getY() - 24).withHeight (22), juce::Justification::centredLeft);
 }

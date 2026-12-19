@@ -4042,6 +4042,26 @@ int main (int argc, char** argv)
                        "import summary: InstantDrummer with no bounce is a stand-in pattern; drums off are off");
                 CHECK (ImportSummary::drumsBadge (RiffWorks::Import::Drums::songExport) == "EXPORT" && ImportSummary::drumsBadge (RiffWorks::Import::Drums::pattern) == "PATTERN",
                        "import summary: drum badges");
+                CHECK (im->bounceRiff.isEmpty() && im->takesTotal >= 3 && im->takesMissing == 0, "import summary: no bounce in the song, every take read");
+                {
+                    using D = RiffWorks::Import::Drums;
+                    RiffWorks::Import g;
+                    auto add = [&g] (D d, const char* meter, double bpm, double rwBpm, int beats)
+                    { RiffWorks::Import::RiffInfo r; r.drums = d; r.rwMeter = meter; r.bpm = bpm; r.rwBpm = rwBpm; r.beats = beats; g.riffInfo.push_back (r); };
+                    g.takesTotal = 10;
+                    add (D::songExport, "4/4", 120, 120, 4); add (D::stems, "4/4", 120, 120, 4);
+                    const auto perfect = g.grade();
+                    CHECK (perfect.percent == 100 && perfect.letter == "A+", "import grade: every take, real drums, exact timing is 100% (A+)");
+                    add (D::pattern, "7/8", 240, 120, 7); add (D::off, "4/4", 120, 120, 4);
+                    g.takesMissing = 2;
+                    const auto gr = g.grade();
+                    // takes 80, drums (1 + 1 + 0.5) / 3 = 83, timing (1 + 1 + 0.9 + 1) / 4 = 98: 0.4*80 + 0.4*83 + 0.2*98 = 85
+                    CHECK (gr.takes == 80 && gr.drums == 83 && gr.timing == 98 && gr.percent == 85 && gr.letter == "B",
+                           "import grade: missing takes, a stand-in pattern and a 7/8 riff (" + juce::String (gr.percent) + "% " + gr.letter + ")");
+                    RiffWorks::Import none; none.takesTotal = 4;
+                    RiffWorks::Import::RiffInfo off; off.drums = D::off; none.riffInfo.push_back (off);
+                    CHECK (none.grade().drums == 100, "import grade: a song with InstantDrummer off loses nothing for its drums");
+                }
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");
                 // (the whole song may be turned down for headroom, so volumes are checked against each other)

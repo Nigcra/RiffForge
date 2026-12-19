@@ -2342,7 +2342,10 @@ std::unique_ptr<juce::Component> MainComponent::importSummaryForTesting()
 // drums came from and every riff, then the AI choices and what to do next.
 void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im, const juce::File& songFile)
 {
-    auto* summary = new ImportSummary (*im, st.project.name, offersExport (*im) && songFile.hasFileExtension ("rws"), st.props.getUserSettings());
+    // (as tall as the screen has room for, less the window's title bar; past that it scrolls)
+    const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+    const int room = display != nullptr ? display->userArea.getHeight() - 60 : 0;
+    auto* summary = new ImportSummary (*im, st.project.name, offersExport (*im) && songFile.hasFileExtension ("rws"), st.props.getUserSettings(), room);
     summary->setLookAndFeel (&getLookAndFeel());
     summary->onDone = [sp = juce::Component::SafePointer<MainComponent> (this), im, songFile] (int r, bool aiDrums, bool aiBass)
     {
@@ -2350,6 +2353,7 @@ void MainComponent::showImportNotes (std::shared_ptr<const RiffWorks::Import> im
         {
             if (! sp) return;
             if (r == 2) { sp->chooseSongExport (songFile); return; }   // (imported again with the export, and asked again)
+            if (r == 4) { sp->cancelImport(); return; }
             if (r == 3)
             {
                 const auto f = RiffWorks::saveLog (*im, songFile, currentAppVersion());
@@ -2407,6 +2411,18 @@ void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> t
             if (then) then();
         });
     });
+}
+
+// "Cancel import": nothing of it is kept (the RiffWorks file was never changed), and the start window comes back
+void MainComponent::cancelImport()
+{
+    engine.stop();
+    loadProject (Project::createDefault(), {});
+    st.dirty = false;
+    updateTitle();
+    Recovery::clear();   // (no copy of the import to offer next time)
+    st.say ("Import cancelled");
+    showStartWindow (true);   // (a fresh song is open, as at launch)
 }
 
 void MainComponent::chooseSongExport (const juce::File& songFile)

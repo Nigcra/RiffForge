@@ -111,6 +111,7 @@ private:
     void cmdOpenRiffWorksSong();
     void importRiffWorksFolder (const juce::File& folder);
     void showImportNotes (std::shared_ptr<const RiffWorks::Import>, const juce::File& songFile);
+    void cancelImport();
 public:
     // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
     bool importRiffWorksForTesting (const juce::File&);

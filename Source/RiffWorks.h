@@ -59,6 +59,16 @@ namespace RiffWorks
             juce::String pattern;                // the RiffForge pattern it plays (Drums::pattern)
         };
         std::vector<RiffInfo> riffInfo;
+        // What was looked for to get InstantDrummer's real drums (the summary's Drums section)
+        juce::String bounceRiff;           // the Mix To Riff bounce of the whole song in the file, if any
+        juce::StringArray exportsTried;    // audio files next to the song that could have been its export
+        bool layersFolder = false;         // a Layers folder (RiffWorks' layer export) next to the song
+        int takesTotal = 0, takesMissing = 0;   // takes in the song, and ones missing or unreadable
+        int tempoRounded = 0;              // riffs whose tempo had to change (outside 40-300 BPM)
+        bool tooManyLayers = false;
+        // How well it came across, out of 100: the takes (40), the drums (40) and the timing (20).
+        struct Grade { int percent = 100, takes = 100, drums = 100, timing = 100; juce::String letter; };
+        Grade grade() const;
         std::vector<std::pair<juce::String, double>> songMap;   // the arrangement: riff id and seconds, block by block
         // Everything the import read and decided, for a bug report (settings and file names only,
         // no audio). Saved with saveLog when asked.
