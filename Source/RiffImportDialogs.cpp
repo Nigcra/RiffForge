@@ -38,7 +38,7 @@ void songPage (juce::Graphics& g, juce::Rectangle<float> r, const std::vector<ju
     g.fillPath (corner);
     // the arrangement
     auto strip = r.reduced (r.getWidth() * 0.12f, 0).withHeight (r.getHeight() * 0.2f).withCentre ({ r.getCentreX(), r.getY() + r.getHeight() * 0.62f });
-    const float w = strip.getWidth() / (float) juce::jmax<size_t> (1, blocks.size());
+    const float w = strip.getWidth() / (float) juce::jmax (1, (int) blocks.size());   // (int: jmax on size_t trips JUCE's SIMD overloads on macOS)
     for (size_t i = 0; i < blocks.size(); ++i)
     {
         g.setColour (blocks[i]);
