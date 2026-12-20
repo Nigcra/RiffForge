@@ -12,7 +12,7 @@ bool History::State::sameAs (const State& o) const
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
     return song == o.song && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
-        && drumRoomLevel == o.drumRoomLevel && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
+        && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
 
@@ -24,7 +24,7 @@ void History::State::applyTo (Project& p) const
     p.riffs = std::move (rs);
     p.song = song;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
-    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel;
+    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
     p.bpm = bpm; p.beatsPerBar = beatsPerBar;
 }
@@ -45,7 +45,7 @@ History::State History::capture (AppState& st) const
     }
     s.song = p.song;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
-    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel;
+    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
     s.bpm = p.bpm; s.beatsPerBar = p.beatsPerBar;
     s.plugins = st.engine.pluginChain();
@@ -181,6 +181,18 @@ void History::markSaved (AppState& st)
 bool History::atSaved (const AppState& st) const { return base.serial == savedSerial && savedSettings == settingsOf (st.project); }
 
 // ---------------------------------------------------------------- what changed, in words
+// "FX Lead: Reverb on", "FX Lead: Delay" (a knob), or just the strip's name
+static juce::String fxStep (const juce::String& strip, const FxStrip& a, const FxStrip& b)
+{
+    for (auto& id : FxStrip::slotIds())
+        if (a.isOn (id) != b.isOn (id)) return strip + ": " + FxStrip::slotName (id) + (b.isOn (id) ? " on" : " off");
+    const juce::String ids[] = { "filter", "drive", "eq", "comp", "mod", "delay", "reverb" };
+    const bool same[] = { a.filter == b.filter, a.drive == b.drive, a.eq == b.eq, a.comp == b.comp, a.mod == b.mod, a.delay == b.delay, a.reverb == b.reverb };
+    int changed = 0, at = 0;
+    for (int i = 0; i < 7; ++i) if (! same[i]) { ++changed; at = i; }
+    return changed == 1 ? strip + ": " + FxStrip::slotName (ids[at]) : strip;
+}
+
 History::What History::describeRiff (const Riff& a, const Riff& b)
 {
     const auto in = " in " + b.name;
@@ -237,6 +249,15 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
         return what (a.bass.enabled != b.bass.enabled ? juce::String (b.bass.enabled ? "Bass on" : "Bass off") + in : "Bass settings" + in);
     }
     if (! (a.rack == b.rack)) return what ("Tone of " + b.name, true);
+    // ---- FX (2.4.4)
+    if (! (a.fx == b.fx) || a.fxDrumsBass != b.fxDrumsBass) return what (fxStep ("Riff FX of " + b.name, a.fx, b.fx), true);
+    {
+        int changed = 0, at = 0;
+        for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)
+            if (! (a.mix[i].fx == b.mix[i].fx)) { ++changed; at = (int) i; }
+        if (changed == 1) return what (fxStep ("FX " + b.names[(size_t) at], a.mix[(size_t) at].fx, b.mix[(size_t) at].fx), true);
+        if (changed > 1) return what ("Layer FX" + in);
+    }
 
     // ---- the mix
     struct Moved { juce::String label; bool run; };
@@ -323,6 +344,7 @@ History::What History::describe (const State& a, const State& b)
     if (a.bassInstrument != b.bassInstrument) return { "Bass " + b.bassInstrument, {} };
     if (a.drumRoom != b.drumRoom) return { "Drum room", {} };
     if (a.drumRoomLevel != b.drumRoomLevel) return { "Drum room level", {}, true };
+    if (! (a.songFx == b.songFx)) return { fxStep ("Song FX", a.songFx, b.songFx), {}, true };
     if (! (a.drumNotes == b.drumNotes) || a.drumMidiChannel != b.drumMidiChannel) return { "Drum plugin notes", {} };
     return { "Edit the song", {} };
 }

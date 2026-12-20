@@ -167,7 +167,7 @@ private:
 
     // ---- SONG section
     RoundButton bRewind { RoundButton::rewind }, bSongStop { RoundButton::stop, Theme::lcd }, bSongPlay { RoundButton::play }, bForward { RoundButton::forward };
-    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" };
+    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bSongFx { "SONG FX" };
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;
     VUMeter vuL { "L" }, vuR { "R" };

@@ -9,7 +9,7 @@
 class LanesComponent : public juce::Component
 {
 public:
-    static constexpr int headW = 420;
+    static constexpr int headW = 452;   // (2.4.4: room for the FX button)
     static int rowH() { return Theme::soft() ? 60 : 50; }   // (Bloom in the Window's waveforms are a little taller)
     explicit LanesComponent (AppState&);
     void rebuild();
@@ -36,6 +36,7 @@ private:
     AppState& st;
     juce::OwnedArray<juce::Component> rows;
     juce::TextButton addLayerBtn { "+ ADD LAYER" };
+    juce::TextButton riffFxBtn;   // 2.4.4: RIFF FX
     Overlay overlay;
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;

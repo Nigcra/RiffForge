@@ -31,6 +31,7 @@ public:
         std::vector<SongBlock> song;
         juce::String drumKit, bassInstrument, drumRoom;
         float drumRoomLevel = 0;
+        FxStrip songFx;
         KitLaneMap drumNotes;
         int drumMidiChannel = 1;
         double bpm = 120;                   // what new riffs start from (moves with a riff's own)

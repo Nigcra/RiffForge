@@ -9,6 +9,7 @@
 #include "DrumRoom.h"
 #include "AmpRack.h"
 #include "Bass.h"
+#include "FxProcessor.h"
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
 struct RiffSnap
@@ -26,6 +27,9 @@ struct RiffSnap
     BassPart bass;                     // the Virtual Bassist's part
     float bassGain = 0.0f;
     RackSettings rack;                 // this riff's guitar tone
+    std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
+    FxStrip fx;                        // the riff's FX...
+    bool fxDrumsBass = true;           // ...on the drums and bass too
 };
 
 struct Snapshot
@@ -41,6 +45,8 @@ struct Snapshot
     int drumChannel = 1;
     std::vector<RiffSnap> riffs;
     std::vector<int> song;   // riff indices, repeats expanded
+    FxStrip songFx;          // 2.4.4: on everything (not on stems)
+    int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)
     int indexOf (const juce::String& id) const
     {
         for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].id == id) return (int) i;
@@ -76,8 +82,23 @@ public:
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
+        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
+        const juce::ScopedLock sl (fxLock);
+        fxSr = sr;
+        if (riffFx == nullptr) { riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>(); }
+        riffFx->prepare (sr, busSize); songFx->prepare (sr, busSize);
+        for (auto& p : layerFxOwned) if (p != nullptr) p->prepare (sr, busSize);
     }
-    void reset() { drums.reset(); room.reset(); bassReset = true; }
+    void reset()
+    {
+        drums.reset(); room.reset(); bassReset = true;
+        // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
+        if (riffFx != nullptr) { riffFx->idle(); songFx->idle(); }
+        for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
+    }
+    // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
+    // them is played (it allocates).
+    void ensureLayerFx (int layers);
     // The room the drummer plays in (set from the message thread: room.setRoom).
     DrumRoom room;
     // Adds n samples of playback into L/R and advances the transport.
@@ -121,6 +142,16 @@ private:
     float lastBassGain = 0.0f;
     void renderBass (const Snapshot&, const RiffSnap*, const Transport&, float* L, float* R, int n);
     float* blockL = nullptr; float* blockR = nullptr;
+    // 2.4.4 FX: the layers, the bass and a scratch pair get their own buses; clicks go straight out
+    std::vector<float> layL, layR, basL, basR, tmpL, tmpR;
+    float* outL = nullptr; float* outR = nullptr;
+    int blockRiff = -1;   // the riff this block's riff FX come from (the first one in it)
+    std::array<std::atomic<FxProcessor*>, kMaxLayers> layerFx {};
+    std::array<bool, kMaxLayers> fxUsed {};
+    std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
+    std::unique_ptr<FxProcessor> riffFx, songFx;
+    juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
+    double fxSr = 0;
     bool useBus = false;
     DrumSynth drums;
 };

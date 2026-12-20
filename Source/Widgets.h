@@ -114,7 +114,7 @@ namespace Theme
     inline juce::String label (const juce::String& t, bool everyWord = false)
     {
         if (! soft() || t.length() < 2 || t != t.toUpperCase() || t == t.toLowerCase()) return t;
-        static const juce::StringArray keep { "AI", "ASIO", "AU", "BPM", "CC", "CPU", "DI", "EQ", "FLAC", "GB", "IR", "KB", "LFO", "MB", "MIDI", "MP3", "NAM", "NAM2",
+        static const juce::StringArray keep { "AI", "ASIO", "AU", "BPM", "CC", "CPU", "DI", "EQ", "FLAC", "FX", "GB", "IR", "KB", "LFO", "MB", "MIDI", "MP3", "NAM", "NAM2",
                                               "OK", "SFZ", "TONE3000", "USB", "VST3", "WAV" };
         juce::String out, word;
         bool capital = ! juce::CharacterFunctions::isDigit (t[0]);   // "1 BAR COUNT-IN" is "1 bar count-in"

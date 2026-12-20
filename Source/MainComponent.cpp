@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "FxEditor.h"
 #include "AudioImport.h"
 #include "Folders.h"
 #include "CompEditor.h"
@@ -299,12 +300,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
+    bSongFx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::song, {}, -1, bSongFx); };
+    FxStripEditor::styleButton (bSongFx, st.project.songFx, "Song FX");
     bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
     bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
-    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix,
+    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bSongFx,
                                                              &timeline, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
@@ -633,6 +636,7 @@ void MainComponent::applyRefresh (int f)
 {
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
+    FxStripEditor::styleButton (bSongFx, p.songFx, "Song FX");
     if (f & R_RIFFS) f |= R_AMP;             // the effects panel edits the shown riff's settings directly
     if (f & R_TRANSPORT)
     {
@@ -771,8 +775,8 @@ void MainComponent::resized()
         auto fb = fileBox.reduced (6, 4);
         {
             // their widths, scaled down together when the window is narrow
-            const std::array<std::pair<juce::TextButton*, int>, 6> row { { { &bNew, 56 }, { &bRecents, 80 }, { &bOpen, 60 }, { &bSave, 56 }, { &bSaveAs, 84 }, { &bMix, 84 } } };
-            const int gap = 6, wanted = 56 + 80 + 60 + 56 + 84 + 84 + gap * 5;
+            const std::array<std::pair<juce::TextButton*, int>, 7> row { { { &bNew, 56 }, { &bRecents, 80 }, { &bOpen, 60 }, { &bSave, 56 }, { &bSaveAs, 84 }, { &bMix, 84 }, { &bSongFx, 76 } } };
+            const int gap = 6, wanted = 56 + 80 + 60 + 56 + 84 + 84 + 76 + gap * 6;
             const float k = juce::jmin (1.0f, (float) fb.getWidth() / (float) wanted);
             for (auto& [b, w] : row) { b->setBounds (fb.removeFromLeft (juce::roundToInt (w * k))); fb.removeFromLeft (juce::roundToInt (gap * k)); }
         }

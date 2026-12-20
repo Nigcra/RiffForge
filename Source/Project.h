@@ -6,6 +6,7 @@
 #include <JuceHeader.h>
 #include <set>
 #include "AmpRack.h"
+#include "FxStrip.h"
 #include "SfzKit.h"
 
 constexpr int kMaxLayers = 99;   // layers per riff (2.4.0; was 16 for the whole song)
@@ -64,6 +65,7 @@ struct LayerMix
     juce::String icon;   // its instrument (LayerIcons.h); empty: the one its name suggests. Kept here so it goes wherever the layer does.
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
+    FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
     bool operator== (const LayerMix&) const = default;
 };
 
@@ -89,6 +91,8 @@ struct Riff
     float bassVolume = 0.8f;           // its lane in this riff
     bool bassMute = false, bassSolo = false;
     RackSettings rack;                 // AMP RACK: the guitar tone for this riff
+    FxStrip fx;                        // 2.4.4: Riff FX, on the riff's mix
+    bool fxDrumsBass = true;           // ...with the drums and bass in it too (else just the layers)
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
     bool operator== (const Riff&) const = default;
 };
@@ -166,6 +170,7 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
+    FxStrip songFx;                       // 2.4.4: Song FX, on everything that plays, before the master limiter
     std::map<juce::String, Take> takes;
     int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
@@ -197,6 +202,8 @@ struct Project
     // MIX TO ALL RIFFS: each of `to`'s layers gets the mix of `from`'s layer with the same name (the
     // second "Rhythm" the second's); layers `from` doesn't have keep theirs. Icons stay as they are.
     static void copyMixByName (const Riff& from, Riff& to);
+    // Layer FX: `from`'s layer's FX onto every layer of `to` with that name. Returns how many got them.
+    static int copyFxByName (const Riff& from, int layer, Riff& to);
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;
     juce::int64 audioBytes() const;   // the takes (and their dry guitars) in memory

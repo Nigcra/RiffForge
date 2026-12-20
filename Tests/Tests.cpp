@@ -19,6 +19,7 @@
 #include "NamAmp.h"
 #include "ToneLibrary.h"
 #include "AudioImport.h"
+#include "FxProcessor.h"
 #include "velociloops.h"
 #include "Tone3000.h"
 #include "DrumPatterns.h"
@@ -2988,6 +2989,184 @@ int main (int argc, char** argv)
         tmp.deleteRecursively();
     }
 
+
+    // ---- 2.4.4: FX strips (layer, riff and song)
+    {
+        const double sr = 44100;
+        auto sine = [sr] (juce::AudioBuffer<float>& b, double hz, float level)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, level * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr));
+        };
+        auto rmsOf = [] (const juce::AudioBuffer<float>& b, int from, int len)
+        {
+            double e = 0; len = juce::jmin (len, b.getNumSamples() - from);
+            for (int i = from; i < from + len; ++i) e += (double) b.getSample (0, i) * b.getSample (0, i);
+            return std::sqrt (e / juce::jmax (1, len));
+        };
+        auto finite = [] (const juce::AudioBuffer<float>& b)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c) for (int i = 0; i < b.getNumSamples(); ++i) if (! std::isfinite (b.getSample (c, i))) return false;
+            return true;
+        };
+        auto run = [sr] (FxProcessor& p, const FxStrip& fx, juce::AudioBuffer<float>& b, double bpm = 120)
+        {
+            for (int at = 0; at < b.getNumSamples(); at += 512)
+            {
+                const int n = juce::jmin (512, b.getNumSamples() - at);
+                p.process (fx, b.getWritePointer (0, at), b.getWritePointer (1, at), n, bpm);
+            }
+            juce::ignoreUnused (sr);
+        };
+        // the settings
+        FxStrip f;
+        CHECK (! f.active() && f.summary().isEmpty() && f.toVar().getDynamicObject()->getProperties().size() == 0, "fx: a new strip is all off, and saves as nothing");
+        f.reverb.on = true; f.reverb.mix = 40; f.delay.on = true; f.delay.sync = "1/8"; f.filter.type = "high";
+        const auto back = FxStrip::fromVar (juce::JSON::parse (juce::JSON::toString (f.toVar())));
+        CHECK (back == f && back.active() && back.numOn() == 2 && back.summary() == "Delay, Reverb", "fx: saved and read back the same (" + back.summary() + ")");
+        CHECK (std::abs (FxStrip::delayMs (f.delay, 120) - 250.0f) < 0.01f && std::abs (FxStrip::delayMs ({ true, 300, "off" }, 120) - 300.0f) < 0.01f,
+               "fx: a delay in time with the riff (an eighth at 120 BPM is 250 ms)");
+        {
+            auto bad = juce::JSON::parse (R"({"eq":{"on":true,"low":99,"midFreq":-5},"mod":{"type":"warp"},"delay":{"feedback":500}})");
+            const auto g = FxStrip::fromVar (bad);
+            CHECK (g.eq.on && g.eq.low == 15 && g.eq.midFreq == 200 && g.mod.type == "chorus" && g.delay.feedback == 95, "fx: values from a file are kept in range");
+        }
+
+        FxProcessor p; p.prepare (sr, 512);
+        // nothing on: untouched
+        {
+            juce::AudioBuffer<float> a (2, 4096), b (2, 4096); sine (a, 440, 0.5f); b.makeCopyOf (a);
+            run (p, FxStrip(), b);
+            bool same = true; for (int i = 0; i < 4096; ++i) same = same && a.getSample (0, i) == b.getSample (0, i);
+            CHECK (same, "fx: a strip with nothing on leaves the sound as it is");
+        }
+        // filter: a low-pass at 500 Hz keeps 100 Hz and cuts 8 kHz
+        {
+            FxStrip x; x.filter.on = true; x.filter.cutoff = 500; x.filter.resonance = 0;
+            juce::AudioBuffer<float> lo (2, 8192), hi (2, 8192); sine (lo, 100, 0.5f); sine (hi, 8000, 0.5f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, hi);
+            CHECK (rmsOf (lo, 4096, 4096) > 0.3 && rmsOf (hi, 4096, 4096) < 0.01, "fx: the low-pass filter passes the lows and cuts the highs");
+            x.filter.type = "high"; sine (lo, 100, 0.5f); p.reset(); run (p, x, lo);
+            CHECK (rmsOf (lo, 4096, 4096) < 0.05, "fx: the high-pass filter cuts the lows");
+        }
+        // EQ: +12 dB on the lows raises 60 Hz by about 12 dB and leaves 2 kHz alone
+        {
+            FxStrip x; x.eq.on = true; x.eq.low = 12;
+            juce::AudioBuffer<float> lo (2, 16384), mid (2, 16384); sine (lo, 60, 0.05f); sine (mid, 2000, 0.05f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, mid);
+            const double gLo = juce::Decibels::gainToDecibels (rmsOf (lo, 8192, 8192) / (0.05 / std::sqrt (2.0)));
+            const double gMid = juce::Decibels::gainToDecibels (rmsOf (mid, 8192, 8192) / (0.05 / std::sqrt (2.0)));
+            CHECK (gLo > 10.5 && gLo < 12.5 && std::abs (gMid) < 1.0, "fx: the EQ's low shelf boosts the lows (" + juce::String (gLo, 1) + " dB) and not the mids (" + juce::String (gMid, 1) + " dB)");
+        }
+        // compressor: a loud sine is brought down, a quiet one is left
+        {
+            FxStrip x; x.comp.on = true; x.comp.threshold = -20; x.comp.ratio = 10;
+            juce::AudioBuffer<float> loud (2, 22050), quiet (2, 22050); sine (loud, 200, 0.9f); sine (quiet, 200, 0.02f);
+            p.reset(); run (p, x, loud); p.reset(); run (p, x, quiet);
+            CHECK (rmsOf (loud, 11025, 11025) < 0.25 && std::abs (rmsOf (quiet, 11025, 11025) - 0.02 / std::sqrt (2.0)) < 0.002, "fx: the compressor turns loud parts down and leaves quiet ones");
+        }
+        // delay: an impulse comes back after 250 ms (an eighth at 120 BPM), and again quieter
+        {
+            FxStrip x; x.delay.on = true; x.delay.sync = "1/8"; x.delay.feedback = 50; x.delay.mix = 100;
+            juce::AudioBuffer<float> b (2, 44100); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b, 120);
+            const float e1 = b.getMagnitude (0, 11000, 200), e2 = b.getMagnitude (0, 22030, 200), between = b.getMagnitude (0, 2000, 8000);
+            CHECK (e1 > 0.2f && e2 > 0.05f && e2 < e1 && between < 1e-4f, "fx: the delay repeats on the beat, each repeat quieter");
+            // switched off and on again: nothing left over from before
+            juce::AudioBuffer<float> z (2, 22050); z.clear();
+            run (p, FxStrip(), z); run (p, x, z, 120);
+            CHECK (z.getMagnitude (0, z.getNumSamples()) < 1e-6f, "fx: a slot switched on again starts clean");
+        }
+        // reverb: a tail after an impulse; ping-pong delay: the first echo on the left, the next on the right
+        {
+            FxStrip x; x.reverb.on = true; x.reverb.mix = 50;
+            juce::AudioBuffer<float> b (2, 44100); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b);
+            CHECK (rmsOf (b, 4410, 8820) > 1e-4, "fx: the reverb rings on after the sound");
+            FxStrip y; y.delay.on = true; y.delay.time = 100; y.delay.pingPong = true; y.delay.feedback = 60; y.delay.mix = 100;
+            juce::AudioBuffer<float> c (2, 22050); c.clear(); c.setSample (0, 0, 1.0f); c.setSample (1, 0, 1.0f);
+            p.reset(); run (p, y, c);
+            CHECK (c.getMagnitude (0, 4400, 200) > 0.2f && c.getMagnitude (1, 4400, 200) < 1e-3f && c.getMagnitude (1, 8810, 200) > 0.1f,
+                   "fx: ping-pong echoes go left, then right");
+        }
+        // everything on, loud noise: no blow-ups, nothing that isn't a number
+        {
+            FxStrip x;
+            for (auto& id : FxStrip::slotIds()) x.setOn (id, true);
+            x.drive.amount = 10; x.filter.resonance = 10; x.delay.feedback = 95; x.comp.makeup = 24;
+            juce::Random rnd (7);
+            bool ok = true;
+            for (auto type : { "soft", "hard", "fuzz", "crush" })
+                for (auto mt : { "chorus", "flanger", "tremolo", "vibrato" })
+                {
+                    x.drive.type = type; x.mod.type = mt;
+                    juce::AudioBuffer<float> b (2, 22050);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, rnd.nextFloat() * 2 - 1);
+                    p.reset(); run (p, x, b);
+                    ok = ok && finite (b) && b.getMagnitude (0, b.getNumSamples()) < 200.0f;   // (+24 dB makeup on a resonant filter is loud: but it doesn't run away)
+                }
+            CHECK (ok, "fx: every slot on, flat out, on loud noise: stays finite and bounded");
+        }
+        // ---- in the song: a riff with one layer (a click at the start)
+        Project song;
+        Riff r = song.makeRiff ("Verse");
+        r.bpm = 120; r.bars = 1; r.beatsPerBar = 4; r.drums.enabled = false; r.bass.enabled = false;
+        r.names = { "Gtr" }; r.takes = { "click" }; r.mix.assign (1, LayerMix()); r.mix[0].volume = 1.0f;
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, (int) sr * 2); a->clear();
+            for (int i = 0; i < 64; ++i) { a->setSample (0, i, 0.5f); a->setSample (1, i, 0.5f); }
+            t.audio = a; song.takes["click"] = t;
+        }
+        song.riffs.push_back (r); song.song = { { r.id, 1 } };
+        juce::AudioBuffer<float> plain, layerFx, riffFx, songFx, stem;
+        renderOffline (song, song.songSegments(), -1, sr, plain);
+        song.riffs[0].mix[0].fx.delay = { true, 250, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, layerFx);
+        CHECK (plain.getMagnitude (0, 11000, 300) < 1e-4f && layerFx.getMagnitude (0, 11000, 300) > 0.05f, "fx: a layer's FX are heard in the song (its echo)");
+        // the riff's FX: on the whole riff; the song's FX: in the mix, not in stems
+        song.riffs[0].mix[0].fx = {};
+        song.riffs[0].fx.delay = { true, 500, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, riffFx);
+        CHECK (riffFx.getMagnitude (0, 22000, 300) > 0.05f && riffFx.getMagnitude (0, 11000, 300) < 1e-4f, "fx: the riff's FX are heard on its layers");
+        song.riffs[0].fx = {};
+        song.songFx.delay = { true, 750, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, songFx);
+        renderOffline (song, song.songSegments(), 0, sr, stem);
+        CHECK (songFx.getMagnitude (0, 33000, 300) > 0.05f && stem.getMagnitude (0, 33000, 300) < 1e-4f, "fx: the song's FX are in the mix but not in a stem");
+        // drums and bass through the riff's FX, or not: a low-pass on the riff takes the hi-hats with it
+        {
+            Project d = song; d.songFx = {};
+            auto& dr = d.riffs[0];
+            dr.drums = song.makeRiff ("x").drums; dr.drums.enabled = true; dr.mix[0].mute = true;
+            juce::AudioBuffer<float> without, through, layersOnly;
+            renderOffline (d, d.songSegments(), -1, sr, without);
+            dr.fx.filter = { true, "low", 150, 0 };
+            renderOffline (d, d.songSegments(), -1, sr, through);
+            dr.fxDrumsBass = false;
+            renderOffline (d, d.songSegments(), -1, sr, layersOnly);
+            auto bright = [] (const juce::AudioBuffer<float>& b) { double e = 0; for (int i = 1; i < b.getNumSamples(); ++i) { const double v = b.getSample (0, i) - b.getSample (0, i - 1); e += v * v; } return e; };
+            CHECK (bright (without) > 0 && bright (through) < bright (without) * 0.05 && std::abs (bright (layersOnly) - bright (without)) < bright (without) * 0.01,
+                   "fx: the riff's FX take in the drums when that's on, and leave them when it's off");
+        }
+        // saved with the song and read back; MIX TO ALL RIFFS leaves FX, COPY TO ALL RIFFS copies them
+        {
+            Project q = song;
+            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrumsBass = false;
+            Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr", "Lead" }; other.takes = { "", "" }; other.mix.assign (2, LayerMix());
+            q.riffs.push_back (other);
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fx_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrumsBass
+                   && loaded.songFx == q.songFx && ! loaded.riffs[1].mix[0].fx.active(), "fx: layer, riff and song FX are saved with the song " + err);
+            Project::copyMixByName (q.riffs[0], q.riffs[1]);
+            CHECK (! q.riffs[1].mix[0].fx.active(), "fx: MIX TO ALL RIFFS doesn't copy FX");
+            CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
+                   "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
+        }
+    }
 
     // ---- 2.4.3: REX loops (VelociLoops): read, played at any tempo; damaged files refused
     {

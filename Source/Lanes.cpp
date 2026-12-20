@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "FxEditor.h"
 #include "AudioImport.h"
 #include "Folders.h"
 #include "Lanes.h"
@@ -280,6 +281,9 @@ struct TrackRow : RowBase
         so.setToggleState (mx.solo, juce::dontSendNotification);
         m.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.mute = ! x.mute; st.changed (R_EDITOR); };
         so.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.solo = ! x.solo; st.changed (R_EDITOR); };
+        miniButton (fx, "FX", "");
+        FxStripEditor::styleButton (fx, mx.fx, "Layer FX");
+        fx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::layer, st.selRiff, index, fx); };
         for (auto* sl : { &vol, &pan })
         {
             sl->setSliderStyle (juce::Slider::LinearHorizontal);
@@ -320,7 +324,7 @@ struct TrackRow : RowBase
             lbl->setBorderSize ({});
         }
         panL.setText ("L", juce::dontSendNotification); panR.setText ("R", juce::dontSendNotification);
-        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
         addChildComponent (clear);
         const auto& rm = st.riff().mix;
         const bool anySolo = st.riff().drumSolo || std::any_of (rm.begin(), rm.end(), [] (auto& x) { return x.solo; });
@@ -333,7 +337,8 @@ struct TrackRow : RowBase
         icon.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28)); r.removeFromLeft (2);
         name.setBounds (r.removeFromLeft (84).expanded (0, 2)); r.removeFromLeft (4);
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
+        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
+        fx.setBounds (r.removeFromLeft (30)); r.removeFromLeft (6);
         del.setBounds (r.removeFromRight (22).withSizeKeepingCentre (22, 22)); r.removeFromRight (8);
         vol.setBounds (r.removeFromLeft (64)); r.removeFromLeft (10);
         panL.setBounds (r.removeFromLeft (10));
@@ -486,7 +491,7 @@ struct TrackRow : RowBase
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     LayerIconButton icon;
-    juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
+    juce::TextButton arm, m, so, fx, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
 };
 }
 
@@ -606,6 +611,9 @@ LanesComponent::LanesComponent (AppState& s) : st (s)
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
+    riffFxBtn.setButtonText ("RIFF FX");
+    riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
+    addAndMakeVisible (riffFxBtn);
     overlay.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (overlay);
     overlay.setAlwaysOnTop (true);
@@ -643,6 +651,7 @@ void LanesComponent::rebuild()
     addAndMakeVisible (rows.add (new BassRow (st)));
     for (int i = 0; i < st.riff().numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
     addLayerBtn.setEnabled (st.riff().numLayers() < kMaxLayers);
+    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "Riff FX");
     overlay.toFront (false);
     resized();
 }
@@ -660,7 +669,7 @@ void LanesComponent::paint (juce::Graphics& g)
     g.setColour (Theme::muted);
     g.setFont (Skin::font (13.0f));
     g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
-                addLayerBtn.getBounds().withX (addLayerBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
+                addLayerBtn.getBounds().withX (riffFxBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
 }
 
 void LanesComponent::resized()
@@ -668,5 +677,6 @@ void LanesComponent::resized()
     int y = 0;
     for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
     addLayerBtn.setBounds (12, y + 10, 140, 26);
+    riffFxBtn.setBounds (addLayerBtn.getRight() + 10, y + 10, 96, 26);
     overlay.setBounds (getLocalBounds());
 }
