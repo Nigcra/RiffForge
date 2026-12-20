@@ -30,7 +30,7 @@ void drawBeatGrid (juce::Graphics& g, juce::Rectangle<int> r, int bars, int bpb)
     }
 }
 
-// ---- 11Bloom: recordings, drums and bass lie on the lanes as light cards in their layer's colour
+// ---- Bloom in the Window: recordings, drums and bass lie on the lanes as light cards in their layer's colour
 juce::Colour clipFill (juce::Colour c, float amount = 0.16f) { return Theme::mix (c, Theme::fieldBg, amount); }
 
 // The card, `covered` (0..1) of the lane long, with the beats marked faintly; returns its area.
@@ -280,7 +280,7 @@ struct TrackRow : RowBase
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
         miniButton (del, "X", "Delete this layer (or select it and press Delete)");
-        del.getProperties().set ("flat", true);   // (11Bloom: a plain cross)
+        del.getProperties().set ("flat", true);   // (Bloom in the Window: a plain cross)
         // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)
         if (CompEditor::hasTakes (st, st.selRiff, i))
         {
@@ -456,7 +456,7 @@ struct TrackRow : RowBase
     }
     bool hasClip() const override { return takeId.isNotEmpty() && st.project.takes.count (takeId) > 0; }
 
-    // 11Bloom: the take as round bars, each as tall as the loudest moment it covers. While the riff
+    // Bloom in the Window: the take as round bars, each as tall as the loudest moment it covers. While the riff
     // plays, the part still to come is paler.
     void paintBars (juce::Graphics& g, juce::Rectangle<int> body, const std::vector<std::pair<float, float>>& peaks, double binsPerPx, juce::Colour col, float covered)
     {

@@ -30,7 +30,7 @@
 static juce::String currentAppVersion();
 
 // ================================================================ monitor button (guitar icon)
-// 11Bloom's MONITOR: a wide tile with a guitar, the name and On / Off.
+// Bloom in the Window's MONITOR: a wide tile with a guitar, the name and On / Off.
 static void paintMonitorTile (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, bool down)
 {
     auto fill = on ? Theme::accent : down ? Theme::bg : over ? Theme::hover : Theme::panel2;
@@ -116,7 +116,7 @@ static constexpr int kNoArm = 999;                     // ARM: NONE
 static constexpr double kDefaultMasterGain = 1.0;
 static constexpr double kOldDefaultMasterGain = 0.5623;
 
-// GLOW is remembered separately for 11Bloom, where it starts off: halos wash out its light greys.
+// GLOW is remembered separately for Bloom in the Window, where it starts off: halos wash out its light greys.
 static juce::String glowKey() { return Theme::soft() ? "glowOnBloom" : "glowOn"; }
 
 static void ledKey (juce::TextButton& b, juce::Colour c = Theme::rec)
@@ -701,7 +701,7 @@ void MainComponent::resized()
 {
     engravings.clear();
     ambient.setSize (getWidth(), getHeight());
-    const bool cards = Theme::soft();   // 11Bloom: the sections are cards with a small gap between them
+    const bool cards = Theme::soft();   // Bloom in the Window: the sections are cards with a small gap between them
     auto r = getLocalBounds().reduced (cards ? 8 : 6);
     const int labelW = cards ? 27 : 24, railH = cards ? 8 : 12;
 

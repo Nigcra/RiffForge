@@ -10,7 +10,7 @@ class LanesComponent : public juce::Component
 {
 public:
     static constexpr int headW = 420;
-    static int rowH() { return Theme::soft() ? 60 : 50; }   // (11Bloom's waveforms are a little taller)
+    static int rowH() { return Theme::soft() ? 60 : 50; }   // (Bloom in the Window's waveforms are a little taller)
     explicit LanesComponent (AppState&);
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it

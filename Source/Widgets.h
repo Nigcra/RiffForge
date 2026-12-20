@@ -19,7 +19,7 @@ namespace Theme
     inline Style style = Style::og;
     inline int version = 0;                    // bumps on every theme change (invalidates caches)
     inline bool modern() { return style != Style::og; }
-    // 11Bloom also has its own shapes: soft flat controls, cards, bar waveforms and bar meters.
+    // Bloom in the Window also has its own shapes: soft flat controls, cards, bar waveforms and bar meters.
     inline bool soft() { return style == Style::bloom; }
     inline bool isLight = false;
     // Snow and Fire animate the window background.
@@ -57,7 +57,7 @@ namespace Theme
             case Style::neonArcade: return "Neon Arcade";
             case Style::night:      return "Night";
             case Style::light:      return "Light";
-            case Style::bloom: return "11Bloom";
+            case Style::bloom: return "Bloom in the Window";
             case Style::cherryBlossom: return "Cherry Blossom";
             case Style::snow:       return "Snow";
             case Style::fire:       return "Fire";
@@ -108,7 +108,7 @@ namespace Theme
     // c laid over an opaque surface, as a solid colour (amount 0..1)
     inline juce::Colour mix (juce::Colour c, juce::Colour surface, float amount) { return surface.withAlpha (1.0f).interpolatedWith (c, amount); }
 
-    // Labels are written in capitals; 11Bloom draws them in sentence case:
+    // Labels are written in capitals; Bloom in the Window draws them in sentence case:
     // "SAVE AS..." as "Save as...", and "AMP RACK" as "Amp Rack" with everyWord (the tabs).
     // Anything that isn't all capitals is left alone, and so is every other theme.
     inline juce::String label (const juce::String& t, bool everyWord = false)
@@ -319,7 +319,7 @@ namespace Theme
 
 namespace Skin
 {
-    // 11Bloom's text: the system's own interface font (Segoe UI on Windows, the usual sans-serif elsewhere).
+    // Bloom in the Window's text: the system's own interface font (Segoe UI on Windows, the usual sans-serif elsewhere).
     // The size is the letters' own (em) size; JUCE heights draw Segoe UI much smaller.
     inline juce::Font ui (float size, bool strong = false)
     {
@@ -329,7 +329,7 @@ namespace Skin
         return juce::FontOptions (size * 1.2f, strong ? juce::Font::bold : juce::Font::plain);
        #endif
     }
-    // Text painted on the flat panels: the usual font, or 11Bloom's
+    // Text painted on the flat panels: the usual font, or Bloom in the Window's
     inline juce::Font font (float size, bool strong = false)
     {
         if (Theme::soft()) return ui (size < 10.0f ? size * 0.92f : juce::jmax (10.5f, size * 0.92f), strong);
@@ -342,7 +342,7 @@ namespace Skin
         return juce::FontOptions (size, juce::Font::bold).withKerningFactor (kerning);
     }
 
-    // 11Bloom's controls: a flat fill, a hairline border and a darker bottom edge.
+    // Bloom in the Window's controls: a flat fill, a hairline border and a darker bottom edge.
     inline void control (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, juce::Colour border, juce::Colour edge, float rad = 4.0f)
     {
         g.setColour (fill); g.fillRoundedRectangle (r, rad);
@@ -420,7 +420,7 @@ namespace Skin
     // Dark strip with vertical engraved lettering at the left of each section.
     inline void sectionLabel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& text)
     {
-        if (r.isEmpty()) return;   // (11Bloom has no strip for MONITOR: its button says so)
+        if (r.isEmpty()) return;   // (Bloom in the Window has no strip for MONITOR: its button says so)
         if (Theme::soft())
         {
             g.setColour (Theme::line); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
@@ -694,7 +694,7 @@ public:
                                  p.contains ("ledColour") ? juce::Colour ((juce::uint32) (juce::int64) p["ledColour"]) : Theme::rec);
     }
 
-    // 11Bloom: flat keys with a darker bottom edge, filled with the accent while they're on. The selected
+    // Bloom in the Window: flat keys with a darker bottom edge, filled with the accent while they're on. The selected
     // tab is a card with a short accent bar, and a "flat" button (a layer's X) only shows under the mouse.
     static void softButton (juce::Graphics& g, juce::Button& b, juce::Rectangle<float> r, bool over, bool down)
     {
@@ -1018,7 +1018,7 @@ public:
         g.setFont (getComboBoxFont (box));
         g.drawFittedText (Theme::label (box.getTextWhenNothingSelected()), label.getBounds().reduced (2, 1), label.getJustificationType(), 1);
     }
-    // 11Bloom: labels in its own font, and not in capitals
+    // Bloom in the Window: labels in its own font, and not in capitals
     void drawLabel (juce::Graphics& g, juce::Label& l) override
     {
         if (! Theme::soft() || l.isBeingEdited()) { LookAndFeel_V4::drawLabel (g, l); return; }
@@ -1100,7 +1100,7 @@ public:
         label.setColour (juce::Label::textColourId, Theme::text.withAlpha (0.9f));
         value.setColour (juce::Label::textColourId, Theme::text.withAlpha (0.65f));
     }
-    bool beside = false;   // 11Bloom: the name and value next to the knob instead of under it
+    bool beside = false;   // Bloom in the Window: the name and value next to the knob instead of under it
     void resized() override
     {
         auto r = getLocalBounds();
@@ -1173,7 +1173,7 @@ public:
     {
         levels.resize ((size_t) channels, 0.0f); holds.resize ((size_t) channels, 0.0f); holdFor.resize ((size_t) channels, 0);
     }
-    juce::String title;   // 11Bloom: a name and the last peak in dB to the left of the bars ("" = just the bars)
+    juce::String title;   // Bloom in the Window: a name and the last peak in dB to the left of the bars ("" = just the bars)
     void push (float peak, int ch = 0)
     {
         const float db = 20.0f * std::log10 (juce::jmax (peak, 1.0e-5f));
@@ -1181,7 +1181,7 @@ public:
         const auto i = (size_t) juce::jlimit (0, nch - 1, ch);
         auto& l = levels[i];
         l = juce::jmax (v, l - 0.035f);
-        // the last peak stays up for 1.5 seconds, then falls back (11Bloom shows it)
+        // the last peak stays up for 1.5 seconds, then falls back (Bloom in the Window shows it)
         if (v >= holds[i]) { holds[i] = v; holdFor[i] = 45; }
         else if (--holdFor[i] < 0) holds[i] = juce::jmax (l, holds[i] - 0.02f);
         limitFor = peak > 0.89f ? 45 * nch : juce::jmax (0, limitFor - 1);   // at the master limiter's ceiling, like the VU meters' lamp
@@ -1218,7 +1218,7 @@ public:
     float level() const { float m = 0; for (auto l : levels) m = juce::jmax (m, l); return m; }   // 0..1
     juce::Colour levelColour() const { const float l = level(); return l > 0.92f ? Theme::rec : l > 0.75f ? juce::Colour (0xfff5c518) : Theme::ok; }
 private:
-    // 11Bloom: fine bars like the layers' waveforms, with the last peak held and a dB scale underneath.
+    // Bloom in the Window: fine bars like the layers' waveforms, with the last peak held and a dB scale underneath.
     void paintBars (juce::Graphics& g)
     {
         auto r = getLocalBounds().toFloat();
@@ -1286,7 +1286,7 @@ struct LoadMeter : LedMeter, juce::SettableTooltipClient
     void paint (juce::Graphics& g) override
     {
         if (! Theme::soft()) { LedMeter::paint (g); return; }
-        // 11Bloom: a percentage and a thin progress bar, so it doesn't look like a sound level
+        // Bloom in the Window: a percentage and a thin progress bar, so it doesn't look like a sound level
         auto r = getLocalBounds().toFloat().withSizeKeepingCentre ((float) getWidth(), 30.0f);
         auto top = r.removeFromTop (19.0f);
         g.setColour (Theme::text); g.setFont (Skin::ui (13.0f, true));
@@ -1378,7 +1378,7 @@ public:
     }
     float level() const { return juce::jmap (vu, -20.0f, 3.0f, 0.0f, 1.0f); }   // 0..1 needle position
 private:
-    // 11Bloom: a plain light dial
+    // Bloom in the Window: a plain light dial
     void paintFlat (juce::Graphics& g, juce::Rectangle<float> r)
     {
         const float d = juce::jmin (r.getWidth(), r.getHeight()), k = d / 104.0f;
