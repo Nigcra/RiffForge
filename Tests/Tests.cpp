@@ -18,6 +18,8 @@
 #include "SampleKit.h"
 #include "NamAmp.h"
 #include "ToneLibrary.h"
+#include "AudioImport.h"
+#include "velociloops.h"
 #include "Tone3000.h"
 #include "DrumPatterns.h"
 #include "DrumRoom.h"
@@ -2928,6 +2930,85 @@ int main (int argc, char** argv)
         tmp.deleteRecursively();
     }
 
+
+    // ---- 2.4.3: REX loops (VelociLoops): read, played at any tempo; damaged files refused
+    {
+        // a loop of our own: 4 slices, one on each beat of a 4/4 bar at 120 BPM, 44.1 kHz stereo;
+        // slice i is a 2000-sample burst at level 0.2 * (i + 1), decoded at the format's default
+        // gain for new files (1000, where 1200 is unity: x 0.8333)
+        juce::MemoryBlock rx2;
+        {
+            VLError e = VL_OK;
+            VLFile f = vl_create_new (2, 44100, 120000, &e);
+            VLFileInfo info {};
+            vl_get_info (f, &info);
+            info.ppq_length = 4 * 15360; info.time_sig_num = 4; info.time_sig_den = 4;
+            info.loop_start = 0; info.loop_end = 4 * 22050;   // (one bar at 120 BPM: slices land on the beats)
+            vl_set_info (f, &info);
+            for (int i = 0; i < 4; ++i)
+            {
+                std::vector<float> l (22050, 0.0f), r (22050, 0.0f);   // (a beat long: the burst, then silence)
+                for (int k = 0; k < 2000; ++k) { const float v = 0.2f * (float) (i + 1) * (k % 40 < 20 ? 1.0f : -1.0f); l[(size_t) k] = v; r[(size_t) k] = v * 0.5f; }
+                vl_add_slice (f, i * 15360, l.data(), r.data(), 22050);
+            }
+            size_t size = 0;
+            vl_save_to_memory (f, nullptr, &size);
+            rx2.setSize (size);
+            vl_save_to_memory (f, rx2.getData(), &size);
+            vl_close (f);
+
+        }
+        juce::String err;
+        auto loop = AudioImport::readLoop (rx2.getData(), rx2.getSize(), err);
+        CHECK (loop != nullptr && loop->slices.size() == 4 && std::abs (loop->bpm - 120.0) < 0.01 && std::abs (loop->lengthQuarters - 4.0) < 0.001
+               && loop->bars() == 1 && loop->sampleRate == 44100, "rex: a REX2 loop is read with its slices, tempo and length (" + err + ")");
+        if (loop != nullptr && loop->slices.size() == 4)
+        {
+            CHECK (std::abs (loop->slices[2].quarters - 2.0) < 0.001 && std::abs (loop->slices[2].audio.getMagnitude (0, 0, 2000) - 0.5f) < 0.02f
+                   && std::abs (loop->slices[2].audio.getMagnitude (1, 0, 2000) - 0.25f) < 0.02f, "rex: slices keep their place, levels and stereo");
+            // played at 60 BPM, the beats are a second apart, with silence between (no stretching)
+            const auto slow = AudioImport::render (*loop, 60.0);
+            bool beatsAt = slow.getNumSamples() == 4 * 44100;
+            for (int b = 0; b < 4; ++b)
+                beatsAt = beatsAt && std::abs (slow.getMagnitude (0, b * 44100, 1500) - 0.5f / 3.0f * (float) (b + 1)) < 0.02f && slow.getMagnitude (0, b * 44100 + 3000, 30000) < 1.0e-4f;
+            CHECK (beatsAt, "rex: at a slower tempo each slice starts on its beat, nothing stretched");
+            // at 240 BPM a beat is 11025 samples; filling 2 seconds repeats the bar twice
+            const auto fast = AudioImport::render (*loop, 240.0, 2.0);
+            CHECK (fast.getNumSamples() == 88200 && fast.getMagnitude (0, 44100, 1500) > 0.15f && fast.getMagnitude (0, 44100 + 3 * 11025, 1500) > 0.65f,
+                   "rex: at a faster tempo the loop is repeated to fill the riff");
+            // faster than the slices are long: each one is cut where the next starts
+            const auto squash = AudioImport::render (*loop, 2000.0);   // beats 1323 samples apart, slices 2000 long
+            CHECK (std::abs (squash.getMagnitude (0, 1323 + 50, 900) - 1.0f / 3.0f) < 0.02f && squash.getMagnitude (0, 0, 1100) > 0.15f,
+                   "rex: when slices are longer than a beat, each is cut where the next starts (no pile-up)");
+        }
+        // damaged: cut short, and one claiming an enormous length (refused before using gigabytes)
+        CHECK (AudioImport::readLoop (rx2.getData(), rx2.getSize() / 2, err) == nullptr && err.isNotEmpty(), "rex: a cut-short file is refused with a reason");
+        {
+            juce::MemoryBlock bomb (rx2);
+            auto* d = static_cast<juce::uint8*> (bomb.getData());
+            for (size_t i = 0; i + 18 < bomb.getSize(); ++i)
+                if (d[i] == 'S' && d[i + 1] == 'I' && d[i + 2] == 'N' && d[i + 3] == 'F')
+                {
+                    const juce::uint32 huge = 691000000u;
+                    for (int k = 0; k < 4; ++k) d[i + 8 + 6 + (size_t) k] = (juce::uint8) (huge >> (24 - 8 * k));
+                    break;
+                }
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            CHECK (AudioImport::readLoop (bomb.getData(), bomb.getSize(), err) == nullptr && juce::Time::getMillisecondCounterHiRes() - t0 < 2000.0,
+                   "rex: a file claiming an hour of audio is refused at once (RiffForge's limit in VelociLoops)");
+        }
+        CHECK (AudioImport::readLoop (nullptr, 0, err) == nullptr && AudioImport::readLoop ("junk", 4, err) == nullptr, "rex: empty or junk data is refused");
+        // read(): a .rx2 file fills the riff at its tempo; other audio is read as it is
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-rex-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        tmp.createDirectory();
+        tmp.getChildFile ("beat.rx2").replaceWithData (rx2.getData(), rx2.getSize());
+        auto a = AudioImport::read (tmp.getChildFile ("beat.rx2"), 90.0, 8.0, err);
+        CHECK (a != nullptr && a->loopBpm > 119.9 && a->loopBars == 1 && a->audio.getNumSamples() == 8 * 44100 && a->audio.getNumChannels() == 2
+               && a->audio.getMagnitude (0, (int) (44100 * 60.0 / 90.0 * 5), 1500) > 0.3f, "rex: importing a loop plays it at the riff's tempo for the riff's length");
+        CHECK (AudioImport::isLoopFile (juce::File ("/x/a.RX2")) && AudioImport::isAudioFile (juce::File ("/x/a.flac")) && ! AudioImport::isAudioFile (juce::File ("/x/a.txt")),
+               "rex: loop and audio files are told apart by their extension");
+        tmp.deleteRecursively();
+    }
 
     // ---- 2.4.3: the Tones window says where a tone plays in the song
     {

@@ -174,6 +174,8 @@ public:
                 for (auto s : Theme::allStyles()) if ((int) s == id) window->main->setThemeForTesting (s);
                 if (arg == "--theme=modern") window->main->setThemeForTesting (Theme::Style::modernDark);
             }
+            if (arg.startsWith ("--import-audio=") && window && window->main)   // an audio file or REX loop into the riff's first empty layer
+                window->main->importAudioForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()));
             if (arg.startsWith ("--import-rws=") && window && window->main)   // a RiffWorks song instead of the one opened
             {
                 juce::File songExport;   // (--import-export=<file>: as if chosen with "Use the song's export...")

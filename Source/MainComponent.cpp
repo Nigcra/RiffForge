@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "AudioImport.h"
 #include "Folders.h"
 #include "CompEditor.h"
 #include "PowerThrottling.h"
@@ -207,6 +208,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
+    st.importAudio = [this] (const juce::File& f, int layer)
+    {
+        showTab ("LAYERS");
+        lanes.importAudio (f, layer);
+    };
     st.openComp = [this] (int layer)
     {
         showTab ("LAYERS");   // (the box opens next to the layer's lane, once it's on screen)
@@ -2184,7 +2190,8 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
         return std::all_of (files.begin(), files.end(), [] (const juce::String& p) { return RiffWorks::isSongFile (juce::File (p)); });
     if (files.size() != 1) return false;
     const juce::File f (files[0]);
-    return f.hasFileExtension ("riffforge") || RiffWorks::isSongFile (f) || f.isDirectory();   // a folder: its RiffWorks songs
+    return f.hasFileExtension ("riffforge") || RiffWorks::isSongFile (f) || f.isDirectory()   // a folder: its RiffWorks songs
+        || AudioImport::isAudioFile (f);   // audio or a REX loop: into a layer of this riff
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
@@ -2199,6 +2206,7 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
     }
     const juce::File f (files[0]);
     if (f.isDirectory()) { importRiffWorksFolder (f); return; }
+    if (AudioImport::isAudioFile (f)) { if (st.importAudio) st.importAudio (f, -1); return; }
     confirmDiscard ([this, f] { openFile (f); });
 }
 

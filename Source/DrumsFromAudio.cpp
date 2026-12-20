@@ -4,12 +4,25 @@
 
 #include "DrumsFromAudio.h"
 #include "DrumTranscriber.h"
+#include "AudioImport.h"
 
 namespace DrumsFromAudio
 {
-std::unique_ptr<juce::AudioBuffer<float>> read (const juce::File& f, double& sampleRate, juce::String& error)
+std::unique_ptr<juce::AudioBuffer<float>> read (const juce::File& f, double& sampleRate, juce::String& error, double* loopBpm)
 {
     if (! f.existsAsFile()) { error = f.getFileName() + " can't be found."; return nullptr; }
+    if (AudioImport::isLoopFile (f))   // a REX loop: played at its own tempo, twice (so a hit on the loop's end isn't lost)
+    {
+        auto loop = AudioImport::readLoop (f, error);
+        if (loop == nullptr) return nullptr;
+        const auto st = AudioImport::render (*loop, loop->bpm, 2.0 * loop->lengthQuarters * 60.0 / loop->bpm);
+        auto mono = std::make_unique<juce::AudioBuffer<float>> (1, st.getNumSamples());
+        mono->clear();
+        for (int c = 0; c < st.getNumChannels(); ++c) mono->addFrom (0, 0, st, c, 0, st.getNumSamples(), 0.5f);
+        sampleRate = loop->sampleRate;
+        if (loopBpm != nullptr) *loopBpm = loop->bpm;
+        return mono;
+    }
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));

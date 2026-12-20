@@ -120,6 +120,7 @@ private:
 public:
     // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
     bool importRiffWorksForTesting (const juce::File&, const juce::File& songExport = {});
+    void importAudioForTesting (const juce::File& f) { if (st.importAudio) st.importAudio (f, -1); }
     void showDrumPageForTesting (int page) { if (drumPanel) drumPanel->showDrumPageForTesting (page); }
     std::unique_ptr<juce::Component> importSummaryForTesting();
 private:

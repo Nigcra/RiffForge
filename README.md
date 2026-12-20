@@ -248,6 +248,14 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
+### Importing audio and REX loops
+Right-click a layer and choose **Import audio...**, or drop a file anywhere on RiffForge, to put audio into a layer of the riff you're on (a dropped file goes into the first empty layer, or a new one). **Undo** in the message puts the layer back.
+- **WAV, AIFF, FLAC, OGG and MP3** come in as they are, from bar 1, cut to the riff's length.
+- **REX loops** (`.rx2`, `.rex` and ReCycle's `.rcy`) play at the riff's tempo, whatever tempo they were made at, and repeat to fill the riff. A REX loop is cut into slices (each drum hit or note), so at another tempo each slice just starts in its new place: nothing is stretched, and transients stay sharp. Slices muted in ReCycle stay silent.
+- **Drums from audio** reads REX loops too, and uses the loop's own tempo, so there's nothing to guess.
+
+REX loops are read with [VelociLoops](https://github.com/kunitoki/VelociLoops), an open, independent reader of the format (see [Licence](#license)).
+
 ### Comping and punch-in
 **Take comping** builds one layer from the best parts of several takes: say bar 1 from your second try, bar 2 from your fourth.
 
@@ -425,7 +433,7 @@ The Virtual Drummer can download five larger multi-sampled acoustic kits. They'r
 - **The two metal kits, converted:** the Black Freitag Kit was a SoundFont (.sf2); [Tools/kits/sf2_to_sfz.py](Tools/kits/sf2_to_sfz.py) turned it into SFZ with the same samples, mapping, tuning, panning and hi-hat choke. The Crocell Kit is a 5.5 GB, 15-microphone DrumGizmo kit; [Tools/kits/drumgizmo_to_sfz.py](Tools/kits/drumgizmo_to_sfz.py) mixed every hit down to stereo (drummer's perspective, bleed from other drums turned down, the snare-bottom microphone's polarity flipped), balanced like the Black Freitag Kit's own mix, with neighbouring hits picked at random so repeated hits don't sound identical. Neither kit's sounds were otherwise edited. Each download includes the original README and licence and a note of these changes.
 
 ### Drums from audio
-**VIRTUAL DRUMMER > SESSION > Drums from audio...** turns a recording of drums into this riff's drum part: a drum loop, a drum track, or a groove you recorded in RiffWorks with InstantDrummer (export the riff, or Mix To Riff, to get it as a WAV). RiffForge works out its tempo (check it: half or double is a common mix-up) and where bar 1 starts, then transcribes the kick, snare, toms, hats, ride and crashes onto the 16th grid. With at least as many bars as the riff, you get the riff as it was played; with fewer, its main groove loops. Because the part is on the grid, it plays at any tempo, and **Save this pattern to My Patterns...** keeps it for other songs. Drums on their own work best: anything else in the recording is heard as drums too. WAV, AIFF, FLAC, OGG and MP3 all work.
+**VIRTUAL DRUMMER > SESSION > Drums from audio...** turns a recording of drums into this riff's drum part: a drum loop (a REX loop too: `.rx2`, `.rex` or `.rcy`, at its own tempo), a drum track, or a groove you recorded in RiffWorks with InstantDrummer (export the riff, or Mix To Riff, to get it as a WAV). RiffForge works out its tempo (check it: half or double is a common mix-up) and where bar 1 starts, then transcribes the kick, snare, toms, hats, ride and crashes onto the 16th grid. With at least as many bars as the riff, you get the riff as it was played; with fewer, its main groove loops. Because the part is on the grid, it plays at any tempo, and **Save this pattern to My Patterns...** keeps it for other songs. Drums on their own work best: anything else in the recording is heard as drums too. WAV, AIFF, FLAC, OGG and MP3 all work.
 
 ### Drum plugins
 The Virtual Drummer can play an instrument plugin over MIDI instead of its own kits, so you can use Kontakt (with libraries like Get Good Drums), EZdrummer, Superior Drummer, Addictive Drums, or any other drum plugin.
@@ -532,7 +540,7 @@ Source/AiDrummer*.*       The AI Drummer: hearing a riff's rhythm, the Drumify m
 Source/VirtualBassist.*   The Virtual Bassist: hearing a riff's notes and chords, writing bass lines
 Source/Bass*.*            The bass sounds (built in and downloaded) and the VIRTUAL BASSIST tab
 Tools/basses/             Makes the built-in Growlybass Lite from Growlybass
-ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT), WavPack decoding (BSD)
+ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT), WavPack decoding (BSD), VelociLoops REX reader (Unlicense)
 Source/NamAmp.*           Plays NAM captures (A1 and A2), resampling when the device isn't at the capture's rate
 Source/ToneLibrary.*      Your NAM captures and IRs, with where they came from
 Source/Tone3000.*         TONE3000 sign-in (OAuth with PKCE), browsing and downloads
@@ -568,6 +576,8 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 **Bundled libraries:** [shine](https://github.com/toots/shine) MP3 encoder (LGPL-2.0), [libopus](https://github.com/xiph/opus) and [libopusenc](https://github.com/xiph/libopusenc) (BSD), and the [sfizz](https://github.com/sfztools/sfizz) SFZ player (BSD-2-Clause; the build makes one small change so exports wait for every sample to load, see [cmake/Sfizz.cmake](cmake/Sfizz.cmake)) with the libraries it includes (permissive licences; see its repository). All are downloaded at build time. AAC/M4A uses the encoder built into Windows (Media Foundation) and macOS (AudioToolbox).
 
 **Effects:** the Amp Rack's Airwindows effects (SoftGate, DigitalBlack, Gatelope, ChorusEnsemble, StereoChorus, Vibrato, TapeDelay2, Doublelay, kPlateA, kGuitarHall2, Chamber2) are by Chris Johnson ([airwindows.com](https://www.airwindows.com), MIT), in the [airwin2rack](https://github.com/baconpaul/airwin2rack) form by Paul Walker and contributors (MIT). The Cloud reverb is the [Cloud Seed core](https://github.com/GhostNoteAudio/CloudSeedCore) by Ghost Note Audio (MIT); RiffForge isn't made by Ghost Note Audio. Both are in [ThirdParty](ThirdParty) with their licences.
+
+**REX loops:** `.rx2`, `.rex` and `.rcy` files are read with [VelociLoops](https://github.com/kunitoki/VelociLoops) by kunitoki (the Unlicense: public domain), a clean-room implementation of the format; it isn't made or endorsed by Reason Studios. It includes Takuya Ooura's FFT package (free for any use). It's in [ThirdParty/velociloops](ThirdParty/velociloops) with its licence and the one change RiffForge makes (a lower length limit, so a damaged file can't use gigabytes of memory). REX, REX2 and ReCycle are trademarks of their owner.
 
 **WavPack:** RiffWorks takes saved as WavPack (`.wv`) are read with the decoding part of [WavPack](https://www.wavpack.com) by David Bryant (Copyright (c) 1998–2024 David Bryant, BSD 3-Clause licence), in [ThirdParty/wavpack](ThirdParty/wavpack) with its licence.
 

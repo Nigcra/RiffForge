@@ -6,6 +6,7 @@
 #include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
+#include "AudioImport.h"
 #include "GroovePacks.h"
 #include "Panels.h"
 #include "Diagnostics.h"
@@ -1776,8 +1777,8 @@ void DrumPanel::getMoreGrooves()
 
 void DrumPanel::drumsFromAudio()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums", Folders::projects (st.props.getUserSettings()),
-                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums or a REX loop", Folders::projects (st.props.getUserSettings()),
+                                                   AudioImport::wildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
         {
@@ -1786,10 +1787,11 @@ void DrumPanel::drumsFromAudio()
             sp->st.say ("Listening to " + f.getFileName() + "...");
             juce::Thread::launch ([sp, f]
             {
-                double sr = 0; juce::String err;
-                std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err).release());
-                const double bpm = mono ? DrumsFromAudio::estimateTempo (*mono, sr) : 0.0;
-                const double start = mono ? DrumsFromAudio::firstHit (*mono, sr) : 0.0;
+                double sr = 0, loopBpm = 0; juce::String err;
+                std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err, &loopBpm).release());
+                // a REX loop says its tempo, and starts on the bar
+                const double bpm = mono ? (loopBpm > 0 ? loopBpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
+                const double start = mono ? (loopBpm > 0 ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
                 juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err]
                 {
                     if (sp == nullptr) return;
@@ -1805,9 +1807,11 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
     const auto& r = st.riff();
     const auto seconds = mono->getNumSamples() / sr;
     auto* aw = new juce::AlertWindow ("Drums from audio: " + f.getFileNameWithoutExtension(),
-        juce::String (seconds, 1) + " seconds of audio. "
+        (AudioImport::isLoopFile (f) ? "A REX loop at " + juce::String (detected, 2) + " BPM (played twice here, " + juce::String (seconds, 1) + " seconds). "
+                                      + "Check its time signature, "
+        : juce::String (seconds, 1) + " seconds of audio. "
         + (detected > 0 ? "It sounds like about " + juce::String (detected, 1) + " BPM. Check it (half or double is a common mix-up) and its time signature, "
-                        : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, "))
+                        : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, ")))
         + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("bpm", (detected > 0 ? juce::String (detected, 1) : Project::bpmText (r.bpm)), "Its tempo (BPM)");
