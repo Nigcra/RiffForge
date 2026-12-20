@@ -9,14 +9,16 @@
 class LanesComponent : public juce::Component
 {
 public:
-    static constexpr int headW = 420, rowH = 50;
+    static constexpr int headW = 420;
+    static int rowH() { return Theme::soft() ? 60 : 50; }   // (11Bloom's waveforms are a little taller)
     explicit LanesComponent (AppState&);
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it
     void resized() override;
     void paint (juce::Graphics&) override;   // (a riff with no layers yet says how to start)
     int getNumLayers() const { return juce::jmax (0, rows.size() - 2); }   // rows = drums, bass, then one per layer
-    int preferredHeight() const { return rowH * (st.riff().numLayers() + 2) + 46; }
+    int preferredHeight() const { return rowH() * (st.riff().numLayers() + 2) + 46; }
+    double playProgress() const { return overlay.progress; }   // 0..1 through the riff, < 0 while it isn't playing
     const std::vector<std::pair<float, float>>& peaksFor (const juce::String& takeId);
     void openComp (int layer);   // COMP TAKES next to that layer's lane
     // Import audio: a WAV/AIFF/FLAC/OGG/MP3 as it is, or a REX loop at the riff's tempo, into a

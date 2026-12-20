@@ -184,7 +184,7 @@ void ForgeChain::drawBlock (juce::Graphics& g, juce::Rectangle<float> a, const L
         auto badge = juce::Rectangle<float> (panel.getX() + 4, panel.getCentreY() - 5, juce::jmin (26.0f, panel.getWidth() * 0.3f), 10);
         g.fillRoundedRectangle (badge, 2);
         g.setColour (juce::Colour (0xfff4efe2));
-        g.setFont (juce::FontOptions (8.0f, juce::Font::bold));
+        g.setFont (Skin::font (8.0f, true));
         g.drawText (l.capture ? "NAM" : "RF", badge, juce::Justification::centred);
         grille (g, box.reduced (6, 5), juce::Colour (0xff3a332b));
         screw (g, { box.getX() + 4, box.getBottom() - 4 }, 1.6f);
@@ -294,7 +294,7 @@ void ForgeChain::paint (juce::Graphics& g)
             g.fillRoundedRectangle (seg, 1);
         }
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.1f));
+        g.setFont (Skin::caption (10.0f, 0.1f));
         g.drawText (label, area.withY (area.getBottom() - 14).withHeight (14), juce::Justification::centred);
     };
     meter (inMeter, inLevel, "IN");
@@ -313,8 +313,8 @@ void ForgeChain::paint (juce::Graphics& g)
             const float x = cards[(size_t) i].getX() - kGap / 2;
             g.setColour (Theme::accent.withAlpha (0.5f));
             for (float y = lane.getY() + 12; y < lane.getBottom(); y += 6) g.fillRect (x - 0.5f, y, 1.0f, 3.0f);
-            g.setFont (juce::FontOptions (9.5f, juce::Font::bold).withKerningFactor (0.14f));
-            g.drawText ("STEREO", juce::Rectangle<float> (x + 4, lane.getY(), 60, 12), juce::Justification::centredLeft);
+            g.setFont (Skin::caption (9.5f, 0.14f));
+            g.drawText (Theme::label ("STEREO"), juce::Rectangle<float> (x + 4, lane.getY(), 60, 12), juce::Justification::centredLeft);
             g.setColour (Theme::muted.withAlpha (0.55f));
             g.fillRect (juce::Rectangle<float> (x, cy - 4.5f, juce::jmax (0.0f, lane.getRight() - x), 2.0f));   // two cables from here
             break;
@@ -336,10 +336,10 @@ void ForgeChain::paint (juce::Graphics& g)
             drawBlock (g, art, look);
         }
         g.setColour (look.on ? Theme::text : Theme::muted);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.setFont (Skin::font (12.0f, true));
         g.drawText (look.title, c.withTrimmedTop (c.getHeight() - 34).withHeight (16).reduced (6, 0), juce::Justification::centred, true);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (10.5f));
+        g.setFont (Skin::font (10.5f));
         g.drawText (look.on ? look.sub : look.sub + "  /  off", c.withTrimmedTop (c.getHeight() - 18).withHeight (14).reduced (6, 0), juce::Justification::centred, true);
         // power and remove
         auto pw = powerButton (i);
@@ -369,7 +369,7 @@ void ForgeChain::paint (juce::Graphics& g)
         g.drawEllipse (c.x - 16, c.y - 16, 32, 32, 1.6f);
         g.drawLine (c.x - 8, c.y, c.x + 8, c.y, 1.8f); g.drawLine (c.x, c.y - 8, c.x, c.y + 8, 1.8f);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (Skin::font (11.0f));
         g.drawText (full ? "Full" : "Add", plus.withTrimmedTop (plus.getHeight() - 34).withHeight (16), juce::Justification::centred);
     }
     // the card being dragged, and where it would go
@@ -388,7 +388,7 @@ void ForgeChain::paint (juce::Graphics& g)
         g.setColour (dropToRemove ? Theme::rec : Theme::accent); g.drawRoundedRectangle (c, 10, 2);
         drawBlock (g, c.reduced (12, 26).withTrimmedBottom (8), look);
         g.setColour (dropToRemove ? Theme::rec : Theme::text);
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.setFont (Skin::font (11.5f, true));
         g.drawText (dropToRemove ? "Let go to take it out" : look.title, c.withTrimmedTop (c.getHeight() - 30), juce::Justification::centred, true);
     }
     g.restoreState();

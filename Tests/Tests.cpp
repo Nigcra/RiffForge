@@ -5107,6 +5107,22 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     }
 
+    // 11Bloom writes the labels its own way; every other theme keeps them as they are
+    {
+        const auto before = Theme::style;
+        Theme::apply (Theme::Style::light);
+        CHECK (Theme::label ("SAVE AS...") == "SAVE AS...", "11bloom theme: other themes keep their capitals");
+        Theme::apply (Theme::Style::bloom);
+        CHECK (Theme::label ("SAVE AS...") == "Save as..." && Theme::label ("+ ADD LAYER") == "+ Add layer", "11bloom theme: labels are in sentence case");
+        CHECK (Theme::label ("AMP RACK", true) == "Amp Rack", "11bloom theme: tabs capitalise every word");
+        CHECK (Theme::label ("TEMPO (BPM)") == "Tempo (BPM)" && Theme::label ("IMPORT MIDI...") == "Import MIDI...", "11bloom theme: abbreviations stay in capitals");
+        CHECK (Theme::label ("LOAD A") == "Load A" && Theme::label ("USE AS A CAB") == "Use as a cab" && Theme::label ("DOWNLOAD  165 MB") == "Download  165 MB", "11bloom theme: a letter on its own, and units");
+        CHECK (Theme::label ("1 BAR COUNT-IN") == "1 bar count-in" && Theme::label ("1  RHYTHM") == "1  Rhythm", "11bloom theme: numbers and the names after them");
+        CHECK (Theme::label ("Modern Dark") == "Modern Dark" && Theme::label ("M") == "M" && Theme::label ("4 / 4") == "4 / 4", "11bloom theme: anything else is left alone");
+        CHECK (Theme::soft() && Theme::modern() && Theme::isLight && ! Theme::animated(), "11bloom theme: a flat, light, still theme");
+        Theme::apply (before);
+    }
+
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()
     {
         auto& t3k = T3k::Session::get();

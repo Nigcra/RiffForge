@@ -73,7 +73,7 @@ void TapTempoPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (26, 20);
 
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+    g.setFont (Skin::font (22.0f, true));
     g.drawText ("Tap Tempo", r.removeFromTop (30), juce::Justification::centredLeft);
     r.removeFromTop (6);
     const juce::StringArray steps {
@@ -81,7 +81,7 @@ void TapTempoPanel::paint (juce::Graphics& g)
         "Tap at least 4 times. 8 or more taps gives a steadier reading.",
         "Pause for 2 seconds to start over, or press Reset.",
         "Choose Use to set the song's tempo, or Keep Current to leave it as it is." };
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (Skin::font (13.0f));
     for (int i = 0; i < steps.size(); ++i)
     {
         auto line = r.removeFromTop (34);
@@ -89,10 +89,10 @@ void TapTempoPanel::paint (juce::Graphics& g)
         g.setColour (hi);
         g.fillEllipse (num.withSizeKeepingCentre (20, 20).toFloat());
         g.setColour (flat ? Theme::onAccent : Theme::lcdText);
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.setFont (Skin::font (11.5f, true));
         g.drawText (juce::String (i + 1), num.withSizeKeepingCentre (20, 20), juce::Justification::centred);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (13.0f));
+        g.setFont (Skin::font (13.0f));
         g.drawFittedText (steps[i], line.withTrimmedLeft (8), juce::Justification::centredLeft, 2);
     }
 
@@ -111,10 +111,10 @@ void TapTempoPanel::paint (juce::Graphics& g)
     if (taps.count() == 0)
     {
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (26.0f, juce::Font::bold).withKerningFactor (0.1f));
-        g.drawText ("TAP HERE", pr.removeFromTop (pr.getHeight() * 2 / 3), juce::Justification::centredBottom);
+        g.setFont (Skin::caption (26.0f, 0.1f));
+        g.drawText (Theme::label ("TAP HERE"), pr.removeFromTop (pr.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (13.0f));
+        g.setFont (Skin::font (13.0f));
         g.drawText ("or press Space / T", pr, juce::Justification::centredTop);
     }
     else
@@ -124,7 +124,7 @@ void TapTempoPanel::paint (juce::Graphics& g)
         g.setFont (Skin::mono (54.0f));
         g.drawText (taps.count() >= 2 ? Project::bpmText (newBpm()) : juce::String ("--"), pr.removeFromTop (pr.getHeight() * 2 / 3), juce::Justification::centredBottom);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (13.0f));
+        g.setFont (Skin::font (13.0f));
         juce::String sub = juce::String (juce::CharPointer_UTF8 ("BPM   \xc2\xb7   ")) + juce::String (taps.count()) + (taps.count() == 1 ? " tap" : " taps");
         if (! ready) sub << juce::String (juce::CharPointer_UTF8 ("   \xc2\xb7   keep going (")) << juce::String (TapTempo::kMinTaps - taps.count()) << " more)";
         else if (taps.count() >= 6) sub << juce::String (juce::CharPointer_UTF8 ("   \xc2\xb7   ")) << (taps.steadiness() > 0.7 ? "steady" : "a bit uneven");
@@ -133,7 +133,7 @@ void TapTempoPanel::paint (juce::Graphics& g)
 
     // current vs new
     auto foot = getLocalBounds().reduced (26, 20).removeFromBottom (78).removeFromTop (28);
-    g.setFont (juce::FontOptions (13.5f));
+    g.setFont (Skin::font (13.5f));
     g.setColour (Theme::muted);
     juce::String cmp = "Current tempo: " + Project::bpmText (current) + " BPM";
     if (taps.ready()) cmp << "      New tempo: " << Project::bpmText (newBpm()) << " BPM";

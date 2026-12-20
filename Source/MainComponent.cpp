@@ -30,9 +30,37 @@
 static juce::String currentAppVersion();
 
 // ================================================================ monitor button (guitar icon)
-void MonitorButton::paintButton (juce::Graphics& g, bool over, bool)
+// 11Bloom's MONITOR: a wide tile with a guitar, the name and On / Off.
+static void paintMonitorTile (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, bool down)
+{
+    auto fill = on ? Theme::accent : down ? Theme::bg : over ? Theme::hover : Theme::panel2;
+    if (on && over) fill = fill.brighter (0.1f);
+    if (on && down) fill = fill.darker (0.2f);
+    Skin::control (g, r, fill, on ? fill : Theme::line, on ? fill.darker (0.4f) : Theme::line2, 6.0f);
+    const auto ink = on ? Theme::onAccent : Theme::text;
+    // an acoustic guitar leaning to the right, drawn upright in a 24 x 24 box first
+    juce::Path guitar, details;
+    guitar.addRoundedRectangle (10.2f, -3.5f, 3.6f, 4.5f, 1.0f);    // head
+    guitar.addRectangle (11.1f, 0.0f, 1.8f, 12.0f);                 // neck
+    guitar.addEllipse (7.8f, 8.8f, 8.4f, 7.6f);                     // body
+    guitar.addRoundedRectangle (8.7f, 12.0f, 6.6f, 6.0f, 2.0f);
+    guitar.addEllipse (6.5f, 14.4f, 11.0f, 9.0f);
+    details.addEllipse (10.3f, 13.9f, 3.4f, 3.4f);                  // sound hole
+    details.addRoundedRectangle (9.8f, 19.3f, 4.4f, 1.2f, 0.6f);    // bridge
+    const float size = juce::jmin (34.0f, r.getHeight() - 12.0f), s = size / 28.0f;
+    const auto place = juce::AffineTransform::rotation (0.7f, 12.0f, 11.0f).translated (2.5f, 3.5f).scaled (s).translated (r.getX() + 10.0f, r.getCentreY() - size * 0.5f);
+    g.setColour (ink);  g.fillPath (guitar, place);
+    g.setColour (fill); g.fillPath (details, place);
+    auto t = r.withTrimmedLeft (20.0f + size).withSizeKeepingCentre (juce::jmax (0.0f, r.getWidth() - 20.0f - size), 35.0f);
+    g.setColour (ink);
+    g.setFont (Skin::ui (14.0f, true)); g.drawText ("Monitor", t.removeFromTop (19.0f), juce::Justification::centredLeft);
+    g.setFont (Skin::ui (12.0f));       g.drawText (on ? "On" : "Off", t, juce::Justification::centredLeft);
+}
+
+void MonitorButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     auto r = getLocalBounds().toFloat().reduced (1);
+    if (Theme::soft()) { paintMonitorTile (g, r, getToggleState(), over, down); return; }
     if (Theme::modern()) { g.setColour (getToggleState() ? Theme::ok.withAlpha (0.12f) : Theme::panel2); g.fillRoundedRectangle (r, 7); }
     else
     {
@@ -87,6 +115,9 @@ static constexpr int kNoArm = 999;                     // ARM: NONE
 // +4.75 dB of its own; the limiter that replaced it (PeakLimiter.h) adds nothing, so 0 dB sounds the same.
 static constexpr double kDefaultMasterGain = 1.0;
 static constexpr double kOldDefaultMasterGain = 0.5623;
+
+// GLOW is remembered separately for 11Bloom, where it starts off: halos wash out its light greys.
+static juce::String glowKey() { return Theme::soft() ? "glowOnBloom" : "glowOn"; }
 
 static void ledKey (juce::TextButton& b, juce::Colour c = Theme::rec)
 {
@@ -504,6 +535,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     clickKnob->onChange = [this] (double v) { engine.setClickLevel ((float) v); st.props.getUserSettings()->setValue ("clickLevel", v); };
     inGainKnob = std::make_unique<Knob> ("Gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     inGainKnob->setValue (engine.getInputGain());
+    clickKnob->beside = inGainKnob->beside = true;
+    levels.title = "Levels";
     inGainKnob->onChange = [this] (double v) { engine.setInputGain ((float) v); st.props.getUserSettings()->setValue ("inputGain", v); setupPanel->rebuild(); };
     themeSel.getProperties().set ("lcd", true);
     for (auto s : Theme::allStyles()) themeSel.addItem (Theme::nameOf (s), (int) s);
@@ -522,8 +555,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     addAndMakeVisible (glowLevel);
     {
         auto* us = st.props.getUserSettings();
-        setGlow (us->getBoolValue ("glowOn", true), us->getIntValue ("glowLevel", 5), false);
+        setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
+    styleEditors();
     for (auto* c : std::initializer_list<juce::Component*> { &bInput, &inChannel, &inMeter, &bMonitor, clickKnob.get(), inGainKnob.get(), &levels, &loadMeter })
         addAndMakeVisible (c);
 
@@ -667,15 +701,17 @@ void MainComponent::resized()
 {
     engravings.clear();
     ambient.setSize (getWidth(), getHeight());
-    auto r = getLocalBounds().reduced (6);
-    const int labelW = 24;
+    const bool cards = Theme::soft();   // 11Bloom: the sections are cards with a small gap between them
+    auto r = getLocalBounds().reduced (cards ? 8 : 6);
+    const int labelW = cards ? 27 : 24, railH = cards ? 8 : 12;
 
     // ---- SONG
     songArea = r.removeFromTop (150);
-    rail1 = r.removeFromTop (12);
+    rail1 = r.removeFromTop (railH);
     ioArea = r.removeFromBottom (70);
+    if (cards) r.removeFromBottom (railH);
     riffsArea = r.removeFromTop (104);
-    rail2 = r.removeFromTop (12);
+    rail2 = r.removeFromTop (railH);
     recArea = r;
 
     {
@@ -708,7 +744,8 @@ void MainComponent::resized()
         vuL.setBounds (vu.removeFromLeft (vu.getWidth() / 2).reduced (3, 4));
         vuR.setBounds (vu.reduced (3, 4));
         a.removeFromRight (10);
-        transportBox = a.removeFromLeft (220).withTrimmedTop (34).withTrimmedBottom (4);
+        transportBox = a.removeFromLeft (220);
+        if (! cards) transportBox = transportBox.withTrimmedTop (34).withTrimmedBottom (4);
         auto tb = transportBox.reduced (10, 8);
         const int bw = tb.getWidth() / 4;
         for (auto* b : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward })
@@ -844,6 +881,30 @@ void MainComponent::resized()
         bMixToAll.setBounds (right.removeFromTop (26).reduced (6, 0));
     }
     // ---- INPUT / MONITOR
+    if (cards)
+    {
+        auto a = ioArea;
+        ioLabel = a.removeFromLeft (labelW);
+        monLabel = ventBox = {};
+        a.reduce (10, 7);
+        auto keys = a.removeFromLeft (124);
+        bInput.setBounds (keys.removeFromTop (keys.getHeight() / 2).withTrimmedBottom (1));
+        inChannel.setBounds (keys.withTrimmedTop (1));
+        a.removeFromLeft (18);
+        const int meterW = juce::jlimit (120, 210, a.getWidth() / 5);
+        inMeter.setBounds (a.removeFromLeft (meterW).withSizeKeepingCentre (meterW, 44));
+        a.removeFromLeft (18);
+        bMonitor.setBounds (a.removeFromLeft (144));
+        a.removeFromRight (4);
+        loadMeter.setBounds (a.removeFromRight (66));
+        a.removeFromRight (18);
+        const int levelsW = juce::jmin (430, a.getWidth() - 2 * 108 - 26);
+        levels.setBounds (a.removeFromRight (levelsW).withSizeKeepingCentre (levelsW, 50));
+        a.removeFromRight (10);
+        inGainKnob->setBounds (a.removeFromRight (108));
+        clickKnob->setBounds (a.removeFromRight (108));
+    }
+    else
     {
         auto a = ioArea;
         ioLabel = a.removeFromLeft (labelW);
@@ -898,6 +959,12 @@ void MainComponent::paint (juce::Graphics& g)
     }
     auto section = [&] (juce::Rectangle<int> r, Skin::Texture& tex, juce::Colour hi, juce::Colour lo, juce::uint32 seed)
     {
+        if (Theme::soft())
+        {
+            g.setColour (Theme::beigeHi); g.fillRoundedRectangle (r.toFloat(), 8);
+            g.setColour (Theme::line); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8, 1);
+            return;
+        }
         tex.draw (g, r, hi, lo, seed, 0.07f);
         if (Theme::modern()) { g.setColour (Theme::line); g.drawRect (r, 1); return; }
         g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRect (r, 1);
@@ -921,23 +988,25 @@ void MainComponent::paint (juce::Graphics& g)
 
     // recessed bays
     Skin::bezel (g, transportBox.toFloat(), 10, juce::Colour (0xff17181d));
-    Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
+    if (! Theme::soft()) Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
     Skin::bezel (g, timelineBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, gridBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, progressBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, contentBox.toFloat(), 8, Theme::panel);
+    const bool shadows = ! Theme::glassy() && ! Theme::soft();
+    const float corner = Theme::soft() ? 6.0f : Theme::modern() ? 10.0f : 8.0f;
     for (auto box : { leftPanelA, leftPanelB })
     {
-        if (! Theme::glassy()) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (box.toFloat().translated (0, 1.5f), 8); }
+        if (shadows) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (box.toFloat().translated (0, 1.5f), 8); }
         g.setGradientFill (juce::ColourGradient (Theme::sidePanelHi, 0, (float) box.getY(), Theme::sidePanelLo, 0, (float) box.getBottom(), false));
-        g.fillRoundedRectangle (box.toFloat(), Theme::modern() ? 10.0f : 8.0f);
-        g.setColour (Theme::sidePanelLine); g.drawRoundedRectangle (box.toFloat().reduced (0.5f), Theme::modern() ? 10.0f : 8.0f, 1);
+        g.fillRoundedRectangle (box.toFloat(), corner);
+        g.setColour (Theme::sidePanelLine); g.drawRoundedRectangle (box.toFloat().reduced (0.5f), corner, 1);
     }
     {
         auto nb = notesBox.toFloat();
-        if (! Theme::glassy()) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (nb.translated (0, 1.5f), 8); }
-        g.setColour (Theme::modern() ? Theme::panel : juce::Colour (0xff1a1d2e)); g.fillRoundedRectangle (nb, Theme::modern() ? 10.0f : 8.0f);
-        if (Theme::modern()) { g.setColour (Theme::line); g.drawRoundedRectangle (nb.reduced (0.5f), 10, 1); }
+        if (shadows) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (nb.translated (0, 1.5f), 8); }
+        g.setColour (Theme::modern() ? Theme::panel : juce::Colour (0xff1a1d2e)); g.fillRoundedRectangle (nb, corner);
+        if (Theme::modern()) { g.setColour (Theme::line); g.drawRoundedRectangle (nb.reduced (0.5f), corner, 1); }
         if (! notesBox.isEmpty()) Skin::engrave (g, "RIFF NOTES", notesBox.reduced (12, 6).withHeight (14), juce::Justification::centredLeft, 12.0f, Theme::text);
     }
     // vent grille
@@ -955,13 +1024,14 @@ void MainComponent::paint (juce::Graphics& g)
     // brand
     {
         auto b = brandBox.toFloat();
+        if (Theme::soft()) g.setOpacity (1.0f);
         g.drawImage (appIcon(), juce::Rectangle<float> (b.getX() - 4, b.getCentreY() - 28, 48, 48), juce::RectanglePlacement::centred);
         g.setColour (Theme::modern() ? Theme::text : juce::Colour (0xfff2ede2));
-        g.setFont (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic));
+        g.setFont (Theme::soft() ? Skin::ui (26.0f, true) : juce::Font (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic)));
         g.drawText ("RiffForge", b.withTrimmedLeft (46).withHeight (40).translated (0, b.getHeight() / 2 - 30), juce::Justification::centredLeft);
-        g.setColour (Theme::modern() ? Theme::accent : Theme::lcd);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f));
-        g.drawText ("RIFF RECORDER", b.withTrimmedLeft (48).withHeight (16).translated (0, b.getHeight() / 2 + 8), juce::Justification::centredLeft);
+        g.setColour (Theme::soft() ? Theme::muted : Theme::modern() ? Theme::accent : Theme::lcd);
+        g.setFont (Theme::soft() ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f)));
+        g.drawText (Theme::label ("RIFF RECORDER", true), b.withTrimmedLeft (48).withHeight (16).translated (0, b.getHeight() / 2 + 8), juce::Justification::centredLeft);
     }
     for (auto& e : engravings)
         Skin::engrave (g, e.text, e.r, e.just, e.size, e.light ? Theme::text : Theme::ink);
@@ -1020,7 +1090,7 @@ void MainComponent::paintGlow (juce::Graphics& g)
         Skin::glow (g, bInput.getBounds().toFloat(), Theme::ok, 0.8f, 4.0f);
         Skin::glow (g, inMeter.getBounds().toFloat(), inMeter.levelColour(), 0.25f + 0.75f * inMeter.level(), 4.0f);
     }
-    if (bMonitor.getToggleState()) Skin::glow (g, bMonitor.getBounds().toFloat().reduced (1), Theme::ok, 0.9f, 6.0f);
+    if (bMonitor.getToggleState()) Skin::glow (g, bMonitor.getBounds().toFloat().reduced (1), Theme::soft() ? Theme::accent : Theme::ok, 0.9f, 6.0f);
     Skin::glow (g, levels.getBounds().toFloat(), levels.levelColour(), 0.15f + 0.85f * levels.level(), 4.0f);
 }
 
@@ -1033,6 +1103,12 @@ void MainComponent::repaintGlowAreas()
     repaint (gridBox.expanded (m));
 }
 
+void MainComponent::styleEditors()
+{
+    riffName.applyFontToAllText (Theme::soft() ? Skin::ui (13.0f) : Skin::mono (13.0f));
+    notes.applyFontToAllText (Theme::soft() ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (13.0f)));
+}
+
 void MainComponent::setGlow (bool on, int level, bool save)
 {
     Theme::glowOn = on;
@@ -1042,7 +1118,7 @@ void MainComponent::setGlow (bool on, int level, bool save)
     glowLevel.setAlpha (on ? 1.0f : 0.45f);
     if (save)
     {
-        st.props.getUserSettings()->setValue ("glowOn", on);
+        st.props.getUserSettings()->setValue (glowKey(), on);
         st.props.getUserSettings()->setValue ("glowLevel", Theme::glowLevel);
     }
     repaint();
@@ -1656,6 +1732,26 @@ void MainComponent::setMeter (int n)
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
 
+// Labels keep the colours they were given when they were made, so after switching the theme they could be
+// unreadable (the old theme's cream text on the new one's light grey). The old theme's text colours become the new one's.
+using TextColours = std::array<juce::Colour, 6>;
+static TextColours textColours() { return { Theme::text, Theme::muted, Theme::accent, Theme::ok, Theme::rec, Theme::ink }; }
+static void recolourLabels (juce::Component& parent, const TextColours& was, const TextColours& now)
+{
+    for (auto* c : parent.getChildren())
+    {
+        const int id = dynamic_cast<juce::Label*> (c) != nullptr ? (int) juce::Label::textColourId
+                     : dynamic_cast<juce::HyperlinkButton*> (c) != nullptr ? (int) juce::HyperlinkButton::textColourId : 0;
+        if (id != 0 && c->isColourSpecified (id))
+        {
+            const auto col = c->findColour (id);
+            for (size_t i = 0; i < was.size(); ++i)
+                if ((was[i].getARGB() & 0xffffffu) == (col.getARGB() & 0xffffffu)) { c->setColour (id, now[i].withAlpha (col.getAlpha())); break; }
+        }
+        recolourLabels (*c, was, now);
+    }
+}
+
 void MainComponent::applyTheme (Theme::Style s, bool save)
 {
     Diagnostics::uiDoing ("changing the theme");
@@ -1669,7 +1765,11 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
         Theme::panelStyle = Theme::PanelStyle::frosted;
         st.props.getUserSettings()->setValue ("panelStyle", (int) Theme::panelStyle);
     }
+    const bool wasFluent = Theme::soft();
+    const auto oldText = textColours();
     Theme::apply (s);
+    recolourLabels (*this, oldText, textColours());
+    if (wasFluent != Theme::soft()) setGlow (st.props.getUserSettings()->getBoolValue (glowKey(), ! Theme::soft()), Theme::glowLevel, false);
     refreshAmbient();
     look.refresh();
     if (save) Diagnostics::log ("Theme changed: " + Theme::describe() + " (window " + juce::String (getWidth()) + " x " + juce::String (getHeight())
@@ -1678,6 +1778,7 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
     riffName.setColour (juce::TextEditor::textColourId, Theme::lcdText);
     notes.setColour (juce::TextEditor::textColourId, Theme::notesText);
     notes.setTextToShowWhenEmpty ("Enter notes here", Theme::notesText.withAlpha (0.45f));
+    styleEditors();
     themeSel.setSelectedId ((int) s, juce::dontSendNotification);
     if (auto* w = getTopLevelComponent()) if (auto* dw = dynamic_cast<juce::DocumentWindow*> (w)) dw->setBackgroundColour (Theme::bg);
     sendLookAndFeelChange();
@@ -2997,7 +3098,7 @@ void MainComponent::showLayer (int layer)
     // scroll the LAYERS list just enough to show the layer's row (rows: drums, bass, then the layers)
     const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
     if (maxY == 0 || layer < 0) return;
-    const int top = LanesComponent::rowH * (layer + 2), bottom = top + LanesComponent::rowH;
+    const int top = LanesComponent::rowH() * (layer + 2), bottom = top + LanesComponent::rowH();
     int y = lanesView.getViewPositionY();
     if (top < y) y = top;
     else if (bottom > y + lanesView.getHeight()) y = bottom - lanesView.getHeight();

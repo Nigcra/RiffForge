@@ -74,17 +74,17 @@ void StartScreen::paint (juce::Graphics& g)
         g.drawImage (icon, head.removeFromLeft (96).toFloat(), juce::RectanglePlacement::centred);
     head.removeFromLeft (14);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (32.0f, juce::Font::bold | juce::Font::italic));
+    g.setFont (Theme::soft() ? Skin::ui (28.0f, true) : juce::Font (juce::FontOptions (32.0f, juce::Font::bold | juce::Font::italic)));
     g.drawText ("RiffForge", head.removeFromTop (58).withTrimmedTop (14), juce::Justification::bottomLeft);
     g.setColour (hi);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold).withKerningFactor (0.3f));
-    g.drawText ("RIFF RECORDER", head.removeFromTop (20), juce::Justification::topLeft);
+    g.setFont (Skin::caption (12.0f, 0.3f));
+    g.drawText (Theme::label ("RIFF RECORDER"), head.removeFromTop (20), juce::Justification::topLeft);
 
     // under the update button: which version this is
     if (currentVersion.isNotEmpty())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (Skin::font (11.5f));
         juce::String line = "Version " + currentVersion;
         if (updateState == UpdateState::failed) line << "  " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << "  couldn't check";
         g.drawText (line, updateBtn.getBounds().translated (0, updateBtn.getHeight() + 4).withHeight (16), juce::Justification::centred);
@@ -98,8 +98,8 @@ void StartScreen::paint (juce::Graphics& g)
     }
 
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
-    g.drawText ("RECENT PROJECTS", list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
+    g.setFont (Skin::caption (11.0f, 0.15f));
+    g.drawText (Theme::label ("RECENT PROJECTS"), list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
 }
 
 void StartScreen::resized()

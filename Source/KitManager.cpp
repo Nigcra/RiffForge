@@ -104,18 +104,18 @@ struct KitManagerPanel::Row : public juce::Component
         if (! extra)
         {
             g.setColour (Theme::text);
-            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+            g.setFont (Skin::font (15.0f, true));
             const int nameW = 128;
             g.drawText (id, r.removeFromLeft (nameW), juce::Justification::centredLeft);
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (12.5f));
+            g.setFont (Skin::font (12.5f));
             g.drawFittedText (Kits::describe (id), r, juce::Justification::centredLeft, 2, 0.9f);
             return;
         }
         const auto* k = KitLibrary::find (id);
         auto top = r.removeFromTop (22);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+        g.setFont (Skin::font (16.0f, true));
         const int nameW = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (16.0f, juce::Font::bold), id) + 12;
         g.drawText (id, top.removeFromLeft (nameW), juce::Justification::centredLeft);
 
@@ -127,7 +127,7 @@ struct KitManagerPanel::Row : public juce::Component
         else if (status.state == S::unpacking) { pill = "UNPACKING"; pc = hiColour(); }
         else if (status.state == S::failed) { pill = "FAILED"; pc = Theme::rec; }
         else pill = "NOT INSTALLED";
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.08f));
+        g.setFont (Skin::caption (10.5f, 0.08f));
         const int pw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.08f), pill) + 16;
         auto pr = top.removeFromLeft (pw).withSizeKeepingCentre (pw, 18).toFloat();
         g.setColour (pc.withAlpha (0.14f)); g.fillRoundedRectangle (pr, 9);
@@ -135,10 +135,10 @@ struct KitManagerPanel::Row : public juce::Component
         g.drawText (pill, pr, juce::Justification::centred);
 
         g.setColour (Theme::text.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (13.0f));
+        g.setFont (Skin::font (13.0f));
         g.drawFittedText (k->description, r.removeFromTop (20), juce::Justification::centredLeft, 1, 0.85f);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (Skin::font (12.5f));
         g.drawFittedText ("By " + k->credit, r.removeFromTop (20), juce::Justification::centredLeft, 1, 0.8f);
         auto sr = statusRow();
         juce::String line;
@@ -275,20 +275,20 @@ void KitManagerPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (24, 20);
     auto head = r.removeFromTop (52);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
+    g.setFont (Skin::font (21.0f, true));
     g.drawText ("Drum Kits", head.removeFromTop (28), juce::Justification::centredLeft);
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (Skin::font (13.0f));
     g.drawFittedText ("The kit is saved with each song. Extra kits are free downloads, and you can delete them any time.",
                       head, juce::Justification::topLeft, 1, 0.85f);
 
     auto header = [&] (juce::Rectangle<int> a, const juce::String& t, const juce::String& right)
     {
         g.setColour (hiColour());
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.15f));
+        g.setFont (Skin::caption (11.5f, 0.15f));
         g.drawText (t, a, juce::Justification::centredLeft);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (Skin::font (12.0f));
         g.drawText (right, a, juce::Justification::centredRight);
     };
     header (builtInHeader, "BUILT IN", "always available");
@@ -297,7 +297,7 @@ void KitManagerPanel::paint (juce::Graphics& g)
     header (extraHeader, "MORE KITS", used > 0 ? KitLibrary::sizeText (used) + " used by downloaded kits" : "free downloads");
 
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (12.0f));
+    g.setFont (Skin::font (12.0f));
     auto f = footer.withTrimmedRight (250);
     g.drawFittedText ("Kits folder: " + KitLibrary::get().getRoot().getFullPathName(), f, juce::Justification::centredLeft, 2, 0.8f);
 }

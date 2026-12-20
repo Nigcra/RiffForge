@@ -23,10 +23,29 @@ void drawBeatGrid (juce::Graphics& g, juce::Rectangle<int> r, int bars, int bpb)
     const int beats = bars * bpb;
     for (int b = 0; b <= beats; ++b)
     {
+        if (Theme::soft() && (b == 0 || b == beats)) continue;   // (its clips have their own edges)
         const int x = r.getX() + (int) std::lround ((double) b / beats * r.getWidth());
         g.setColour (b % bpb == 0 ? Theme::gridBar : Theme::gridBeat);
         g.fillRect (x, r.getY(), 1, r.getHeight());
     }
+}
+
+// ---- 11Bloom: recordings, drums and bass lie on the lanes as light cards in their layer's colour
+juce::Colour clipFill (juce::Colour c, float amount = 0.16f) { return Theme::mix (c, Theme::fieldBg, amount); }
+
+// The card, `covered` (0..1) of the lane long, with the beats marked faintly; returns its area.
+juce::Rectangle<float> drawClip (juce::Graphics& g, juce::Rectangle<int> body, juce::Colour c, int bars, int bpb, float amount = 0.16f, float covered = 1.0f)
+{
+    const auto lane = body.toFloat().reduced (0.0f, 4.0f).withTrimmedRight (2.0f);
+    const auto r = lane.withWidth (lane.getWidth() * covered);
+    g.setColour (clipFill (c, amount)); g.fillRoundedRectangle (r, 6);
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (r.toNearestInt());
+        drawBeatGrid (g, body, bars, bpb);
+    }
+    g.setColour (Theme::mix (c, Theme::panel, 0.55f)); g.drawRoundedRectangle (r.reduced (0.5f), 6, 1.0f);
+    return r;
 }
 
 struct RowBase : juce::Component, juce::SettableTooltipClient
@@ -34,6 +53,25 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     RowBase (AppState& s) : st (s) {}
     void paint (juce::Graphics& g) override
     {
+        if (Theme::soft())
+        {
+            g.setColour (Theme::line); g.fillRect (0, getHeight() - 1, getWidth(), 1);
+            g.setColour (accent.isOpaque() ? accent : Theme::line2);
+            g.fillRoundedRectangle (36.0f, (float) getHeight() * 0.5f - 14.0f, 4.0f, 28.0f, 2.0f);
+            const auto area = bodyArea();
+            if (! hasClip())
+            {   // an empty lane: every other bar a little lighter
+                const int bars = juce::jmax (1, st.riff().bars);
+                g.setColour (Theme::screen); g.fillRect (area);
+                g.setColour (Theme::mix (Theme::screen, Theme::panel, 0.45f));
+                for (int b = 0; b < bars; b += 2)
+                    g.fillRect (juce::Rectangle<float> ((float) area.getX() + (float) area.getWidth() * (float) b / (float) bars, (float) area.getY(),
+                                                        (float) area.getWidth() / (float) bars, (float) area.getHeight()));
+                drawBeatGrid (g, area, st.riff().bars, st.riff().beatsPerBar);
+            }
+            paintBody (g, area);
+            return;
+        }
         auto head = getLocalBounds().removeFromLeft (LanesComponent::headW);
         g.setColour (Theme::panel); g.fillRect (head);
         g.setColour (Theme::line);
@@ -47,6 +85,7 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     }
     juce::Rectangle<int> bodyArea() const { return getLocalBounds().withTrimmedLeft (LanesComponent::headW).withTrimmedBottom (1); }
     virtual void paintBody (juce::Graphics&, juce::Rectangle<int>) {}
+    virtual bool hasClip() const { return false; }   // something to show on the lane
     AppState& st; juce::Colour accent { 0x00000000 }, tint { 0x00000000 };
 };
 
@@ -55,8 +94,8 @@ struct DrumRow : RowBase
     DrumRow (AppState& s) : RowBase (s)
     {
         name.setText ("Drums", juce::dontSendNotification);
-        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        name.setColour (juce::Label::textColourId, Theme::muted);
+        name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
+        name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute drums"); miniButton (so, "S", "Solo drums");
         m.setToggleState (st.riff().drumMute, juce::dontSendNotification);
         so.setToggleState (st.riff().drumSolo, juce::dontSendNotification);
@@ -78,7 +117,7 @@ struct DrumRow : RowBase
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
         r.removeFromLeft (32);
         name.setBounds (r.removeFromLeft (80));
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
@@ -92,6 +131,23 @@ struct DrumRow : RowBase
         if (! d.enabled) return;
         const int steps = d.stepsPerBar(), total = steps * st.riff().bars, patLen = juce::jmax (1, d.length());
         const int lanes[] = { Lane::kick, Lane::snare, Lane::chh };
+        if (Theme::soft())
+        {
+            const auto clip = drawClip (g, body, Theme::trackColour (7), st.riff().bars, st.riff().beatsPerBar, 0.08f);
+            if (steps <= 0) return;
+            const juce::Colour pads[] = { Theme::accent, Theme::trackColour (1), Theme::trackColour (7) };
+            const float row = (clip.getHeight() - 5.0f) / 3.0f, col = clip.getWidth() / (float) total;
+            for (int k = 0; k < 3; ++k)
+                for (int i = 0; i < total; ++i)
+                {
+                    const int v = playedStep (d, lanes[k], i % patLen).value;
+                    if (! v) continue;
+                    const float w = juce::jmax (2.0f, col - juce::jmin (4.0f, col * 0.25f));
+                    g.setColour (pads[k].withAlpha (v == Step::accent ? 1.0f : v == Step::ghost ? 0.35f : 0.8f));
+                    g.fillRoundedRectangle (clip.getX() + (float) i * col + (col - w) * 0.5f, clip.getY() + 3.5f + (float) k * row, w, row - 2.5f, juce::jmin (2.5f, w * 0.4f));
+                }
+            return;
+        }
         const juce::Colour cols[] = { Theme::accent, juce::Colour (0xffff6b9a), Theme::muted };
         for (int k = 0; k < 3; ++k)
             for (int i = 0; i < total; ++i)
@@ -103,6 +159,7 @@ struct DrumRow : RowBase
                 g.fillRect (x + 1, (float) body.getY() + 9 + k * 12, juce::jmax (2.0f, (float) body.getWidth() / total - 2), 7.0f);
             }
     }
+    bool hasClip() const override { return st.riff().drums.enabled; }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL DRUMMER"); }
     juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
 };
@@ -113,8 +170,8 @@ struct BassRow : RowBase
     BassRow (AppState& s) : RowBase (s)
     {
         name.setText ("Bass", juce::dontSendNotification);
-        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        name.setColour (juce::Label::textColourId, Theme::muted);
+        name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
+        name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute bass"); miniButton (so, "S", "Solo bass");
         m.setToggleState (st.riff().bassMute, juce::dontSendNotification);
         so.setToggleState (st.riff().bassSolo, juce::dontSendNotification);
@@ -137,7 +194,7 @@ struct BassRow : RowBase
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
         r.removeFromLeft (32);
         name.setBounds (r.removeFromLeft (80));
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
@@ -148,14 +205,14 @@ struct BassRow : RowBase
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
     {
         const auto& b = st.riff().bass;
-        if (! b.enabled || b.notes.empty() || b.length() <= 0) return;
+        if (! hasClip()) return;
         const int total = b.stepsPerBar * st.riff().bars;
-        if (total <= 0 || b.stepsPerBar != st.riff().beatsPerBar * 4) return;
         int lo = 127, hi = 0;
         for (auto& n : b.notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
         const float span = (float) juce::jmax (12, hi - lo);
         const float top = (float) body.getY() + 8, h = (float) body.getHeight() - 22;
-        g.setColour (juce::Colour (0xff4fc3f7));
+        if (Theme::soft()) drawClip (g, body, Theme::trackColour (6), st.riff().bars, st.riff().beatsPerBar);
+        g.setColour (Theme::soft() ? Theme::trackColour (6) : juce::Colour (0xff4fc3f7));
         for (int rep = 0; rep * b.length() < total; ++rep)
             for (auto& n : b.notes)
             {
@@ -167,6 +224,11 @@ struct BassRow : RowBase
                 g.setOpacity (0.45f + 0.55f * n.velocity / 127.0f);
                 g.fillRoundedRectangle (x, y, w, 6.0f, 2.0f);
             }
+    }
+    bool hasClip() const override
+    {
+        const auto& b = st.riff().bass;
+        return b.enabled && ! b.notes.empty() && b.length() > 0 && b.stepsPerBar * st.riff().bars > 0 && b.stepsPerBar == st.riff().beatsPerBar * 4;
     }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL BASSIST"); }
     juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
@@ -190,7 +252,8 @@ struct TrackRow : RowBase
         {
             // long names ("Rhythm Take 2") get smaller to fit the box rather than being cut off
             const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), layerName);
-            name.setFont (juce::FontOptions (juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w)), juce::Font::bold));
+            const float size = juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w));
+            name.setFont (Theme::soft() ? Skin::ui (size, true) : juce::Font (juce::FontOptions (size, juce::Font::bold)));
         }
         name.setText (layerName, juce::dontSendNotification);
         name.setCaretPosition (0);
@@ -217,6 +280,7 @@ struct TrackRow : RowBase
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
         miniButton (del, "X", "Delete this layer (or select it and press Delete)");
+        del.getProperties().set ("flat", true);   // (11Bloom: a plain cross)
         // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)
         if (CompEditor::hasTakes (st, st.selRiff, i))
         {
@@ -259,7 +323,7 @@ struct TrackRow : RowBase
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
         arm.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
         name.setBounds (r.removeFromLeft (84).expanded (0, 2)); r.removeFromLeft (4);
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
@@ -366,7 +430,7 @@ struct TrackRow : RowBase
         if (takeId.isEmpty() || it == st.project.takes.end())
         {
             g.setColour (Theme::muted.withAlpha (0.65f));
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (Skin::font (12.0f));
             g.drawText (st.armed == index ? "Armed - press Record to record this riff" : "Empty  (record, or drop an audio file or REX loop on RiffForge)", body.withTrimmedLeft (14), juce::Justification::centredLeft);
             return;
         }
@@ -375,6 +439,7 @@ struct TrackRow : RowBase
         const double binsPerPx = riffSamples / kPeakBin / body.getWidth();
         const auto col = Theme::trackColour (index);
         const float covered = (float) juce::jmin (1.0, it->second.audio->getNumSamples() / riffSamples);
+        if (Theme::soft()) { paintBars (g, body, peaks, binsPerPx, col, covered); return; }
         g.setColour (col.withAlpha (0.13f));
         g.fillRect (body.toFloat().withWidth (body.getWidth() * covered).reduced (0, 2));
         g.setColour (dim ? col.withAlpha (0.4f) : col);
@@ -388,6 +453,31 @@ struct TrackRow : RowBase
             const float y1 = mid - juce::jmin (1.0f, mx * 1.3f) * half, y2 = mid - juce::jmax (-1.0f, mn * 1.3f) * half;
             g.fillRect ((float) body.getX() + x, y1, 1.0f, juce::jmax (1.0f, y2 - y1));
         }
+    }
+    bool hasClip() const override { return takeId.isNotEmpty() && st.project.takes.count (takeId) > 0; }
+
+    // 11Bloom: the take as round bars, each as tall as the loudest moment it covers. While the riff
+    // plays, the part still to come is paler.
+    void paintBars (juce::Graphics& g, juce::Rectangle<int> body, const std::vector<std::pair<float, float>>& peaks, double binsPerPx, juce::Colour col, float covered)
+    {
+        const auto clip = drawClip (g, body, col, st.riff().bars, st.riff().beatsPerBar, 0.16f, covered);
+        const float pitch = 5.0f, mid = clip.getCentreY(), half = clip.getHeight() * 0.5f - 3.0f;
+        const double progress = owner.playProgress();
+        const float now = progress >= 0 ? (float) body.getX() + (float) progress * (float) body.getWidth() : clip.getRight();
+        juce::Path played, coming;
+        for (int i = 0; (float) (i + 1) * pitch <= clip.getWidth(); ++i)
+        {
+            const size_t a = (size_t) (i * pitch * binsPerPx), b = juce::jmax (a + 1, (size_t) ((i + 1) * pitch * binsPerPx));
+            if (a >= peaks.size()) break;
+            float peak = 0;
+            for (size_t k = a; k < b && k < peaks.size(); ++k) peak = juce::jmax (peak, -peaks[k].first, peaks[k].second);
+            const float x = clip.getX() + (float) i * pitch + 1.0f, h = juce::jmax (1.5f, juce::jmin (1.0f, peak * 1.3f) * half);
+            auto& p = x + 1.5f <= now ? played : coming;
+            p.addRoundedRectangle (x, mid - h, 3.0f, h * 2.0f, 1.5f);
+        }
+        const float alpha = dim ? 0.4f : 1.0f;
+        g.setColour (Theme::mix (col, clipFill (col), 0.5f).withAlpha (alpha)); g.fillPath (coming);
+        g.setColour (Theme::mix (col, Theme::text, 0.88f).withAlpha (alpha)); g.fillPath (played);
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
@@ -469,6 +559,12 @@ void LanesComponent::Overlay::paint (juce::Graphics& g)
     if (progress < 0) return;
     const float x = headW + (float) progress * (getWidth() - headW);
     const auto c = rec ? Theme::rec : Theme::accent;
+    if (Theme::soft())
+    {
+        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight() - 46.0f);   // down to the last lane, not past the add button
+        g.fillEllipse (x - 4.5f, 0.0f, 9.0f, 9.0f);
+        return;
+    }
     g.setColour (c.withAlpha (0.25f)); g.fillRect (x - 3, 0.0f, 6.0f, (float) getHeight());
     g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight());
 }
@@ -530,7 +626,7 @@ void LanesComponent::paint (juce::Graphics& g)
 {
     if (st.riff().numLayers() > 0) return;
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (Skin::font (13.0f));
     g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
                 addLayerBtn.getBounds().withX (addLayerBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
 }
@@ -538,7 +634,7 @@ void LanesComponent::paint (juce::Graphics& g)
 void LanesComponent::resized()
 {
     int y = 0;
-    for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH); y += rowH; }
+    for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
     addLayerBtn.setBounds (12, y + 10, 140, 26);
     overlay.setBounds (getLocalBounds());
 }

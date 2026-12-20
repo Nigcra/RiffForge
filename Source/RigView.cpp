@@ -162,10 +162,10 @@ void RigPart::paint (juce::Graphics& g)
             g.setColour (juce::Colours::black.withAlpha (over ? 0.35f : 0.22f)); g.fillRoundedRectangle (b.reduced (1.5f), 10);
             g.setColour (juce::Colour (over ? 0xffe4dccd : 0xffb3a993)); g.fillPath (p);
         }
-        g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+        g.setFont (Skin::font (22.0f, true));
         g.drawText ("+", b.withHeight (b.getHeight() * 0.6f), juce::Justification::centredBottom);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.1f));
-        g.drawText ("PEDAL", b.withTrimmedTop (b.getHeight() * 0.6f).withHeight (18), juce::Justification::centred);
+        g.setFont (Skin::caption (11.0f, 0.1f));
+        g.drawText (Theme::label ("PEDAL"), b.withTrimmedTop (b.getHeight() * 0.6f).withHeight (18), juce::Justification::centred);
         return;
     }
     if (kind == Kind::stomp)
@@ -182,7 +182,7 @@ void RigPart::paint (juce::Graphics& g)
             auto plate = juce::Rectangle<float> (14, 98, b.getWidth() - 28, 20);
             g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (plate, 4);
             g.setColour (juce::Colours::white);
-            g.setFont (juce::FontOptions (12.0f, juce::Font::bold).withKerningFactor (0.06f));
+            g.setFont (Skin::caption (12.0f, 0.06f));
             g.drawText (title.toUpperCase(), plate, juce::Justification::centred);
         }
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (8, 6, 30, 12));
@@ -208,10 +208,10 @@ void RigPart::paint (juce::Graphics& g)
         g.setColour (Theme::line2.withAlpha (0.8f)); g.drawRoundedRectangle (panel.reduced (0.5f), 8, 1);
         auto left = panel.withWidth (200).reduced (14, 0);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (18.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.setFont (Skin::font (10.5f, true));
         g.drawFittedText (sub, left.withY (panel.getY() + 70).withHeight (30).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (left.getRight() - 36, panel.getY() + 14, 34, 14));
         if (! on) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (panel, 8); }
@@ -230,10 +230,10 @@ void RigPart::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawRoundedRectangle (panel.reduced (0.5f), 8, 1);
         auto left = panel.withWidth (200).reduced (14, 0);
         g.setColour (juce::Colour (0xfffff4e8));
-        g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (18.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
         g.setColour (juce::Colour (0xffffd9cf));
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.setFont (Skin::font (10.5f, true));
         g.drawFittedText (sub, left.withY (panel.getY() + 70).withHeight (30).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (left.getRight() - 36, panel.getY() + 14, 34, 14));
         if (! on) { g.setColour (juce::Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (panel, 8); }
@@ -256,8 +256,8 @@ void RigPart::paint (juce::Graphics& g)
             g.setColour (juce::Colour (0xff3a3030)); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
         }
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), juce::Rectangle<float> (14, 8, b.getWidth() - 60, 22), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (13.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), juce::Rectangle<float> (14, 8, b.getWidth() - 60, 22), juce::Justification::centredLeft, true);
         led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
         auto front = juce::Rectangle<float> (12, 34, b.getWidth() - 24, b.getHeight() - 76);
         if (flat()) flatWeave (g, front, 6); else weave (g, front, juce::Colour (0xff2e2b29));
@@ -285,8 +285,8 @@ void RigPart::paint (juce::Graphics& g)
         screwAt (g, 6, 7); screwAt (g, 6, b.getBottom() - 7);
     }
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
-    g.drawText (title.toUpperCase(), juce::Rectangle<float> (16, 8, 200, 20), juce::Justification::centredLeft);
+    g.setFont (Skin::caption (13.0f, 0.12f));
+    g.drawText (Theme::label (title.toUpperCase()), juce::Rectangle<float> (16, 8, 200, 20), juce::Justification::centredLeft);
     if (! on) { g.setColour ((flat() ? Theme::bg : juce::Colours::black).withAlpha (0.4f)); g.fillRoundedRectangle (b, flat() ? 8.0f : 6.0f); }
     led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
 }
@@ -359,9 +359,9 @@ void RigView::paint (juce::Graphics& g)
     for (auto& [r, t] : labels)
     {
         g.setColour (Theme::accent);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.18f));
-        g.drawText (t, r, juce::Justification::centredLeft);
-        const int tw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.18f), t) + 12;
+        g.setFont (Skin::caption (11.0f, 0.18f));
+        g.drawText (Theme::label (t), r, juce::Justification::centredLeft);
+        const int tw = juce::GlyphArrangement::getStringWidthInt (Skin::caption (11.0f, 0.18f), Theme::label (t)) + 12;
         g.setColour (Theme::text.withAlpha (0.12f));
         g.fillRect (r.getX() + tw, r.getCentreY(), juce::jmax (0, r.getWidth() - tw), 1);
     }
@@ -395,6 +395,6 @@ void RigView::paint (juce::Graphics& g)
     g.setColour (Theme::modern() ? Theme::bg : juce::Colour (0xff15171f)); g.fillRoundedRectangle (tag, 6);
     g.setColour (Theme::line2); g.drawRoundedRectangle (tag, 6, 1);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.1f));
-    g.drawText (juce::String (juce::CharPointer_UTF8 ("TO THE AMP \xe2\x96\xb8")), tag, juce::Justification::centred);
+    g.setFont (Skin::caption (11.0f, 0.1f));
+    g.drawText (Theme::label (juce::String (juce::CharPointer_UTF8 ("TO THE AMP \xe2\x96\xb8"))), tag, juce::Justification::centred);
 }
