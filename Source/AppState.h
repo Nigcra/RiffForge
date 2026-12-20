@@ -5,6 +5,7 @@
 #pragma once
 #include "Engine.h"
 #include "FootSwitch.h"
+#include "History.h"
 #include "Widgets.h"
 
 enum RefreshFlags
@@ -45,11 +46,17 @@ struct AppState
     std::function<void()> onDirty;
     std::function<void (int)> refresh;
     std::function<void (const juce::String&, const juce::String&, std::function<void()>)> toast;
+    std::function<void (const juce::String&)> toastWithUndo;   // sayWithUndo
+    std::function<void (bool redo)> undo;                      // one step back (or forward again) in the song's history
     std::function<void (const juce::String&)> selectRiff;
     std::function<void (int)> playSong;
     std::function<void (const juce::String&)> showTab;
     std::function<void (const juce::File&, int)> importAudio;   // an audio file or REX loop into a layer of the selected riff (-1: the first empty one)
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
+
+    // Undo and redo. An edit needs nothing more than changed(): what changed becomes a step, named after it.
+    // history.name ("Record Lead") says it better where the change alone can't.
+    History history;
 
     // Call after editing the project. playback=false for edits that don't affect audio (names etc.)
     int changeCount = 0;   // counts changes (the background copy for crash recovery saves when it moves)
@@ -77,56 +84,8 @@ struct AppState
     }
 
     void say (const juce::String& m) { if (toast) toast (m, {}, {}); }
-
-    // ---- Undo for tone edits (AMP RACK and AMP FORGE, 2.4.3)
-    // After changing the selected riff's rack, call toneChanged ("Gain", say): the tone as it was before
-    // goes on the undo list. A run of the same edit (turning one knob) is one step. toneSeen() notes the
-    // tone as it is now, when it changed some other way (a preset, a riff switch), so the next edit's
-    // "before" is right.
-    struct ToneStep { juce::String riffId, what; RackSettings rack; juce::uint32 at = 0; };
-    std::vector<ToneStep> toneUndo, toneRedo;
-    std::map<juce::String, RackSettings> toneShadow;   // riff id -> its tone as last seen
-    static constexpr size_t kToneSteps = 100;
-    void toneSeen() { toneShadow[riff().id] = riff().rack; }
-    void toneChanged (const juce::String& what)
-    {
-        auto& r = riff();
-        auto it = toneShadow.find (r.id);
-        const auto now = juce::Time::getMillisecondCounter();
-        if (it != toneShadow.end())
-        {
-            const bool same = ! toneUndo.empty() && toneUndo.back().riffId == r.id && toneUndo.back().what == what && now - toneUndo.back().at < 1500;
-            if (same) toneUndo.back().at = now;
-            else
-            {
-                toneUndo.push_back ({ r.id, what, it->second, now });
-                if (toneUndo.size() > kToneSteps) toneUndo.erase (toneUndo.begin());
-            }
-            toneRedo.clear();
-        }
-        toneShadow[r.id] = r.rack;
-    }
-    // Takes the last tone edit back (or does it again). Returns what it was ({} when there's none).
-    juce::String undoTone (bool redo = false)
-    {
-        auto& from = redo ? toneRedo : toneUndo;
-        auto& to = redo ? toneUndo : toneRedo;
-        while (! from.empty())
-        {
-            auto step = from.back();
-            from.pop_back();
-            auto* r = project.findRiff (step.riffId);
-            if (r == nullptr) continue;   // (that riff's gone)
-            to.push_back ({ step.riffId, step.what, r->rack, 0 });
-            r->rack = step.rack;
-            toneShadow[step.riffId] = step.rack;
-            if (selectRiff && step.riffId != selRiff) selectRiff (step.riffId);
-            engine.rackChanged();
-            changed (R_AMP, false);
-            return step.what;
-        }
-        return {};
-    }
+    // Says what an edit did, with an UNDO button, while that edit is the last one. Call it right after changed().
+    void sayWithUndo (const juce::String& m) { if (toastWithUndo) toastWithUndo (m); }
 
     // ---- layers (each riff has its own: these act on the selected riff)
     void addLayer()
@@ -152,22 +111,10 @@ struct AppState
             return;
         }
         engine.stop();
-        const auto rid = r.id;
-        const auto take = r.takes[(size_t) index];
-        const auto mix = r.mix[(size_t) index];
         Project::removeLayer (r, index);
         if (armed >= 0) armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
-        if (toast) toast ("Deleted layer " + name, "Undo", [this, rid, index, name, take, mix]
-        {
-            auto* rr = project.findRiff (rid);
-            if (rr == nullptr || rr->numLayers() >= kMaxLayers) return;
-            const int at = juce::jmin (index, rr->numLayers());
-            rr->names.insert (rr->names.begin() + at, name);
-            rr->takes.insert (rr->takes.begin() + at, take);
-            rr->mix.insert (rr->mix.begin() + at, mix);
-            changed (R_EDITOR | R_RIFFS);
-        });
+        sayWithUndo ("Deleted layer " + name);
     }
 };
 

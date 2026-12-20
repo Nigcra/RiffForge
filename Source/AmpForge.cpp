@@ -545,7 +545,7 @@ void ForgeChain::toggle (const juce::String& id)
     auto* f = rack().onFlag (id);
     if (f == nullptr) return;
     *f = ! *f;
-    st.toneChanged (nameOf (id) + (*f ? " on" : " off"));
+    st.history.name (nameOf (id) + (*f ? " on" : " off"));
     if (onSound) onSound();
     repaint();
 }
@@ -590,7 +590,7 @@ bool ForgeChain::keyPressed (const juce::KeyPress& k)
 
 void ForgeChain::edited (const juce::String& select, const juce::String& what)
 {
-    st.toneChanged (what);
+    st.history.name (what);
     const auto chainNow = rack().chain();
     if (select.isNotEmpty()) selected = select;
     if (! chainNow.contains (selected)) selected = chainNow.isEmpty() ? juce::String() : chainNow[0];

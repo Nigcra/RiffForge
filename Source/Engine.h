@@ -239,16 +239,24 @@ public:
     juce::AudioPluginInstance* plugin (int i);
     bool isPluginBypassed (int i) const { return slots[(size_t) i].bypassed; }
     void setPluginBypassed (int i, bool b);
-    void addPlugin (const juce::PluginDescription&, std::function<void (juce::String error)> done);
+    void addPlugin (const juce::PluginDescription&, std::function<void (juce::String error)> done);   // (done isn't called if another song is opened meanwhile)
     void removePlugin (int i);
     void movePlugin (int from, int to);
+    // For undo (History.h): each plugin in the chain has an id of its own while the song is open.
+    std::vector<PluginRef> pluginChain() const;
+    PluginSlotState pluginState (int i);            // plugin i with its settings as they are now
+    // Loads a plugin with its settings (and its id) into the chain at that place. done isn't called if another song is opened meanwhile.
+    void insertPlugin (const PluginSlotState&, int index, std::function<void (juce::String error)> done);
+    void arrangePlugins (const std::vector<PluginRef>&);   // the loaded plugins in this order, on or bypassed as it says
     void storePluginStates();
     void restorePlugins (std::function<void (juce::StringArray missing)> done);
     std::function<void()> onPluginsChanged;
 
     // ---- drum instrument plugin (VIRTUAL DRUMMER > KIT > Drum Plugin): Kontakt, EZdrummer and the like,
     // played over MIDI by the Virtual Drummer. Message thread.
-    void setDrumPlugin (const juce::PluginDescription&, const juce::String& stateBase64, std::function<void (juce::String error)> done);
+    // uid: its id for undo (the same as Project::drumPlugin's).
+    void setDrumPlugin (const juce::PluginDescription&, const juce::String& stateBase64, std::function<void (juce::String error)> done, const juce::String& uid = {});
+    PluginSlotState drumPluginState();              // the song's drum plugin with its settings as they are now (empty: it has none)
     void clearDrumPlugin();
     juce::AudioPluginInstance* getDrumPlugin() { return drumInst.get(); }
     bool hasDrumPlugin() const { return drumInstReady.load(); }
@@ -288,6 +296,8 @@ private:
 
     std::unique_ptr<juce::AudioPluginInstance> drumInst;
     juce::PluginDescription drumInstDesc;
+    juce::String drumInstUid;
+    int drumGeneration = 0;                  // moves with every setDrumPlugin and clearDrumPlugin: the last one asked for wins
     juce::CriticalSection drumInstLock;      // the audio thread only try-locks it
     std::atomic<bool> drumInstReady { false }, drumAllOff { false };
     std::atomic<int> drumTest { 0 };
@@ -301,8 +311,9 @@ private:
 
     std::unique_ptr<juce::AudioProcessorGraph> graph;
     juce::AudioProcessorGraph::Node::Ptr inNode, outNode, rackNode;
-    struct Slot { juce::AudioProcessorGraph::Node::Ptr node; bool bypassed = false; juce::PluginDescription desc; };
+    struct Slot { juce::AudioProcessorGraph::Node::Ptr node; bool bypassed = false; juce::PluginDescription desc; juce::String uid; };
     std::vector<Slot> slots;
+    int chainGeneration = 0;                 // moves when a song's chain is loaded: a plugin still loading for the one before is dropped
     AmpRackProcessor* rackProc = nullptr;
 
     // snapshot handoff

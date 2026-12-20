@@ -289,6 +289,8 @@
       <figure><img src="screenshots/loop-mute.png" alt="TAKES set to LOOP, with MUTE next to it" style="max-width:230px" width="230" height="180" decoding="async" loading="lazy"><figcaption>TAKES: LOOP, with MUTE lit: the extra takes are muted.</figcaption></figure>
       <h4>Punch-in</h4>
       <p>To fix just part of a layer, drag across the tape above the layers to mark the beats (they turn red), then record. RiffForge plays the riff from the start. You hear the layer's take up to the red beats, only yourself during them, and the take again after. Only the red beats are replaced, with a short crossfade at each edge. Click the tape to clear the punch-in.</p>
+      <h4>Undo and redo</h4>
+      <p>The two arrows at the bottom right (or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd>, and with <kbd>Shift</kbd> to redo) take back whatever you did last: a take, a fader, a drum hit, a knob in the AMP RACK, a plugin you took out, even a deleted riff. <strong>HISTORY</strong> lists every step, so you can go straight to one. The last 100 steps are kept until you open another song or quit.</p>
       <h4>Tempo</h4>
       <p><strong>TAP TEMPO</strong> opens a pad: tap it (or press <kbd>Space</kbd>) in time at least four times, then choose <strong>USE</strong>. A stray tap is ignored.</p>
       <p>Tempos go to 0.01 BPM: double-click <strong>TEMPO</strong> and type one like 117.25, or hold <kbd>Shift</kbd> while you drag or scroll it to move in 0.1 steps. Imported RiffWorks riffs keep their exact tempo.</p>
@@ -423,7 +425,7 @@
         <li><strong>Pedals:</strong> up to four before the amp, in any order: a built-in <strong>Boost</strong>, <strong>Overdrive</strong>, <strong>Distortion</strong> or <strong>Fuzz</strong>, or a NAM capture of a pedal. Each has DRIVE, TONE and LEVEL and a footswitch; <strong>&#9664; &#9654;</strong> move it along the chain and <strong>&times;</strong> takes it out.</li>
         <li><strong>Cab:</strong> one of three classic cabs, or a <strong>cab impulse response</strong> (a <code>.wav</code> IR).</li>
         <li><strong>Effects:</strong> a gate, a compressor, a chorus (chorus, ensemble, stereo, vibrato or flanger), a tempo-synced delay (digital, ping-pong, tape or doubler) and a reverb (room, plate, hall, chamber, spring or Cloud).</li>
-        <li>Eleven factory presets (Pushed Crunch and Fuzz Lead use pedals, Loop Boost and Amp Stack use AMP FORGE), your own presets, <strong>A/B</strong> slots to compare two tones, and <strong>UNDO</strong> / <strong>REDO</strong> for every tone edit (Ctrl/Cmd+Z).</li>
+        <li>Eleven factory presets (Pushed Crunch and Fuzz Lead use pedals, Loop Boost and Amp Stack use AMP FORGE), your own presets, <strong>A/B</strong> slots to compare two tones, and <strong>UNDO</strong> / <strong>REDO</strong> for every edit (Ctrl/Cmd+Z).</li>
         <li>It's drawn as a rig, the way your guitar goes through it: a <strong>pedalboard</strong> of stompboxes (click a footswitch to switch one), the <strong>amp head and cab</strong>, and an <strong>effects rack</strong>.</li>
       </ul>
       <h4 id="amp-forge">AMP FORGE: build your own chain</h4>
@@ -579,7 +581,7 @@
       <h4>Guitar input</h4>
       <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
       <h4>Foot switch</h4>
-      <p>Record and play hands-free. Under <strong>Foot switch</strong>, <strong>SET UP&hellip;</strong> opens a window where you choose your MIDI pedal or controller. Press <strong>LEARN</strong> next to an action, then press the pedal. The actions are record, play/stop, stop, next and previous riff, arm the next layer, metronome, and mute/hear loop takes. A keyboard's sustain pedal records and its soft pedal plays straight away. Pedals that act like a computer keyboard (page turners) need no setup.</p>
+      <p>Record and play hands-free. Under <strong>Foot switch</strong>, <strong>SET UP&hellip;</strong> opens a window where you choose your MIDI pedal or controller. Press <strong>LEARN</strong> next to an action, then press the pedal. The actions are record, play/stop, stop, next and previous riff, arm the next layer, metronome, mute/hear loop takes, undo and redo. A keyboard's sustain pedal records and its soft pedal plays straight away. Pedals that act like a computer keyboard (page turners) need no setup.</p>
       <h4>Folders</h4>
       <p>Under <strong>Folders</strong>, <strong>CHOOSE</strong> where your <strong>Projects</strong> start (save, open, share a riff, import riffs and RiffWorks imports; the default is <code>Documents/RiffForge</code>) and where <strong>Exports</strong> start (audio, stems and MIDI; the default is the projects folder), and where <strong>Crash recovery</strong> keeps its copy of unsaved work. Keep that one on an internal drive: on a USB or network drive that isn&rsquo;t connected when RiffForge closes unexpectedly, there&rsquo;s no copy to bring back. <strong>RESET</strong> goes back to the default. If a chosen folder can&rsquo;t be found (an unplugged drive, say), RiffForge uses the default until it&rsquo;s back. SETTINGS scrolls if your window is too short to show it all.</p>
       <h4>Updates</h4>
@@ -611,6 +613,8 @@
     <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>N</kbd> / <kbd>O</kbd> / <kbd>S</kbd></td><td>New, open, save</td></tr>
     <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></td><td>Save as</td></tr>
     <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>E</kbd></td><td>Export (MIX DOWN)</td></tr>
+    <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd></td><td>Undo (in a text field: the typing)</td></tr>
+    <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Y</kbd></td><td>Redo</td></tr>
   </table>
 </section>
 

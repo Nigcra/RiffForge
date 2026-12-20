@@ -16,6 +16,7 @@ public:
     std::function<void (const juce::String& tab)> onBrowseTones;   // opens the Tones window on a tab
     void rebuild();
     void updateReamp();   // the RE-AMP strip: which of this riff's layers have a dry guitar
+    void updateUndo();    // UNDO and REDO: whether there's something to undo, and what
     void resized() override;
     void paint (juce::Graphics&) override;
 private:
@@ -63,11 +64,8 @@ private:
     juce::String forgeSel = "amp";
     juce::Label forgeHint, customNote;
     juce::TextButton openForge { "OPEN AMP FORGE" }, standardOrder { "BACK TO THE STANDARD ORDER" };
-    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // tone edits (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z)
-    void updateUndo();
+    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // the song's undo (History.h), next to the tone
     void layoutRack();
-    bool keyPressed (const juce::KeyPress&) override;   // Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl/Cmd+Y
-    void undoTone (bool redo);
 };
 
 // ---------------------------------------------------------------- VST3 / AU plugin chain

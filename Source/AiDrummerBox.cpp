@@ -153,9 +153,9 @@ void AiDrummerBox::write()
             d.unit = old.unit;
             riff->drums = d;
             wroteOnce = true;
+            st.history.name ("AI Drummer part for " + riff->name);
             st.changed (R_DRUMS | R_EDITOR);
-            if (st.toast) st.toast ("The AI Drummer wrote a " + juce::String (d.bars) + "-bar part for " + riff->name, "Undo",
-                                    [&s = st, riffId, old] { if (auto* x = s.project.findRiff (riffId)) { x->drums = old; s.changed (R_DRUMS | R_EDITOR); } });
+            st.sayWithUndo ("The AI Drummer wrote a " + juce::String (d.bars) + "-bar part for " + riff->name);
             status.setText ("Heard " + juce::String (notes) + " notes. Wrote a " + juce::String (d.bars) + "-bar"
                                 + " part; press again for another idea.", juce::dontSendNotification);
             update();

@@ -68,10 +68,9 @@ BassPanel::BassPanel (AppState& s) : st (s), seed (juce::Time::currentTimeMillis
     clearBtn.onClick = [this]
     {
         auto& b = st.riff().bass;
-        auto old = b;
         b.notes.clear(); b.style = "Cleared";
         st.changed (R_EDITOR | R_DRUMS);
-        if (st.toast) st.toast ("Bass line cleared", "Undo", [&s = st, id = st.riff().id, old] { if (auto* r = s.project.findRiff (id)) { r->bass = old; s.changed (R_EDITOR | R_DRUMS); } });
+        st.sayWithUndo ("Bass line cleared");
     };
     label (status, 12.0f, false, Theme::muted);
     status.setJustificationType (juce::Justification::centredLeft);
@@ -258,11 +257,10 @@ void BassPanel::write()
                 status.setText (part ? "That riff is gone." : err, juce::dontSendNotification);
                 return;
             }
-            auto old = riff->bass;
             riff->bass = *part;
+            st.history.name ("Bass line for " + riff->name);
             st.changed (R_EDITOR | R_DRUMS);
-            if (st.toast) st.toast ("The bassist wrote a " + part->style.toLowerCase() + " line for " + riff->name, "Undo",
-                                    [&s = st, riffId, old] { if (auto* x = s.project.findRiff (riffId)) { x->bass = old; s.changed (R_EDITOR | R_DRUMS); } });
+            st.sayWithUndo ("The bassist wrote a " + part->style.toLowerCase() + " line for " + riff->name);
         });
     });
 }

@@ -33,6 +33,7 @@ struct DrumPart
     std::array<std::vector<uint8_t>, Lane::count> pattern;  // 16th steps for all its bars (Step::)
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
+    bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)
 };
 
 // The Virtual Bassist's part in one riff: notes on a 16th grid, looped through the riff.
@@ -53,6 +54,7 @@ struct BassPart
     int stepsPerBar = 16;          // the riff's beats per bar x 4
     std::vector<BassNote> notes;
     int length() const { return bars * stepsPerBar; }
+    bool operator== (const BassPart&) const = default;
 };
 
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
@@ -61,6 +63,7 @@ struct LayerMix
 {
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
+    bool operator== (const LayerMix&) const = default;
 };
 
 struct Riff
@@ -86,9 +89,14 @@ struct Riff
     bool bassMute = false, bassSolo = false;
     RackSettings rack;                 // AMP RACK: the guitar tone for this riff
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
+    bool operator== (const Riff&) const = default;
 };
 
-struct SongBlock { juce::String riffId; int repeats = 1; };
+struct SongBlock
+{
+    juce::String riffId; int repeats = 1;
+    bool operator== (const SongBlock&) const = default;
+};
 
 struct Take
 {
@@ -113,6 +121,15 @@ struct PluginSlotState
     juce::String name;
     juce::String stateBase64;
     bool bypassed = false;
+    juce::String uid;              // which plugin this is while the song is open (not saved), so undo can bring it back
+};
+
+// A plugin in the PLUGINS chain, as undo sees it (History.h)
+struct PluginRef
+{
+    juce::String uid, name;
+    bool bypassed = false;
+    bool operator== (const PluginRef&) const = default;
 };
 
 struct Project

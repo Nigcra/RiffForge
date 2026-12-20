@@ -81,7 +81,7 @@ std::vector<std::pair<float, float>> CompEditor::peaksOf (const juce::AudioBuffe
     return v;
 }
 
-CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), riffId (rid), layer (l)
+CompEditor::CompEditor (AppState& s, const juce::String& rid, int l) : st (s), riffId (rid), layer (l), hold (s.history)
 {
     auto* r = st.project.findRiff (riffId);
     jassert (r != nullptr);
@@ -288,18 +288,8 @@ void CompEditor::keep()
     }
     std::set<juce::String> used;
     for (auto& pc : pieces) used.insert (pc.take);
-    const auto rid = riffId, orig = original;
-    const int l = layer;
-    auto& state = st;
-    if (st.toast)
-        st.toast ("Comped " + layerName + " from " + juce::String ((int) used.size()) + (used.size() == 1 ? " take" : " takes"), "Undo", [&state, rid, l, orig]
-        {
-            if (auto* rr = state.project.findRiff (rid); rr != nullptr && l < (int) rr->takes.size())
-            {
-                rr->takes[(size_t) l] = orig;
-                state.changed (R_EDITOR | R_RIFFS);
-            }
-        });
+    st.history.name ("Comp " + layerName);
+    st.sayWithUndo ("Comped " + layerName + " from " + juce::String ((int) used.size()) + (used.size() == 1 ? " take" : " takes"));
 }
 
 void CompEditor::cancel()

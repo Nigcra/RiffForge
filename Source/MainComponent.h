@@ -172,8 +172,8 @@ private:
     juce::TextEditor riffName;
     LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
     juce::ComboBox leadIn, armSel, takesSel;
-    // loop recording: what this session changed, for its Undo
-    struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
+    // loop recording: the layers this session made
+    struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
@@ -213,6 +213,18 @@ private:
     std::unique_ptr<SetupPanel> setupPanel;
     juce::Slider laneScroll;
     juce::TextButton bDeleteAll { "DELETE ALL" }, bUnsoloAll { "UNSOLO ALL" }, bMixToAll { "MIX TO ALL RIFFS" };
+    // ---- undo and redo (History.h), at the bottom of the same column
+    juce::TextButton bUndo { "UNDO" }, bRedo { "REDO" }, bHistory { "HISTORY" };
+    void undo (bool redo);
+    void showHistory();                              // every step, to go straight to one
+    void restore (const History::Step&, const juce::String& message);
+    void applyPlugins (const History::State&, const juce::String& message);   // the plugins a state lists: loaded, let go, in order
+    void parkDrumPlugin();                           // before it's unloaded: keeps its settings for undo
+    void historyTick();                              // makes the steps, between edits
+    bool historyBusy() const { return engine.isRecording() || st.history.held(); }
+    void sayWithUndo (const juce::String& message, const juce::String& action = {}, std::function<void()> fn = {}, int showForMs = 0);
+    struct UndoToast { int message = 0, step = 0; } undoToast;   // the message with an UNDO button, and the step it's for (0: not made yet)
+    juce::String historyShown;                       // what the buttons were last set to
 
     // ---- INPUT / MONITOR strip
     juce::TextButton bInput { "INPUT" };

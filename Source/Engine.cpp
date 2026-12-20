@@ -1273,12 +1273,13 @@ void AudioEngine::rewire()
 void AudioEngine::addPlugin (const juce::PluginDescription& desc, std::function<void (juce::String)> done)
 {
     formatManager.createPluginInstanceAsync (desc, sampleRate.load(), maxBlock,
-        [this, desc, done] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
+        [this, desc, done, generation = chainGeneration] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
         {
+            if (generation != chainGeneration) return;   // another song was opened meanwhile
             if (! inst) { done (err.isNotEmpty() ? err : juce::String ("Couldn't load ") + desc.name); return; }
             preferStereo (*inst);
             auto node = graph->addNode (std::move (inst));
-            slots.push_back ({ node, false, desc });
+            slots.push_back ({ node, false, desc, newId() });
             rewire();
             if (onPluginsChanged) onPluginsChanged();
             done ({});
@@ -1303,6 +1304,67 @@ void AudioEngine::movePlugin (int from, int to)
     if (onPluginsChanged) onPluginsChanged();
 }
 
+std::vector<PluginRef> AudioEngine::pluginChain() const
+{
+    std::vector<PluginRef> chain;
+    for (auto& s : slots) chain.push_back ({ s.uid, s.desc.name, s.bypassed });
+    return chain;
+}
+
+PluginSlotState AudioEngine::pluginState (int i)
+{
+    PluginSlotState st;
+    if (i < 0 || i >= (int) slots.size()) return st;
+    auto& s = slots[(size_t) i];
+    if (auto xml = s.desc.createXml()) st.descriptionXml = xml->toString (juce::XmlElement::TextFormat().singleLine());
+    st.name = s.desc.name;
+    juce::MemoryBlock mb;
+    s.node->getProcessor()->getStateInformation (mb);
+    st.stateBase64 = mb.toBase64Encoding();
+    st.bypassed = s.bypassed;
+    st.uid = s.uid;
+    return st;
+}
+
+void AudioEngine::insertPlugin (const PluginSlotState& st, int index, std::function<void (juce::String)> done)
+{
+    juce::PluginDescription d;
+    auto xml = juce::parseXML (st.descriptionXml);
+    if (! xml || ! d.loadFromXml (*xml)) { if (done) done ("Couldn't load " + st.name); return; }
+    std::weak_ptr<bool> alive = aliveToken;
+    formatManager.createPluginInstanceAsync (d, sampleRate.load(), maxBlock,
+        [this, alive, st, d, index, done, generation = chainGeneration] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
+        {
+            if (alive.expired() || generation != chainGeneration) return;
+            if (! inst) { if (done) done ("Couldn't load " + st.name + (err.isNotEmpty() ? ": " + err : juce::String())); return; }
+            preferStereo (*inst);
+            juce::MemoryBlock mb;
+            if (mb.fromBase64Encoding (st.stateBase64) && mb.getSize() > 0) inst->setStateInformation (mb.getData(), (int) mb.getSize());
+            auto node = graph->addNode (std::move (inst));
+            slots.insert (slots.begin() + juce::jlimit (0, (int) slots.size(), index), { node, st.bypassed, d, st.uid });
+            rewire();
+            if (onPluginsChanged) onPluginsChanged();
+            if (done) done ({});
+        });
+}
+
+void AudioEngine::arrangePlugins (const std::vector<PluginRef>& order)
+{
+    std::vector<Slot> arranged;
+    for (auto& ref : order)
+    {
+        auto it = std::find_if (slots.begin(), slots.end(), [&] (auto& s) { return s.uid == ref.uid; });
+        if (it == slots.end()) continue;   // (not loaded)
+        it->bypassed = ref.bypassed;
+        arranged.push_back (std::move (*it));
+        slots.erase (it);
+    }
+    for (auto& s : slots) arranged.push_back (std::move (s));
+    slots = std::move (arranged);
+    rewire();
+    if (onPluginsChanged) onPluginsChanged();
+}
+
 void AudioEngine::setPluginBypassed (int i, bool b)
 {
     if (i < 0 || i >= (int) slots.size()) return;
@@ -1320,21 +1382,24 @@ void AudioEngine::storePluginStates()
         project->drumPlugin.stateBase64 = mb.toBase64Encoding();
     }
     project->plugins.clear();
-    for (auto& s : slots)
+    for (int i = 0; i < (int) slots.size(); ++i) project->plugins.push_back (pluginState (i));
+}
+
+PluginSlotState AudioEngine::drumPluginState()
+{
+    auto st = project != nullptr ? project->drumPlugin : PluginSlotState();
+    if (drumInst != nullptr && st.uid.isNotEmpty() && drumInstUid == st.uid)   // (else it isn't loaded: as it was saved)
     {
-        PluginSlotState st;
-        if (auto xml = s.desc.createXml()) st.descriptionXml = xml->toString (juce::XmlElement::TextFormat().singleLine());
-        st.name = s.desc.name;
         juce::MemoryBlock mb;
-        s.node->getProcessor()->getStateInformation (mb);
+        drumInst->getStateInformation (mb);
         st.stateBase64 = mb.toBase64Encoding();
-        st.bypassed = s.bypassed;
-        project->plugins.push_back (st);
     }
+    return st;
 }
 
 void AudioEngine::restorePlugins (std::function<void (juce::StringArray)> done)
 {
+    ++chainGeneration; ++drumGeneration;   // (anything still loading was for the song before)
     for (auto& s : slots) graph->removeNode (s.node.get());
     slots.clear();
     rewire();
@@ -1356,15 +1421,16 @@ void AudioEngine::restoreNext (std::shared_ptr<std::vector<PluginSlotState>> lis
     auto xml = juce::parseXML (st.descriptionXml);
     if (! xml || ! d.loadFromXml (*xml)) { missing->add (st.name); restoreNext (list, idx + 1, missing, done); return; }
     formatManager.createPluginInstanceAsync (d, sampleRate.load(), maxBlock,
-        [this, st, d, list, idx, missing, done] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String&)
+        [this, st, d, list, idx, missing, done, generation = chainGeneration] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String&)
         {
+            if (generation != chainGeneration) return;   // (this list was for the song before)
             if (inst)
             {
                 preferStereo (*inst);
                 juce::MemoryBlock mb;
                 if (mb.fromBase64Encoding (st.stateBase64) && mb.getSize() > 0) inst->setStateInformation (mb.getData(), (int) mb.getSize());
                 auto node = graph->addNode (std::move (inst));
-                slots.push_back ({ node, st.bypassed, d });
+                slots.push_back ({ node, st.bypassed, d, newId() });
                 rewire();
             }
             else missing->add (st.name);
@@ -1373,13 +1439,13 @@ void AudioEngine::restoreNext (std::shared_ptr<std::vector<PluginSlotState>> lis
 }
 
 // ---------------------------------------------------------------- drum instrument plugin
-void AudioEngine::setDrumPlugin (const juce::PluginDescription& desc, const juce::String& stateBase64, std::function<void (juce::String)> done)
+void AudioEngine::setDrumPlugin (const juce::PluginDescription& desc, const juce::String& stateBase64, std::function<void (juce::String)> done, const juce::String& uid)
 {
     std::weak_ptr<bool> alive = aliveToken;
     formatManager.createPluginInstanceAsync (desc, sampleRate.load(), maxBlock,
-        [this, alive, desc, stateBase64, done] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
+        [this, alive, desc, stateBase64, done, uid, generation = ++drumGeneration] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
         {
-            if (alive.expired()) return;
+            if (alive.expired() || generation != drumGeneration) return;
             if (! inst) { if (done) done (err.isNotEmpty() ? err : "Couldn't load " + desc.name); return; }
             // stereo out if it offers it; no audio input needed
             auto layout = inst->getBusesLayout();
@@ -1401,6 +1467,7 @@ void AudioEngine::setDrumPlugin (const juce::PluginDescription& desc, const juce
                 old = std::move (drumInst);
                 drumInst = std::move (inst);
                 drumInstDesc = desc;
+                drumInstUid = uid;
                 drumScratch.setSize (chans, juce::jmax (maxBlock, 8192));
                 drumMidi.ensureSize (8192);
                 drumInstReady.store (true);
@@ -1413,12 +1480,14 @@ void AudioEngine::setDrumPlugin (const juce::PluginDescription& desc, const juce
 
 void AudioEngine::clearDrumPlugin()
 {
+    ++drumGeneration;
     std::unique_ptr<juce::AudioPluginInstance> old;
     {
         const juce::CriticalSection::ScopedLockType dl (drumInstLock);
         drumInstReady.store (false);
         old = std::move (drumInst);
         drumInstDesc = {};
+        drumInstUid.clear();
     }
     if (old) old->releaseResources();
     projectChanged();
@@ -1439,7 +1508,7 @@ void AudioEngine::restoreDrumPlugin (std::shared_ptr<juce::StringArray> missing,
     {
         if (err.isNotEmpty()) { missing->add (name + " (drums)"); if (drumInst != nullptr) clearDrumPlugin(); }
         if (done) done (*missing);
-    });
+    }, st.uid);
 }
 
 bool AudioEngine::renderSong (const Project& p, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
