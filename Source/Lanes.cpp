@@ -503,7 +503,7 @@ void LanesComponent::pickIcon (int layer)
     {
         if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
     };
-    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH - 16)), nullptr);
+    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH() - 16)), nullptr);
 }
 
 void LanesComponent::setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff)
