@@ -2929,6 +2929,22 @@ int main (int argc, char** argv)
     }
 
 
+    // ---- 2.4.3: the Tones window says where a tone plays in the song
+    {
+        Project p;
+        Riff a; a.id = "ra"; a.name = "Verse";
+        a.rack.amp.source = "nam"; a.rack.amp.nam = "T1";
+        a.rack.cab.source = "ir"; a.rack.cab.ir = "IR1";
+        Riff b; b.id = "rb"; b.name = "Solo";
+        PedalSettings ped; ped.source = "nam"; ped.nam = "T1";
+        b.rack.pedals.push_back (ped);
+        b.rack.amp2.source = "nam"; b.rack.amp2.nam = "T1";   // not in the chain: doesn't count
+        p.riffs.push_back (a); p.riffs.push_back (b);
+        const auto u = toneUsesInSong (p, "T1");
+        CHECK (u.size() == 2 && u[0].startsWith ("Verse") && u[0].endsWith ("amp") && u[1].startsWith ("Solo") && u[1].endsWith ("pedal 1"), "tones window: a capture's uses list its amp and pedal riffs, not a second amp left out of the chain");
+        CHECK (toneUsesInSong (p, "IR1").size() == 1 && toneUsesInSong (p, "nope").isEmpty() && toneUsesInSong (p, {}).isEmpty(), "tones window: an IR is found in its cab, unknown or empty ids in nothing");
+    }
+
     // ---- 1.9.0: the Amp Rack plays NAM captures and IRs; tone library; TONE3000
     {
         auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-tones-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));

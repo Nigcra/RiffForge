@@ -22,12 +22,14 @@ void draw (juce::Graphics& g, const juce::Image& img, juce::Rectangle<float> r, 
 }
 }
 
-static constexpr int kRowH = 84, kSideW = 196;
+static constexpr int kRowH = 58, kCardH = 178, kSideW = 184, kDetailsW = 300;
 
 static juce::Colour hi() { return Theme::modern() ? Theme::accent : Theme::lcd; }
-static juce::Colour card() { return Theme::modern() ? Theme::panel : juce::Colour (0xff1a1c26); }
-static juce::Colour windowBg() { return Theme::modern() ? Theme::bg : juce::Colour (0xff23252e); }
+static juce::Colour card() { return Theme::modern() ? Theme::panel : juce::Colour (0xff1b1e2b); }
+static juce::Colour windowBg() { return Theme::modern() ? Theme::bg : juce::Colour (0xff15171f); }
+static juce::Colour sideBg() { return Theme::modern() ? Theme::panel.withAlpha (0.5f) : juce::Colour (0xff181a24); }
 static void ghost (juce::Button& b) { b.getProperties().set ("ghost", true); }
+static const juce::String dot (juce::CharPointer_UTF8 ("  \xc2\xb7  "));
 
 static juce::String countText (int n)
 {
@@ -37,12 +39,16 @@ static juce::String countText (int n)
     return juce::String (n);
 }
 
-static void drawBadge (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, juce::Colour c)
+static void drawTag (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, juce::Colour c, bool solid = false)
 {
-    g.setColour (c.withAlpha (0.16f)); g.fillRoundedRectangle (r, 6);
-    g.setColour (c); g.drawRoundedRectangle (r.reduced (0.5f), 6, 1.0f);
-    g.setFont (juce::FontOptions (r.getHeight() > 30 ? 15.0f : 10.5f, juce::Font::bold).withKerningFactor (0.06f));
+    g.setColour (solid ? c : c.withAlpha (0.16f)); g.fillRoundedRectangle (r, 4);
+    g.setColour (solid ? Theme::textOn (c) : c);
+    g.setFont (juce::FontOptions (9.5f, juce::Font::bold).withKerningFactor (0.08f));
     g.drawText (text, r, juce::Justification::centred);
+}
+static float tagWidth (const juce::String& text)
+{
+    return (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (9.5f, juce::Font::bold).withKerningFactor (0.08f), text) + 12.0f;
 }
 
 static void drawT3kMark (juce::Graphics& g, juce::Rectangle<float> r)
@@ -52,87 +58,285 @@ static void drawT3kMark (juce::Graphics& g, juce::Rectangle<float> r)
     T3kBrand::draw (g, T3kBrand::mark(), r.reduced (2.0f, 1.5f), true);
 }
 
-// ------------------------------------------------------------------ sidebar tab
+// A tone's picture, or (none yet) a tile in a colour of its own with what it is on it
+static void drawPicture (juce::Graphics& g, juce::Rectangle<float> r, const juce::Image& img, const juce::String& seed, const juce::String& kind, float radius)
+{
+    juce::Graphics::ScopedSaveState ss (g);
+    juce::Path clip; clip.addRoundedRectangle (r, radius); g.reduceClipRegion (clip);
+    if (img.isValid())
+    {
+        g.setOpacity (1.0f);
+        g.drawImage (img, r, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+        return;
+    }
+    const auto h = (float) (std::abs (seed.hashCode()) % 360) / 360.0f;
+    const auto c1 = juce::Colour::fromHSV (h, 0.55f, 0.55f, 1.0f), c2 = juce::Colour::fromHSV (h, 0.6f, 0.16f, 1.0f);
+    g.setGradientFill (juce::ColourGradient (c1, r.getX(), r.getY(), c2, r.getRight(), r.getBottom(), false));
+    g.fillRect (r);
+    // a simple drawing of what it is
+    const float s = juce::jmin (r.getWidth(), r.getHeight()) * 0.42f;
+    auto ic = juce::Rectangle<float> (s * (kind == "pedal" ? 0.7f : kind == "cab" ? 1.0f : 1.4f), s).withCentre (r.getCentre());
+    if (kind == "pedal")
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.85f)); g.fillRoundedRectangle (ic, s * 0.12f);
+        g.setColour (juce::Colour (0xff111111));
+        g.fillEllipse (ic.getX() + ic.getWidth() * 0.15f, ic.getY() + ic.getHeight() * 0.12f, ic.getWidth() * 0.25f, ic.getWidth() * 0.25f);
+        g.fillEllipse (ic.getRight() - ic.getWidth() * 0.4f, ic.getY() + ic.getHeight() * 0.12f, ic.getWidth() * 0.25f, ic.getWidth() * 0.25f);
+        g.setColour (juce::Colour (0xff8a8781)); g.fillEllipse (ic.getCentreX() - ic.getWidth() * 0.2f, ic.getBottom() - ic.getWidth() * 0.55f, ic.getWidth() * 0.4f, ic.getWidth() * 0.4f);
+    }
+    else if (kind == "cab")
+    {
+        g.setColour (juce::Colour (0xff141414)); g.fillRoundedRectangle (ic, s * 0.08f);
+        g.setColour (juce::Colours::white.withAlpha (0.3f)); g.drawRoundedRectangle (ic, s * 0.08f, 1.0f);
+        g.setColour (juce::Colour (0xff262626)); g.fillEllipse (ic.reduced (s * 0.16f));
+        g.setColour (juce::Colour (0xff0a0a0a)); g.fillEllipse (ic.withSizeKeepingCentre (s * 0.24f, s * 0.24f));
+    }
+    else
+    {
+        g.setColour (juce::Colour (0xff111111)); g.fillRoundedRectangle (ic, s * 0.1f);
+        g.setColour (juce::Colours::white.withAlpha (0.3f)); g.drawRoundedRectangle (ic, s * 0.1f, 1.0f);
+        auto panelR = ic.reduced (s * 0.1f).withHeight (s * 0.26f);
+        g.setColour (juce::Colours::white.withAlpha (0.22f)); g.fillRoundedRectangle (panelR, 2);
+        g.setColour (juce::Colours::white);
+        for (int k = 0; k < 4; ++k) g.fillEllipse (panelR.getX() + panelR.getWidth() * (0.14f + 0.22f * (float) k), panelR.getCentreY() - s * 0.05f, s * 0.1f, s * 0.1f);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.fillRoundedRectangle (ic.reduced (s * 0.1f).withTrimmedTop (s * 0.36f), 2);
+    }
+}
+
+// ------------------------------------------------------------------ the places on the left
 struct ToneBrowserPanel::TabButton : public juce::Button
 {
     TabButton (const juce::String& id, const juce::String& label) : juce::Button (label), tabId (id) { setWantsKeyboardFocus (false); }
     void paintButton (juce::Graphics& g, bool over, bool) override
     {
         auto r = getLocalBounds().toFloat();
-        if (selected) { g.setColour (hi().withAlpha (0.18f)); g.fillRoundedRectangle (r, 6); g.setColour (hi()); g.fillRoundedRectangle (r.withWidth (3), 1.5f); }
+        if (selected) { g.setColour (hi().withAlpha (0.16f)); g.fillRoundedRectangle (r, 6); }
         else if (over) { g.setColour (Theme::text.withAlpha (0.06f)); g.fillRoundedRectangle (r, 6); }
-        g.setColour (selected ? Theme::text : Theme::text.withAlpha (0.78f));
-        g.setFont (juce::FontOptions (13.5f, selected ? juce::Font::bold : juce::Font::plain));
-        g.drawText (getName(), r.withTrimmedLeft (12), juce::Justification::centredLeft);
+        g.setColour (selected ? hi() : Theme::text.withAlpha (0.82f));
+        g.setFont (juce::FontOptions (13.0f, selected ? juce::Font::bold : juce::Font::plain));
+        g.drawText (getName(), r.withTrimmedLeft (10).withTrimmedRight (30), juce::Justification::centredLeft, true);
+        if (count.isNotEmpty())
+        {
+            g.setColour (tabId == "my-riff" ? Theme::ok : selected ? hi() : Theme::muted);
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawText (count, r.withTrimmedRight (10), juce::Justification::centredRight);
+        }
     }
-    juce::String tabId; bool selected = false;
+    juce::String tabId, count; bool selected = false;
 };
 
-// ------------------------------------------------------------------ one tone
-struct ToneBrowserPanel::Row : public juce::Component
+// ------------------------------------------------------------------ one tone, in the list or the grid
+struct ToneBrowserPanel::Item : public juce::Component
 {
-    Row (ToneBrowserPanel& p, const ToneInfo& t) : panel (p), local (t), isLocal (true) { init(); }
-    Row (ToneBrowserPanel& p, const T3k::Tone& t) : panel (p), remote (t), isLocal (false) { init(); }
+    Item (ToneBrowserPanel& p, const ToneInfo& t) : panel (p), local (t), isLocal (true) { init(); }
+    Item (ToneBrowserPanel& p, const T3k::Tone& t) : panel (p), remote (t), isLocal (false) { init(); }
 
     void init()
     {
-        for (auto* b : { &primary, &secondary }) { b->setWantsKeyboardFocus (false); addAndMakeVisible (b); }
-        ghost (secondary);
-        for (auto* h : { &page, &lic, &creator })
-        {
-            h->setColour (juce::HyperlinkButton::textColourId, hi());
-            h->setFont (juce::FontOptions (12.0f), false, juce::Justification::centredLeft);
-            addChildComponent (h);
-        }
-        const auto url = isLocal ? local.url : remote.url;
-        if (url.isNotEmpty()) { page.setButtonText (isLocal ? "Page" : "View on TONE3000"); page.setURL (juce::URL (url)); page.setVisible (true); }
-        const auto licCode = isLocal ? local.license : remote.license;
-        if (licCode.isNotEmpty())
-        {
-            lic.setButtonText (isLocal && local.source != "tone3000" ? licCode : T3k::licenseLabel (licCode));
-            lic.setURL (juce::URL (licCode.startsWith ("cc") ? "https://creativecommons.org/licenses/" : (isLocal && local.source == "example" ? local.url : juce::String (T3k::siteUrl) + "/terms")));
-            if (licCode.startsWith ("cc-")) lic.setURL (juce::URL ("https://creativecommons.org/licenses/" + licCode.substring (3) + "/4.0/"));
-            if (licCode == "cco" || licCode == "cc0") lic.setURL (juce::URL ("https://creativecommons.org/publicdomain/zero/1.0/"));
-            lic.setVisible (true);
-        }
-        if (! isLocal && remote.user.url.isNotEmpty())
-        {
-            creator.setButtonText (remote.user.credit());
-            creator.setURL (juce::URL (remote.user.url));
-            creator.setVisible (true);
-        }
-        juce::Component::SafePointer<Row> safe (this);
+        setWantsKeyboardFocus (false);
+        juce::Component::SafePointer<Item> safe (this);
         const auto img = isLocal ? local.image : remote.image;
-        if (img.isNotEmpty()) T3k::Session::get().image (img, [safe] (juce::Image i) { if (safe) { safe->picture = i; safe->repaint(); } });
+        if (img.isNotEmpty()) T3k::Session::get().image (img, [safe] (juce::Image i) { if (safe) { safe->picture = i; safe->repaint(); if (safe->selected) safe->panel.repaint(); } });
         if (! isLocal && remote.user.avatar.isNotEmpty())
-            T3k::Session::get().image (remote.user.avatar, [safe] (juce::Image i) { if (safe) { safe->avatar = i; safe->repaint(); } });
-        update();
+            T3k::Session::get().image (remote.user.avatar, [safe] (juce::Image i) { if (safe) safe->avatar = i; });
+        refresh();
+    }
+    void refresh()
+    {
+        inLibrary.reset();
+        if (! isLocal) for (auto& t : ToneLibrary::get().list()) if (t.t3kTone == remote.id) { inLibrary = t; break; }
+        uses = usesInSong (panel.st.project, isLocal ? local.id : inLibrary ? inLibrary->id : juce::String());
+        inRiff = false;
+        for (auto& u : uses) if (u.startsWith (panel.st.riff().name + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")))) inRiff = true;
     }
 
+    juce::String key() const { return isLocal ? "l:" + local.id : "r:" + remote.id; }
     juce::String slot() const
     {
         const auto fmt = isLocal ? local.type : remote.format;
         const auto gear = isLocal ? local.gear : remote.gear;
         return fmt == "ir" ? "cab" : gear == "pedal" ? "pedal" : "amp";
     }
-    juce::String useText() const { return slot() == "cab" ? "USE AS CAB" : slot() == "pedal" ? "ADD AS PEDAL" : "USE AS AMP"; }
-
-    void update()
+    static juce::String useText (const juce::String& slot) { return slot == "cab" ? "USE AS CAB" : slot == "pedal" ? "ADD AS PEDAL" : "USE AS AMP"; }
+    juce::String title() const { return isLocal ? local.name : remote.title; }
+    juce::String archTag() const
     {
-        if (isLocal)
+        const auto fmt = isLocal ? local.type : remote.format;
+        if (fmt == "ir") return "IR";
+        if (isLocal) return local.arch == "A2" ? "NAM2" : "NAM";
+        return "NAM";
+    }
+    juce::String kindText() const
+    {
+        const auto gear = isLocal ? local.gear : remote.gear;
+        if ((isLocal ? local.type : remote.format) == "ir") return "Cab IR";
+        return gear.isNotEmpty() ? T3k::gearLabel (gear) : juce::String ("Amp");
+    }
+    juce::String sourceText() const
+    {
+        if (! isLocal) return remote.user.credit();
+        if (local.source == "tone3000") return "TONE3000" + (local.creator.isNotEmpty() ? dot + local.creator : juce::String());
+        if (local.source == "example") return "Comes with RiffForge";
+        return "Your file" + dot + ToneLibrary::get().getRoot().getChildFile (local.file).getFileName();
+    }
+
+    // Use it (getting it from TONE3000 first, if need be). getOnly: just get it.
+    void act (bool getOnly = false, juce::String asSlot = {})
+    {
+        if (asSlot.isEmpty()) asSlot = slot();
+        if (isLocal) { if (panel.onUse) panel.onUse (local, asSlot); return; }
+        if (inLibrary) { if (! getOnly && panel.onUse) panel.onUse (*inLibrary, asSlot); return; }
+        if (downloading || ! (remote.format == "nam" || remote.format == "ir")) return;
+        downloading = true;
+        panel.select (this);
+        juce::Component::SafePointer<Item> safe (this);
+        juce::Component::SafePointer<ToneBrowserPanel> sp (&panel);
+        AppState* s = &panel.st;
+        const auto t = remote.title;
+        T3k::Session::get().download (remote, [safe, sp, s, t, getOnly, asSlot] (juce::String id, juce::String err)
         {
-            primary.setButtonText (useText());
-            secondary.setButtonText ("REMOVE");
-            secondary.setVisible (local.source != "example");
-            primary.onClick = [this] { if (panel.onUse) panel.onUse (local, slot()); };
-            secondary.onClick = [this]
+            if (err.isNotEmpty()) s->toast ("Couldn't get " + t + ": " + err, {}, {});
+            else if (id.isNotEmpty())
             {
-                const auto id = local.id, name = local.name;
+                if (! getOnly && sp != nullptr && sp->onUse) { if (auto info = ToneLibrary::get().find (id)) sp->onUse (*info, asSlot); }
+                else s->say ("Added " + t + " to your tones");
+            }
+            if (safe) { safe->downloading = false; safe->refresh(); safe->repaint(); }
+            if (sp) sp->select (sp->selected);
+        }, panel.archFilter != "1");
+    }
+
+    void mouseDown (const juce::MouseEvent&) override { panel.select (this); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { act(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (0.5f);
+        const bool over = isMouseOver (true);
+        g.setColour (selected ? hi().withAlpha (0.14f) : over ? card().brighter (0.06f) : card());
+        g.fillRoundedRectangle (b, 8);
+        g.setColour (selected ? hi() : inRiff ? Theme::ok.withAlpha (0.6f) : Theme::line);
+        g.drawRoundedRectangle (b, 8, selected ? 1.5f : 1.0f);
+        const bool fromT3k = ! isLocal || local.source == "tone3000";
+        if (gridMode)
+        {
+            auto pic = b.reduced (6).withHeight (b.getHeight() * 0.52f);
+            drawPicture (g, pic, picture, title(), slot(), 6);
+            drawTag (g, { pic.getX() + 6, pic.getY() + 6, tagWidth (archTag()), 16 }, archTag(), hi(), false);
+            if (inRiff) drawTag (g, { pic.getX() + 6, pic.getBottom() - 22, tagWidth ("PLAYING"), 16 }, "PLAYING", Theme::ok, true);
+            if (fromT3k) drawT3kMark (g, { pic.getRight() - 34, pic.getBottom() - 17, 30, 13 });
+            auto t = b.reduced (10, 0).withTrimmedTop (pic.getBottom() + 4);
+            g.setColour (Theme::text);
+            g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+            g.drawFittedText (title(), t.removeFromTop (34).toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+            g.setColour (Theme::muted);
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText (kindText() + dot + sourceText(), t.removeFromTop (16), juce::Justification::centredLeft, true);
+            if (! isLocal)
+            {
+                g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 ")) + countText (remote.downloads), t.removeFromTop (16), juce::Justification::centredLeft);
+                if (inLibrary || downloading)
+                {
+                    g.setColour (downloading ? hi() : Theme::ok);
+                    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+                    g.drawText (downloading ? "GETTING..." : juce::String (juce::CharPointer_UTF8 ("IN MY TONES \xe2\x9c\x93")), b.reduced (10, 6), juce::Justification::bottomRight);
+                }
+            }
+            return;
+        }
+        auto pic = juce::Rectangle<float> (8, 7, b.getHeight() - 14, b.getHeight() - 14);
+        drawPicture (g, pic, picture, title(), slot(), 6);
+        if (fromT3k) drawT3kMark (g, { pic.getRight() - 24, pic.getBottom() - 11, 22, 10 });
+        auto r = b.withTrimmedLeft (pic.getRight() + 10).reduced (0, 8);
+        // the tags on the right: playing, what it is, NAM2 / NAM / IR, downloads
+        auto right = r.removeFromRight (r.getWidth() * 0.42f);
+        float x = right.getRight() - 10;
+        auto tagAt = [&] (const juce::String& text, juce::Colour c, bool solid)
+        {
+            const float w = tagWidth (text);
+            drawTag (g, { x - w, right.getCentreY() - 8, w, 16 }, text, c, solid);
+            x -= w + 6;
+        };
+        if (! isLocal)
+        {
+            g.setColour (inLibrary ? Theme::ok : Theme::muted);
+            g.setFont (juce::FontOptions (11.0f));
+            const auto txt = downloading ? juce::String ("getting...") : (inLibrary ? juce::String (juce::CharPointer_UTF8 ("\xe2\x9c\x93  ")) : juce::String())
+                                                                         + juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 ")) + countText (remote.downloads);
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.0f), txt) + 4;
+            g.drawText (txt, juce::Rectangle<float> (x - w, right.getY(), w, right.getHeight()), juce::Justification::centredRight);
+            x -= w + 10;
+        }
+        tagAt (archTag(), hi(), false);
+        tagAt (kindText().toUpperCase(), Theme::muted, false);
+        if (inRiff) tagAt ("PLAYING", Theme::ok, false);
+        g.setColour (Theme::text);
+        g.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+        auto textArea = r.withRight ((int) x - 6);
+        g.drawText (title(), textArea.removeFromTop (textArea.getHeight() / 2 + 1), juce::Justification::bottomLeft, true);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (11.5f));
+        g.drawText (sourceText(), textArea.withTrimmedTop (2), juce::Justification::topLeft, true);
+    }
+
+    ToneBrowserPanel& panel;
+    ToneInfo local; T3k::Tone remote;
+    bool isLocal, downloading = false, selected = false, gridMode = false, inRiff = false;
+    std::optional<ToneInfo> inLibrary;
+    juce::StringArray uses;
+    juce::Image picture, avatar;
+};
+
+// ------------------------------------------------------------------ the clicked tone's details
+struct ToneBrowserPanel::Details : public juce::Component
+{
+    explicit Details (ToneBrowserPanel& p) : panel (p)
+    {
+        for (auto* b : { &primary, &secondary, &showFile, &removeBtn }) { b->setWantsKeyboardFocus (false); addChildComponent (b); }
+        primary.getProperties().set ("bold", true);
+        ghost (showFile); ghost (removeBtn);
+        removeBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffff8a80));
+        for (auto* h : { &creator, &lic, &pageLink })
+        {
+            h->setColour (juce::HyperlinkButton::textColourId, hi());
+            h->setFont (juce::FontOptions (12.0f), false, juce::Justification::centredLeft);
+            addChildComponent (h);
+        }
+        pageLink.setFont (juce::FontOptions (12.0f), false, juce::Justification::centred);
+    }
+
+    void show (Item* it)
+    {
+        item = it;
+        for (auto* c : getChildren()) c->setVisible (false);
+        if (item == nullptr) { repaint(); return; }
+        auto& I = *item;
+        const auto slot = I.slot();
+        if (I.isLocal)
+        {
+            primary.setButtonText (Item::useText (slot));
+            primary.onClick = [this] { if (item) item->act(); };
+            primary.setVisible (true);
+            const juce::String other = slot == "amp" ? "pedal" : slot == "pedal" ? "amp" : juce::String();
+            secondary.setVisible (other.isNotEmpty());
+            secondary.setButtonText (Item::useText (other));
+            secondary.onClick = [this, other] { if (item) item->act (false, other); };
+            showFile.setButtonText ("SHOW FILE");
+            showFile.onClick = [f = ToneLibrary::get().getRoot().getChildFile (I.local.file)] { f.revealToUser(); };
+            showFile.setVisible (true);
+            removeBtn.setButtonText ("REMOVE...");
+            removeBtn.setVisible (I.local.source != "example");
+            removeBtn.onClick = [this]
+            {
+                if (item == nullptr) return;
+                const auto id = item->local.id, name = item->local.name, sl = item->slot();
+                const auto uses = item->uses;
                 juce::Component::SafePointer<ToneBrowserPanel> safe (&panel);
-                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Remove \"" + name + "\"?",
-                    slot() == "pedal" ? juce::String ("It's deleted from your tone library. Songs that use it skip that pedal until you add it again.")
-                                       : "It's deleted from your tone library. Songs that use it will play the classic " + juce::String (slot() == "cab" ? "cab" : "amp") + " until you add it again.",
-                    "REMOVE", "KEEP", &panel, juce::ModalCallbackFunction::create ([safe, id, name] (int r)
+                juce::String why = sl == "pedal" ? juce::String ("It's deleted from your tone library. Songs that use it skip that pedal until you add it again.")
+                                                 : "It's deleted from your tone library. Songs that use it play the classic " + juce::String (sl == "cab" ? "cab" : "amp") + " until you add it again.";
+                if (! uses.isEmpty()) why = "This song uses it (" + uses.joinIntoString (", ") + ").\n\n" + why;
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Remove \"" + name + "\"?", why, "REMOVE", "KEEP", &panel,
+                    juce::ModalCallbackFunction::create ([safe, id, name] (int r)
                     {
                         if (r != 1 || safe == nullptr) return;
                         juce::String err;
@@ -140,151 +344,176 @@ struct ToneBrowserPanel::Row : public juce::Component
                         else if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't remove it", err);
                     }));
             };
-            return;
         }
-        inLibrary.reset();
-        for (auto& t : ToneLibrary::get().list()) if (t.t3kTone == remote.id) { inLibrary = t; break; }
-        const bool playable = remote.format == "nam" || remote.format == "ir";
-        if (inLibrary) primary.setButtonText (useText());
-        else if (downloading) primary.setButtonText ("GETTING...");
-        else primary.setButtonText (playable ? "GET" : "NOT A NAM / IR");
-        primary.setEnabled (! downloading && (playable || inLibrary.has_value()));
-        secondary.setVisible (false);
-        primary.onClick = [this]
+        else
         {
-            if (inLibrary) { if (panel.onUse) panel.onUse (*inLibrary, slot()); return; }
-            downloading = true; update();
-            juce::Component::SafePointer<Row> safe (this);
-            AppState* s = &panel.st;
-            const auto title = remote.title;
-            T3k::Session::get().download (remote, [safe, s, title] (juce::String id, juce::String err)
+            const bool playable = I.remote.format == "nam" || I.remote.format == "ir";
+            primary.setVisible (true);
+            primary.setEnabled (playable && ! I.downloading);
+            primary.setButtonText (! playable ? juce::String ("NOT A NAM / IR") : I.downloading ? juce::String ("GETTING...")
+                                   : I.inLibrary ? Item::useText (slot) : "GET AND " + Item::useText (slot));
+            primary.onClick = [this] { if (item) item->act(); };
+            secondary.setVisible (playable && ! I.inLibrary);
+            secondary.setEnabled (! I.downloading);
+            secondary.setButtonText ("GET ONLY");
+            secondary.onClick = [this] { if (item) item->act (true); };
+            if (I.remote.user.url.isNotEmpty()) { creator.setButtonText (I.remote.user.credit()); creator.setURL (juce::URL (I.remote.user.url)); creator.setVisible (true); }
+            if (I.remote.url.isNotEmpty())
             {
-                if (err.isNotEmpty()) s->toast ("Couldn't get " + title + ": " + err, {}, {});
-                else if (id.isNotEmpty()) s->say ("Added " + title + " to your tones");
-                if (safe) { safe->downloading = false; safe->update(); }
-            }, panel.archFilter != "1");
-        };
+                pageLink.setButtonText (juce::String (juce::CharPointer_UTF8 ("Open on TONE3000 \xe2\x86\x97")));
+                pageLink.setURL (juce::URL (I.remote.url));
+                pageLink.setVisible (true);
+            }
+        }
+        const auto licCode = I.isLocal ? I.local.license : I.remote.license;
+        if (licCode.isNotEmpty())
+        {
+            lic.setButtonText (I.isLocal && I.local.source != "tone3000" ? licCode : T3k::licenseLabel (licCode));
+            lic.setURL (juce::URL (licCode.startsWith ("cc-") ? "https://creativecommons.org/licenses/" + licCode.substring (3) + "/4.0/"
+                                   : licCode == "cco" || licCode == "cc0" ? juce::String ("https://creativecommons.org/publicdomain/zero/1.0/")
+                                   : I.isLocal && I.local.source == "example" ? I.local.url : juce::String (T3k::siteUrl) + "/terms"));
+            lic.setVisible (true);
+        }
+        resized();
+        repaint();
+    }
+
+    // where the creator's name and the licence go (as paint() lays the details out)
+    void computeLinks()
+    {
+        if (item == nullptr) return;
+        auto& I = *item;
+        auto r = getLocalBounds().reduced (16);
+        r.removeFromTop (150 + 12);
+        const auto t = I.title();
+        const int lines = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (17.0f, juce::Font::bold), t) > r.getWidth() ? 2 : 1;
+        r.removeFromTop (lines * 22);
+        creatorY = r.getY() + 1;
+        r.removeFromTop (20 + 8);
+        if (! I.isLocal && I.remote.description.isNotEmpty()) r.removeFromTop (50 + 8);
+        const int cw = (r.getWidth() - 8) / 2;
+        licArea = juce::Rectangle<int> (r.getX() + cw + 8, r.getY() + 46, cw, 40).reduced (6, 4).withTrimmedTop (15);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (12, 12);
-        auto right = r.removeFromRight (150);
-        primary.setBounds (right.removeFromTop (28));
-        right.removeFromTop (6);
-        secondary.setBounds (right.removeFromTop (24));
-        auto links = getLocalBounds().reduced (12, 10).withTrimmedRight (166).withTrimmedLeft (kRowH - 4 + 8).removeFromBottom (18);
-        if (lic.isVisible()) { lic.setBounds (links.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.0f), lic.getButtonText()) + 8)); links.removeFromLeft (14); }
-        if (page.isVisible()) page.setBounds (links.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.0f), page.getButtonText()) + 8));
-        // the creator's name sits on the second line, after "by" and their picture (see paint)
-        if (creator.isVisible())
+        computeLinks();
+        auto r = getLocalBounds().reduced (16);
+        auto bottom = r.removeFromBottom (item != nullptr && item->isLocal ? 30 + 8 + 36 : (pageLink.isVisible() ? 22 + 8 : 0) + 36 + (secondary.isVisible() ? 8 + 30 : 0));
+        if (item == nullptr) return;
+        if (item->isLocal)
         {
-            const int subW = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.5f), subtitle() + "  by ");
-            const int nameW = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.0f), creator.getButtonText()) + 8;
-            creator.setBounds (kRowH + 16 + subW + 18, 32, juce::jmin (nameW, getWidth() - 166 - (kRowH + 16 + subW + 18) - 90), 20);
+            auto row1 = bottom.removeFromTop (36);
+            if (secondary.isVisible()) { primary.setBounds (row1.removeFromLeft (row1.getWidth() / 2 - 4)); row1.removeFromLeft (8); secondary.setBounds (row1); }
+            else primary.setBounds (row1);
+            bottom.removeFromTop (8);
+            auto row2 = bottom.removeFromTop (30);
+            if (removeBtn.isVisible()) { showFile.setBounds (row2.removeFromLeft (row2.getWidth() / 2 - 4)); row2.removeFromLeft (8); removeBtn.setBounds (row2); }
+            else showFile.setBounds (row2);
         }
-    }
-
-    juce::String subtitle() const
-    {
-        if (isLocal)
+        else
         {
-            juce::StringArray bits;
-            bits.add (local.type == "ir" ? "Cab IR" : local.arch == "A2" ? "NAM2 capture" : local.arch == "A1" ? "NAM capture" : "NAM capture");
-            if (local.gear.isNotEmpty() && local.type != "ir") bits.add (T3k::gearLabel (local.gear));
-            if (local.source == "tone3000") bits.add ("from TONE3000");
-            else if (local.source == "example") bits.add ("comes with RiffForge");
-            else bits.add ("your file");
-            return bits.joinIntoString ("  \xc2\xb7  ");
+            primary.setBounds (bottom.removeFromTop (36));
+            if (secondary.isVisible()) { bottom.removeFromTop (8); secondary.setBounds (bottom.removeFromTop (30)); }
+            if (pageLink.isVisible()) { bottom.removeFromTop (8); pageLink.setBounds (bottom.removeFromTop (22)); }
         }
-        juce::StringArray bits;
-        if (remote.gear.isNotEmpty()) bits.add (T3k::gearLabel (remote.gear));
-        bits.add (T3k::formatLabel (remote.format));
-        return bits.joinIntoString ("  \xc2\xb7  ");
+        // the creator's name and the licence sit where paint() leaves room for them
+        creator.setBounds (16 + 22, creatorY, getWidth() - 54, 18);
+        lic.setBounds (licArea);
     }
 
     void paint (juce::Graphics& g) override
     {
-        auto c = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (card()); g.fillRoundedRectangle (c, 8);
-        g.setColour (Theme::line); g.drawRoundedRectangle (c, 8, 1.0f);
-
-        auto pic = juce::Rectangle<float> (12, 12, (float) kRowH - 24, (float) kRowH - 24);
-        if (picture.isValid())
+        g.fillAll (sideBg());
+        g.setColour (Theme::line); g.fillRect (0, 0, 1, getHeight());
+        auto r = getLocalBounds().reduced (16);
+        if (item == nullptr)
         {
-            juce::Graphics::ScopedSaveState ss (g);
-            juce::Path clip; clip.addRoundedRectangle (pic, 6); g.reduceClipRegion (clip);
-            g.setOpacity (1.0f);
-            g.drawImage (picture, pic, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+            g.setColour (Theme::muted);
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawFittedText ("Click a tone to see what it is, who made it, and the riffs that use it.\n\nDouble-click a tone to use it.", r.reduced (10, 80), juce::Justification::centredTop, 6, 0.9f);
+            return;
+        }
+        auto& I = *item;
+        auto pic = r.removeFromTop (150).toFloat();
+        drawPicture (g, pic, I.picture, I.title(), I.slot(), 10);
+        drawTag (g, { pic.getX() + 10, pic.getY() + 10, tagWidth (I.archTag()), 18 }, I.archTag(), hi(), false);
+        if (I.inRiff) drawTag (g, { pic.getX() + 10, pic.getBottom() - 28, tagWidth ("PLAYING IN " + panel.st.riff().name.toUpperCase()), 18 },
+                               "PLAYING IN " + panel.st.riff().name.toUpperCase(), Theme::ok, true);
+        if (! I.isLocal || I.local.source == "tone3000") drawT3kMark (g, { pic.getRight() - 40, pic.getBottom() - 20, 34, 15 });
+        r.removeFromTop (12);
+        g.setColour (Theme::text);
+        g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+        const auto t = I.title();
+        const int lines = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (17.0f, juce::Font::bold), t) > r.getWidth() ? 2 : 1;
+        g.drawFittedText (t, r.removeFromTop (lines * 22).toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+        // by: the creator (a link for TONE3000 tones) or where it came from
+        auto by = r.removeFromTop (20);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (12.0f));
+        if (! I.isLocal)
+        {
+            g.drawText ("by", by, juce::Justification::centredLeft);
+            if (! creator.isVisible()) g.drawText (I.remote.user.credit(), by.withTrimmedLeft (22), juce::Justification::centredLeft);
+        }
+        else g.drawText (I.isLocal && I.local.source == "tone3000" ? "from TONE3000" + (I.local.creator.isNotEmpty() ? juce::String (" by ") + I.local.creator : juce::String())
+                                                                  : I.sourceText(), by, juce::Justification::centredLeft, true);
+        r.removeFromTop (8);
+        if (! I.isLocal && I.remote.description.isNotEmpty())
+        {
+            g.setColour (Theme::text.withAlpha (0.8f));
+            g.setFont (juce::FontOptions (12.0f));
+            g.drawFittedText (I.remote.description, r.removeFromTop (50).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
+            r.removeFromTop (8);
+        }
+        // the facts, two by two
+        juce::StringArray names, values;
+        names.add ("Kind"); values.add (I.kindText() + (I.archTag() != "IR" ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + I.archTag() : juce::String()));
+        if (I.isLocal)
+        {
+            names.add ("Source"); values.add (I.local.source == "tone3000" ? juce::String ("TONE3000") : I.local.source == "example" ? juce::String ("RiffForge") : juce::String ("Your file"));
+            names.add ("Size"); values.add (I.local.size.isNotEmpty() ? I.local.size.substring (0, 1).toUpperCase() + I.local.size.substring (1) : juce::String ("Standard"));
         }
         else
         {
-            const auto type = isLocal ? local.type : remote.format;
-            const auto archTxt = isLocal ? local.arch : juce::String();
-            drawBadge (g, pic, type == "ir" ? "IR" : archTxt == "A2" ? "NAM2" : "NAM", type == "ir" ? Theme::ok : hi());
+            names.add ("Downloads"); values.add (countText (I.remote.downloads));
+            names.add ("Favorites"); values.add (countText (I.remote.favorites));
         }
-        if (! isLocal || local.source == "tone3000") drawT3kMark (g, juce::Rectangle<float> (pic.getRight() - 32, pic.getBottom() - 15, 30, 13));
-
-        auto r = getLocalBounds().reduced (12, 10).withTrimmedLeft (kRowH - 4 + 8).withTrimmedRight (166);
-        g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-        g.drawFittedText (isLocal ? local.name : remote.title, r.removeFromTop (22), juce::Justification::centredLeft, 1, 0.8f);
-
-        auto line = r.removeFromTop (20);
-        g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.5f));
-        juce::String sub = subtitle();
-        if (isLocal && local.creator.isNotEmpty()) sub << "  \xc2\xb7  by " << local.creator;
-        if (! isLocal) sub << "  by ";
-        const int subW = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (12.5f), sub);
-        g.drawText (sub, line, juce::Justification::centredLeft);
-        if (! isLocal)
+        names.add ("Licence"); values.add (lic.isVisible() ? juce::String() : juce::String ("Not given"));
+        const int cw = (r.getWidth() - 8) / 2;
+        for (int i = 0; i < names.size(); ++i)
         {
-            auto av = juce::Rectangle<float> ((float) line.getX() + subW + 2, (float) line.getCentreY() - 7, 14, 14);
-            if (avatar.isValid())
+            auto cell = juce::Rectangle<int> (r.getX() + (i % 2) * (cw + 8), r.getY() + (i / 2) * 46, cw, 40);
+            g.setColour (Theme::panel2.withAlpha (0.6f)); g.fillRoundedRectangle (cell.toFloat(), 6);
+            g.setColour (Theme::muted); g.setFont (juce::FontOptions (10.5f));
+            g.drawText (names[i], cell.reduced (8, 4).removeFromTop (14), juce::Justification::centredLeft);
+            g.setColour (Theme::text); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+            g.drawText (values[i], cell.reduced (8, 4).withTrimmedTop (15), juce::Justification::centredLeft, true);
+        }
+        r.removeFromTop (((names.size() + 1) / 2) * 46 + 4);
+        // where this song uses it
+        if (! I.uses.isEmpty())
+        {
+            g.setColour (Theme::muted); g.setFont (juce::FontOptions (10.5f));
+            g.drawText ("Used in this song", r.removeFromTop (16), juce::Justification::centredLeft);
+            float x = (float) r.getX(), y = (float) r.getY() + 2;
+            for (auto& u : I.uses)
             {
-                juce::Graphics::ScopedSaveState ss (g);
-                juce::Path p; p.addEllipse (av); g.reduceClipRegion (p);
-                g.setOpacity (1.0f);
-                g.drawImage (avatar, av, juce::RectanglePlacement::fillDestination);
+                const float w = juce::jmin ((float) r.getWidth(), tagWidth (u.toUpperCase()));
+                if (x + w > (float) r.getRight()) { x = (float) r.getX(); y += 22; }
+                if (y > (float) r.getBottom() - 120) break;
+                drawTag (g, { x, y, w, 18 }, u.toUpperCase(), u.startsWith (panel.st.riff().name + " ") ? hi() : Theme::muted);
+                x += w + 6;
             }
-            else { g.setColour (Theme::muted.withAlpha (0.4f)); g.fillEllipse (av); }
-            if (! creator.isVisible())
-            {
-                g.setColour (Theme::muted);
-                g.drawText (remote.user.credit(), line.withTrimmedLeft (subW + 20), juce::Justification::centredLeft);
-            }
-            g.setColour (Theme::muted);
-            g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 ")) + countText (remote.downloads) + "   "
-                            + juce::String (juce::CharPointer_UTF8 ("\xe2\x99\xa5 ")) + countText (remote.favorites),
-                        line, juce::Justification::centredRight);
-        }
-        else if (local.genres.size() > 0)
-        {
-            g.drawText (local.genres.joinIntoString (", ").substring (0, 40), line, juce::Justification::centredRight);
-        }
-        if (! lic.isVisible() && ! page.isVisible() && isLocal)
-        {
-            g.setColour (Theme::muted.withAlpha (0.8f));
-            g.setFont (juce::FontOptions (12.0f));
-            g.drawText (ToneLibrary::get().getRoot().getChildFile (local.file).getFileName(), r.removeFromBottom (18), juce::Justification::centredLeft);
-        }
-        if (! isLocal && inLibrary)
-        {
-            auto pr = juce::Rectangle<float> ((float) getWidth() - 162, (float) getHeight() - 30, 150, 18);
-            g.setColour (Theme::ok);
-            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.drawText ("IN YOUR TONES", pr, juce::Justification::centred);
         }
     }
 
     ToneBrowserPanel& panel;
-    ToneInfo local; T3k::Tone remote;
-    bool isLocal, downloading = false;
-    std::optional<ToneInfo> inLibrary;
-    juce::Image picture, avatar;
-    juce::TextButton primary, secondary;
-    juce::HyperlinkButton page, lic, creator;
+    Item* item = nullptr;
+    juce::TextButton primary, secondary, showFile, removeBtn;
+    juce::HyperlinkButton creator, lic, pageLink;
+    int creatorY = 0;
+    juce::Rectangle<int> licArea;
 };
 
 // ------------------------------------------------------------------ panel
@@ -297,27 +526,54 @@ ToneBrowserPanel::ToneBrowserPanel (AppState& s) : st (s)
         addAndMakeVisible (b);
     };
     addTab ("my-all", "All my tones");
-    addTab ("my-nam", "Amps (NAM)");
-    addTab ("my-pedal", "Pedals (NAM)");
+    addTab ("my-nam", "Amps");
+    addTab ("my-pedal", "Pedals");
     addTab ("my-ir", "Cabs (IR)");
+    addTab ("my-riff", "In this riff");
     addTab ("t3k-trending", "Trending");
     addTab ("t3k-latest", "Latest");
     addTab ("t3k-pedals", "Pedals");
     if (T3k::genreBrowsing)
         for (auto& g : T3k::genres()) addTab ("genre-" + g, g);
-    addTab ("t3k-fav", "My favorites");
-    addTab ("t3k-dl", "My downloads");
-    addTab ("t3k-created", "My uploads");
+    addTab ("t3k-fav", "Favorites");
+    addTab ("t3k-dl", "Downloads");
+    addTab ("t3k-created", "Uploads");
 
-    for (juce::TextButton* b : std::initializer_list<juce::TextButton*> { &signInBtn, &codeBtn, &signOutBtn, &addBtn, &starterBtn, &prevBtn, &nextBtn, &pickerBtn, &folderBtn, &closeBtn, &splashSignIn })
+    details = std::make_unique<Details> (*this);
+    addAndMakeVisible (*details);
+
+    for (juce::TextButton* b : std::initializer_list<juce::TextButton*> { &signInBtn, &codeBtn, &signOutBtn, &addBtn, &starterBtn, &prevBtn, &nextBtn, &pickerBtn, &folderBtn, &closeBtn, &splashSignIn, &listBtn, &gridBtn })
     { b->setWantsKeyboardFocus (false); addChildComponent (b); }
     for (juce::TextButton* b : std::initializer_list<juce::TextButton*> { &codeBtn, &signOutBtn, &prevBtn, &nextBtn, &folderBtn }) ghost (*b);
+    addBtn.getProperties().set ("bold", true);
     addAndMakeVisible (view);
     view.setViewedComponent (&list, false);
     view.setScrollBarsShown (true, false);
     powered.setTooltip (T3k::siteUrl);
     powered.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     addAndMakeVisible (powered);
+
+    // the search: your tones as you type; TONE3000 when you press Return
+    addAndMakeVisible (searchBox);
+    searchBox.setTextToShowWhenEmpty ("Search your tones and TONE3000", Theme::muted);
+    searchBox.setFont (juce::FontOptions (13.0f));
+    searchBox.setIndents (30, 8);
+    searchBox.setColour (juce::TextEditor::backgroundColourId, Theme::modern() ? Theme::screen : juce::Colour (0xff07080c));
+    searchBox.setColour (juce::TextEditor::textColourId, Theme::text);
+    searchBox.setColour (juce::TextEditor::outlineColourId, Theme::line);
+    searchBox.setColour (juce::TextEditor::focusedOutlineColourId, hi());
+    searchBox.onTextChange = [this] { if (! remoteTab()) { query = searchBox.getText().trim(); load (1); } };
+    searchBox.onReturnKey = [this] { search(); };
+    searchBox.setTooltip ("Type to find your tones. Press Return to search TONE3000 too.");
+
+    // LIST | GRID
+    listBtn.setClickingTogglesState (false); gridBtn.setClickingTogglesState (false);
+    listBtn.setConnectedEdges (juce::Button::ConnectedOnRight); gridBtn.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    listBtn.onClick = [this] { setGrid (false); };
+    gridBtn.onClick = [this] { setGrid (true); };
+    listBtn.setTooltip ("The tones as a list"); gridBtn.setTooltip ("The tones as a grid of pictures");
+    listBtn.setVisible (true); gridBtn.setVisible (true);
+    grid = st.props.getUserSettings()->getValue ("toneView") == "grid";
 
     arch.addItem ("NAM2 + NAM", 1); arch.addItem ("NAM2 (A2) only", 2); arch.addItem ("NAM (A1) only", 3);
     arch.setSelectedId (1, juce::dontSendNotification);
@@ -373,10 +629,14 @@ ToneBrowserPanel::ToneBrowserPanel (AppState& s) : st (s)
     folderBtn.setTooltip ("Show where your captures and IRs are kept");
     closeBtn.onClick = [this] { if (onClose) onClose(); };
 
+    setWantsKeyboardFocus (true);
+    lastUses = usesSignature();
+    startTimer (400);
     ToneLibrary::get().addChangeListener (this);
     T3k::Session::get().addChangeListener (this);
     setSize (980, 720);
     updateHeader();
+    setGrid (grid);
     showTab ("my-all");
 }
 
@@ -385,6 +645,8 @@ ToneBrowserPanel::~ToneBrowserPanel()
     T3k::Session::get().cancelCodeSignIn();
     ToneLibrary::get().removeChangeListener (this);
     T3k::Session::get().removeChangeListener (this);
+    selected = nullptr;
+    details = nullptr;
 }
 
 void ToneBrowserPanel::changeListenerCallback (juce::ChangeBroadcaster* b)
@@ -400,8 +662,33 @@ void ToneBrowserPanel::changeListenerCallback (juce::ChangeBroadcaster* b)
         return;
     }
     // the library changed
-    if (remoteTab()) { for (auto* r : rows) { r->update(); r->repaint(); } }
+    updateCounts();
+    if (remoteTab()) { for (auto* it : items) { it->refresh(); it->repaint(); } select (selected); }
     else load (1);
+}
+
+juce::String ToneBrowserPanel::usesSignature() const
+{
+    juce::String s = st.selRiff;
+    for (auto& r : st.project.riffs)
+    {
+        const auto& R = r.rack;
+        s << "|" << r.id << ":" << R.amp.source << R.amp.nam << R.cab.source << R.cab.ir << R.amp2.nam << R.cab2.ir << R.order.joinIntoString (",");
+        for (auto& p : R.pedals) s << p.nam;
+    }
+    return s;
+}
+
+void ToneBrowserPanel::timerCallback()
+{
+    const auto now = usesSignature();
+    if (now == lastUses) return;
+    lastUses = now;
+    updateCounts();
+    if (tab == "my-riff") { load (1); return; }
+    for (auto* it : items) { it->refresh(); it->repaint(); }
+    details->show (selected);
+    repaint();
 }
 
 void ToneBrowserPanel::updateHeader()
@@ -421,63 +708,154 @@ void ToneBrowserPanel::updateHeader()
     repaint();
 }
 
+void ToneBrowserPanel::updateCounts()
+{
+    const auto all = ToneLibrary::get().list();
+    int nam = 0, pedal = 0, ir = 0, riff = 0;
+    for (auto& t : all)
+    {
+        if (t.type == "ir") ++ir; else if (t.gear == "pedal") ++pedal; else ++nam;
+        if (! usesInSong (st.project, t.id).isEmpty())
+            for (auto& u : usesInSong (st.project, t.id)) if (u.startsWith (st.riff().name + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")))) { ++riff; break; }
+    }
+    for (auto* t : tabs)
+    {
+        t->count = t->tabId == "my-all" ? juce::String ((int) all.size()) : t->tabId == "my-nam" ? juce::String (nam) : t->tabId == "my-pedal" ? juce::String (pedal)
+                 : t->tabId == "my-ir" ? juce::String (ir) : t->tabId == "my-riff" ? juce::String (riff) : juce::String();
+        t->repaint();
+    }
+}
+
 void ToneBrowserPanel::showTab (const juce::String& id)
 {
     tab = id;
+    if (id != "t3k-search" && remoteTab()) query = {};
     for (auto* t : tabs) { t->selected = t->tabId == id; t->repaint(); }
-    arch.setVisible (id.startsWith ("genre-"));
+    arch.setVisible (id.startsWith ("genre-") || id == "t3k-pedals" || id == "t3k-search");
+    selectedKey = {};
+    updateCounts();
     load (1);
+}
+
+void ToneBrowserPanel::search()
+{
+    const auto q = searchBox.getText().trim();
+    if (q.isEmpty()) return;
+    if (! signedIn()) { st.say ("Sign in to TONE3000 to search it (it's free)"); showTab ("t3k-trending"); return; }
+    query = q;
+    tab = "t3k-search";
+    for (auto* t : tabs) { t->selected = false; t->repaint(); }
+    arch.setVisible (true);
+    selectedKey = {};
+    load (1);
+}
+
+void ToneBrowserPanel::setGrid (bool g)
+{
+    grid = g;
+    st.props.getUserSettings()->setValue ("toneView", g ? "grid" : "list");
+    listBtn.setToggleState (! g, juce::dontSendNotification);
+    gridBtn.setToggleState (g, juce::dontSendNotification);
+    listBtn.getProperties().set ("ghost", g); gridBtn.getProperties().set ("ghost", ! g);
+    listBtn.repaint(); gridBtn.repaint();
+    for (auto* it : items) it->gridMode = g;
+    layoutItems();
+}
+
+void ToneBrowserPanel::select (Item* it)
+{
+    if (it != nullptr && items.indexOf (it) < 0) it = nullptr;
+    for (auto* x : items) if (x->selected != (x == it)) { x->selected = x == it; x->repaint(); }
+    selected = it;
+    selectedKey = it != nullptr ? it->key() : juce::String();
+    details->show (it);
+    if (it != nullptr) view.setViewPosition (view.getViewPositionX(), juce::jlimit (it->getBottom() - view.getHeight(), it->getY(), view.getViewPositionY()));
+}
+
+bool ToneBrowserPanel::keyPressed (const juce::KeyPress& k)
+{
+    if (items.isEmpty()) return false;
+    const int i = selected != nullptr ? items.indexOf (selected) : -1;
+    const int cols = grid ? juce::jmax (1, list.getWidth() / 170) : 1;
+    if (k == juce::KeyPress::downKey || (grid && k == juce::KeyPress::rightKey)) { select (items[juce::jmin (items.size() - 1, i < 0 ? 0 : i + (k == juce::KeyPress::downKey ? cols : 1))]); return true; }
+    if (k == juce::KeyPress::upKey || (grid && k == juce::KeyPress::leftKey)) { select (items[juce::jmax (0, i < 0 ? 0 : i - (k == juce::KeyPress::upKey ? cols : 1))]); return true; }
+    if (k == juce::KeyPress::returnKey && selected != nullptr) { selected->act(); return true; }
+    return false;
 }
 
 void ToneBrowserPanel::showLocal()
 {
-    rows.clear();
+    items.clear();
+    selected = nullptr;
     const auto type = tab == "my-nam" || tab == "my-pedal" ? juce::String ("nam") : tab == "my-ir" ? juce::String ("ir") : juce::String();
     for (auto& t : ToneLibrary::get().list (type))
     {
         // (TONE3000 says which captures are pedals; the rest count as amps)
         if (tab == "my-pedal" && t.gear != "pedal") continue;
         if (tab == "my-nam" && t.gear == "pedal") continue;
-        list.addAndMakeVisible (rows.add (new Row (*this, t)));
+        if (query.isNotEmpty() && ! (t.name.containsIgnoreCase (query) || t.creator.containsIgnoreCase (query) || t.gear.containsIgnoreCase (query))) continue;
+        auto* it = new Item (*this, t);
+        if (tab == "my-riff" && ! it->inRiff) { delete it; continue; }
+        it->gridMode = grid;
+        list.addAndMakeVisible (items.add (it));
     }
     totalPages = 1;
-    if (rows.isEmpty()) message = type == "ir" ? "No cab IRs yet. Add your own .wav impulse responses, or get some from TONE3000."
-                                : tab == "my-pedal" ? "No pedal captures yet. Get some from TONE3000 (Pedals, on the left), or pick any capture straight from a pedal in the AMP RACK."
-                                                    : "No tones yet. Add your own .nam files, or get some from TONE3000.";
-    layoutRows();
+    if (items.isEmpty()) message = query.isNotEmpty() ? "None of your tones match \"" + query + "\". Press Return to search TONE3000."
+                                 : tab == "my-riff" ? juce::String ("This riff plays only built-in amps, cabs and pedals. Pick a capture or IR here and USE it.")
+                                 : type == "ir" ? juce::String ("No cab IRs yet. Add your own .wav impulse responses, or get some from TONE3000.")
+                                 : tab == "my-pedal" ? juce::String ("No pedal captures yet. Get some from TONE3000 (Pedals, on the left), or pick any capture straight from a pedal in the AMP RACK.")
+                                                     : juce::String ("No tones yet. Add your own .nam files, or get some from TONE3000.");
+    layoutItems();
 }
 
 void ToneBrowserPanel::showRemote (const T3k::Page& p)
 {
-    rows.clear();
+    items.clear();
+    selected = nullptr;
     for (auto& t : p.tones)
         if (t.format == "nam" || t.format == "ir")   // what RiffForge can play
-            list.addAndMakeVisible (rows.add (new Row (*this, t)));
+        {
+            auto* it = new Item (*this, t);
+            it->gridMode = grid;
+            list.addAndMakeVisible (items.add (it));
+        }
     page = p.page; totalPages = p.totalPages;
-    if (rows.isEmpty() && message.isEmpty()) message = "Nothing here yet.";
-    layoutRows();
+    if (items.isEmpty() && message.isEmpty()) message = tab == "t3k-search" ? "Nothing on TONE3000 matches \"" + query + "\" that RiffForge can play." : juce::String ("Nothing here yet.");
+    layoutItems();
 }
 
 void ToneBrowserPanel::showPageForTesting (const T3k::Page& p, const juce::String& tabId)
 {
     tab = tabId;
     for (auto* t : tabs) { t->selected = t->tabId == tabId; t->repaint(); }
-    arch.setVisible (tabId.startsWith ("genre-"));
+    arch.setVisible (tabId.startsWith ("genre-") || tabId == "t3k-pedals");
     message = {}; loading = false;
     showRemote (p);
+    if (! items.isEmpty()) select (items[juce::jmin (2, items.size() - 1)]);
     repaint();
 }
 
 void ToneBrowserPanel::load (int newPage)
 {
     page = newPage;
-    rows.clear();
+    items.clear();
+    selected = nullptr;
+    details->show (nullptr);
     message = {};
     offerPicker = false;
     loading = false;
     const int req = ++requestId;
-    if (! remoteTab()) { showLocal(); repaint(); return; }
-    if (! signedIn()) { layoutRows(); repaint(); return; }   // the splash shows instead
+    if (! remoteTab())
+    {
+        showLocal();
+        // keep the clicked tone, or show the first
+        Item* keep = nullptr;
+        for (auto* it : items) if (it->key() == selectedKey) keep = it;
+        select (keep != nullptr ? keep : items.isEmpty() ? nullptr : items[0]);
+        repaint();
+        return;
+    }
+    if (! signedIn()) { layoutItems(); repaint(); return; }   // the splash shows instead
 
     juce::String path; juce::StringPairArray params;
     const bool paged = tab == "t3k-fav" || tab == "t3k-dl" || tab == "t3k-created";
@@ -487,13 +865,14 @@ void ToneBrowserPanel::load (int newPage)
     else if (tab == "t3k-dl") path = "/tones/downloaded";
     else if (tab == "t3k-created") path = "/tones/created";
     if (paged) { params.set ("page", juce::String (page)); params.set ("page_size", "24"); }
-    if (tab == "t3k-pedals")
+    if (tab == "t3k-pedals" || tab == "t3k-search")
     {
-        // the most downloaded pedal captures (NAM, A1 or A2)
+        // the most downloaded pedal captures, or what matches the search (NAM, A1 or A2, and IRs)
         path = "/tones/search";
         params = T3k::searchParams ({}, archFilter, page);
         params.remove ("tags");
-        params.set ("gears", "pedal");
+        if (tab == "t3k-pedals") params.set ("gears", "pedal");
+        else { params.set ("query", query); params.set ("gears", "amp_amp-cab_pedal_cab"); params.remove ("format"); params.set ("sort", "best-match"); }
     }
     juce::String genre;
     if (tab.startsWith ("genre-"))
@@ -503,7 +882,7 @@ void ToneBrowserPanel::load (int newPage)
         params = T3k::searchParams (genre, archFilter, page);
     }
     loading = true;
-    layoutRows(); repaint();
+    layoutItems(); repaint();
     juce::Component::SafePointer<ToneBrowserPanel> safe (this);
     std::shared_ptr<std::function<void (juce::var, juce::String)>> handle = std::make_shared<std::function<void (juce::var, juce::String)>>();
     auto triedQuery = std::make_shared<bool> (false);
@@ -530,10 +909,11 @@ void ToneBrowserPanel::load (int newPage)
                                 "MORE ON TONE3000... opens their full catalogue to pick from.";
                 self.offerPicker = true;
             }
-            self.rows.clear(); self.layoutRows(); self.repaint();
+            self.items.clear(); self.selected = nullptr; self.layoutItems(); self.repaint();
             return;
         }
         self.showRemote (p);
+        self.select (self.items.isEmpty() ? nullptr : self.items[0]);
         self.repaint();
     };
     if (path == "/tones/search") T3k::Session::get().search (params, *handle);
@@ -561,23 +941,36 @@ void ToneBrowserPanel::addFiles()
         });
 }
 
-void ToneBrowserPanel::layoutRows()
+void ToneBrowserPanel::layoutItems()
 {
-    const int w = view.getWidth() - view.getScrollBarThickness() - 4;
+    const int w = juce::jmax (100, view.getWidth() - view.getScrollBarThickness() - 4);
     int y = 0;
-    for (auto* r : rows) { r->setBounds (0, y, juce::jmax (100, w), kRowH); y += kRowH + 8; }
-    list.setSize (juce::jmax (100, w), juce::jmax (y, 10));
+    if (grid)
+    {
+        const int cols = juce::jmax (2, w / 170), gap = 10;
+        const int cw = (w - gap * (cols - 1)) / cols;
+        for (int i = 0; i < items.size(); ++i)
+        {
+            items[i]->setBounds ((i % cols) * (cw + gap), (i / cols) * (kCardH + gap), cw, kCardH);
+            y = items[i]->getBottom() + gap;
+        }
+    }
+    else
+        for (auto* it : items) { it->setBounds (0, y, w, kRowH); y += kRowH + 6; }
+    list.setSize (w, juce::jmax (y, 10));
     const bool splashOn = remoteTab() && ! signedIn();
     view.setVisible (! splashOn && message.isEmpty() && ! loading);
+    details->setVisible (! splashOn);
+    listBtn.setVisible (! splashOn); gridBtn.setVisible (! splashOn);
     splashSignIn.setVisible (splashOn);
     prevBtn.setVisible (remoteTab() && ! splashOn && totalPages > 1);
     nextBtn.setVisible (prevBtn.isVisible());
     prevBtn.setEnabled (page > 1); nextBtn.setEnabled (page < totalPages);
-    addBtn.setVisible (! remoteTab());
     folderBtn.setVisible (! remoteTab());
     starterBtn.setVisible (true);
     pickerBtn.setVisible (true);
     closeBtn.setVisible (true);
+    addBtn.setVisible (true);
     if (splashOn)
     {
         auto c = splash.withSizeKeepingCentre (juce::jmin (520, splash.getWidth()), 300);
@@ -587,72 +980,120 @@ void ToneBrowserPanel::layoutRows()
     }
 }
 
+juce::String ToneBrowserPanel::tabTitle() const
+{
+    if (tab == "t3k-search") return "\"" + query + "\"";
+    for (auto* b : tabs) if (b->selected) return tab.startsWith ("genre-") ? b->getName() + " tones" : tab == "t3k-pedals" ? juce::String ("Pedals") : b->getName();
+    return {};
+}
+
+juce::String ToneBrowserPanel::tabAbout() const
+{
+    if (tab == "my-all") return "on this computer";
+    if (tab == "my-nam") return "amp and full-rig captures";
+    if (tab == "my-pedal") return "captures TONE3000 marks as pedals";
+    if (tab == "my-ir") return "cab impulse responses";
+    if (tab == "my-riff") return "the captures and IRs " + st.riff().name + " plays";
+    if (tab == "t3k-trending") return "popular on TONE3000 right now";
+    if (tab == "t3k-latest") return "just added to TONE3000";
+    if (tab == "t3k-pedals") return "the most downloaded pedal captures";
+    if (tab == "t3k-search") return "on TONE3000";
+    if (tab == "t3k-fav") return "tones you favorited";
+    if (tab == "t3k-dl") return "tones you downloaded";
+    if (tab == "t3k-created") return "tones you uploaded";
+    return {};
+}
+
 void ToneBrowserPanel::resized()
 {
     auto r = getLocalBounds();
-    header = r.removeFromTop (64).reduced (20, 10);
-    footer = r.removeFromBottom (56).reduced (20, 12);
-    sidebar = r.removeFromLeft (kSideW).reduced (12, 0);
-    auto main = r.reduced (12, 0).withTrimmedRight (8);
+    header = r.removeFromTop (60).reduced (20, 12);
+    footer = r.removeFromBottom (52).reduced (20, 11);
+    sidebar = r.removeFromLeft (kSideW);
+    auto detailsArea = r.removeFromRight (kDetailsW);
+    details->setBounds (detailsArea);
+    middle = r.reduced (14, 0);
 
+    // header: Tones | the search | + ADD FILES, the account
     auto h = header;
-    auto right = h.removeFromRight (440);
-    signOutBtn.setBounds (right.removeFromRight (80).withSizeKeepingCentre (80, 24));
-    signInBtn.setBounds (right.removeFromRight (190).withSizeKeepingCentre (190, 30));
-    right.removeFromRight (8);
-    if (! signedIn() && codeShown.isEmpty() && ! (remoteTab() && ! signedIn())) codeBtn.setBounds (right.removeFromRight (150).withSizeKeepingCentre (150, 24));
+    h.removeFromLeft (90);
+    auto right = h.removeFromRight (360);
+    addBtn.setBounds (right.removeFromLeft (124).withSizeKeepingCentre (124, 32));
+    right.removeFromLeft (12);
+    if (signedIn()) signOutBtn.setBounds (right.removeFromRight (70).withSizeKeepingCentre (70, 24));
+    else signInBtn.setBounds (right.removeFromRight (190).withSizeKeepingCentre (190, 30));
+    if (! signedIn() && codeShown.isEmpty() && ! (remoteTab() && ! signedIn())) codeBtn.setBounds (header.removeFromBottom (0));
+    h.removeFromRight (14);
+    searchBox.setBounds (h.withSizeKeepingCentre (h.getWidth(), 34));
 
-    auto s = sidebar;
-    s.removeFromTop (24);   // "MY TONES"
-    int i = 0;
+    // the places
+    auto s = sidebar.reduced (10, 4);
+    s.removeFromTop (22);   // "MY TONES"
     for (auto* t : tabs)
     {
-        if (i == 3) s.removeFromTop (14 + 22);   // "TONE3000"
-        if (t->tabId == "genre-" + T3k::genres()[0]) s.removeFromTop (10 + 18);   // "GENRES"
-        if (t->tabId == "t3k-fav") s.removeFromTop (10 + 18);   // "YOUR ACCOUNT"
-        t->setBounds (s.removeFromTop (21));
-        ++i;
+        if (t->tabId == "t3k-trending") s.removeFromTop (12 + 22);   // TONE3000
+        if (t->tabId == "genre-" + T3k::genres()[0]) s.removeFromTop (8 + 18);   // "GENRES"
+        if (t->tabId == "t3k-fav") s.removeFromTop (8 + 18);   // "YOUR TONE3000"
+        t->setBounds (s.removeFromTop (28));
     }
-    powered.setBounds (sidebar.getX(), footer.getY() - 6, kSideW - 24, 26);
+    powered.setBounds (footer.getX(), footer.getY(), 180, footer.getHeight());
 
-    auto top = main.removeFromTop (36);
-    starterBtn.setBounds (top.removeFromRight (170).withSizeKeepingCentre (170, 28));
-    top.removeFromRight (8);
-    addBtn.setBounds (top.removeFromRight (130).withSizeKeepingCentre (130, 28));
-    arch.setBounds (top.removeFromRight (150).withSizeKeepingCentre (150, 26));
-    main.removeFromTop (6);
-    view.setBounds (main);
-    splash = main;
+    // the middle: its title, the controls, the tones
+    auto m = middle;
+    titleArea = m.removeFromTop (46);
+    auto tr = titleArea.withSizeKeepingCentre (titleArea.getWidth(), 28);
+    gridBtn.setBounds (tr.removeFromRight (54));
+    listBtn.setBounds (tr.removeFromRight (50));
+    tr.removeFromRight (10);
+    arch.setBounds (tr.removeFromRight (140));
+    view.setBounds (m.withTrimmedBottom (8));
+    splash = middle.getUnion (detailsArea.reduced (0, 0)).withTrimmedTop (46);
 
+    // footer: Powered by TONE3000 | pages | GET STARTER TONES, MORE ON TONE3000, OPEN FOLDER, CLOSE
     auto f = footer;
-    closeBtn.setBounds (f.removeFromRight (100).withSizeKeepingCentre (100, 30));
-    f.removeFromRight (10);
-    pickerBtn.setBounds (f.removeFromRight (220).withSizeKeepingCentre (220, 30));
-    f.removeFromRight (10);
-    folderBtn.setBounds (f.removeFromRight (120).withSizeKeepingCentre (120, 30));
-    f.removeFromLeft (kSideW - 20);
-    prevBtn.setBounds (f.removeFromLeft (80).withSizeKeepingCentre (80, 26));
-    f.removeFromLeft (110);
-    nextBtn.setBounds (f.removeFromLeft (80).withSizeKeepingCentre (80, 26));
-    layoutRows();
+    closeBtn.setBounds (f.removeFromRight (90).withSizeKeepingCentre (90, 30));
+    f.removeFromRight (8);
+    pickerBtn.setBounds (f.removeFromRight (210).withSizeKeepingCentre (210, 30));
+    f.removeFromRight (8);
+    starterBtn.setBounds (f.removeFromRight (160).withSizeKeepingCentre (160, 30));
+    f.removeFromRight (8);
+    folderBtn.setBounds (f.withLeft (f.getRight() - 112).withSizeKeepingCentre (112, 30));
+    // the pages (TONE3000 lists), between "Powered by" and the buttons
+    auto pager = f.withTrimmedLeft (190);
+    pager = pager.withSizeKeepingCentre (juce::jmin (pager.getWidth(), 250), pager.getHeight());
+    prevBtn.setBounds (pager.removeFromLeft (72).withSizeKeepingCentre (72, 26));
+    nextBtn.setBounds (pager.removeFromRight (72).withSizeKeepingCentre (72, 26));
+    layoutItems();
+}
+
+void ToneBrowserPanel::paintOverChildren (juce::Graphics& g)
+{
+    // the search's magnifier
+    auto sb = searchBox.getBounds().toFloat();
+    auto c = juce::Point<float> (sb.getX() + 15, sb.getCentreY() - 1);
+    g.setColour (Theme::muted);
+    g.drawEllipse (c.x - 5, c.y - 5, 10, 10, 1.6f);
+    g.drawLine (c.x + 3.5f, c.y + 3.5f, c.x + 7, c.y + 7, 1.6f);
 }
 
 void ToneBrowserPanel::paint (juce::Graphics& g)
 {
     g.fillAll (windowBg());
-    auto h = header;
+    g.setColour (sideBg()); g.fillRect (sidebar);
+    g.setColour (Theme::line);
+    g.fillRect (sidebar.getRight() - 1, sidebar.getY(), 1, sidebar.getHeight());
+    g.fillRect (0, header.getBottom() + 11, getWidth(), 1);
+    g.fillRect (0, footer.getY() - 11, getWidth(), 1);
+
     g.setColour (Theme::text);
     g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
-    g.drawText ("Tones", h.removeFromTop (26), juce::Justification::centredLeft);
-    g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (12.5f));
-    g.drawText ("NAM and NAM2 amp captures and cab impulse responses for the AMP RACK", h.withTrimmedRight (380), juce::Justification::centredLeft);
+    g.drawText ("Tones", header.withWidth (90), juce::Justification::centredLeft);
 
     if (signedIn())
     {
         const auto u = signedInForTesting ? testUser : T3k::Session::get().getUser();
-        auto right = header.withTrimmedRight (92).removeFromRight (260);
-        auto av = right.removeFromRight (32).withSizeKeepingCentre (32, 32).toFloat();
+        auto right = header.withTrimmedRight (78).removeFromRight (220);
+        auto av = right.removeFromRight (30).withSizeKeepingCentre (30, 30).toFloat();
         if (avatar.isValid())
         {
             juce::Graphics::ScopedSaveState ss (g);
@@ -660,59 +1101,55 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
             g.setOpacity (1.0f);
             g.drawImage (avatar, av, juce::RectanglePlacement::fillDestination);
         }
-        else { g.setColour (hi().withAlpha (0.3f)); g.fillEllipse (av); g.setColour (Theme::text); g.setFont (juce::FontOptions (14.0f, juce::Font::bold)); g.drawText (u.credit().substring (0, 1).toUpperCase(), av, juce::Justification::centred); }
-        right.removeFromRight (10);
+        else { g.setColour (hi().withAlpha (0.3f)); g.fillEllipse (av); g.setColour (Theme::text); g.setFont (juce::FontOptions (13.0f, juce::Font::bold)); g.drawText (u.credit().substring (0, 1).toUpperCase(), av, juce::Justification::centred); }
+        right.removeFromRight (8);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (13.5f, juce::Font::bold));
-        g.drawText (u.credit().isNotEmpty() ? u.credit() : juce::String ("Signed in"), right.removeFromTop (right.getHeight() / 2 + 2), juce::Justification::bottomRight);
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        g.drawText (u.credit().isNotEmpty() ? u.credit() : juce::String ("Signed in"), right.removeFromTop (right.getHeight() / 2 + 2), juce::Justification::bottomRight, true);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (juce::FontOptions (11.0f));
         g.drawText ("TONE3000", right, juce::Justification::topRight);
     }
     if (codeShown.isNotEmpty())
     {
-        auto c = header.withTrimmedRight (92).removeFromRight (380);
+        auto c = splash.withHeight (40).translated (0, splash.getHeight() / 2 + 40);
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText ("Enter this code on TONE3000:", c.removeFromTop (c.getHeight() / 2), juce::Justification::bottomRight);
+        g.drawText ("Enter this code on TONE3000:", c.removeFromTop (16), juce::Justification::centred);
         g.setColour (hi());
         g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
-        g.drawText (codeShown, c, juce::Justification::topRight);
+        g.drawText (codeShown, c, juce::Justification::centred);
     }
 
-    // sidebar headings
+    // the places' headings (TONE3000's section starts with their logo)
     auto heading = [&] (juce::Rectangle<int> a, const juce::String& t)
     {
         g.setColour (hi());
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.16f));
         g.drawText (t, a, juce::Justification::bottomLeft);
     };
-    heading (sidebar.withHeight (20), "MY TONES");
-    if (tabs.size() > 3)
+    heading (sidebar.reduced (20, 4).withHeight (20), "MY TONES");
+    for (auto* t : tabs)
     {
-        // the TONE3000 section starts with their logo
-        T3kBrand::draw (g, T3kBrand::logo(), tabs[3]->getBounds().translated (0, -25).withHeight (16).withX (sidebar.getX() + 1).withWidth (110).toFloat());
-        for (auto* t : tabs)
-        {
-            if (t->tabId == "genre-" + T3k::genres()[0]) heading (t->getBounds().translated (0, -20).withHeight (18).withX (sidebar.getX()), "GENRES");
-            if (t->tabId == "t3k-fav") heading (t->getBounds().translated (0, -20).withHeight (18).withX (sidebar.getX()), "YOUR TONE3000");
-        }
+        if (t->tabId == "t3k-trending") T3kBrand::draw (g, T3kBrand::logo(), t->getBounds().translated (10, -24).withHeight (16).withWidth (104).toFloat());
+        if (t->tabId == "genre-" + T3k::genres()[0]) heading (t->getBounds().translated (10, -20).withHeight (18), "GENRES");
+        if (t->tabId == "t3k-fav") heading (t->getBounds().translated (10, -20).withHeight (18), "YOUR TONE3000");
     }
-    g.setColour (Theme::line); g.fillRect (sidebar.getRight() + 6, sidebar.getY(), 1, sidebar.getHeight());
 
-    // the list area's title (TONE3000 lists start with their logo)
-    auto title = splash.withHeight (36).translated (0, -42);
-    juce::String t;
-    for (auto* b : tabs) if (b->selected) t = b->getName();
-    if (tab.startsWith ("genre-")) t << " tones";
-    if (remoteTab())
+    // the middle's title
     {
-        T3kBrand::draw (g, T3kBrand::logo(), title.removeFromLeft (118).withSizeKeepingCentre (118, 17).toFloat());
-        title.removeFromLeft (10);
+        auto t = titleArea.withTrimmedRight (titleArea.getWidth() - arch.getX() + titleArea.getX() + (arch.isVisible() ? 10 : -150));
+        if (! arch.isVisible()) t = titleArea.withRight (listBtn.getX() - 10);
+        g.setColour (Theme::text);
+        g.setFont (juce::FontOptions (15.5f, juce::Font::bold));
+        const auto title = tabTitle();
+        const int tw = juce::jmin (t.getWidth(), juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (15.5f, juce::Font::bold), title) + 4);
+        g.drawText (title, t.removeFromLeft (tw), juce::Justification::centredLeft, true);
+        t.removeFromLeft (8);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (11.5f));
+        g.drawText (tabAbout(), t, juce::Justification::centredLeft, true);
     }
-    g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText (t, title, juce::Justification::centredLeft);
 
     // "Powered by" + the logo, linking to tone3000.com
     {
@@ -759,12 +1196,12 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
     {
         g.setColour (message.isNotEmpty() ? Theme::text.withAlpha (0.85f) : Theme::muted);
         g.setFont (juce::FontOptions (14.0f));
-        g.drawFittedText (loading ? juce::String ("Loading from TONE3000...") : message, splash.reduced (40, 60), juce::Justification::centredTop, 8, 0.9f);
+        g.drawFittedText (loading ? juce::String ("Loading from TONE3000...") : message, view.getBounds().reduced (30, 50), juce::Justification::centredTop, 8, 0.9f);
     }
     if (prevBtn.isVisible())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (juce::FontOptions (12.0f));
         g.drawText ("Page " + juce::String (page) + " of " + juce::String (totalPages),
                     juce::Rectangle<int> (prevBtn.getRight(), prevBtn.getY(), nextBtn.getX() - prevBtn.getRight(), prevBtn.getHeight()), juce::Justification::centred);
     }

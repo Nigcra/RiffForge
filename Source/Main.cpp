@@ -560,6 +560,9 @@ public:
                     panel->setUserForTesting (u);
                     panel->showPageForTesting (T3k::parsePage (juce::JSON::parse (canned)), "t3k-trending");
                     save (*tb, "tones_t3k.png");
+                    panel->setGridForTesting (true);
+                    save (*tb, "tones_t3k_grid.png");
+                    panel->setGridForTesting (false);
                 }
                 tb->setLookAndFeel (nullptr);
             }
