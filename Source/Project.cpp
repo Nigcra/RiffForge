@@ -707,3 +707,24 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
     p.normalise();
     return true;
 }
+
+// ------------------------------------------------------------------ where a tone plays
+juce::StringArray toneUsesInSong (const Project& p, const juce::String& id)
+{
+    juce::StringArray out;
+    if (id.isEmpty()) return out;
+    const juce::String sep (juce::CharPointer_UTF8 (" \xc2\xb7 "));
+    for (auto& r : p.riffs)
+    {
+        const auto& R = r.rack;
+        const auto c = R.chain();
+        if (R.amp.source == "nam" && R.amp.nam == id) out.add (r.name + sep + "amp");
+        if (c.contains ("amp2") && R.amp2.source == "nam" && R.amp2.nam == id) out.add (r.name + sep + "second amp");
+        if (R.cab.source == "ir" && R.cab.ir == id) out.add (r.name + sep + "cab");
+        if (c.contains ("cab2") && R.cab2.source == "ir" && R.cab2.ir == id) out.add (r.name + sep + "second cab");
+        for (size_t i = 0; i < R.pedals.size(); ++i)
+            if (R.pedals[i].isNam() && R.pedals[i].nam == id) out.add (r.name + sep + "pedal " + juce::String ((int) i + 1));
+    }
+    return out;
+}
+

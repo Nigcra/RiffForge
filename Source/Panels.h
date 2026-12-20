@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include "AmpForge.h"
 #include "AppState.h"
 #include "DrumPatterns.h"
 
@@ -21,7 +22,11 @@ private:
     void applyPreset (int id);
     void savePreset();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void addToneFile (bool cab, int pedal = -1);   // pedal >= 0: into that pedal
+    void addToneFile (bool cab, int pedal = -1, bool second = false);   // pedal >= 0: into that pedal; second: the second amp / cab
+    void setForge (bool on);
+public:
+    void setForgeForTesting (bool on, const juce::String& select) { forgeSel = select; setForge (on); }
+private:
     void printTone();
     void setHearIt (bool on);
     AppState& st;
@@ -34,15 +39,35 @@ private:
     bool printing = false;
     static constexpr int kAllLayers = 999;
     juce::ComboBox presets;
-    juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "RELOAD PREVIOUS" }, storeA { "STORE A" }, loadA { "LOAD A" }, storeB { "STORE B" }, loadB { "LOAD B" };
-    juce::TextButton toAll { "COPY TO ALL RIFFS" }, browseBtn { "BROWSE TONE3000" }, myTonesBtn { "MY TONES..." };
+    juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "PREVIOUS" }, storeA { "STORE A" }, loadA { "A" }, storeB { "STORE B" }, loadB { "B" }, storeBtn { "STORE" };
+    juce::TextButton toAll { "COPY TO ALL" }, browseBtn { "TONE3000" }, myTonesBtn { "MY TONES" };
     std::unique_ptr<juce::FileChooser> chooser;
     RackSettings previous, slotA, slotB;
     bool hasA = false, hasB = false;
     Skin::Texture colTex;
     juce::Viewport view;
-    juce::Component rack;
+    // the units, laid out in signal-flow sections (INPUT, PEDALS, AMP & CAB, EFFECTS) with arrows between them
+    struct RackCanvas : juce::Component
+    {
+        struct Label { juce::Rectangle<int> area; juce::String text; };
+        std::vector<Label> labels;
+        std::vector<juce::Point<int>> arrows;
+        void paint (juce::Graphics&) override;
+    } rack;
     juce::OwnedArray<juce::Component> units;
+    std::vector<std::pair<juce::Rectangle<int>, juce::String>> columnHeadings;   // the preset column's groups
+    // AMP FORGE (2.4.3): the chain to arrange (AmpForge.h), and the clicked block's knobs under it
+    bool forge = false;
+    juce::TextButton rackView { "AMP RACK" }, forgeView { "AMP FORGE" };
+    std::unique_ptr<ForgeChain> chainView;
+    juce::String forgeSel = "amp";
+    juce::Label forgeHint, customNote;
+    juce::TextButton openForge { "OPEN AMP FORGE" }, standardOrder { "BACK TO THE STANDARD ORDER" };
+    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // tone edits (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z)
+    void updateUndo();
+    void layoutRack();
+    bool keyPressed (const juce::KeyPress&) override;   // Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl/Cmd+Y
+    void undoTone (bool redo);
 };
 
 // ---------------------------------------------------------------- VST3 / AU plugin chain

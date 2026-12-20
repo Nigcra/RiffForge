@@ -13,7 +13,8 @@
 namespace DrumsFromAudio
 {
     // Reads WAV, AIFF, FLAC, OGG or MP3 as mono, at its own rate. Null (with error) if it can't.
-    std::unique_ptr<juce::AudioBuffer<float>> read (const juce::File&, double& sampleRate, juce::String& error);
+    // (also REX loops: .rx2 / .rex / .rcy, played at their own tempo, which goes in *loopBpm)
+    std::unique_ptr<juce::AudioBuffer<float>> read (const juce::File&, double& sampleRate, juce::String& error, double* loopBpm = nullptr);
 
     // The recording's tempo from how its hits repeat (between 60 and 200 BPM), or 0 if it can't tell.
     double estimateTempo (const juce::AudioBuffer<float>& mono, double sampleRate);

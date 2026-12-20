@@ -126,6 +126,7 @@ public:
             if (arg.startsWith ("--pretend-version=")) Update::versionOverride = arg.fromFirstOccurrenceOf ("=", false, false);
             if (arg == "--auto-install-update") Update::autoInstallForTesting = true;
             if (arg == "--tone-example") toneExampleForScreenshots = true;
+            if (arg == "--forge") forgeForScreenshots = true;   // the AMP RACK shot in AMP FORGE, with a chain of its own
             if (arg.startsWith ("--bass=")) bassForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // writes a bass line in this style for every riff
             if (arg.startsWith ("--ai-drummer=")) aiDrummerForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // the model folder: shows the AI DRUMMER and its part
             if (arg.startsWith ("--add-layers=")) addLayersForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // presses "add layer" N times
@@ -173,6 +174,8 @@ public:
                 for (auto s : Theme::allStyles()) if ((int) s == id) window->main->setThemeForTesting (s);
                 if (arg == "--theme=modern") window->main->setThemeForTesting (Theme::Style::modernDark);
             }
+            if (arg.startsWith ("--import-audio=") && window && window->main)   // an audio file or REX loop into the riff's first empty layer
+                window->main->importAudioForTesting (juce::File (arg.fromFirstOccurrenceOf ("=", false, false).unquoted()));
             if (arg.startsWith ("--import-rws=") && window && window->main)   // a RiffWorks song instead of the one opened
             {
                 juce::File songExport;   // (--import-export=<file>: as if chosen with "Use the song's export...")
@@ -559,6 +562,9 @@ public:
                     panel->setUserForTesting (u);
                     panel->showPageForTesting (T3k::parsePage (juce::JSON::parse (canned)), "t3k-trending");
                     save (*tb, "tones_t3k.png");
+                    panel->setGridForTesting (true);
+                    save (*tb, "tones_t3k_grid.png");
+                    panel->setGridForTesting (false);
                 }
                 tb->setLookAndFeel (nullptr);
             }
@@ -617,6 +623,31 @@ public:
                     st.engine.rackChanged();
                     st.changed (R_ALL);
                 }
+        if (tab == 2 && forgeForScreenshots)
+        {
+            // a boost and an overdrive into the amp, a fuzz in its loop, two cabs, delay before reverb
+            auto& st = window->main->stateForTesting();
+            auto& R = st.riff().rack;
+            R = RackSettings();
+            R.gate.on = true; R.gate.type = "tight";
+            R.amp.on = true; R.amp.model = "crunch"; R.amp.gain = 6;
+            R.cab.on = true; R.cab.type = "4x12";
+            PedalSettings b; b.type = "boost"; b.drive = 3;
+            PedalSettings o; o.type = "overdrive"; o.drive = 4;
+            PedalSettings f; f.type = "fuzz"; f.drive = 6; f.on = false;
+            R.addBlock ("pedal", 1, b);
+            R.addBlock ("pedal", 2, o);
+            R.addBlock ("pedal", R.chain().indexOf ("amp") + 1, f);
+            R.removeBlock ("comp");
+            R.addBlock ("cab2", R.chain().indexOf ("cab") + 1);
+            R.cab2.type = "1x12";
+            R.delay.on = true; R.reverb.on = true; R.reverb.type = "plate";
+            R.removeBlock ("chorus");
+            st.engine.rackChanged();
+            window->main->setAmpForgeForTesting (true, "amp");
+            st.changed (R_ALL);
+        }
+        if (tab == 2 && ! forgeForScreenshots) window->main->setAmpForgeForTesting (false, "amp");
         if (tab == 2 && toneExampleForScreenshots)
             if (auto nams = ToneLibrary::get().list ("nam"); ! nams.empty()) window->main->useTone (nams.front(), "amp");
         window->main->showTab (names[tab]);
@@ -740,7 +771,7 @@ private:
     juce::InterProcessLock mainLock { "RiffForge-main-window" };
     juce::File inbox;
     std::unique_ptr<LinkPoller> linkPoller;
-    bool toneExampleForScreenshots = false;
+    bool toneExampleForScreenshots = false, forgeForScreenshots = false;
     int addLayersForScreenshots = 0;
     juce::String aiDrummerForScreenshots, bassForScreenshots;
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;

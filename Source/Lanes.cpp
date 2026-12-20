@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "AudioImport.h"
+#include "Folders.h"
 #include "Lanes.h"
 #include "CompEditor.h"
 #include "Drums.h"
@@ -317,6 +319,8 @@ struct TrackRow : RowBase
         const bool canComp = has && CompEditor::candidateCount (st, st.selRiff, index) >= 2;
         m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
         m.addSeparator();
+        m.addItem (7, has ? juce::String ("Import audio (replace)...") : juce::String ("Import audio..."), true);
+        m.addSeparator();
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
@@ -334,6 +338,7 @@ struct TrackRow : RowBase
             else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index]);
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
+            else if (r == 7) owner.chooseAudioFor (index);
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
@@ -362,7 +367,7 @@ struct TrackRow : RowBase
         {
             g.setColour (Theme::muted.withAlpha (0.65f));
             g.setFont (juce::FontOptions (12.0f));
-            g.drawText (st.armed == index ? "Armed - press Record to record this riff" : "Empty", body.withTrimmedLeft (14), juce::Justification::centredLeft);
+            g.drawText (st.armed == index ? "Armed - press Record to record this riff" : "Empty  (record, or drop an audio file or REX loop on RiffForge)", body.withTrimmedLeft (14), juce::Justification::centredLeft);
             return;
         }
         const auto& peaks = owner.peaksFor (takeId);
@@ -387,6 +392,64 @@ struct TrackRow : RowBase
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
 };
+}
+
+void LanesComponent::chooseAudioFor (int layer)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import audio into " + st.riff().layerName (layer) + ": a recording or a REX loop",
+                                                   Folders::projects (st.props.getUserSettings()), AudioImport::wildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<LanesComponent> (this), layer] (const juce::FileChooser& fc)
+        {
+            if (sp != nullptr && fc.getResult().existsAsFile()) sp->importAudio (fc.getResult(), layer);
+        });
+}
+
+void LanesComponent::importAudio (const juce::File& f, int layer)
+{
+    const auto& riff = st.riff();
+    const auto riffId = riff.id;
+    const double bpm = riff.bpm, seconds = st.project.riffSeconds (riff);
+    st.say ("Importing " + f.getFileName() + "...");
+    juce::Thread::launch ([sp = juce::Component::SafePointer<LanesComponent> (this), f, layer, riffId, bpm, seconds]
+    {
+        juce::String err;
+        std::shared_ptr<AudioImport::Audio> a (AudioImport::read (f, bpm, seconds, err).release());
+        juce::MessageManager::callAsync ([sp, f, layer, riffId, a, err, seconds]
+        {
+            if (sp == nullptr) return;
+            auto& st = sp->st;
+            if (a == nullptr) { st.toast (err, {}, {}); return; }
+            auto* r = st.project.findRiff (riffId);
+            if (r == nullptr) return;
+            // which layer: the one asked for, else the first empty one, else a new one
+            int at = layer;
+            if (at < 0 || at >= r->numLayers())
+            {
+                at = (int) (std::find (r->takes.begin(), r->takes.end(), juce::String()) - r->takes.begin());
+                if (at >= r->numLayers()) at = Project::addLayer (*r, f.getFileNameWithoutExtension());
+                if (at < 0) { st.toast (r->name + " already has " + juce::String (kMaxLayers) + " layers", {}, {}); return; }
+            }
+            Take t;
+            t.sampleRate = a->sampleRate;
+            t.audio = std::make_shared<const juce::AudioBuffer<float>> (a->audio);
+            const auto id = newId();
+            st.project.takes[id] = std::move (t);
+            const auto old = r->takes[(size_t) at];
+            r->takes[(size_t) at] = id;
+            st.changed (R_EDITOR | R_RIFFS);
+            juce::String what = "Imported " + f.getFileName() + " into " + r->layerName (at);
+            if (a->loopBpm > 0)
+                what << juce::String (juce::CharPointer_UTF8 (" â ")) << "a REX loop at " << juce::String (a->loopBpm, 2)
+                     << " BPM, playing at " << Project::bpmText (r->bpm) << " BPM";
+            else if (a->audio.getNumSamples() < (int) (seconds * a->sampleRate) - 1)
+                what << " (shorter than the riff)";
+            st.toast (what, "Undo", [s = &st, riffId, at, old]
+            {
+                if (auto* rr = s->project.findRiff (riffId); rr != nullptr && at < rr->numLayers()) { rr->takes[(size_t) at] = old; s->changed (R_EDITOR | R_RIFFS); }
+            });
+        });
+    });
 }
 
 void LanesComponent::openComp (int layer)

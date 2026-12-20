@@ -36,6 +36,7 @@ struct AppState
     } punch;
 
     FootSwitch* footSwitch = nullptr;   // MIDI pedals (owned by MainComponent)
+    float meterIn = 0, meterOut = 0;    // the latest input and output peaks (MainComponent's meters; AMP FORGE shows them too)
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
@@ -47,6 +48,7 @@ struct AppState
     std::function<void (const juce::String&)> selectRiff;
     std::function<void (int)> playSong;
     std::function<void (const juce::String&)> showTab;
+    std::function<void (const juce::File&, int)> importAudio;   // an audio file or REX loop into a layer of the selected riff (-1: the first empty one)
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
 
     // Call after editing the project. playback=false for edits that don't affect audio (names etc.)
@@ -75,6 +77,56 @@ struct AppState
     }
 
     void say (const juce::String& m) { if (toast) toast (m, {}, {}); }
+
+    // ---- Undo for tone edits (AMP RACK and AMP FORGE, 2.4.3)
+    // After changing the selected riff's rack, call toneChanged ("Gain", say): the tone as it was before
+    // goes on the undo list. A run of the same edit (turning one knob) is one step. toneSeen() notes the
+    // tone as it is now, when it changed some other way (a preset, a riff switch), so the next edit's
+    // "before" is right.
+    struct ToneStep { juce::String riffId, what; RackSettings rack; juce::uint32 at = 0; };
+    std::vector<ToneStep> toneUndo, toneRedo;
+    std::map<juce::String, RackSettings> toneShadow;   // riff id -> its tone as last seen
+    static constexpr size_t kToneSteps = 100;
+    void toneSeen() { toneShadow[riff().id] = riff().rack; }
+    void toneChanged (const juce::String& what)
+    {
+        auto& r = riff();
+        auto it = toneShadow.find (r.id);
+        const auto now = juce::Time::getMillisecondCounter();
+        if (it != toneShadow.end())
+        {
+            const bool same = ! toneUndo.empty() && toneUndo.back().riffId == r.id && toneUndo.back().what == what && now - toneUndo.back().at < 1500;
+            if (same) toneUndo.back().at = now;
+            else
+            {
+                toneUndo.push_back ({ r.id, what, it->second, now });
+                if (toneUndo.size() > kToneSteps) toneUndo.erase (toneUndo.begin());
+            }
+            toneRedo.clear();
+        }
+        toneShadow[r.id] = r.rack;
+    }
+    // Takes the last tone edit back (or does it again). Returns what it was ({} when there's none).
+    juce::String undoTone (bool redo = false)
+    {
+        auto& from = redo ? toneRedo : toneUndo;
+        auto& to = redo ? toneUndo : toneRedo;
+        while (! from.empty())
+        {
+            auto step = from.back();
+            from.pop_back();
+            auto* r = project.findRiff (step.riffId);
+            if (r == nullptr) continue;   // (that riff's gone)
+            to.push_back ({ step.riffId, step.what, r->rack, 0 });
+            r->rack = step.rack;
+            toneShadow[step.riffId] = step.rack;
+            if (selectRiff && step.riffId != selRiff) selectRiff (step.riffId);
+            engine.rackChanged();
+            changed (R_AMP, false);
+            return step.what;
+        }
+        return {};
+    }
 
     // ---- layers (each riff has its own: these act on the selected riff)
     void addLayer()

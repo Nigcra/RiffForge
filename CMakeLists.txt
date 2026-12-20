@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RiffForge VERSION 2.4.2 LANGUAGES C CXX)
+project(RiffForge VERSION 2.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,17 @@ if(MSVC)
     target_compile_definitions(riffforge_airwin PRIVATE _USE_MATH_DEFINES NOMINMAX)
 else()
     target_compile_options(riffforge_airwin PRIVATE -O2 -w)
+endif()
+
+# REX2 / REX / ReCycle loops (VelociLoops, the Unlicense, see ThirdParty/velociloops)
+add_library(riffforge_velociloops STATIC ThirdParty/velociloops/src/velociloops.cpp)
+set_target_properties(riffforge_velociloops PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 17)
+target_include_directories(riffforge_velociloops SYSTEM PUBLIC ThirdParty/velociloops/include)
+if(MSVC)
+    target_compile_options(riffforge_velociloops PRIVATE /O2 /w)
+    target_compile_definitions(riffforge_velociloops PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(riffforge_velociloops PRIVATE -O2 -w)
 endif()
 
 # WavPack decoding (BSD 3-Clause, see ThirdParty/wavpack): takes RiffWorks saved as .wv inside its songs
@@ -108,9 +119,12 @@ target_sources(RiffForge PRIVATE
     Source/Recovery.cpp
     Source/ImportSummary.cpp
     Source/RiffImportDialogs.cpp
+    Source/AmpForge.cpp
+    Source/RigView.cpp
     Source/GroovePacks.cpp
     Source/SongMidi.cpp
     Source/DrumsFromAudio.cpp
+    Source/AudioImport.cpp
     Source/AutoParts.cpp
     Source/TapTempoWindow.cpp
     Source/Updater.cpp
@@ -203,6 +217,7 @@ target_link_libraries(RiffForge
         RiffForgePatterns
         riffforge_airwin
         riffforge_wavpack
+        riffforge_velociloops
         sfizz::sfizz
         riffforge_nam
         juce::juce_cryptography
@@ -230,12 +245,12 @@ option(RIFFFORGE_TESTS "Build the headless engine test program" OFF)
 if(RIFFFORGE_TESTS)
     juce_add_console_app(RiffForgeTests PRODUCT_NAME "RiffForgeTests")
     juce_generate_juce_header(RiffForgeTests)
-    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp)
+    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AudioImport.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp)
     riffforge_add_codecs(RiffForgeTests)
     target_include_directories(RiffForgeTests PRIVATE Source)
     target_compile_definitions(RiffForgeTests PRIVATE JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1 JUCE_MODAL_LOOPS_PERMITTED=1 DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=0
         JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-    target_link_libraries(RiffForgeTests PRIVATE RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin riffforge_wavpack sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
+    target_link_libraries(RiffForgeTests PRIVATE RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin riffforge_wavpack riffforge_velociloops sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
     # A tiny real VST3 so the tests can prove plugin hosting end to end

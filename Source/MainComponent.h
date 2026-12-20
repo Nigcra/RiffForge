@@ -120,6 +120,7 @@ private:
 public:
     // Screenshots: a RiffWorks song imported straight away, and the window shown after an import.
     bool importRiffWorksForTesting (const juce::File&, const juce::File& songExport = {});
+    void importAudioForTesting (const juce::File& f) { if (st.importAudio) st.importAudio (f, -1); }
     void showDrumPageForTesting (int page) { if (drumPanel) drumPanel->showDrumPageForTesting (page); }
     std::unique_ptr<juce::Component> importSummaryForTesting();
 private:
@@ -275,6 +276,7 @@ private:
 public:
     void showToneBrowser (const juce::String& tab);
     AppState& stateForTesting() { return st; }
+    void setAmpForgeForTesting (bool on, const juce::String& select);
     void tone3000Returned();                       // a riffforge://tone3000 link came back from the browser
     std::unique_ptr<juce::Component> toneBrowserForTesting();
     void useTone (const ToneInfo&, const juce::String& slot);   // "amp" or "cab", in the riff that's showing

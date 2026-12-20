@@ -196,3 +196,6 @@ juce::String newId();
 // .riffforge files are zip archives: project.json + takes/<id>.flac
 bool saveProjectFile (const Project&, const juce::File&, juce::String& error, const juce::StringArray* onlyRiffs = nullptr);
 bool loadProjectFile (Project&, const juce::File&, juce::String& error);   // also reads files from the Electron version
+
+// Where a tone (NAM capture or IR id) plays in the song: "Verse · amp", "Solo · pedal 1"... (Tones window)
+juce::StringArray toneUsesInSong (const Project& p, const juce::String& toneId);

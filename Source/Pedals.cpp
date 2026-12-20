@@ -120,19 +120,26 @@ void PedalChain::set (const std::vector<PedalSettings>& pedals)
 int PedalChain::process (float* io, int n) noexcept
 {
     int latency = 0;
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < count; ++i) latency += processOne (i, io, n);
+    return latency;
+}
+
+int PedalChain::processOne (int i, float* io, int n) noexcept
+{
+    if (i < 0 || i >= count) return 0;
+    int latency = 0;
     {
         auto& s = slots[(size_t) i];
-        if (! s.on) continue;
+        if (! s.on) return 0;
         if (s.nam)
         {
             auto* cap = caps[(size_t) i];
-            if (cap == nullptr) continue;   // missing, or still loading: bypassed
+            if (cap == nullptr) return 0;   // missing, or still loading: bypassed
             juce::FloatVectorOperations::multiply (io, s.in, n);
             cap->process (io, n);
             latency += cap->latencySamples();
             for (int k = 0; k < n; ++k) io[k] = s.tone.process (io[k]) * s.out;
-            continue;
+            return latency;
         }
         switch (s.kind)
         {

@@ -18,6 +18,8 @@
 #include "SampleKit.h"
 #include "NamAmp.h"
 #include "ToneLibrary.h"
+#include "AudioImport.h"
+#include "velociloops.h"
 #include "Tone3000.h"
 #include "DrumPatterns.h"
 #include "DrumRoom.h"
@@ -2929,6 +2931,101 @@ int main (int argc, char** argv)
     }
 
 
+    // ---- 2.4.3: REX loops (VelociLoops): read, played at any tempo; damaged files refused
+    {
+        // a loop of our own: 4 slices, one on each beat of a 4/4 bar at 120 BPM, 44.1 kHz stereo;
+        // slice i is a 2000-sample burst at level 0.2 * (i + 1), decoded at the format's default
+        // gain for new files (1000, where 1200 is unity: x 0.8333)
+        juce::MemoryBlock rx2;
+        {
+            VLError e = VL_OK;
+            VLFile f = vl_create_new (2, 44100, 120000, &e);
+            VLFileInfo info {};
+            vl_get_info (f, &info);
+            info.ppq_length = 4 * 15360; info.time_sig_num = 4; info.time_sig_den = 4;
+            info.loop_start = 0; info.loop_end = 4 * 22050;   // (one bar at 120 BPM: slices land on the beats)
+            vl_set_info (f, &info);
+            for (int i = 0; i < 4; ++i)
+            {
+                std::vector<float> l (22050, 0.0f), r (22050, 0.0f);   // (a beat long: the burst, then silence)
+                for (int k = 0; k < 2000; ++k) { const float v = 0.2f * (float) (i + 1) * (k % 40 < 20 ? 1.0f : -1.0f); l[(size_t) k] = v; r[(size_t) k] = v * 0.5f; }
+                vl_add_slice (f, i * 15360, l.data(), r.data(), 22050);
+            }
+            size_t size = 0;
+            vl_save_to_memory (f, nullptr, &size);
+            rx2.setSize (size);
+            vl_save_to_memory (f, rx2.getData(), &size);
+            vl_close (f);
+
+        }
+        juce::String err;
+        auto loop = AudioImport::readLoop (rx2.getData(), rx2.getSize(), err);
+        CHECK (loop != nullptr && loop->slices.size() == 4 && std::abs (loop->bpm - 120.0) < 0.01 && std::abs (loop->lengthQuarters - 4.0) < 0.001
+               && loop->bars() == 1 && loop->sampleRate == 44100, "rex: a REX2 loop is read with its slices, tempo and length (" + err + ")");
+        if (loop != nullptr && loop->slices.size() == 4)
+        {
+            CHECK (std::abs (loop->slices[2].quarters - 2.0) < 0.001 && std::abs (loop->slices[2].audio.getMagnitude (0, 0, 2000) - 0.5f) < 0.02f
+                   && std::abs (loop->slices[2].audio.getMagnitude (1, 0, 2000) - 0.25f) < 0.02f, "rex: slices keep their place, levels and stereo");
+            // played at 60 BPM, the beats are a second apart, with silence between (no stretching)
+            const auto slow = AudioImport::render (*loop, 60.0);
+            bool beatsAt = slow.getNumSamples() == 4 * 44100;
+            for (int b = 0; b < 4; ++b)
+                beatsAt = beatsAt && std::abs (slow.getMagnitude (0, b * 44100, 1500) - 0.5f / 3.0f * (float) (b + 1)) < 0.02f && slow.getMagnitude (0, b * 44100 + 3000, 30000) < 1.0e-4f;
+            CHECK (beatsAt, "rex: at a slower tempo each slice starts on its beat, nothing stretched");
+            // at 240 BPM a beat is 11025 samples; filling 2 seconds repeats the bar twice
+            const auto fast = AudioImport::render (*loop, 240.0, 2.0);
+            CHECK (fast.getNumSamples() == 88200 && fast.getMagnitude (0, 44100, 1500) > 0.15f && fast.getMagnitude (0, 44100 + 3 * 11025, 1500) > 0.65f,
+                   "rex: at a faster tempo the loop is repeated to fill the riff");
+            // faster than the slices are long: each one is cut where the next starts
+            const auto squash = AudioImport::render (*loop, 2000.0);   // beats 1323 samples apart, slices 2000 long
+            CHECK (std::abs (squash.getMagnitude (0, 1323 + 50, 900) - 1.0f / 3.0f) < 0.02f && squash.getMagnitude (0, 0, 1100) > 0.15f,
+                   "rex: when slices are longer than a beat, each is cut where the next starts (no pile-up)");
+        }
+        // damaged: cut short, and one claiming an enormous length (refused before using gigabytes)
+        CHECK (AudioImport::readLoop (rx2.getData(), rx2.getSize() / 2, err) == nullptr && err.isNotEmpty(), "rex: a cut-short file is refused with a reason");
+        {
+            juce::MemoryBlock bomb (rx2);
+            auto* d = static_cast<juce::uint8*> (bomb.getData());
+            for (size_t i = 0; i + 18 < bomb.getSize(); ++i)
+                if (d[i] == 'S' && d[i + 1] == 'I' && d[i + 2] == 'N' && d[i + 3] == 'F')
+                {
+                    const juce::uint32 huge = 691000000u;
+                    for (int k = 0; k < 4; ++k) d[i + 8 + 6 + (size_t) k] = (juce::uint8) (huge >> (24 - 8 * k));
+                    break;
+                }
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            CHECK (AudioImport::readLoop (bomb.getData(), bomb.getSize(), err) == nullptr && juce::Time::getMillisecondCounterHiRes() - t0 < 2000.0,
+                   "rex: a file claiming an hour of audio is refused at once (RiffForge's limit in VelociLoops)");
+        }
+        CHECK (AudioImport::readLoop (nullptr, 0, err) == nullptr && AudioImport::readLoop ("junk", 4, err) == nullptr, "rex: empty or junk data is refused");
+        // read(): a .rx2 file fills the riff at its tempo; other audio is read as it is
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-rex-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        tmp.createDirectory();
+        tmp.getChildFile ("beat.rx2").replaceWithData (rx2.getData(), rx2.getSize());
+        auto a = AudioImport::read (tmp.getChildFile ("beat.rx2"), 90.0, 8.0, err);
+        CHECK (a != nullptr && a->loopBpm > 119.9 && a->loopBars == 1 && a->audio.getNumSamples() == 8 * 44100 && a->audio.getNumChannels() == 2
+               && a->audio.getMagnitude (0, (int) (44100 * 60.0 / 90.0 * 5), 1500) > 0.3f, "rex: importing a loop plays it at the riff's tempo for the riff's length");
+        CHECK (AudioImport::isLoopFile (juce::File ("/x/a.RX2")) && AudioImport::isAudioFile (juce::File ("/x/a.flac")) && ! AudioImport::isAudioFile (juce::File ("/x/a.txt")),
+               "rex: loop and audio files are told apart by their extension");
+        tmp.deleteRecursively();
+    }
+
+    // ---- 2.4.3: the Tones window says where a tone plays in the song
+    {
+        Project p;
+        Riff a; a.id = "ra"; a.name = "Verse";
+        a.rack.amp.source = "nam"; a.rack.amp.nam = "T1";
+        a.rack.cab.source = "ir"; a.rack.cab.ir = "IR1";
+        Riff b; b.id = "rb"; b.name = "Solo";
+        PedalSettings ped; ped.source = "nam"; ped.nam = "T1";
+        b.rack.pedals.push_back (ped);
+        b.rack.amp2.source = "nam"; b.rack.amp2.nam = "T1";   // not in the chain: doesn't count
+        p.riffs.push_back (a); p.riffs.push_back (b);
+        const auto u = toneUsesInSong (p, "T1");
+        CHECK (u.size() == 2 && u[0].startsWith ("Verse") && u[0].endsWith ("amp") && u[1].startsWith ("Solo") && u[1].endsWith ("pedal 1"), "tones window: a capture's uses list its amp and pedal riffs, not a second amp left out of the chain");
+        CHECK (toneUsesInSong (p, "IR1").size() == 1 && toneUsesInSong (p, "nope").isEmpty() && toneUsesInSong (p, {}).isEmpty(), "tones window: an IR is found in its cab, unknown or empty ids in nothing");
+    }
+
     // ---- 1.9.0: the Amp Rack plays NAM captures and IRs; tone library; TONE3000
     {
         auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-tones-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
@@ -3161,12 +3258,108 @@ int main (int argc, char** argv)
             auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (s.toVar())));
             CHECK (back.pedals == s.pedals, "pedals: saved and loaded with the riff, in order, with their captures");
             auto v = s.toVar();
-            juce::Array<juce::var> six;
-            for (int i = 0; i < 6; ++i) six.add (pedal ("fuzz").toVar());
-            v.getDynamicObject()->setProperty ("pedals", six);
+            juce::Array<juce::var> ten;
+            for (int i = 0; i < 10; ++i) ten.add (pedal ("fuzz").toVar());
+            v.getDynamicObject()->setProperty ("pedals", ten);
             auto odd = PedalSettings::fromVar (juce::JSON::parse ("{\"type\":\"wah\",\"drive\":42}"));
-            CHECK (RackSettings::fromVar (v).pedals.size() == 4 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
-                   "pedals: at most four; an unknown type plays an overdrive; songs from before 2.4.2 have none");
+            CHECK (RackSettings::fromVar (v).pedals.size() == 8 && odd.type == "overdrive" && odd.drive == 10 && RackSettings::fromVar (juce::var()).pedals.empty(),
+                   "pedals: at most eight (AMP FORGE); an unknown type plays an overdrive; songs from before 2.4.2 have none");
+
+            // ---- 2.4.3: AMP FORGE, the blocks in any order
+            {
+                auto join = [] (const juce::StringArray& a) { return a.joinIntoString (" "); };
+                RackSettings f;
+                f.pedals = { pedal ("boost"), pedal ("fuzz") };
+                CHECK (join (f.chain()) == "gate comp p0 p1 amp cab chorus delay reverb" && f.isStandard() && f.order.isEmpty(),
+                       "forge: with no order of its own, a rack plays in the standard order (" + join (f.chain()) + ")");
+                // a pedal after the amp (an effects loop): the pedals are renumbered in the order they play
+                auto loop = f;
+                CHECK (loop.moveBlock ("p0", loop.chain().indexOf ("cab")) && join (loop.chain()) == "gate comp p0 amp p1 cab chorus delay reverb"
+                       && loop.pedals[0].type == "fuzz" && loop.pedals[1].type == "boost" && ! loop.isStandard(),
+                       "forge: a pedal moved after the amp plays there, pedals numbered in playing order (" + join (loop.chain()) + ")");
+                auto back = RackSettings::fromVar (juce::JSON::parse (juce::JSON::toString (loop.toVar())));
+                CHECK (join (back.chain()) == join (loop.chain()) && back.pedals == loop.pedals, "forge: the chain is saved and loaded with the riff");
+                // the guitar is mono until chorus, delay or reverb, so those stay last (in any order among themselves)
+                auto st = f;
+                const bool refused = ! st.moveBlock ("reverb", 0) && ! st.moveBlock ("amp", st.chain().size() - 1);
+                const bool swapped = st.moveBlock ("reverb", st.chain().indexOf ("chorus"));
+                CHECK (refused && swapped && join (st.chain()).endsWith ("cab reverb chorus delay"), "forge: chorus, delay and reverb stay after the mono blocks, in any order (" + join (st.chain()) + ")");
+                // taking blocks out, adding a second amp and cab
+                auto ed = f;
+                ed.removeBlock ("gate");
+                ed.removeBlock ("p0");
+                const auto a2 = ed.addBlock ("amp2", ed.chain().indexOf ("cab") + 1);
+                const auto c2 = ed.addBlock ("cab2", ed.chain().size());
+                CHECK (a2 == "amp2" && c2 == "cab2" && join (ed.chain()) == "comp p0 amp cab amp2 cab2 chorus delay reverb" && ed.pedals.size() == 1 && ed.pedals[0].type == "fuzz"
+                       && ! ed.gate.on && ed.amp2.on && ! ed.addable().contains ("amp2") && ed.addable().contains ("gate"),
+                       "forge: blocks taken out and a second amp and cab added (" + join (ed.chain()) + ")");
+                ed.gate.on = true;   // switched on in the AMP RACK: back where it goes
+                CHECK (ed.chain()[0] == "gate", "forge: a block switched back on returns to its place");
+                const auto np = ed.addBlock ("pedal", 0, pedal ("distortion"));
+                CHECK (np == "p0" && ed.pedals[0].type == "distortion" && ed.chain()[0] == "p0", "forge: a pedal added first plays first (" + join (ed.chain()) + ")");
+                // the AMP RACK can show a chain only in its own order
+                auto off = f; off.removeBlock ("gate"); off.removeBlock ("chorus");
+                CHECK (off.isStandard() && ! ed.isStandard(), "forge: blocks only taken out still show in the AMP RACK; a second amp doesn't");
+
+                // the engine plays it in that order: the standard order spelled out sounds exactly like none,
+                // and a fuzz after the amp doesn't sound like one before it
+                auto render = [&] (const RackSettings& rs)
+                {
+                    AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                    r.setSettings (rs); r.useTones ({ rs }); r.waitForTones (30000);
+                    juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+                    std::vector<float> out;
+                    for (int blk = 0; blk < 120; ++blk)
+                    {
+                        sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
+                        b.copyFrom (1, 0, b, 0, 0, 256);
+                        r.processBlock (b, midi);
+                        for (int i = 0; i < 256; ++i) out.push_back (b.getSample (0, i) + b.getSample (1, i));
+                    }
+                    return out;
+                };
+                RackSettings tone; tone.amp.on = true; tone.cab.on = true; tone.chorus.on = true; tone.delay.on = true; tone.reverb.on = true; tone.gate.on = true;
+                tone.pedals = { pedal ("fuzz", 6) };
+                auto spelled = tone; spelled.order = spelled.chain();
+                CHECK (render (tone) == render (spelled), "forge: the standard order spelled out plays exactly like the AMP RACK");
+                auto after = tone; after.moveBlock ("p0", after.chain().indexOf ("amp") + 1);
+                const auto x = render (tone), y = render (after);
+                double d = 0; for (size_t i = 0; i < x.size(); ++i) d += std::abs (x[i] - y[i]);
+                CHECK (d / (double) x.size() > 0.005, "forge: a fuzz after the amp sounds different from one before it");
+                auto fxOrder = tone; fxOrder.moveBlock ("reverb", fxOrder.chain().indexOf ("chorus"));
+                const auto z = render (fxOrder);
+                double dz = 0; bool fin = true; for (size_t i = 0; i < x.size(); ++i) { dz += std::abs (x[i] - z[i]); fin = fin && std::isfinite (z[i]); }
+                CHECK (fin && dz > 0, "forge: reverb before chorus and delay plays (and differs)");
+
+                // two amps: the rack's latency covers both, and a click still comes out exactly that late
+                RackSettings two; two.amp.on = true; two.amp.model = "clean"; two.amp.gain = 1;
+                two.addBlock ("amp2", two.chain().indexOf ("amp") + 1); two.amp2.model = "clean"; two.amp2.gain = 1;
+                RackSettings one; one.amp = two.amp;
+                const auto [twoAt, twoLat] = impulseDelay (two);
+                const auto [oneAt, oneLat] = impulseDelay (one);
+                // (the click's peak moves a few samples through a second amp's tone stack and filters: far less than its delay)
+                CHECK (twoLat == 2 * oneLat && oneLat > 8 && std::abs ((twoAt - twoLat) - (oneAt - oneLat)) <= 4,
+                       "forge: two amps double the rack's latency, and the guitar comes out that late (" + juce::String (twoAt - twoLat) + " / " + juce::String (oneAt - oneLat)
+                       + ", latency " + juce::String (oneLat) + ")");
+                auto twoOff = two; twoOff.amp2.on = false;
+                CHECK (impulseDelay (twoOff).second == oneLat, "forge: a second amp switched off adds no delay");
+
+                // duplicating: a pedal right after itself, the amp and cab as the second ones (with their settings)
+                RackSettings du; du.pedals = { pedal ("fuzz", 7) }; du.amp.on = true; du.amp.model = "lead"; du.amp.gain = 8;
+                const auto pCopy = du.duplicateBlock ("p0");
+                const auto aCopy = du.duplicateBlock ("amp");
+                CHECK (pCopy == "p1" && du.pedals.size() == 2 && du.pedals[1] == du.pedals[0] && aCopy == "amp2" && du.amp2.model == "lead" && du.amp2.gain == 8
+                       && join (du.chain()) == "gate comp p0 p1 amp amp2 cab chorus delay reverb" && ! du.canDuplicate ("amp") && ! du.canDuplicate ("gate")
+                       && du.duplicateBlock ("reverb").isEmpty(),
+                       "forge: Duplicate copies a pedal right after it, and the amp as the second amp (" + join (du.chain()) + ")");
+                // the factory presets that show AMP FORGE off
+                const RackSettings* loopBoost = nullptr; const RackSettings* stack = nullptr;
+                for (auto& [name, rs] : factoryPresets()) { if (name == "Loop Boost") loopBoost = &rs; if (name == "Amp Stack") stack = &rs; }
+                CHECK (loopBoost != nullptr && stack != nullptr && factoryPresets().back().first == "DI (No Amp)"
+                       && loopBoost->chain().indexOf ("p1") > loopBoost->chain().indexOf ("amp") && ! loopBoost->isStandard()
+                       && stack->chain().contains ("amp2") && stack->chain().indexOf ("reverb") < stack->chain().indexOf ("delay"),
+                       "forge: factory presets Loop Boost (a boost after the amp) and Amp Stack (two amps, reverb into delay)");
+            }
 
             // a pedal that plays a capture: the rack's latency grows by the capture's resampling at 44.1 kHz,
             // and the guitar still comes out exactly that late
@@ -4722,6 +4915,35 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.4.3: undo for tone edits (AMP RACK and AMP FORGE)
+    {
+        AudioEngine eng;
+        juce::ApplicationProperties props;
+        juce::PropertiesFile::Options o; o.applicationName = "rf_tone_undo"; o.filenameSuffix = ".settings";
+        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_tone_undo").getFullPathName();
+        props.setStorageParameters (o);
+        AppState st (eng, props);
+        st.project = Project::createDefault();
+        st.selRiff = st.project.riffs[0].id;
+        auto& R = st.riff().rack;
+        st.toneSeen();
+        const float gain0 = R.amp.gain;
+        for (int k = 1; k <= 5; ++k) { R.amp.gain = gain0 + (float) k * 0.5f; st.toneChanged ("Amp gain"); }   // one knob turned: one step
+        R.delay.on = true; st.toneChanged ("Delay on");
+        R.moveBlock ("reverb", R.chain().indexOf ("chorus")); st.toneChanged ("Moved Reverb");
+        CHECK (st.toneUndo.size() == 3, "tone undo: turning one knob is one step (" + juce::String ((int) st.toneUndo.size()) + " steps)");
+        const auto w1 = st.undoTone();
+        const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
+        const auto w2 = st.undoTone();
+        const auto w3 = st.undoTone();
+        CHECK (w1 == "Moved Reverb" && orderBack && w2 == "Delay on" && ! st.riff().rack.delay.on && w3 == "Amp gain" && st.riff().rack.amp.gain == gain0 && st.undoTone().isEmpty(),
+               "tone undo: each edit undone in turn, back to how it was");
+        const auto r1 = st.undoTone (true);
+        CHECK (r1 == "Amp gain" && st.riff().rack.amp.gain == gain0 + 2.5f && st.toneRedo.size() == 2, "tone undo: and redone");
+        st.riff().rack.cab.on = ! st.riff().rack.cab.on; st.toneChanged ("Cab on");
+        CHECK (st.toneRedo.empty(), "tone undo: a new edit clears what could be redone");
     }
 
     // 2.3.3: COMP TAKES with the keyboard: arrows move, Shift stretches, up/down and 1-9 pick the take

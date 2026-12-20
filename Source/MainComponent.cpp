@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "AudioImport.h"
 #include "Folders.h"
 #include "CompEditor.h"
 #include "PowerThrottling.h"
@@ -207,6 +208,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
+    st.importAudio = [this] (const juce::File& f, int layer)
+    {
+        showTab ("LAYERS");
+        lanes.importAudio (f, layer);
+    };
     st.openComp = [this] (int layer)
     {
         showTab ("LAYERS");   // (the box opens next to the layer's lane, once it's on screen)
@@ -1190,8 +1196,10 @@ void MainComponent::timerCallback()
             Diagnostics::log (what);
         }
     }
-    inMeter.push (engine.takeInputPeak());
+    st.meterIn = engine.takeInputPeak();
+    inMeter.push (st.meterIn);
     const float l = engine.takeOutputPeakL(), r = engine.takeOutputPeakR();
+    st.meterOut = juce::jmax (l, r);
     engine.takeOutputPeak();
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
@@ -1949,11 +1957,18 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     const auto mods = k.getModifiers();
     if (mods.isCommandDown())
     {
-        const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() ? k.getTextCharacter() : (juce::juce_wchar) k.getKeyCode());
+        const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() >= 32 ? k.getTextCharacter() : (juce::juce_wchar) k.getKeyCode());
         if (c == 's') { cmdSave (mods.isShiftDown()); return true; }
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
+        if ((c == 'z' || c == 'y') && currentTab == 3)   // the AMP RACK tab: undo / redo tone edits
+        {
+            const bool redo = c == 'y' || mods.isShiftDown();
+            const auto what = st.undoTone (redo);
+            st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+            return true;
+        }
         return false;
     }
     if (k == juce::KeyPress::spaceKey)
@@ -2081,14 +2096,25 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     auto& R = st.riff().rack;
     if (slot == "pedal")
     {
-        // a new pedal at the end of the chain (just before the amp)
-        if ((int) R.pedals.size() >= PedalSettings::kMax)
+        // a new pedal after the others (just before the amp). The AMP RACK holds four; a chain
+        // arranged in AMP FORGE, eight.
+        const int most = R.isStandard() ? RackSettings::kRackPedals : PedalSettings::kMax;
+        if ((int) R.pedals.size() >= most)
         {
-            st.say (st.riff().name + " has " + juce::String (PedalSettings::kMax) + " pedals already: take one out in the AMP RACK first");
+            st.say (st.riff().name + " has " + juce::String (most) + " pedals already: take one out first"
+                    + (most < PedalSettings::kMax ? juce::String (", or add it in AMP FORGE (up to eight)") : juce::String()));
             return;
         }
         PedalSettings p; p.source = "nam"; p.nam = t.id; p.namName = t.name;
         R.pedals.push_back (p);
+        if (! R.order.isEmpty())   // in AMP FORGE's chain: after the last pedal
+        {
+            const auto c = R.chain();   // (the new pedal is put before the amp; move it after the last of the others)
+            int last = -1;
+            for (int i = 0; i < c.size(); ++i) if (RackSettings::isPedal (c[i]) && c[i] != "p" + juce::String ((int) R.pedals.size() - 1)) last = i;
+            if (last >= 0) R.moveBlock ("p" + juce::String ((int) R.pedals.size() - 1), last + 1);
+        }
+        st.toneChanged ("Pedal " + t.name);
         engine.rackChanged();
         st.changed (R_AMP, false);
         st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
@@ -2096,6 +2122,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     }
     if (slot == "cab") { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = t.id; R.cab.irName = t.name; }
     else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = t.id; R.amp.namName = t.name; }
+    st.toneChanged ((slot == "cab" ? "Cab " : "Amp ") + t.name);
     engine.rackChanged();
     st.changed (R_AMP, false);
     st.say (t.name + (slot == "cab" ? " is the cab" : " is the amp") + " for " + st.riff().name);
@@ -2163,7 +2190,8 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
         return std::all_of (files.begin(), files.end(), [] (const juce::String& p) { return RiffWorks::isSongFile (juce::File (p)); });
     if (files.size() != 1) return false;
     const juce::File f (files[0]);
-    return f.hasFileExtension ("riffforge") || RiffWorks::isSongFile (f) || f.isDirectory();   // a folder: its RiffWorks songs
+    return f.hasFileExtension ("riffforge") || RiffWorks::isSongFile (f) || f.isDirectory()   // a folder: its RiffWorks songs
+        || AudioImport::isAudioFile (f);   // audio or a REX loop: into a layer of this riff
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
@@ -2178,6 +2206,7 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
     }
     const juce::File f (files[0]);
     if (f.isDirectory()) { importRiffWorksFolder (f); return; }
+    if (AudioImport::isAudioFile (f)) { if (st.importAudio) st.importAudio (f, -1); return; }
     confirmDiscard ([this, f] { openFile (f); });
 }
 
@@ -2480,6 +2509,11 @@ void MainComponent::importRiffWorks (const juce::File& file, bool asRiffs, const
 }
 
 static bool offersExport (const RiffWorks::Import& im) { return im.drumsMatched > 0 && ! im.usedExport; }
+
+void MainComponent::setAmpForgeForTesting (bool on, const juce::String& select)
+{
+    if (ampPanel != nullptr) ampPanel->setForgeForTesting (on, select);
+}
 
 bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::File& songExport)
 {

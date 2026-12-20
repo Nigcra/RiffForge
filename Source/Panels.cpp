@@ -6,6 +6,7 @@
 #include "Recovery.h"
 #include "SongMidi.h"
 #include "DrumsFromAudio.h"
+#include "AudioImport.h"
 #include "GroovePacks.h"
 #include "Panels.h"
 #include "Diagnostics.h"
@@ -15,6 +16,7 @@
 #include "ToneLibrary.h"
 #include "DrumRoom.h"
 #include "ToneBrowser.h"
+#include "RigView.h"
 
 static void styleHeading (juce::Label& l, const juce::String& t)
 {
@@ -55,7 +57,7 @@ namespace
 {
 struct Unit : juce::Component
 {
-    Unit (const juce::String& t, bool on, std::function<void (bool)> onToggle, bool isAmp = false) : title (t), amp (isAmp)
+    Unit (const juce::String& t, bool on, std::function<void (bool)> onToggle, bool isAmp = false) : title (t), amp (isAmp), toggleFn (onToggle)
     {
         led.setToggleState (on, juce::dontSendNotification);
         led.onClick = [this, onToggle] { onToggle (led.getToggleState()); repaint(); };
@@ -84,6 +86,8 @@ struct Unit : juce::Component
             g.setColour (amp ? Theme::ampTitle : Theme::muted);
             g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
             g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
+            g.setColour ((amp ? Theme::ampBorder : Theme::line2).withAlpha (0.6f));
+            g.fillRect (juce::Rectangle<float> (12, 29, r.getWidth() - 24, 1));   // under the title
             if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> ((float) getWidth() - 88, 8, 34, 14));
             if (! led.getToggleState()) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (r.withTrimmedTop (28), 12); }
             return;
@@ -104,6 +108,9 @@ struct Unit : juce::Component
         for (auto p : { juce::Point<float> (r.getX() + 9, r.getY() + 9), juce::Point<float> (r.getRight() - 9, r.getY() + 9),
                         juce::Point<float> (r.getX() + 9, r.getBottom() - 9), juce::Point<float> (r.getRight() - 9, r.getBottom() - 9) })
             Skin::screw (g, p, 3.5f, p.x * 0.1f);
+        // the title strip: a touch darker, with a fine line under it
+        g.setColour (juce::Colours::black.withAlpha (0.22f)); g.fillRoundedRectangle (r.withHeight (28).reduced (3, 3), 4);
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (r.getX() + 6, r.getY() + 28, r.getWidth() - 12, 1));
         g.setColour (juce::Colour (0xfff4efe2));
         g.setFont (juce::FontOptions (amp ? 15.0f : 13.0f, juce::Font::bold).withKerningFactor (0.08f));
         g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
@@ -120,14 +127,15 @@ struct Unit : juce::Component
         led.setBounds (getWidth() - 46, 7, 26, 16);
         for (int i = 0; i < header.size(); ++i)
             header[i]->setBounds (getWidth() - (led.isVisible() ? 52 : 22) - (header.size() - i) * 26, 6, 24, 18);
-        int x = 14;
+        // the controls, centred when the unit's wider than they need (the AMP RACK fills its rows)
+        int x = juce::jmax (14, (getWidth() - (preferredWidth() - 22)) / 2 - 3);
         for (int i = 0; i < kids.size(); ++i)
         {
             if (combos[(size_t) i] > 0) { kids[i]->setBounds (x, 46, combos[(size_t) i], 24); x += combos[(size_t) i] + 8; }
             else { kids[i]->setBounds (x, 30, 56, 90); x += 56; }
         }
     }
-    juce::String title; bool amp; LedToggle led;
+    juce::String title; bool amp; std::function<void (bool)> toggleFn; LedToggle led;
     juce::Image mark;   // the T3K mark, when this unit plays a tone from TONE3000
     juce::OwnedArray<juce::Component> kids; std::vector<int> combos;
     juce::OwnedArray<juce::Button> header;
@@ -144,12 +152,12 @@ AmpPanel::~AmpPanel() { ToneLibrary::get().removeChangeListener (this); }
 
 void AmpPanel::changeListenerCallback (juce::ChangeBroadcaster*) { rebuild(); }
 
-void AmpPanel::addToneFile (bool cab, int pedal)
+void AmpPanel::addToneFile (bool cab, int pedal, bool second)
 {
     chooser = std::make_unique<juce::FileChooser> (cab ? "Add a cab impulse response (.wav)" : "Add a NAM capture (.nam)",
                                                    juce::File::getSpecialLocation (juce::File::userHomeDirectory), cab ? "*.wav;*.aif;*.aiff;*.flac" : "*.nam");
     juce::Component::SafePointer<AmpPanel> safe (this);
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, cab, pedal] (const juce::FileChooser& fc)
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, cab, pedal, second] (const juce::FileChooser& fc)
     {
         if (safe == nullptr || fc.getResult() == juce::File()) return;
         juce::String err;
@@ -159,9 +167,12 @@ void AmpPanel::addToneFile (bool cab, int pedal)
         if (! info) return;
         if ((info->type == "ir") != cab) { safe->st.say ("Added " + info->name + " to your tones"); return; }
         auto& R = safe->st.riff().rack;
-        if (cab) { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = id; R.cab.irName = info->name; }
+        auto& C = second ? R.cab2 : R.cab;
+        auto& A = second ? R.amp2 : R.amp;
+        if (cab) { C.on = true; C.source = "ir"; C.ir = id; C.irName = info->name; }
         else if (pedal >= 0 && pedal < (int) R.pedals.size()) { auto& Pd = R.pedals[(size_t) pedal]; Pd.on = true; Pd.source = "nam"; Pd.nam = id; Pd.namName = info->name; }
-        else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = id; R.amp.namName = info->name; }
+        else { A.on = true; A.source = "nam"; A.nam = id; A.namName = info->name; }
+        safe->st.toneChanged ("Tone " + info->name);
         safe->st.engine.rackChanged();
         safe->st.changed (R_AMP, false);
         safe->st.say ("Now playing through " + info->name);
@@ -220,16 +231,127 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     auto load = [this] (const RackSettings& r, const juce::String& what)
     {
         previous = st.riff().rack;
-        st.riff().rack = r; st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
+        st.riff().rack = r; st.toneChanged ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
     };
     reloadBtn.onClick = [this, load] { load (previous, "previous settings"); };
     storeA.onClick = [this] { slotA = st.riff().rack; hasA = true; st.say ("Stored tone in A"); };
     storeB.onClick = [this] { slotB = st.riff().rack; hasB = true; st.say ("Stored tone in B"); };
     loadA.onClick = [this, load] { if (hasA) load (slotA, "tone A"); else st.say ("Nothing stored in A yet"); };
     loadB.onClick = [this, load] { if (hasB) load (slotB, "tone B"); else st.say ("Nothing stored in B yet"); };
-    reloadBtn.setTooltip ("Undo the last preset load");
+    reloadBtn.setTooltip ("Back to the tone before the last preset load");
     storeA.setTooltip ("Remember this tone so you can flip between A and B");
+    storeA.setVisible (false); storeB.setVisible (false);
+    addAndMakeVisible (storeBtn);
+    storeBtn.setTooltip ("Remember this tone in A or B, to flip between the two");
+    loadA.setTooltip ("Load the tone stored in A (STORE puts one there)");
+    loadB.setTooltip ("Load the tone stored in B (STORE puts one there)");
+    toAll.setTooltip ("Give every riff this riff's tone");
+    storeBtn.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Store this tone in A");
+        m.addItem (2, "Store this tone in B");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&storeBtn), [this] (int r)
+        {
+            if (r == 1) storeA.onClick();
+            else if (r == 2) storeB.onClick();
+        });
+    };
+
+    // ---- AMP RACK | AMP FORGE
+    chainView = std::make_unique<ForgeChain> (st);
+    addChildComponent (*chainView);
+    chainView->onSelect = [this] (const juce::String& id) { forgeSel = id; resized(); repaint(); };
+    chainView->onEdited = [this] (const juce::String& what)
+    {
+        st.engine.rackChanged();
+        st.changed (R_AMP, false);
+        st.toast (what, "Undo", [sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->undoTone (false); });
+    };
+    chainView->onSound = [this] { st.engine.rackChanged(); st.changed (0, false); rebuild(); };
+    for (auto* b : { &rackView, &forgeView })
+    {
+        addAndMakeVisible (b);
+        b->setClickingTogglesState (false);
+        b->setRadioGroupId (0);
+    }
+    rackView.setConnectedEdges (juce::Button::ConnectedOnRight);
+    forgeView.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    rackView.setTooltip ("Every block in a fixed order, all knobs at once");
+    forgeView.setTooltip ("Arrange the chain yourself: drag blocks to move them, add a second amp or cab, pedals after the amp, up to eight pedals");
+    rackView.onClick = [this] { setForge (false); };
+    forgeView.onClick = [this] { setForge (true); };
+    for (auto* l : { &forgeHint, &customNote })
+    {
+        addChildComponent (l);
+        l->setColour (juce::Label::textColourId, Theme::muted);
+        l->setFont (juce::FontOptions (12.0f));
+    }
+    forgeHint.setText ("Click a block for its knobs. Drag to move it, down to take it out, + to add one.", juce::dontSendNotification);
+    forgeHint.setTooltip ("Keys, once a block's clicked: Left / Right move it, Space switches it on or off, Delete takes it out, Ctrl/Cmd+D duplicates it. "
+                          "Right-click a block for more. Ctrl/Cmd+Z undoes.");
+    customNote.setJustificationType (juce::Justification::centred);
+    customNote.setFont (juce::FontOptions (13.5f));
+    addChildComponent (openForge);
+    addChildComponent (standardOrder);
+    openForge.getProperties().set ("bold", true);
+    openForge.onClick = [this] { setForge (true); };
+    standardOrder.setTooltip ("Put the blocks back in the AMP RACK's order (a second amp and cab, and pedals past four, are taken out)");
+    standardOrder.onClick = [this]
+    {
+        auto& R = st.riff().rack;
+        const auto before = R;
+        R.removeBlock ("amp2");
+        R.removeBlock ("cab2");
+        while ((int) R.pedals.size() > RackSettings::kRackPedals) R.removePedal ((int) R.pedals.size() - 1);
+        R.order.clear();
+        st.toneChanged ("Back to the standard order");
+        st.engine.rackChanged();
+        st.changed (R_AMP, false);
+        st.toast ("The tone's blocks are back in the standard order", "Undo", [s = &st, riffId = st.selRiff, before]
+        {
+            if (auto* r = s->project.findRiff (riffId)) { r->rack = before; s->engine.rackChanged(); s->changed (R_AMP, false); }
+        });
+    };
+    for (auto* b : { &undoBtn, &redoBtn }) { addAndMakeVisible (b); small (*b); }
+    undoBtn.setTooltip ("Undo the last tone edit (Ctrl/Cmd+Z)");
+    redoBtn.setTooltip ("Redo it (Shift+Ctrl/Cmd+Z)");
+    undoBtn.onClick = [this] { undoTone (false); };
+    redoBtn.onClick = [this] { undoTone (true); };
+    forge = st.props.getUserSettings()->getValue ("ampView") == "forge";
     rebuild();
+}
+
+void AmpPanel::updateUndo()
+{
+    undoBtn.setEnabled (! st.toneUndo.empty());
+    redoBtn.setEnabled (! st.toneRedo.empty());
+    undoBtn.setTooltip (st.toneUndo.empty() ? juce::String ("No tone edits to undo") : "Undo: " + st.toneUndo.back().what + " (Ctrl/Cmd+Z)");
+    redoBtn.setTooltip (st.toneRedo.empty() ? juce::String ("Nothing to redo") : "Redo: " + st.toneRedo.back().what + " (Shift+Ctrl/Cmd+Z)");
+}
+
+bool AmpPanel::keyPressed (const juce::KeyPress& k)
+{
+    if (! k.getModifiers().isCommandDown()) return false;
+    const int c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
+    if (c == 'Z') { undoTone (k.getModifiers().isShiftDown()); return true; }
+    if (c == 'Y') { undoTone (true); return true; }
+    return false;
+}
+
+void AmpPanel::undoTone (bool redo)
+{
+    const auto what = st.undoTone (redo);
+    st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+    updateUndo();
+}
+
+void AmpPanel::setForge (bool on)
+{
+    forge = on;
+    st.props.getUserSettings()->setValue ("ampView", on ? "forge" : "rack");
+    rebuild();
+    repaint();
 }
 
 void AmpPanel::applyPreset (int id)
@@ -245,6 +367,7 @@ void AmpPanel::applyPreset (int id)
         st.riff().rack = RackSettings::fromVar (props.getValueAt (k));
     }
     const auto name = presets.getText();
+    st.toneChanged ("Preset " + name);
     st.engine.rackChanged();
     st.changed (R_AMP, false);
     st.say ("Loaded \"" + name + "\"");
@@ -283,18 +406,68 @@ void AmpPanel::rebuild()
     }
 
     units.clear();
+    st.toneSeen();   // (the tone as it is now: the next edit's "before")
+    updateUndo();
     auto& R = st.riff().rack;
-    auto push = [this] { st.engine.rackChanged(); st.changed (0, false); };
+    // AMP RACK or AMP FORGE (2.4.3). The AMP RACK shows the standard order only: a chain arranged in
+    // AMP FORGE gets a note instead, with the way to it (or back to the standard order).
+    const bool custom = ! R.isStandard();
+    rackView.setToggleState (! forge, juce::dontSendNotification);
+    forgeView.setToggleState (forge, juce::dontSendNotification);
+    chainView->setVisible (forge);
+    forgeHint.setVisible (forge);
+    customNote.setVisible (! forge && custom);
+    openForge.setVisible (! forge && custom);
+    standardOrder.setVisible (! forge && custom);
+    view.setVisible (forge || ! custom);
+    if (forge)
+    {
+        const auto c = R.chain();
+        if (! c.contains (forgeSel)) forgeSel = c.contains ("amp") ? juce::String ("amp") : c.isEmpty() ? juce::String() : c[0];
+        chainView->setSelected (forgeSel);
+        chainView->repaint();
+    }
+    if (! forge && custom)
+    {
+        juce::StringArray why;
+        if (R.chain().contains ("amp2")) why.add ("a second amp");
+        if (R.chain().contains ("cab2")) why.add ("a second cab");
+        if ((int) R.pedals.size() > RackSettings::kRackPedals) why.add (juce::String ((int) R.pedals.size()) + " pedals");
+        if (why.isEmpty())
+        {
+            // only re-ordered: say what plays out of its usual place ("Chorus after Delay")
+            const auto c = R.chain();
+            const auto stdOrder = RackSettings::standardChain ((int) R.pedals.size());
+            auto sorted = c;
+            std::stable_sort (sorted.begin(), sorted.end(), [&] (const juce::String& a, const juce::String& b) { return stdOrder.indexOf (a) < stdOrder.indexOf (b); });
+            auto name = [&R] (const juce::String& id) { return RackSettings::isPedal (id) ? ForgeChain::lookFor (R, id).title : ForgeChain::kindLabel (id); };
+            for (int i = 0; i < c.size(); ++i)
+                if (c[i] != sorted[i]) { why.add (name (sorted[i]) + " after " + name (c[i])); break; }   // ("Boost after Amp")
+            if (why.isEmpty()) why.add ("its blocks in an order of its own");
+        }
+        customNote.setText ("This riff's tone was built in AMP FORGE, with " + (why.size() > 1 ? why.joinIntoString (", ", 0, why.size() - 1) + " and " + why[why.size() - 1] : why[0]) + ".\nThe AMP RACK only shows the standard order, so edit it in AMP FORGE.",
+                            juce::dontSendNotification);
+        resized();
+        return;
+    }
+    // every edit goes on the tone's undo list (what: how Undo names it; the same edit in a row is one step)
+    auto push = [this] (const juce::String& what = "Tone change") { st.toneChanged (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); updateUndo(); };
+    // each unit is a block of the chain (its id, for AMP FORGE: it shows the clicked block's only)
+    juce::String unitId;
+    auto blockName = [] (const juce::String& id) { return RackSettings::isPedal (id) ? "Pedal " + juce::String (id.getTrailingIntValue() + 1) : ForgeChain::kindLabel (id); };
     auto knob = [&] (const char* name, float& ref, double mn, double mx, double step, double def, std::function<juce::String (double)> fmt = {}, Knob::Style ks = Knob::red)
     {
         auto* k = new Knob (name, mn, mx, step, def, fmt, ks);
         k->setValue (ref);
-        k->onChange = [&ref, push] (double v) { ref = (float) v; push(); };
+        const auto what = blockName (unitId) + " " + juce::String (name).toLowerCase();
+        k->onChange = [&ref, push, what] (double v) { ref = (float) v; push (what); };
         return k;
     };
     auto unit = [&] (const juce::String& t, bool& on, bool amp = false)
     {
-        auto* u = new Unit (t, on, [&on, push] (bool b) { on = b; push(); }, amp);
+        const auto what = blockName (unitId);
+        auto* u = new Unit (t, on, [&on, push, what] (bool b) { on = b; push (what + (b ? " on" : " off")); }, amp);
+        u->getProperties().set ("block", unitId);
         units.add (u);
         rack.addAndMakeVisible (u);
         return u;
@@ -322,9 +495,11 @@ void AmpPanel::rebuild()
         };
         return cb;
     };
+    unitId = "gate";
     auto* gt = unit ("Gate", R.gate.on);
     gt->add (typeBox (RackFx::gateTypes(), R.gate.type), true, 92);
     gt->add (knob ("Thresh", R.gate.threshold, -90, -20, 1, -58, dB));
+    unitId = "comp";
     unit ("Comp", R.comp.on)->add (knob ("Squeeze", R.comp.amount, 0, 10, 0.1, 4));
 
     // ---- pedals (2.4.2): up to four before the amp, built in or NAM captures (Pedals.h)
@@ -333,26 +508,33 @@ void AmpPanel::rebuild()
     for (int pi = 0; pi < (int) R.pedals.size() && pi < PedalSettings::kMax; ++pi)
     {
         auto& P = R.pedals[(size_t) pi];
+        unitId = "p" + juce::String (pi);
         const auto capTone = P.isNam() ? ToneLibrary::get().find (P.nam) : std::optional<ToneInfo>();
         const bool capMissing = P.isNam() && ! capTone;
         auto* u = unit ("Pedal " + juce::String (pi + 1) + "  /  " + (capMissing ? juce::String ("capture missing") : pedalLabel (P)), P.on);
         if (capTone && capTone->source == "tone3000") u->mark = T3kBrand::mark();
-        // title bar: move it earlier or later in the chain, or take it out
-        auto headerBtn = [&] (const juce::String& text, const juce::String& tip, bool enabled, std::function<void (std::vector<PedalSettings>&)> fn)
+        // title bar: move it earlier or later in the chain, or take it out (AMP FORGE: by dragging it)
+        auto headerBtn = [&] (const juce::String& text, const juce::String& tip, bool enabled, std::function<void (RackSettings&)> fn)
         {
             auto* b = new juce::TextButton (text);
             small (*b);
             b->setTooltip (tip);
             b->setEnabled (enabled);
-            b->onClick = [this, fn, push, later] { fn (st.riff().rack.pedals); push(); later(); };
+            b->onClick = [this, fn, push, later] { fn (st.riff().rack); push(); later(); };
             u->addHeaderButton (b);
         };
-        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x80")), "Earlier in the chain (closer to your guitar)", pi > 0,
-                   [pi] (std::vector<PedalSettings>& v) { if (pi > 0 && pi < (int) v.size()) std::swap (v[(size_t) pi], v[(size_t) pi - 1]); });
-        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6")), "Later in the chain (closer to the amp)", pi + 1 < (int) R.pedals.size(),
-                   [pi] (std::vector<PedalSettings>& v) { if (pi + 1 < (int) v.size()) std::swap (v[(size_t) pi], v[(size_t) pi + 1]); });
-        headerBtn (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), "Take this pedal out", true,
-                   [pi] (std::vector<PedalSettings>& v) { if (pi < (int) v.size()) v.erase (v.begin() + pi); });
+        if (! forge)
+        {
+            headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x80")), "Earlier in the chain (closer to your guitar)", pi > 0,
+                       [pi] (RackSettings& rs) { rs.swapPedals (pi, pi - 1); });
+            headerBtn (juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6")), "Later in the chain (closer to the amp)", pi + 1 < (int) R.pedals.size(),
+                       [pi] (RackSettings& rs) { rs.swapPedals (pi, pi + 1); });
+            headerBtn (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), "Take this pedal out", true,
+                       [pi] (RackSettings& rs) { rs.removePedal (pi); });
+            if (false && pi == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals)
+                headerBtn ("+", "Add a pedal after this one (up to " + juce::String (RackSettings::kRackPedals) + "; eight, anywhere in the chain, in AMP FORGE)", true,
+                           [] (RackSettings& rs) { if ((int) rs.pedals.size() < RackSettings::kRackPedals) rs.pedals.push_back ({}); });
+        }
 
         auto* pick = new juce::ComboBox();
         pick->getProperties().set ("lcd", true);
@@ -399,18 +581,19 @@ void AmpPanel::rebuild()
         u->add (knob ("Tone", P.tone, 0, 10, 0.1, 5));
         u->add (knob ("Level", P.level, 0, 10, 0.1, 5));
     }
-    if ((int) R.pedals.size() < PedalSettings::kMax)
+    if (false)   // (the Rig's pedalboard has a + slot of its own)
     {
         static bool always = true;   // (no switch on this one)
+        unitId = "add-pedal";
         auto* addU = unit ("Pedals", always);
         addU->hideSwitch();
         auto* addBtn = new juce::TextButton ("+ ADD PEDAL");
         addBtn->setTooltip ("Add a pedal before the amp: a boost, overdrive, distortion or fuzz, or a NAM capture of a pedal (up to "
-                            + juce::String (PedalSettings::kMax) + ")");
+                            + juce::String (RackSettings::kRackPedals) + "; up to eight anywhere in the chain in AMP FORGE)");
         addBtn->onClick = [this, push, later]
         {
             auto& v = st.riff().rack.pedals;
-            if ((int) v.size() >= PedalSettings::kMax) return;
+            if ((int) v.size() >= RackSettings::kRackPedals) return;
             v.push_back ({});
             push();
             later();
@@ -418,90 +601,108 @@ void AmpPanel::rebuild()
         addU->add (addBtn, true, 104);
     }
 
-    // ---- amp: a classic model or a NAM capture from the tone library
-    const auto namTone = R.amp.source == "nam" ? ToneLibrary::get().find (R.amp.nam) : std::optional<ToneInfo>();
-    const bool namMissing = R.amp.source == "nam" && ! namTone;
-    juce::String modelLabel = "Crunch";
-    for (auto& m : ampModels()) if (R.amp.model == m.id) modelLabel = m.label;
-    juce::String ampTitle = "Amp  /  " + modelLabel;
-    if (namTone) ampTitle = "Amp  /  " + juce::String (namTone->arch == "A2" ? "NAM2" : "NAM") + (namTone->creator.isNotEmpty() ? "  by " + namTone->creator : juce::String());
-    if (namMissing) ampTitle = "Amp  /  capture missing: playing " + modelLabel;
-    auto* amp = unit (ampTitle, R.amp.on, true);
-    if (namTone && namTone->source == "tone3000") amp->mark = T3kBrand::mark();
-    auto* model = new juce::ComboBox();
-    model->getProperties().set ("lcd", true);
-    model->setTooltip (namMissing ? "\"" + R.amp.namName + "\" isn't in your tones on this computer. Add it (or get it from TONE3000) to hear it."
-                                  : "Pick a classic amp, or a NAM / NAM2 capture from your tones");
+    // ---- amp: a classic model or a NAM capture from the tone library (AMP FORGE can have a second)
     const auto namList = ToneLibrary::get().list ("nam");
-    model->addSectionHeading ("Classic amps");
-    int mi = 1;
-    for (auto& m : ampModels()) { model->addItem (m.label, mi); if (R.amp.source != "nam" && R.amp.model == m.id) model->setSelectedId (mi, juce::dontSendNotification); ++mi; }
-    model->addSectionHeading ("NAM captures");
-    if (namMissing) { model->addItem ((R.amp.namName.isNotEmpty() ? R.amp.namName : juce::String ("Capture")) + " (missing)", 50); model->setSelectedId (50, juce::dontSendNotification); }
-    for (int i = 0; i < (int) namList.size(); ++i)
+    auto ampUnit = [&] (bool second)
     {
-        model->addItem (namList[(size_t) i].name + (namList[(size_t) i].arch == "A2" ? "  [NAM2]" : ""), 100 + i);
-        if (namTone && namTone->id == namList[(size_t) i].id) model->setSelectedId (100 + i, juce::dontSendNotification);
-    }
-    model->addSeparator();
-    model->addItem ("Add a .nam file...", 900);
-    model->addItem ("Browse TONE3000...", 901);
-    model->onChange = [this, model, push, namList]
-    {
-        const int id = model->getSelectedId();
-        auto& A = st.riff().rack.amp;
-        if (id >= 1 && id <= (int) ampModels().size()) { A.source = "classic"; A.model = ampModels()[(size_t) id - 1].id; }
-        else if (id >= 100 && id < 100 + (int) namList.size()) { const auto& t = namList[(size_t) id - 100]; A.source = "nam"; A.nam = t.id; A.namName = t.name; A.on = true; }
-        else if (id == 900) { addToneFile (false); }
-        else if (id == 901) { if (onBrowseTones) onBrowseTones ("t3k-trending"); }
-        if (id < 900 && id != 50) push();
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->rebuild(); });
+        auto& A = second ? R.amp2 : R.amp;
+        const auto namTone = A.source == "nam" ? ToneLibrary::get().find (A.nam) : std::optional<ToneInfo>();
+        const bool namMissing = A.source == "nam" && ! namTone;
+        juce::String modelLabel = "Crunch";
+        for (auto& m : ampModels()) if (A.model == m.id) modelLabel = m.label;
+        const juce::String name = second ? "Second amp" : "Amp";
+        juce::String ampTitle = name + "  /  " + modelLabel;
+        if (namTone) ampTitle = name + "  /  " + juce::String (namTone->arch == "A2" ? "NAM2" : "NAM") + (namTone->creator.isNotEmpty() ? "  by " + namTone->creator : juce::String());
+        if (namMissing) ampTitle = name + "  /  capture missing: playing " + modelLabel;
+        unitId = second ? "amp2" : "amp";
+        auto* amp = unit (ampTitle, A.on, true);
+        if (namTone && namTone->source == "tone3000") amp->mark = T3kBrand::mark();
+        auto* model = new juce::ComboBox();
+        model->getProperties().set ("lcd", true);
+        model->setTooltip (namMissing ? "\"" + A.namName + "\" isn't in your tones on this computer. Add it (or get it from TONE3000) to hear it."
+                                      : "Pick a classic amp, or a NAM / NAM2 capture from your tones");
+        model->addSectionHeading ("Classic amps");
+        int mi = 1;
+        for (auto& m : ampModels()) { model->addItem (m.label, mi); if (A.source != "nam" && A.model == m.id) model->setSelectedId (mi, juce::dontSendNotification); ++mi; }
+        model->addSectionHeading ("NAM captures");
+        if (namMissing) { model->addItem ((A.namName.isNotEmpty() ? A.namName : juce::String ("Capture")) + " (missing)", 50); model->setSelectedId (50, juce::dontSendNotification); }
+        for (int i = 0; i < (int) namList.size(); ++i)
+        {
+            model->addItem (namList[(size_t) i].name + (namList[(size_t) i].arch == "A2" ? "  [NAM2]" : ""), 100 + i);
+            if (namTone && namTone->id == namList[(size_t) i].id) model->setSelectedId (100 + i, juce::dontSendNotification);
+        }
+        model->addSeparator();
+        model->addItem ("Add a .nam file...", 900);
+        model->addItem ("Browse TONE3000...", 901);
+        model->onChange = [this, model, push, namList, second]
+        {
+            const int id = model->getSelectedId();
+            auto& Am = second ? st.riff().rack.amp2 : st.riff().rack.amp;
+            if (id >= 1 && id <= (int) ampModels().size()) { Am.source = "classic"; Am.model = ampModels()[(size_t) id - 1].id; }
+            else if (id >= 100 && id < 100 + (int) namList.size()) { const auto& t = namList[(size_t) id - 100]; Am.source = "nam"; Am.nam = t.id; Am.namName = t.name; Am.on = true; }
+            else if (id == 900) { addToneFile (false, -1, second); }
+            else if (id == 901) { if (onBrowseTones) onBrowseTones ("t3k-trending"); }
+            if (id < 900 && id != 50) push();
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->rebuild(); });
+        };
+        amp->add (model, true, 190);
+        for (auto [n, ref, def] : { std::tuple<const char*, float*, double> { "Gain", &A.gain, 5 }, { "Bass", &A.bass, 5 }, { "Mid", &A.mid, 5 },
+                                     { "Treble", &A.treble, 5 }, { "Presence", &A.presence, 5 }, { "Master", &A.volume, 6 } })
+            amp->add (knob (n, *ref, 0, 10, 0.1, def, {}, Knob::black));
     };
-    amp->add (model, true, 190);
-    for (auto [n, ref, def] : { std::tuple<const char*, float*, double> { "Gain", &R.amp.gain, 5 }, { "Bass", &R.amp.bass, 5 }, { "Mid", &R.amp.mid, 5 },
-                                 { "Treble", &R.amp.treble, 5 }, { "Presence", &R.amp.presence, 5 }, { "Master", &R.amp.volume, 6 } })
-        amp->add (knob (n, *ref, 0, 10, 0.1, def, {}, Knob::black));
 
-    // ---- cab: a classic voicing or an impulse response
-    const auto irTone = R.cab.source == "ir" ? ToneLibrary::get().find (R.cab.ir) : std::optional<ToneInfo>();
-    const bool irMissing = R.cab.source == "ir" && ! irTone;
-    auto* cab = unit (irMissing ? juce::String ("Cab  /  IR missing") : irTone ? juce::String ("Cab  /  IR") : juce::String ("Cab"), R.cab.on);
-    if (irTone && irTone->source == "tone3000") cab->mark = T3kBrand::mark();
-    auto* cabSel = new juce::ComboBox();
-    cabSel->getProperties().set ("lcd", true);
-    cabSel->setTooltip (irMissing ? "\"" + R.cab.irName + "\" isn't in your tones on this computer, so the classic 4x12 plays instead."
-                                  : "Pick a classic cab, or a cab impulse response (IR) from your tones");
+    // ---- cab: a classic voicing or an impulse response (AMP FORGE can have a second)
     const auto irList = ToneLibrary::get().list ("ir");
-    cabSel->addSectionHeading ("Classic cabs");
-    int ci = 1;
-    for (auto& c : cabTypes()) { cabSel->addItem (c.label, ci); if (R.cab.source != "ir" && R.cab.type == c.id) cabSel->setSelectedId (ci, juce::dontSendNotification); ++ci; }
-    cabSel->addSectionHeading ("Impulse responses");
-    if (irMissing) { cabSel->addItem ((R.cab.irName.isNotEmpty() ? R.cab.irName : juce::String ("IR")) + " (missing)", 50); cabSel->setSelectedId (50, juce::dontSendNotification); }
-    for (int i = 0; i < (int) irList.size(); ++i)
+    auto cabUnit = [&] (bool second)
     {
-        cabSel->addItem (irList[(size_t) i].name, 100 + i);
-        if (irTone && irTone->id == irList[(size_t) i].id) cabSel->setSelectedId (100 + i, juce::dontSendNotification);
-    }
-    cabSel->addSeparator();
-    cabSel->addItem ("Add a .wav IR...", 900);
-    cabSel->addItem ("Browse TONE3000...", 901);
-    cabSel->onChange = [this, cabSel, push, irList]
-    {
-        const int id = cabSel->getSelectedId();
-        auto& C = st.riff().rack.cab;
-        if (id >= 1 && id <= (int) cabTypes().size()) { C.source = "classic"; C.type = cabTypes()[(size_t) id - 1].id; }
-        else if (id >= 100 && id < 100 + (int) irList.size()) { const auto& t = irList[(size_t) id - 100]; C.source = "ir"; C.ir = t.id; C.irName = t.name; C.on = true; }
-        else if (id == 900) addToneFile (true);
-        else if (id == 901) { if (onBrowseTones) onBrowseTones ("t3k-trending"); }
-        if (id < 900 && id != 50) push();
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->rebuild(); });
+        auto& Cb = second ? R.cab2 : R.cab;
+        const auto irTone = Cb.source == "ir" ? ToneLibrary::get().find (Cb.ir) : std::optional<ToneInfo>();
+        const bool irMissing = Cb.source == "ir" && ! irTone;
+        const juce::String name = second ? "Second cab" : "Cab";
+        unitId = second ? "cab2" : "cab";
+        auto* cab = unit (irMissing ? name + "  /  IR missing" : irTone ? name + "  /  IR" : name, Cb.on);
+        if (irTone && irTone->source == "tone3000") cab->mark = T3kBrand::mark();
+        auto* cabSel = new juce::ComboBox();
+        cabSel->getProperties().set ("lcd", true);
+        cabSel->setTooltip (irMissing ? "\"" + Cb.irName + "\" isn't in your tones on this computer, so the classic 4x12 plays instead."
+                                      : "Pick a classic cab, or a cab impulse response (IR) from your tones");
+        cabSel->addSectionHeading ("Classic cabs");
+        int ci = 1;
+        for (auto& c : cabTypes()) { cabSel->addItem (c.label, ci); if (Cb.source != "ir" && Cb.type == c.id) cabSel->setSelectedId (ci, juce::dontSendNotification); ++ci; }
+        cabSel->addSectionHeading ("Impulse responses");
+        if (irMissing) { cabSel->addItem ((Cb.irName.isNotEmpty() ? Cb.irName : juce::String ("IR")) + " (missing)", 50); cabSel->setSelectedId (50, juce::dontSendNotification); }
+        for (int i = 0; i < (int) irList.size(); ++i)
+        {
+            cabSel->addItem (irList[(size_t) i].name, 100 + i);
+            if (irTone && irTone->id == irList[(size_t) i].id) cabSel->setSelectedId (100 + i, juce::dontSendNotification);
+        }
+        cabSel->addSeparator();
+        cabSel->addItem ("Add a .wav IR...", 900);
+        cabSel->addItem ("Browse TONE3000...", 901);
+        cabSel->onChange = [this, cabSel, push, irList, second]
+        {
+            const int id = cabSel->getSelectedId();
+            auto& C = second ? st.riff().rack.cab2 : st.riff().rack.cab;
+            if (id >= 1 && id <= (int) cabTypes().size()) { C.source = "classic"; C.type = cabTypes()[(size_t) id - 1].id; }
+            else if (id >= 100 && id < 100 + (int) irList.size()) { const auto& t = irList[(size_t) id - 100]; C.source = "ir"; C.ir = t.id; C.irName = t.name; C.on = true; }
+            else if (id == 900) addToneFile (true, -1, second);
+            else if (id == 901) { if (onBrowseTones) onBrowseTones ("t3k-trending"); }
+            if (id < 900 && id != 50) push();
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->rebuild(); });
+        };
+        cab->add (cabSel, true, 170);
     };
-    cab->add (cabSel, true, 170);
+    ampUnit (false);
+    cabUnit (false);
+    if (forge && R.chain().contains ("amp2")) ampUnit (true);
+    if (forge && R.chain().contains ("cab2")) cabUnit (true);
 
+    unitId = "chorus";
     auto* ch = unit ("Chorus", R.chorus.on);
     ch->add (typeBox (RackFx::chorusTypes(), R.chorus.type), true, 100);
     ch->add (knob ("Rate", R.chorus.rate, 0, 10, 0.1, 3)); ch->add (knob ("Depth", R.chorus.depth, 0, 10, 0.1, 4)); ch->add (knob ("Mix", R.chorus.mix, 0, 10, 0.1, 4));
 
+    unitId = "delay";
     auto* dl = unit ("Delay", R.delay.on);
     dl->add (typeBox (RackFx::delayTypes(), R.delay.type), true, 104);
     auto* sync = new juce::ComboBox();
@@ -518,16 +719,112 @@ void AmpPanel::rebuild()
     if (R.delay.sync == "off") dl->add (knob ("Time", R.delay.time, 40, 1200, 5, 380, [] (double v) { return juce::String ((int) v) + " ms"; }));
     dl->add (knob ("Repeats", R.delay.feedback, 0, 10, 0.1, 3)); dl->add (knob ("Mix", R.delay.mix, 0, 10, 0.1, 3));
 
+    unitId = "reverb";
     auto* rv = unit ("Reverb", R.reverb.on);
     rv->add (typeBox (RackFx::reverbTypes(), R.reverb.type), true, 96);
     rv->add (knob ("Size", R.reverb.size, 0, 10, 0.1, 4)); rv->add (knob ("Mix", R.reverb.mix, 0, 10, 0.1, 2));
 
+    // ---- the AMP RACK view: "The Rig" (RigView.h). The same controls, moved from the units into a
+    // pedalboard of stompboxes, the amp head and cab, and a rack of effects units.
+    if (! forge)
+    {
+        auto* rig = new RigView();
+        for (auto* c : units)
+        {
+            auto* u = static_cast<Unit*> (c);
+            const auto id = u->getProperties()["block"].toString();
+            const auto look = ForgeChain::lookFor (R, id);
+            RigPart::Kind kind = RigPart::Kind::fx;
+            if (id == "gate" || id == "comp" || RackSettings::isPedal (id)) kind = RigPart::Kind::stomp;
+            else if (id == "amp" || id == "amp2") kind = RigPart::Kind::amp;
+            else if (id == "cab" || id == "cab2") kind = RigPart::Kind::cab;
+            auto* part = rig->add (new RigPart (kind, kind == RigPart::Kind::stomp ? look.title : ForgeChain::kindLabel (id)));
+            part->on = u->led.getToggleState();
+            part->onToggle = u->toggleFn;
+            part->mark = u->mark;
+            part->colour = look.colour;
+            part->speakers = look.speakers;
+            if (id == "gate") { part->colour = juce::Colour (0xff8e95a1); part->sub = "Noise gate"; }
+            else if (id == "comp") { part->colour = juce::Colour (0xffcdbb95); part->title = "Comp"; part->sub = "Compressor"; }
+            else if (RackSettings::isPedal (id)) part->sub = look.sub;
+            else if (kind == RigPart::Kind::amp)
+            {
+                const auto& A = id == "amp" ? R.amp : R.amp2;
+                part->sub = A.source == "nam" ? u->title.fromFirstOccurrenceOf ("/", false, false).trim().replace ("capture missing: ", "Capture missing: ")
+                                              : juce::String (juce::CharPointer_UTF8 ("A classic model, or pick a NAM capture"));
+            }
+            part->setTooltip (kind == RigPart::Kind::stomp ? "Click the footswitch to switch it on or off" : juce::String());
+            // the unit's controls move into the part
+            while (u->kids.size() > 0)
+            {
+                auto* kid = u->kids.removeAndReturn (0);
+                u->removeChildComponent (kid);
+                if (auto* cb = dynamic_cast<juce::ComboBox*> (kid)) part->addMenu (cb);
+                else part->addKnob (kid);
+            }
+            while (u->header.size() > 0)
+            {
+                auto* b = u->header.removeAndReturn (0);
+                u->removeChildComponent (b);
+                part->addButton (b);
+            }
+            if (RackSettings::isPedal (id) && id.getTrailingIntValue() == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals) {}
+        }
+        // + : another pedal, after the others (the AMP RACK holds four)
+        if ((int) R.pedals.size() < RackSettings::kRackPedals)
+        {
+            // (before the amp, after the last stompbox)
+            auto* add = new RigPart (RigPart::Kind::addSlot, "+");
+            add->setTooltip ("Add a pedal: a boost, overdrive, distortion or fuzz, or a NAM capture of a pedal (up to four here; eight, anywhere in the chain, in AMP FORGE)");
+            add->onClick = [this, push, later]
+            {
+                auto& v = st.riff().rack.pedals;
+                if ((int) v.size() >= RackSettings::kRackPedals) return;
+                v.push_back ({});
+                push ("Added a pedal");
+                later();
+            };
+            rig->add (add);
+        }
+        units.clear();
+        units.add (rig);
+        rack.addAndMakeVisible (rig);
+    }
+
     resized();
+}
+
+void AmpPanel::RackCanvas::paint (juce::Graphics& g)
+{
+    for (auto& l : labels)
+    {
+        g.setColour (Theme::accent.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.16f));
+        const int tw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.16f), l.text) + 10;
+        g.drawText (l.text, l.area.withWidth (tw), juce::Justification::centredLeft);
+        g.setColour (Theme::text.withAlpha (0.12f));
+        g.fillRect (l.area.getX() + tw, l.area.getCentreY(), juce::jmax (0, l.area.getWidth() - tw), 1);
+    }
+    // the guitar's way through: a chevron between one unit and the next
+    g.setColour (Theme::text.withAlpha (0.35f));
+    for (auto p : arrows)
+    {
+        juce::Path a;
+        a.startNewSubPath ((float) p.x - 2.5f, (float) p.y - 5);
+        a.lineTo ((float) p.x + 2.5f, (float) p.y);
+        a.lineTo ((float) p.x - 2.5f, (float) p.y + 5);
+        g.strokePath (a, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 }
 
 void AmpPanel::paint (juce::Graphics& g)
 {
-    paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "AMP RACK PRESETS");
+    for (auto& [area, text] : columnHeadings)
+    {
+        g.setColour (Theme::modern() ? Theme::muted : Theme::ink.withAlpha (0.7f));
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.14f));
+        g.drawText (text, area, juce::Justification::centredLeft);
+    }
     if (! reampStrip.isEmpty())
     {
         g.setColour (Theme::text.withAlpha (0.08f));
@@ -654,25 +951,91 @@ void AmpPanel::printTone()
     });
 }
 
+// The AMP RACK view: the units in signal-flow sections, each section kept on one row when it fits,
+// every row filled edge to edge, a label over each section and a chevron between units.
+void AmpPanel::layoutRack()
+{
+    const int avail = juce::jmax (200, view.getWidth() - view.getScrollBarThickness() - 4);
+    if (units.size() == 1)
+        if (auto* rig = dynamic_cast<RigView*> (units[0]))
+        {
+            rack.labels.clear(); rack.arrows.clear();
+            const int h = rig->layout (avail);
+            rig->setBounds (0, 0, avail, h);
+            rack.setSize (avail, h);
+            return;
+        }
+    constexpr int gap = 14, unitH = 124, labelH = 16, rowGap = 6;
+    static const char* names[] = { "INPUT", "PEDALS", "AMP & CAB", "EFFECTS" };
+    auto groupOf = [] (const juce::String& id)
+    {
+        if (id == "gate" || id == "comp") return 0;
+        if (RackSettings::isPedal (id) || id == "add-pedal") return 1;
+        if (id == "amp" || id == "cab" || id == "amp2" || id == "cab2") return 2;
+        return 3;
+    };
+    struct Item { Unit* u; int group; int w; };
+    std::vector<std::vector<Item>> rows (1);
+    int x = 0;
+    for (int g = 0; g < 4; ++g)
+    {
+        std::vector<Item> items;
+        for (auto* c : units)
+        {
+            auto* u = static_cast<Unit*> (c);
+            u->setVisible (true);
+            if (groupOf (u->getProperties()["block"].toString()) == g) items.push_back ({ u, g, u->preferredWidth() });
+        }
+        if (items.empty()) continue;
+        for (auto& it : items)   // (one after another, a new row when the next won't fit)
+        {
+            if (x > 0 && x + it.w > avail) { rows.push_back ({}); x = 0; }
+            rows.back().push_back (it);
+            x += it.w + gap;
+        }
+    }
+    rack.labels.clear(); rack.arrows.clear();
+    int y = 0;
+    for (auto& row : rows)
+    {
+        if (row.empty()) continue;
+        int used = -gap;
+        for (auto& it : row) used += it.w + gap;
+        // spread the room left over the row (each unit grows by at most a third; the last row only a little)
+        const int extra = &row == &rows.back() ? juce::jmin (avail - used, used / 6) : avail - used;
+        int rx = 0;
+        for (size_t i = 0; i < row.size(); ++i)
+        {
+            auto& it = row[i];
+            const int grow = juce::jmin (it.w / 3, (int) std::lround ((double) extra * it.w / juce::jmax (1, used)));
+            it.u->setBounds (rx, y + labelH, it.w + grow, unitH);
+            if (i == 0 || row[i - 1].group != it.group)
+            {
+                int span = 0;
+                for (size_t j = i; j < row.size() && row[j].group == it.group; ++j) span += row[j].w + gap;
+                rack.labels.push_back ({ { rx, y, span, labelH - 4 }, names[it.group] });
+            }
+            if (i > 0) rack.arrows.push_back ({ rx - gap / 2, y + labelH + unitH / 2 });
+            rx += it.w + grow + gap;
+        }
+        // the labels follow the grown units
+        for (auto& l : rack.labels)
+            if (l.area.getY() == y)
+            {
+                int right = l.area.getX();
+                for (auto& it : row) if (it.u->getX() >= l.area.getX() && l.text == names[it.group]) right = juce::jmax (right, it.u->getRight());
+                l.area.setRight (right);
+            }
+        y += labelH + unitH + rowGap;
+    }
+    rack.setSize (avail, juce::jmax (y, 100));
+    rack.repaint();
+}
+
 void AmpPanel::resized()
 {
     auto r = getLocalBounds();
-    auto col = r.removeFromLeft (150).reduced (12, 0);
-    col.removeFromTop (40);
-    presets.setBounds (col.removeFromTop (24)); col.removeFromTop (8);
-    savePresetBtn.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    reloadBtn.setBounds (col.removeFromTop (24)); col.removeFromTop (16);
-    auto ab = col.removeFromTop (24);
-    storeA.setBounds (ab.removeFromLeft (ab.getWidth() / 2 - 3)); ab.removeFromLeft (6); loadA.setBounds (ab);
-    col.removeFromTop (6);
-    auto bb = col.removeFromTop (24);
-    storeB.setBounds (bb.removeFromLeft (bb.getWidth() / 2 - 3)); bb.removeFromLeft (6); loadB.setBounds (bb);
-    col.removeFromTop (16);
-    toAll.setBounds (col.removeFromTop (24));
-    col.removeFromTop (22);
-    browseBtn.setBounds (col.removeFromTop (28)); col.removeFromTop (6);
-    myTonesBtn.setBounds (col.removeFromTop (24));
-
+    columnHeadings.clear();
     // RE-AMP strip along the bottom
     auto strip = r.removeFromBottom (40).reduced (12, 6);
     reampStrip = strip;
@@ -682,18 +1045,71 @@ void AmpPanel::resized()
     printBtn.setBounds (strip.removeFromLeft (110)); strip.removeFromLeft (8);
     withPlugins.setBounds (strip.removeFromLeft (100)); strip.removeFromLeft (8);
     reampInfo.setBounds (strip);
-    view.setBounds (r.reduced (12, 10));
-    const int avail = view.getWidth() - view.getScrollBarThickness() - 4;
-    int x = 0, y = 0;
-    for (auto* u : units)
+
+    // the top bar: the preset, comparing, sharing | undo, tones, AMP RACK | AMP FORGE
+    auto area = r.reduced (12, 10);
+    auto top = area.removeFromTop (28);
+    auto place = [&top] (juce::Component& c, int w, bool right = false, int gapAfter = 6)
     {
-        auto* unit = static_cast<Unit*> (u);
-        const int w = unit->preferredWidth();
-        if (x > 0 && x + w > avail) { x = 0; y += 140; }
-        unit->setBounds (x, y, w, 130);
-        x += w + 10;
+        c.setBounds (right ? top.removeFromRight (w) : top.removeFromLeft (w));
+        if (right) top.removeFromRight (gapAfter); else top.removeFromLeft (gapAfter);
+    };
+    place (forgeView, 98, true, 0);
+    place (rackView, 90, true, 14);
+    place (myTonesBtn, 84, true);
+    place (browseBtn, 84, true, 14);
+    place (redoBtn, 52, true, 4);
+    place (undoBtn, 52, true, 14);
+    place (presets, juce::jlimit (110, 180, top.getWidth() - 380));
+    place (savePresetBtn, 52);
+    place (reloadBtn, 78, false, 14);
+    place (loadA, 30, false, 4);
+    place (loadB, 30, false, 4);
+    place (storeBtn, 58, false, 14);
+    place (toAll, juce::jmin (96, juce::jmax (0, top.getWidth())));
+    area.removeFromTop (8);
+    if (forge) { forgeHint.setBounds (area.removeFromTop (18)); area.removeFromTop (4); }
+    if (customNote.isVisible())   // a Forge chain, in the AMP RACK view
+    {
+        auto box = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 640), 120);
+        customNote.setBounds (box.removeFromTop (60));
+        auto b = box.removeFromTop (30).withSizeKeepingCentre (400, 30);
+        openForge.setBounds (b.removeFromLeft (170));
+        b.removeFromLeft (10);
+        standardOrder.setBounds (b);
+        return;
     }
-    rack.setSize (juce::jmax (avail, 100), y + 134);
+    if (forge)
+    {
+        // the chain on top, the clicked block's knobs under it
+        // (both grow with the window: on a full screen the cards get bigger and the knobs are scaled up)
+        chainView->setBounds (area.removeFromTop (juce::jlimit (130, 380, juce::jmin (area.getHeight() - 138, (int) (area.getHeight() * 0.5f)))));
+        area.removeFromTop (10);
+        view.setBounds (area);
+        const int avail = view.getWidth() - view.getScrollBarThickness() - 4;
+        int rackH = 134;
+        for (auto* u : units)
+        {
+            auto* unit = static_cast<Unit*> (u);
+            const bool shown = unit->getProperties()["block"].toString() == forgeSel;
+            unit->setVisible (shown);
+            unit->setTransform ({});
+            if (! shown) continue;
+            const int pw = unit->preferredWidth();
+            const float s = juce::jlimit (1.0f, 2.0f, juce::jmin ((float) (avail - 20) / (float) pw, (float) (view.getHeight() - 8) / 130.0f));
+            unit->setBounds (0, 0, pw, 130);
+            // centred in the room under the chain (a little above the middle)
+            const float spare = juce::jmax (0.0f, (float) view.getHeight() - 4 - 130.0f * s);
+            unit->setTransform (juce::AffineTransform::scale (s).translated ((float) juce::jmax (0, (int) ((float) avail - (float) pw * s) / 2), std::floor (spare * 0.4f)));
+            rackH = (int) std::ceil (130.0f * s + spare * 0.4f) + 4;
+        }
+        rack.labels.clear(); rack.arrows.clear();
+        rack.setSize (juce::jmax (avail, 100), rackH);
+        return;
+    }
+    for (auto* u : units) u->setTransform ({});
+    view.setBounds (area);
+    layoutRack();
 }
 
 // ================================================================ PluginPanel
@@ -1361,8 +1777,8 @@ void DrumPanel::getMoreGrooves()
 
 void DrumPanel::drumsFromAudio()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums", Folders::projects (st.props.getUserSettings()),
-                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser = std::make_unique<juce::FileChooser> ("Drums from audio: choose a recording of drums or a REX loop", Folders::projects (st.props.getUserSettings()),
+                                                   AudioImport::wildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
         {
@@ -1371,10 +1787,11 @@ void DrumPanel::drumsFromAudio()
             sp->st.say ("Listening to " + f.getFileName() + "...");
             juce::Thread::launch ([sp, f]
             {
-                double sr = 0; juce::String err;
-                std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err).release());
-                const double bpm = mono ? DrumsFromAudio::estimateTempo (*mono, sr) : 0.0;
-                const double start = mono ? DrumsFromAudio::firstHit (*mono, sr) : 0.0;
+                double sr = 0, loopBpm = 0; juce::String err;
+                std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err, &loopBpm).release());
+                // a REX loop says its tempo, and starts on the bar
+                const double bpm = mono ? (loopBpm > 0 ? loopBpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
+                const double start = mono ? (loopBpm > 0 ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
                 juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err]
                 {
                     if (sp == nullptr) return;
@@ -1390,9 +1807,11 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
     const auto& r = st.riff();
     const auto seconds = mono->getNumSamples() / sr;
     auto* aw = new juce::AlertWindow ("Drums from audio: " + f.getFileNameWithoutExtension(),
-        juce::String (seconds, 1) + " seconds of audio. "
+        (AudioImport::isLoopFile (f) ? "A REX loop at " + juce::String (detected, 2) + " BPM (played twice here, " + juce::String (seconds, 1) + " seconds). "
+                                      + "Check its time signature, "
+        : juce::String (seconds, 1) + " seconds of audio. "
         + (detected > 0 ? "It sounds like about " + juce::String (detected, 1) + " BPM. Check it (half or double is a common mix-up) and its time signature, "
-                        : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, "))
+                        : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, ")))
         + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("bpm", (detected > 0 ? juce::String (detected, 1) : Project::bpmText (r.bpm)), "Its tempo (BPM)");
