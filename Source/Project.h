@@ -59,6 +59,7 @@ struct BassPart
 // and right in the chorus).
 struct LayerMix
 {
+    juce::String icon;   // its instrument (LayerIcons.h); empty: the one its name suggests. Kept here so it goes wherever the layer does.
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
 };
@@ -177,7 +178,7 @@ struct Project
     static int addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute = true);
     static void removeLayer (Riff&, int index);
     // MIX TO ALL RIFFS: each of `to`'s layers gets the mix of `from`'s layer with the same name (the
-    // second "Rhythm" the second's); layers `from` doesn't have keep theirs
+    // second "Rhythm" the second's); layers `from` doesn't have keep theirs. Icons stay as they are.
     static void copyMixByName (const Riff& from, Riff& to);
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;

@@ -181,6 +181,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type. Tempos go to 0.01 BPM: type one like 117.25, or hold Shift while you drag or scroll to move in 0.1 steps.
 - **Every riff has its own layers,** like RiffWorks. A layer you add or record in the chorus exists only in the chorus, and a riff can have up to 99. A new song or riff starts with no layers, just the drums and bass, like RiffWorks: press record and your first take makes a layer (or use **+ ADD LAYER** to name one first). **DUPLICATE** copies a riff with its layers and takes. Right-click a layer > **Copy to riff** puts it on the other riff's layer with the same name, or adds one. With more layers than fit, scroll the list (or use the SCROLL knob); **↑ ↓** arm the layer above or below and scroll to it.
   - Songs from before 2.4.0 had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.
+- **Every layer has an icon,** like RiffWorks: the instrument on it. It goes by the layer's name at first ("Bass", "Vox", "Acoustic L"...). Click it to pick another of the 17, for this layer or for every layer with that name in the song.
 - **Every riff has its own tempo, length and time signature** (1 to 16 beats a bar), so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the tempo, time signature, length and tone of the riff you had selected.
 - **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) gives every riff's layers the mix of this riff's layer with the same name, and **COPY TO ALL RIFFS** (on AMP RACK) copies this riff's tone to every riff, when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
 - **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
@@ -477,7 +478,7 @@ Any `.rws` songs alongside them are saved as songs of their own either way, and 
 
 What comes across exactly:
 - every riff, with its name, exact tempo (fractional tempos like 117.5 BPM too, so riffs loop just as they did), length in bars, time signature and notes (riffs at different tempos in one song too)
-- every riff's own layers, as in RiffWorks: each take (16-bit and 32-bit) with its volume, pan, mute and solo, named from RiffWorks' layer icons ("Rhythm Guitar")
+- every riff's own layers, as in RiffWorks: each take (16-bit and 32-bit) with its volume, pan, mute and solo, named from RiffWorks' layer icons ("Rhythm Guitar"), and with the icon closest to the one it had
 - duplicated riffs, and the song timeline (a block that plays a riff twice becomes a block with 2 repeats)
 - every time signature: x/4 riffs as they are (1 to 16 beats a bar); others become x/4 riffs exactly as long, because RiffWorks counts its tempo in quarter notes (64 bars of 4/16 become 16 bars of 4/4; 6/8 becomes 3/4; 7/8 or 9/8 count eighths at double the tempo), noted in the riff's notes
 
@@ -529,6 +530,7 @@ Source/Main.cpp           App + window
 Source/MainComponent.*    SONG / RIFFS / RIFF RECORDER / INPUT-MONITOR layout, file commands, export
 Source/Panels.*           Amp Rack, Plugins, Virtual Drummer, Tuner, Settings
 Source/Lanes.*            Layer lanes, waveforms, playhead
+Source/LayerIcons.*       The instrument on each layer: the drawings, the guess from its name, the picker
 Source/Comp*.*            Take comping: building a take from pieces of others, and the COMP TAKES window
 Source/FootSwitch.*       MIDI foot switches: learning pedals and firing actions
 Source/Diagnostics.*      The diagnostic log (SETTINGS > Troubleshooting)

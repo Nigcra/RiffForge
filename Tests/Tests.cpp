@@ -43,6 +43,7 @@
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
+#include "LayerIcons.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -4551,6 +4552,7 @@ int main (int argc, char** argv)
                 }
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");
+                CHECK (a.mix[0].icon == "electric" && a.mix[1].icon.isEmpty(), "riffworks: layers keep the instrument of their icon");
                 // (the whole song may be turned down for headroom, so volumes are checked against each other)
                 CHECK (a.mix[0].volume > 0 && a.mix[0].volume <= 0.5f + 1e-4f && std::abs (a.mix[0].pan + 1.0f) < 1e-4f && ! a.mix[0].mute, "riffworks: a layer's volume and pan");
                 CHECK (a.mix[1].mute && std::abs (a.mix[1].volume / a.mix[0].volume - 2.0f) < 1e-3f, "riffworks: a muted layer stays muted; past RiffForge's loudest volume, the level goes into the take");
@@ -4944,6 +4946,78 @@ int main (int argc, char** argv)
         CHECK (r1 == "Amp gain" && st.riff().rack.amp.gain == gain0 + 2.5f && st.toneRedo.size() == 2, "tone undo: and redone");
         st.riff().rack.cab.on = ! st.riff().rack.cab.on; st.toneChanged ("Cab on");
         CHECK (st.toneRedo.empty(), "tone undo: a new edit clears what could be redone");
+    }
+
+    // 2.4.3: the instrument shown on each layer (LayerIcons.h)
+    {
+        using namespace LayerIcons;
+        struct Guess { const char* name; const char* icon; };
+        const Guess guesses[] = { { "Rhythm", "electric" }, { "Lead Take 2", "electric" }, { "Guitar_Rhythm.png", "electric" }, { "Bass", "bass" }, { "Bass.png", "bass" },
+                                  { "Acoustic L", "acoustic" }, { "Acoustic Bass", "bass" }, { "Bass Drum", "drums" }, { "Backing Vocals", "mic" }, { "Vox 2", "mic" }, { "Grand Piano", "piano" },
+                                  { "Synth pad", "synth" }, { "Violins", "strings" }, { "Horns", "brass" }, { "Tenor Sax", "sax" }, { "Shaker", "percussion" }, { "Loop 120", "loop" },
+                                  { "Layer 3", "" }, { "take011", "" }, { "Bridge", "" }, { "Embassy", "" }, { "", "" } };
+        juce::StringArray wrong;
+        for (auto& x : guesses) if (fromWords (x.name) != x.icon) wrong.add (juce::String (x.name) + ": " + fromWords (x.name));
+        CHECK (wrong.isEmpty(), "layer icons: guessed from the name " + wrong.joinIntoString (", "));
+        CHECK (shown ({}, "Bass") == "bass" && shown ("sax", "Bass") == "sax" && shown ({}, "Layer 3") == "electric" && shown ("from-a-later-version", "Vox") == "mic",
+               "layer icons: the picked one, else the name's, else a guitar");
+
+        // every one draws something, inside its area, and no two are the same
+        std::vector<juce::Image> drawn;
+        juce::StringArray bad;
+        for (auto& i : all())
+        {
+            juce::Image img (juce::Image::ARGB, 40, 40, true);
+            { juce::Graphics g (img); draw (g, { 8, 8, 24, 24 }, i.id, juce::Colours::white, juce::Colours::black); }
+            int ink = 0, outside = 0;
+            for (int y = 0; y < 40; ++y)
+                for (int x = 0; x < 40; ++x)
+                    if (const auto p = img.getPixelAt (x, y); p.getAlpha() > 8) { if (x < 7 || y < 7 || x > 32 || y > 32) ++outside; else ink += p.getBrightness() > 0.5f; }
+            if (ink < 50 || outside > 0) bad.add (juce::String (i.id) + " (" + juce::String (ink) + ", " + juce::String (outside) + ")");
+            for (size_t k = 0; k < drawn.size(); ++k)
+            {
+                int differ = 0;
+                for (int y = 0; y < 40; ++y) for (int x = 0; x < 40; ++x) differ += std::abs (img.getPixelAt (x, y).getBrightness() - drawn[k].getPixelAt (x, y).getBrightness()) > 0.3f;
+                if (differ < 12) bad.add (juce::String (i.id) + " looks like " + all()[k].id);
+            }
+            drawn.push_back (img);
+        }
+        CHECK (bad.isEmpty() && drawn.size() == all().size(), "layer icons: " + juce::String ((int) drawn.size()) + " drawings, each its own " + bad.joinIntoString (", "));
+
+        // an icon goes where its layer goes, and is saved with the song
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        r.mix[1].icon = "acoustic";
+        const int take = Project::addTakeLayer (r, 1, 2, "t2");
+        CHECK (r.mix[(size_t) take].icon == "acoustic", "layer icons: loop takes have their layer's");
+        CHECK (p.duplicateRiff (r, "copy").mix[1].icon == "acoustic", "layer icons: kept when a riff's duplicated");
+        Project::removeLayer (r, 0);
+        CHECK (r.names[0] == "Lead" && r.mix[0].icon == "acoustic", "layer icons: stay with their layer when another's deleted");
+        p.riffs[1].mix[1].icon = "vguitar"; r.mix[0].volume = 0.33f;
+        Project::copyMixByName (r, p.riffs[1]);
+        CHECK (p.riffs[1].mix[1].volume == 0.33f && p.riffs[1].mix[1].icon == "vguitar", "layer icons: MIX TO ALL RIFFS copies the mix, not the icon");
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_icons.riffforge");
+        juce::String err; Project back;
+        const bool ok = saveProjectFile (p, f, err) && loadProjectFile (back, f, err);
+        CHECK (ok && back.riffs.size() == p.riffs.size() && back.riffs[0].mix[0].icon == "acoustic" && back.riffs[0].mix[1].icon.isEmpty() && back.riffs[1].mix[1].icon == "vguitar",
+               "layer icons: saved and opened again " + err);
+        f.deleteFile();
+
+        // the picker: every icon and "by its name", and the same for layers of that name elsewhere
+        juce::String chosen = "none"; bool every = false;
+        {
+            LayerIconPicker picker ("Lead", "acoustic", 3);
+            picker.onChoose = [&] (const juce::String& i, bool e) { chosen = i; every = e; };
+            int buttons = 0; juce::Button* sax = nullptr; juce::ToggleButton* toggle = nullptr;
+            for (auto* c : picker.getChildren())
+                if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) toggle = t;
+                else if (auto* b = dynamic_cast<juce::Button*> (c)) { ++buttons; if (b->getName() == "Sax") sax = b; }
+            if (sax != nullptr && sax->onClick) sax->onClick();
+            CHECK (buttons == (int) all().size() + 1 && toggle != nullptr && toggle->getButtonText().contains ("3 layers called Lead") && chosen == "sax" && every, "layer icons: the picker");
+            LayerIconPicker alone ("Lead", {}, 0);
+            int toggles = 0; for (auto* c : alone.getChildren()) toggles += dynamic_cast<juce::ToggleButton*> (c) != nullptr;
+            CHECK (toggles == 0, "layer icons: nothing to ask when no other layer has the name");
+        }
     }
 
     // 2.3.3: COMP TAKES with the keyboard: arrows move, Shift stretches, up/down and 1-9 pick the take
