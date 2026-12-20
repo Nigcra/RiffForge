@@ -5,6 +5,7 @@
 #pragma once
 #include "Widgets.h"
 #include "RecentList.h"
+#include "Brand.h"
 
 // The window shown when RiffForge starts: New Project, Open Project..., Import from RiffWorks...,
 // and the recent projects (see RecentList).
@@ -36,6 +37,7 @@ private:
     void showRiffWorksMenu();
 
     juce::Image icon;
+    Brand::Icon brandIcon;
     UpdateState updateState = UpdateState::idle;
     juce::String updateVersion;
     juce::TextButton updateBtn;

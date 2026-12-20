@@ -290,6 +290,7 @@ private:
     // layout + decoration
     juce::Rectangle<int> songArea, riffsArea, recArea, ioArea, rail1, rail2, transportBox, fileBox, timelineBox, gridBox, contentBox,
                          progressBox, leftPanelA, leftPanelB, notesBox, ventBox, brandBox, songLabel, riffsLabel, recLabel, ioLabel, monLabel;
+    Brand::Icon brandIcon;
     std::vector<Engraving> engravings;
     Skin::Texture songTex, recTex, riffsTex, ioTex;
 

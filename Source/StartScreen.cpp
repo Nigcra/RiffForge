@@ -71,7 +71,7 @@ void StartScreen::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (28, 22);
     auto head = r.removeFromTop (96);
     if (icon.isValid())
-        g.drawImage (icon, head.removeFromLeft (96).toFloat(), juce::RectanglePlacement::centred);
+        brandIcon.draw (g, [this] { return icon; }, head.removeFromLeft (96).toFloat());
     head.removeFromLeft (14);
     g.setColour (Theme::text);
     g.setFont (Theme::soft() ? Skin::ui (28.0f, true) : juce::Font (juce::FontOptions (32.0f, juce::Font::bold | juce::Font::italic)));

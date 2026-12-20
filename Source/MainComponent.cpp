@@ -750,7 +750,8 @@ void MainComponent::resized()
             engraving (pan.translated (0, -16).withHeight (14), "PANELS", 10.0f, true);
             engraving (tog.getUnion (lvl).translated (0, -16).withHeight (14), "GLOW", 10.0f, true);
         }
-        brandBox.removeFromBottom (14);
+        brandBox.removeFromBottom (12);                       // down to the top of those words
+        brandBox.setTop (songArea.getY());
         auto meters = a.removeFromRight (236);
         auto knobArea = a.removeFromRight (90);
         masterKnob->setBounds (knobArea.withSizeKeepingCentre (76, 100));
@@ -1045,16 +1046,24 @@ void MainComponent::paint (juce::Graphics& g)
     }
     // brand
     {
-        auto b = brandBox.toFloat();
-        if (Theme::soft()) g.setOpacity (1.0f);
-        g.drawImage (appIcon(), juce::Rectangle<float> (b.getX() - 4, b.getCentreY() - 28, 48, 48), juce::RectanglePlacement::centred);
+        // the icon and the lettering beside it, centred together in the space above THEME, PANELS and GLOW
+        // (Bloom in the Window: its own font, and RIFF RECORDER in its own case)
+        const bool soft = Theme::soft();
+        const auto name = Brand::lettering ("RiffForge", soft ? Skin::ui (26.0f, true) : juce::Font (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic)));
+        const auto line = Brand::lettering (Theme::label ("RIFF RECORDER", true), soft ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f)));
+        // the icon's dark tile starts and ends with the lettering: the top of RiffForge, the bottom of RIFF RECORDER
+        constexpr float tile = 40.0f, gap = 9.0f;
+        const float width = tile + gap + juce::jmax (name.getBounds().getWidth(), line.getBounds().getWidth());
+        const auto area = brandBox.toFloat();
+        const float x = std::round (area.getCentreX() - width / 2), y = std::round (area.getCentreY() - tile / 2), textX = x + tile + gap;
+        if (soft) g.setOpacity (1.0f);
+        brandIcon.draw (g, [] { return appIcon(); }, juce::Rectangle<float> (x, y, tile, tile).expanded (5));   // (the picture has a shadow around the tile)
         g.setColour (Theme::modern() ? Theme::text : juce::Colour (0xfff2ede2));
-        g.setFont (Theme::soft() ? Skin::ui (26.0f, true) : juce::Font (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic)));
-        g.drawText ("RiffForge", b.withTrimmedLeft (46).withHeight (40).translated (0, b.getHeight() / 2 - 30), juce::Justification::centredLeft);
-        g.setColour (Theme::soft() ? Theme::muted : Theme::modern() ? Theme::accent : Theme::lcd);
-        g.setFont (Theme::soft() ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f)));
-        g.drawText (Theme::label ("RIFF RECORDER", true), b.withTrimmedLeft (48).withHeight (16).translated (0, b.getHeight() / 2 + 8), juce::Justification::centredLeft);
+        g.fillPath (name, juce::AffineTransform::translation (textX, y - name.getBounds().getY()));
+        g.setColour (soft ? Theme::muted : Theme::modern() ? Theme::accent : Theme::lcd);
+        g.fillPath (line, juce::AffineTransform::translation (textX, y + tile - line.getBounds().getBottom()));
     }
+    Brand::drawProjectMark (g, { (float) transportBox.getX(), (float) transportBox.getY() - 36.0f }, ! Theme::modern(), Theme::text.withAlpha (0.85f));
     for (auto& e : engravings)
         Skin::engrave (g, e.text, e.r, e.just, e.size, e.light ? Theme::text : Theme::ink);
 }
