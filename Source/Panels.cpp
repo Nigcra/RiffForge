@@ -9,6 +9,7 @@
 #include "AudioImport.h"
 #include "GroovePacks.h"
 #include "Panels.h"
+#include "VstFormat.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
 #include "KitLibrary.h"
@@ -31,7 +32,7 @@ static juce::String pluginFormats()
    #if JUCE_MAC
     return "VST3 / Audio Unit";
    #else
-    return "VST3";
+    return VstFormat::isAvailable() ? "VST3 / VST2" : "VST3";
    #endif
 }
 

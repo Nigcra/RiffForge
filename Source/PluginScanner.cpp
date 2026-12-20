@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "PluginScanner.h"
+#include "VstFormat.h"
 #include <condition_variable>
 #include <queue>
 
@@ -14,7 +15,7 @@ namespace
     class Worker final : private juce::ChildProcessWorker, private juce::AsyncUpdater
     {
     public:
-        Worker() { formats.addDefaultFormats(); }
+        Worker() { VstFormat::addFormats (formats); }
         bool start (const juce::String& cmd) { return initialiseFromCommandLine (cmd, processId, 20000); }
 
     private:
