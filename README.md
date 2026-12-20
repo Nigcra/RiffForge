@@ -303,8 +303,8 @@ Every downloaded tone keeps its creator's name, its licence and a link to its TO
 
 ### Pedals
 Each riff's **AMP RACK** can have up to **four pedals** between COMP and the AMP, in the order you put them, like a pedalboard into your amp.
-- **+ ADD PEDAL** adds the first one, and the **+** in the last pedal's title adds another (AMP FORGE takes up to eight, and can put them after the amp). In its list, pick a built-in **Boost** (clean, up to +20 dB, to push the amp), **Overdrive** (a mid-hump overdrive in the style of the classic green pedals), **Distortion** or **Fuzz**, or any **NAM capture** in your tones: pedal captures (TONE3000 says which captures are pedals) are listed first.
-- Each pedal has **DRIVE** (how hard it's hit, or the level into a capture), **TONE** and **LEVEL**, and its own switch. **◀ ▶** in its title move it earlier or later in the chain, and **×** takes it out.
+- **+ PEDAL** on the pedalboard adds one (AMP FORGE takes up to eight, and can put them after the amp). In its list, pick a built-in **Boost** (clean, up to +20 dB, to push the amp), **Overdrive** (a mid-hump overdrive in the style of the classic green pedals), **Distortion** or **Fuzz**, or any **NAM capture** in your tones: pedal captures (TONE3000 says which captures are pedals) are listed first.
+- Each pedal has **DRIVE** (how hard it's hit, or the level into a capture), **TONE** and **LEVEL**, and a footswitch. **◀ ▶** on top move it earlier or later in the chain, and **×** takes it out.
 - **Pedals from TONE3000:** the Tones window has a **Pedals** tab (the most downloaded pedal captures) and **Pedals (NAM)** for the ones in your tones; **ADD AS PEDAL** puts one at the end of the chain, just before the amp. **Browse TONE3000 pedals...** in a pedal's list opens it.
 - Pedals are part of the riff's tone, so presets, **COPY TO ALL RIFFS**, re-amping and **PRINT TONE** include them. The factory presets **Pushed Crunch** (an overdrive pushing a crunchy amp) and **Fuzz Lead** (a boost into a fuzz into a clean amp) show them off.
 - A capture plays in one place at a time: a pedal that uses the amp's own capture is skipped. Capture pedals are resampled at rates other than 48 kHz like capture amps, and the delay that adds is taken off your takes too.
@@ -324,8 +324,13 @@ Each riff's **AMP RACK** can have up to **four pedals** between COMP and the AMP
 
 ![AMP FORGE: a boost and an overdrive into the amp, a fuzz after it, two cabs, then delay and reverb](docs/screenshots/amp-forge.png)
 
-### The AMP RACK view
-AMP RACK lays every block out in the order your guitar goes through them, in sections: **INPUT** (gate and compressor), **PEDALS**, **AMP & CAB** and **EFFECTS**, with a small arrow between one block and the next. Each block's switch is in its title, so you can tell at a glance what's on (a switched-off block is dimmed). With pedals in, the last one's **+** adds another. The preset column on the left groups the preset, **COMPARE** (the A/B slots and COPY TO ALL RIFFS) and **TONES**, and **UNDO** / **REDO** sit next to the AMP RACK | AMP FORGE switch.
+### The AMP RACK view: your rig
+AMP RACK draws the tone as a guitar rig, in the order your guitar goes through it:
+- **PEDALBOARD:** the gate, the compressor and your pedals as stompboxes. Click a **footswitch** to switch one on or off (its LED shows which), pick a pedal's type or capture from the menu on it, and use **◀ ▶ ×** on top to move it or take it out. **+ PEDAL** adds one (up to four).
+- **AMP & CAB:** the amp head, with its model or capture and six knobs (click the lamp to switch it), and the cab beside it.
+- **EFFECTS RACK:** chorus, delay and reverb as rack units, each with its type, knobs and an LED to switch it.
+
+The bar along the top holds the preset (**SAVE**, **PREVIOUS**), **A** and **B** (**STORE** puts the tone in one), **COPY TO ALL**, **UNDO** / **REDO**, **TONE3000**, **MY TONES** and the AMP RACK | AMP FORGE switch. A switched-off block is dimmed.
 
 ### Amp Rack effects
 The gate, chorus, delay and reverb on **AMP RACK** each have a **TYPE** list. The first is the one RiffForge always had, so older songs sound the same.

@@ -39,8 +39,8 @@ private:
     bool printing = false;
     static constexpr int kAllLayers = 999;
     juce::ComboBox presets;
-    juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "PREVIOUS" }, storeA { "STORE A" }, loadA { "LOAD A" }, storeB { "STORE B" }, loadB { "LOAD B" };
-    juce::TextButton toAll { "COPY TO ALL RIFFS" }, browseBtn { "BROWSE TONE3000" }, myTonesBtn { "MY TONES..." };
+    juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "PREVIOUS" }, storeA { "STORE A" }, loadA { "A" }, storeB { "STORE B" }, loadB { "B" }, storeBtn { "STORE" };
+    juce::TextButton toAll { "COPY TO ALL" }, browseBtn { "TONE3000" }, myTonesBtn { "MY TONES" };
     std::unique_ptr<juce::FileChooser> chooser;
     RackSettings previous, slotA, slotB;
     bool hasA = false, hasB = false;

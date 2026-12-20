@@ -15,6 +15,7 @@
 #include "ToneLibrary.h"
 #include "DrumRoom.h"
 #include "ToneBrowser.h"
+#include "RigView.h"
 
 static void styleHeading (juce::Label& l, const juce::String& t)
 {
@@ -55,7 +56,7 @@ namespace
 {
 struct Unit : juce::Component
 {
-    Unit (const juce::String& t, bool on, std::function<void (bool)> onToggle, bool isAmp = false) : title (t), amp (isAmp)
+    Unit (const juce::String& t, bool on, std::function<void (bool)> onToggle, bool isAmp = false) : title (t), amp (isAmp), toggleFn (onToggle)
     {
         led.setToggleState (on, juce::dontSendNotification);
         led.onClick = [this, onToggle] { onToggle (led.getToggleState()); repaint(); };
@@ -133,7 +134,7 @@ struct Unit : juce::Component
             else { kids[i]->setBounds (x, 30, 56, 90); x += 56; }
         }
     }
-    juce::String title; bool amp; LedToggle led;
+    juce::String title; bool amp; std::function<void (bool)> toggleFn; LedToggle led;
     juce::Image mark;   // the T3K mark, when this unit plays a tone from TONE3000
     juce::OwnedArray<juce::Component> kids; std::vector<int> combos;
     juce::OwnedArray<juce::Button> header;
@@ -236,8 +237,25 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     storeB.onClick = [this] { slotB = st.riff().rack; hasB = true; st.say ("Stored tone in B"); };
     loadA.onClick = [this, load] { if (hasA) load (slotA, "tone A"); else st.say ("Nothing stored in A yet"); };
     loadB.onClick = [this, load] { if (hasB) load (slotB, "tone B"); else st.say ("Nothing stored in B yet"); };
-    reloadBtn.setTooltip ("Undo the last preset load");
+    reloadBtn.setTooltip ("Back to the tone before the last preset load");
     storeA.setTooltip ("Remember this tone so you can flip between A and B");
+    storeA.setVisible (false); storeB.setVisible (false);
+    addAndMakeVisible (storeBtn);
+    storeBtn.setTooltip ("Remember this tone in A or B, to flip between the two");
+    loadA.setTooltip ("Load the tone stored in A (STORE puts one there)");
+    loadB.setTooltip ("Load the tone stored in B (STORE puts one there)");
+    toAll.setTooltip ("Give every riff this riff's tone");
+    storeBtn.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Store this tone in A");
+        m.addItem (2, "Store this tone in B");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&storeBtn), [this] (int r)
+        {
+            if (r == 1) storeA.onClick();
+            else if (r == 2) storeB.onClick();
+        });
+    };
 
     // ---- AMP RACK | AMP FORGE
     chainView = std::make_unique<ForgeChain> (st);
@@ -512,7 +530,7 @@ void AmpPanel::rebuild()
                        [pi] (RackSettings& rs) { rs.swapPedals (pi, pi + 1); });
             headerBtn (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), "Take this pedal out", true,
                        [pi] (RackSettings& rs) { rs.removePedal (pi); });
-            if (pi == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals)
+            if (false && pi == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals)
                 headerBtn ("+", "Add a pedal after this one (up to " + juce::String (RackSettings::kRackPedals) + "; eight, anywhere in the chain, in AMP FORGE)", true,
                            [] (RackSettings& rs) { if ((int) rs.pedals.size() < RackSettings::kRackPedals) rs.pedals.push_back ({}); });
         }
@@ -562,7 +580,7 @@ void AmpPanel::rebuild()
         u->add (knob ("Tone", P.tone, 0, 10, 0.1, 5));
         u->add (knob ("Level", P.level, 0, 10, 0.1, 5));
     }
-    if (! forge && R.pedals.empty())   // (with pedals, the last one's + adds another)
+    if (false)   // (the Rig's pedalboard has a + slot of its own)
     {
         static bool always = true;   // (no switch on this one)
         unitId = "add-pedal";
@@ -705,6 +723,73 @@ void AmpPanel::rebuild()
     rv->add (typeBox (RackFx::reverbTypes(), R.reverb.type), true, 96);
     rv->add (knob ("Size", R.reverb.size, 0, 10, 0.1, 4)); rv->add (knob ("Mix", R.reverb.mix, 0, 10, 0.1, 2));
 
+    // ---- the AMP RACK view: "The Rig" (RigView.h). The same controls, moved from the units into a
+    // pedalboard of stompboxes, the amp head and cab, and a rack of effects units.
+    if (! forge)
+    {
+        auto* rig = new RigView();
+        for (auto* c : units)
+        {
+            auto* u = static_cast<Unit*> (c);
+            const auto id = u->getProperties()["block"].toString();
+            const auto look = ForgeChain::lookFor (R, id);
+            RigPart::Kind kind = RigPart::Kind::fx;
+            if (id == "gate" || id == "comp" || RackSettings::isPedal (id)) kind = RigPart::Kind::stomp;
+            else if (id == "amp" || id == "amp2") kind = RigPart::Kind::amp;
+            else if (id == "cab" || id == "cab2") kind = RigPart::Kind::cab;
+            auto* part = rig->add (new RigPart (kind, kind == RigPart::Kind::stomp ? look.title : ForgeChain::kindLabel (id)));
+            part->on = u->led.getToggleState();
+            part->onToggle = u->toggleFn;
+            part->mark = u->mark;
+            part->colour = look.colour;
+            part->speakers = look.speakers;
+            if (id == "gate") { part->colour = juce::Colour (0xff8e95a1); part->sub = "Noise gate"; }
+            else if (id == "comp") { part->colour = juce::Colour (0xffcdbb95); part->title = "Comp"; part->sub = "Compressor"; }
+            else if (RackSettings::isPedal (id)) part->sub = look.sub;
+            else if (kind == RigPart::Kind::amp)
+            {
+                const auto& A = id == "amp" ? R.amp : R.amp2;
+                part->sub = A.source == "nam" ? u->title.fromFirstOccurrenceOf ("/", false, false).trim().replace ("capture missing: ", "Capture missing: ")
+                                              : juce::String (juce::CharPointer_UTF8 ("A classic model, or pick a NAM capture"));
+            }
+            part->setTooltip (kind == RigPart::Kind::stomp ? "Click the footswitch to switch it on or off" : juce::String());
+            // the unit's controls move into the part
+            while (u->kids.size() > 0)
+            {
+                auto* kid = u->kids.removeAndReturn (0);
+                u->removeChildComponent (kid);
+                if (auto* cb = dynamic_cast<juce::ComboBox*> (kid)) part->addMenu (cb);
+                else part->addKnob (kid);
+            }
+            while (u->header.size() > 0)
+            {
+                auto* b = u->header.removeAndReturn (0);
+                u->removeChildComponent (b);
+                part->addButton (b);
+            }
+            if (RackSettings::isPedal (id) && id.getTrailingIntValue() == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals) {}
+        }
+        // + : another pedal, after the others (the AMP RACK holds four)
+        if ((int) R.pedals.size() < RackSettings::kRackPedals)
+        {
+            // (before the amp, after the last stompbox)
+            auto* add = new RigPart (RigPart::Kind::addSlot, "+");
+            add->setTooltip ("Add a pedal: a boost, overdrive, distortion or fuzz, or a NAM capture of a pedal (up to four here; eight, anywhere in the chain, in AMP FORGE)");
+            add->onClick = [this, push, later]
+            {
+                auto& v = st.riff().rack.pedals;
+                if ((int) v.size() >= RackSettings::kRackPedals) return;
+                v.push_back ({});
+                push ("Added a pedal");
+                later();
+            };
+            rig->add (add);
+        }
+        units.clear();
+        units.add (rig);
+        rack.addAndMakeVisible (rig);
+    }
+
     resized();
 }
 
@@ -733,7 +818,6 @@ void AmpPanel::RackCanvas::paint (juce::Graphics& g)
 
 void AmpPanel::paint (juce::Graphics& g)
 {
-    paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "AMP RACK PRESETS");
     for (auto& [area, text] : columnHeadings)
     {
         g.setColour (Theme::modern() ? Theme::muted : Theme::ink.withAlpha (0.7f));
@@ -871,6 +955,15 @@ void AmpPanel::printTone()
 void AmpPanel::layoutRack()
 {
     const int avail = juce::jmax (200, view.getWidth() - view.getScrollBarThickness() - 4);
+    if (units.size() == 1)
+        if (auto* rig = dynamic_cast<RigView*> (units[0]))
+        {
+            rack.labels.clear(); rack.arrows.clear();
+            const int h = rig->layout (avail);
+            rig->setBounds (0, 0, avail, h);
+            rack.setSize (avail, h);
+            return;
+        }
     constexpr int gap = 14, unitH = 124, labelH = 16, rowGap = 6;
     static const char* names[] = { "INPUT", "PEDALS", "AMP & CAB", "EFFECTS" };
     auto groupOf = [] (const juce::String& id)
@@ -941,28 +1034,7 @@ void AmpPanel::layoutRack()
 void AmpPanel::resized()
 {
     auto r = getLocalBounds();
-    auto col = r.removeFromLeft (150).reduced (12, 0);
-    col.removeFromTop (38);
-    // grouped, each with a small heading: the preset, comparing tones, sharing it, finding tones
     columnHeadings.clear();
-    auto heading = [&] (const juce::String& t) { columnHeadings.push_back ({ col.removeFromTop (16).translated (150 - 150, 0), t }); };
-    presets.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    auto sr = col.removeFromTop (24);
-    savePresetBtn.setBounds (sr.removeFromLeft (sr.getWidth() / 2 - 3)); sr.removeFromLeft (6); reloadBtn.setBounds (sr);
-    col.removeFromTop (12);
-    heading ("COMPARE");
-    auto ab = col.removeFromTop (24);
-    storeA.setBounds (ab.removeFromLeft (ab.getWidth() / 2 - 3)); ab.removeFromLeft (6); loadA.setBounds (ab);
-    col.removeFromTop (6);
-    auto bb = col.removeFromTop (24);
-    storeB.setBounds (bb.removeFromLeft (bb.getWidth() / 2 - 3)); bb.removeFromLeft (6); loadB.setBounds (bb);
-    col.removeFromTop (6);
-    toAll.setBounds (col.removeFromTop (24));
-    col.removeFromTop (12);
-    heading ("TONES");
-    browseBtn.setBounds (col.removeFromTop (28)); col.removeFromTop (6);
-    myTonesBtn.setBounds (col.removeFromTop (24));
-
     // RE-AMP strip along the bottom
     auto strip = r.removeFromBottom (40).reduced (12, 6);
     reampStrip = strip;
@@ -973,18 +1045,29 @@ void AmpPanel::resized()
     withPlugins.setBounds (strip.removeFromLeft (100)); strip.removeFromLeft (8);
     reampInfo.setBounds (strip);
 
-    // AMP RACK | AMP FORGE
+    // the top bar: the preset, comparing, sharing | undo, tones, AMP RACK | AMP FORGE
     auto area = r.reduced (12, 10);
-    auto top = area.removeFromTop (26);
-    forgeView.setBounds (top.removeFromRight (104));
-    rackView.setBounds (top.removeFromRight (96));
-    top.removeFromRight (14);
-    redoBtn.setBounds (top.removeFromRight (58).reduced (0, 1));
-    top.removeFromRight (4);
-    undoBtn.setBounds (top.removeFromRight (58).reduced (0, 1));
-    top.removeFromRight (14);
-    forgeHint.setBounds (top);
+    auto top = area.removeFromTop (28);
+    auto place = [&top] (juce::Component& c, int w, bool right = false, int gapAfter = 6)
+    {
+        c.setBounds (right ? top.removeFromRight (w) : top.removeFromLeft (w));
+        if (right) top.removeFromRight (gapAfter); else top.removeFromLeft (gapAfter);
+    };
+    place (forgeView, 98, true, 0);
+    place (rackView, 90, true, 14);
+    place (myTonesBtn, 84, true);
+    place (browseBtn, 84, true, 14);
+    place (redoBtn, 52, true, 4);
+    place (undoBtn, 52, true, 14);
+    place (presets, juce::jlimit (110, 180, top.getWidth() - 380));
+    place (savePresetBtn, 52);
+    place (reloadBtn, 78, false, 14);
+    place (loadA, 30, false, 4);
+    place (loadB, 30, false, 4);
+    place (storeBtn, 58, false, 14);
+    place (toAll, juce::jmin (96, juce::jmax (0, top.getWidth())));
     area.removeFromTop (8);
+    if (forge) { forgeHint.setBounds (area.removeFromTop (18)); area.removeFromTop (4); }
     if (customNote.isVisible())   // a Forge chain, in the AMP RACK view
     {
         auto box = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 640), 120);
