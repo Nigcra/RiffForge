@@ -3246,6 +3246,22 @@ int main (int argc, char** argv)
                        + ", latency " + juce::String (oneLat) + ")");
                 auto twoOff = two; twoOff.amp2.on = false;
                 CHECK (impulseDelay (twoOff).second == oneLat, "forge: a second amp switched off adds no delay");
+
+                // duplicating: a pedal right after itself, the amp and cab as the second ones (with their settings)
+                RackSettings du; du.pedals = { pedal ("fuzz", 7) }; du.amp.on = true; du.amp.model = "lead"; du.amp.gain = 8;
+                const auto pCopy = du.duplicateBlock ("p0");
+                const auto aCopy = du.duplicateBlock ("amp");
+                CHECK (pCopy == "p1" && du.pedals.size() == 2 && du.pedals[1] == du.pedals[0] && aCopy == "amp2" && du.amp2.model == "lead" && du.amp2.gain == 8
+                       && join (du.chain()) == "gate comp p0 p1 amp amp2 cab chorus delay reverb" && ! du.canDuplicate ("amp") && ! du.canDuplicate ("gate")
+                       && du.duplicateBlock ("reverb").isEmpty(),
+                       "forge: Duplicate copies a pedal right after it, and the amp as the second amp (" + join (du.chain()) + ")");
+                // the factory presets that show AMP FORGE off
+                const RackSettings* loopBoost = nullptr; const RackSettings* stack = nullptr;
+                for (auto& [name, rs] : factoryPresets()) { if (name == "Loop Boost") loopBoost = &rs; if (name == "Amp Stack") stack = &rs; }
+                CHECK (loopBoost != nullptr && stack != nullptr && factoryPresets().back().first == "DI (No Amp)"
+                       && loopBoost->chain().indexOf ("p1") > loopBoost->chain().indexOf ("amp") && ! loopBoost->isStandard()
+                       && stack->chain().contains ("amp2") && stack->chain().indexOf ("reverb") < stack->chain().indexOf ("delay"),
+                       "forge: factory presets Loop Boost (a boost after the amp) and Amp Stack (two amps, reverb into delay)");
             }
 
             // a pedal that plays a capture: the rack's latency grows by the capture's resampling at 44.1 kHz,
@@ -4802,6 +4818,35 @@ int main (int argc, char** argv)
         DrumPart picked = d;
         DrumPatterns::get().find ("rf:metal")->applyTo (picked, 4);
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
+    }
+
+    // 2.4.3: undo for tone edits (AMP RACK and AMP FORGE)
+    {
+        AudioEngine eng;
+        juce::ApplicationProperties props;
+        juce::PropertiesFile::Options o; o.applicationName = "rf_tone_undo"; o.filenameSuffix = ".settings";
+        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_tone_undo").getFullPathName();
+        props.setStorageParameters (o);
+        AppState st (eng, props);
+        st.project = Project::createDefault();
+        st.selRiff = st.project.riffs[0].id;
+        auto& R = st.riff().rack;
+        st.toneSeen();
+        const float gain0 = R.amp.gain;
+        for (int k = 1; k <= 5; ++k) { R.amp.gain = gain0 + (float) k * 0.5f; st.toneChanged ("Amp gain"); }   // one knob turned: one step
+        R.delay.on = true; st.toneChanged ("Delay on");
+        R.moveBlock ("reverb", R.chain().indexOf ("chorus")); st.toneChanged ("Moved Reverb");
+        CHECK (st.toneUndo.size() == 3, "tone undo: turning one knob is one step (" + juce::String ((int) st.toneUndo.size()) + " steps)");
+        const auto w1 = st.undoTone();
+        const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
+        const auto w2 = st.undoTone();
+        const auto w3 = st.undoTone();
+        CHECK (w1 == "Moved Reverb" && orderBack && w2 == "Delay on" && ! st.riff().rack.delay.on && w3 == "Amp gain" && st.riff().rack.amp.gain == gain0 && st.undoTone().isEmpty(),
+               "tone undo: each edit undone in turn, back to how it was");
+        const auto r1 = st.undoTone (true);
+        CHECK (r1 == "Amp gain" && st.riff().rack.amp.gain == gain0 + 2.5f && st.toneRedo.size() == 2, "tone undo: and redone");
+        st.riff().rack.cab.on = ! st.riff().rack.cab.on; st.toneChanged ("Cab on");
+        CHECK (st.toneRedo.empty(), "tone undo: a new edit clears what could be redone");
     }
 
     // 2.3.3: COMP TAKES with the keyboard: arrows move, Shift stretches, up/down and 1-9 pick the take

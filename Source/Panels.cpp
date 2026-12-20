@@ -84,6 +84,8 @@ struct Unit : juce::Component
             g.setColour (amp ? Theme::ampTitle : Theme::muted);
             g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
             g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
+            g.setColour ((amp ? Theme::ampBorder : Theme::line2).withAlpha (0.6f));
+            g.fillRect (juce::Rectangle<float> (12, 29, r.getWidth() - 24, 1));   // under the title
             if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> ((float) getWidth() - 88, 8, 34, 14));
             if (! led.getToggleState()) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (r.withTrimmedTop (28), 12); }
             return;
@@ -104,6 +106,9 @@ struct Unit : juce::Component
         for (auto p : { juce::Point<float> (r.getX() + 9, r.getY() + 9), juce::Point<float> (r.getRight() - 9, r.getY() + 9),
                         juce::Point<float> (r.getX() + 9, r.getBottom() - 9), juce::Point<float> (r.getRight() - 9, r.getBottom() - 9) })
             Skin::screw (g, p, 3.5f, p.x * 0.1f);
+        // the title strip: a touch darker, with a fine line under it
+        g.setColour (juce::Colours::black.withAlpha (0.22f)); g.fillRoundedRectangle (r.withHeight (28).reduced (3, 3), 4);
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (r.getX() + 6, r.getY() + 28, r.getWidth() - 12, 1));
         g.setColour (juce::Colour (0xfff4efe2));
         g.setFont (juce::FontOptions (amp ? 15.0f : 13.0f, juce::Font::bold).withKerningFactor (0.08f));
         g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
@@ -120,7 +125,8 @@ struct Unit : juce::Component
         led.setBounds (getWidth() - 46, 7, 26, 16);
         for (int i = 0; i < header.size(); ++i)
             header[i]->setBounds (getWidth() - (led.isVisible() ? 52 : 22) - (header.size() - i) * 26, 6, 24, 18);
-        int x = 14;
+        // the controls, centred when the unit's wider than they need (the AMP RACK fills its rows)
+        int x = juce::jmax (14, (getWidth() - (preferredWidth() - 22)) / 2 - 3);
         for (int i = 0; i < kids.size(); ++i)
         {
             if (combos[(size_t) i] > 0) { kids[i]->setBounds (x, 46, combos[(size_t) i], 24); x += combos[(size_t) i] + 8; }
@@ -164,6 +170,7 @@ void AmpPanel::addToneFile (bool cab, int pedal, bool second)
         if (cab) { C.on = true; C.source = "ir"; C.ir = id; C.irName = info->name; }
         else if (pedal >= 0 && pedal < (int) R.pedals.size()) { auto& Pd = R.pedals[(size_t) pedal]; Pd.on = true; Pd.source = "nam"; Pd.nam = id; Pd.namName = info->name; }
         else { A.on = true; A.source = "nam"; A.nam = id; A.namName = info->name; }
+        safe->st.toneChanged ("Tone " + info->name);
         safe->st.engine.rackChanged();
         safe->st.changed (R_AMP, false);
         safe->st.say ("Now playing through " + info->name);
@@ -222,7 +229,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     auto load = [this] (const RackSettings& r, const juce::String& what)
     {
         previous = st.riff().rack;
-        st.riff().rack = r; st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
+        st.riff().rack = r; st.toneChanged ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
     };
     reloadBtn.onClick = [this, load] { load (previous, "previous settings"); };
     storeA.onClick = [this] { slotA = st.riff().rack; hasA = true; st.say ("Stored tone in A"); };
@@ -236,7 +243,12 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     chainView = std::make_unique<ForgeChain> (st);
     addChildComponent (*chainView);
     chainView->onSelect = [this] (const juce::String& id) { forgeSel = id; resized(); repaint(); };
-    chainView->onEdited = [this] { st.engine.rackChanged(); st.changed (R_AMP, false); };
+    chainView->onEdited = [this] (const juce::String& what)
+    {
+        st.engine.rackChanged();
+        st.changed (R_AMP, false);
+        st.toast (what, "Undo", [sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->undoTone (false); });
+    };
     chainView->onSound = [this] { st.engine.rackChanged(); st.changed (0, false); rebuild(); };
     for (auto* b : { &rackView, &forgeView })
     {
@@ -256,7 +268,9 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
         l->setColour (juce::Label::textColourId, Theme::muted);
         l->setFont (juce::FontOptions (12.0f));
     }
-    forgeHint.setText ("Click a block for its knobs. Drag to move it, down to take it out. + adds one.", juce::dontSendNotification);
+    forgeHint.setText ("Click a block for its knobs. Drag to move it, down to take it out, + to add one.", juce::dontSendNotification);
+    forgeHint.setTooltip ("Keys, once a block's clicked: Left / Right move it, Space switches it on or off, Delete takes it out, Ctrl/Cmd+D duplicates it. "
+                          "Right-click a block for more. Ctrl/Cmd+Z undoes.");
     customNote.setJustificationType (juce::Justification::centred);
     customNote.setFont (juce::FontOptions (13.5f));
     addChildComponent (openForge);
@@ -272,6 +286,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
         R.removeBlock ("cab2");
         while ((int) R.pedals.size() > RackSettings::kRackPedals) R.removePedal ((int) R.pedals.size() - 1);
         R.order.clear();
+        st.toneChanged ("Back to the standard order");
         st.engine.rackChanged();
         st.changed (R_AMP, false);
         st.toast ("The tone's blocks are back in the standard order", "Undo", [s = &st, riffId = st.selRiff, before]
@@ -279,8 +294,37 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
             if (auto* r = s->project.findRiff (riffId)) { r->rack = before; s->engine.rackChanged(); s->changed (R_AMP, false); }
         });
     };
+    for (auto* b : { &undoBtn, &redoBtn }) { addAndMakeVisible (b); small (*b); }
+    undoBtn.setTooltip ("Undo the last tone edit (Ctrl/Cmd+Z)");
+    redoBtn.setTooltip ("Redo it (Shift+Ctrl/Cmd+Z)");
+    undoBtn.onClick = [this] { undoTone (false); };
+    redoBtn.onClick = [this] { undoTone (true); };
     forge = st.props.getUserSettings()->getValue ("ampView") == "forge";
     rebuild();
+}
+
+void AmpPanel::updateUndo()
+{
+    undoBtn.setEnabled (! st.toneUndo.empty());
+    redoBtn.setEnabled (! st.toneRedo.empty());
+    undoBtn.setTooltip (st.toneUndo.empty() ? juce::String ("No tone edits to undo") : "Undo: " + st.toneUndo.back().what + " (Ctrl/Cmd+Z)");
+    redoBtn.setTooltip (st.toneRedo.empty() ? juce::String ("Nothing to redo") : "Redo: " + st.toneRedo.back().what + " (Shift+Ctrl/Cmd+Z)");
+}
+
+bool AmpPanel::keyPressed (const juce::KeyPress& k)
+{
+    if (! k.getModifiers().isCommandDown()) return false;
+    const int c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
+    if (c == 'Z') { undoTone (k.getModifiers().isShiftDown()); return true; }
+    if (c == 'Y') { undoTone (true); return true; }
+    return false;
+}
+
+void AmpPanel::undoTone (bool redo)
+{
+    const auto what = st.undoTone (redo);
+    st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+    updateUndo();
 }
 
 void AmpPanel::setForge (bool on)
@@ -304,6 +348,7 @@ void AmpPanel::applyPreset (int id)
         st.riff().rack = RackSettings::fromVar (props.getValueAt (k));
     }
     const auto name = presets.getText();
+    st.toneChanged ("Preset " + name);
     st.engine.rackChanged();
     st.changed (R_AMP, false);
     st.say ("Loaded \"" + name + "\"");
@@ -342,6 +387,8 @@ void AmpPanel::rebuild()
     }
 
     units.clear();
+    st.toneSeen();   // (the tone as it is now: the next edit's "before")
+    updateUndo();
     auto& R = st.riff().rack;
     // AMP RACK or AMP FORGE (2.4.3). The AMP RACK shows the standard order only: a chain arranged in
     // AMP FORGE gets a note instead, with the way to it (or back to the standard order).
@@ -367,25 +414,40 @@ void AmpPanel::rebuild()
         if (R.chain().contains ("amp2")) why.add ("a second amp");
         if (R.chain().contains ("cab2")) why.add ("a second cab");
         if ((int) R.pedals.size() > RackSettings::kRackPedals) why.add (juce::String ((int) R.pedals.size()) + " pedals");
-        if (why.isEmpty()) why.add ("its blocks in an order of its own");
+        if (why.isEmpty())
+        {
+            // only re-ordered: say what plays out of its usual place ("Chorus after Delay")
+            const auto c = R.chain();
+            const auto stdOrder = RackSettings::standardChain ((int) R.pedals.size());
+            auto sorted = c;
+            std::stable_sort (sorted.begin(), sorted.end(), [&] (const juce::String& a, const juce::String& b) { return stdOrder.indexOf (a) < stdOrder.indexOf (b); });
+            auto name = [&R] (const juce::String& id) { return RackSettings::isPedal (id) ? ForgeChain::lookFor (R, id).title : ForgeChain::kindLabel (id); };
+            for (int i = 0; i < c.size(); ++i)
+                if (c[i] != sorted[i]) { why.add (name (sorted[i]) + " after " + name (c[i])); break; }   // ("Boost after Amp")
+            if (why.isEmpty()) why.add ("its blocks in an order of its own");
+        }
         customNote.setText ("This riff's tone was built in AMP FORGE, with " + (why.size() > 1 ? why.joinIntoString (", ", 0, why.size() - 1) + " and " + why[why.size() - 1] : why[0]) + ".\nThe AMP RACK only shows the standard order, so edit it in AMP FORGE.",
                             juce::dontSendNotification);
         resized();
         return;
     }
-    auto push = [this] { st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); };
+    // every edit goes on the tone's undo list (what: how Undo names it; the same edit in a row is one step)
+    auto push = [this] (const juce::String& what = "Tone change") { st.toneChanged (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); updateUndo(); };
+    // each unit is a block of the chain (its id, for AMP FORGE: it shows the clicked block's only)
+    juce::String unitId;
+    auto blockName = [] (const juce::String& id) { return RackSettings::isPedal (id) ? "Pedal " + juce::String (id.getTrailingIntValue() + 1) : ForgeChain::kindLabel (id); };
     auto knob = [&] (const char* name, float& ref, double mn, double mx, double step, double def, std::function<juce::String (double)> fmt = {}, Knob::Style ks = Knob::red)
     {
         auto* k = new Knob (name, mn, mx, step, def, fmt, ks);
         k->setValue (ref);
-        k->onChange = [&ref, push] (double v) { ref = (float) v; push(); };
+        const auto what = blockName (unitId) + " " + juce::String (name).toLowerCase();
+        k->onChange = [&ref, push, what] (double v) { ref = (float) v; push (what); };
         return k;
     };
-    // each unit is a block of the chain (its id, for AMP FORGE: it shows the clicked block's only)
-    juce::String unitId;
     auto unit = [&] (const juce::String& t, bool& on, bool amp = false)
     {
-        auto* u = new Unit (t, on, [&on, push] (bool b) { on = b; push(); }, amp);
+        const auto what = blockName (unitId);
+        auto* u = new Unit (t, on, [&on, push, what] (bool b) { on = b; push (what + (b ? " on" : " off")); }, amp);
         u->getProperties().set ("block", unitId);
         units.add (u);
         rack.addAndMakeVisible (u);
@@ -450,6 +512,9 @@ void AmpPanel::rebuild()
                        [pi] (RackSettings& rs) { rs.swapPedals (pi, pi + 1); });
             headerBtn (juce::String (juce::CharPointer_UTF8 ("\xc3\x97")), "Take this pedal out", true,
                        [pi] (RackSettings& rs) { rs.removePedal (pi); });
+            if (pi == (int) R.pedals.size() - 1 && (int) R.pedals.size() < RackSettings::kRackPedals)
+                headerBtn ("+", "Add a pedal after this one (up to " + juce::String (RackSettings::kRackPedals) + "; eight, anywhere in the chain, in AMP FORGE)", true,
+                           [] (RackSettings& rs) { if ((int) rs.pedals.size() < RackSettings::kRackPedals) rs.pedals.push_back ({}); });
         }
 
         auto* pick = new juce::ComboBox();
@@ -497,7 +562,7 @@ void AmpPanel::rebuild()
         u->add (knob ("Tone", P.tone, 0, 10, 0.1, 5));
         u->add (knob ("Level", P.level, 0, 10, 0.1, 5));
     }
-    if (! forge && (int) R.pedals.size() < RackSettings::kRackPedals)
+    if (! forge && R.pedals.empty())   // (with pedals, the last one's + adds another)
     {
         static bool always = true;   // (no switch on this one)
         unitId = "add-pedal";
@@ -643,9 +708,38 @@ void AmpPanel::rebuild()
     resized();
 }
 
+void AmpPanel::RackCanvas::paint (juce::Graphics& g)
+{
+    for (auto& l : labels)
+    {
+        g.setColour (Theme::accent.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.16f));
+        const int tw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.16f), l.text) + 10;
+        g.drawText (l.text, l.area.withWidth (tw), juce::Justification::centredLeft);
+        g.setColour (Theme::text.withAlpha (0.12f));
+        g.fillRect (l.area.getX() + tw, l.area.getCentreY(), juce::jmax (0, l.area.getWidth() - tw), 1);
+    }
+    // the guitar's way through: a chevron between one unit and the next
+    g.setColour (Theme::text.withAlpha (0.35f));
+    for (auto p : arrows)
+    {
+        juce::Path a;
+        a.startNewSubPath ((float) p.x - 2.5f, (float) p.y - 5);
+        a.lineTo ((float) p.x + 2.5f, (float) p.y);
+        a.lineTo ((float) p.x - 2.5f, (float) p.y + 5);
+        g.strokePath (a, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+
 void AmpPanel::paint (juce::Graphics& g)
 {
     paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "AMP RACK PRESETS");
+    for (auto& [area, text] : columnHeadings)
+    {
+        g.setColour (Theme::modern() ? Theme::muted : Theme::ink.withAlpha (0.7f));
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.14f));
+        g.drawText (text, area, juce::Justification::centredLeft);
+    }
     if (! reampStrip.isEmpty())
     {
         g.setColour (Theme::text.withAlpha (0.08f));
@@ -772,22 +866,100 @@ void AmpPanel::printTone()
     });
 }
 
+// The AMP RACK view: the units in signal-flow sections, each section kept on one row when it fits,
+// every row filled edge to edge, a label over each section and a chevron between units.
+void AmpPanel::layoutRack()
+{
+    const int avail = juce::jmax (200, view.getWidth() - view.getScrollBarThickness() - 4);
+    constexpr int gap = 14, unitH = 124, labelH = 16, rowGap = 6;
+    static const char* names[] = { "INPUT", "PEDALS", "AMP & CAB", "EFFECTS" };
+    auto groupOf = [] (const juce::String& id)
+    {
+        if (id == "gate" || id == "comp") return 0;
+        if (RackSettings::isPedal (id) || id == "add-pedal") return 1;
+        if (id == "amp" || id == "cab" || id == "amp2" || id == "cab2") return 2;
+        return 3;
+    };
+    struct Item { Unit* u; int group; int w; };
+    std::vector<std::vector<Item>> rows (1);
+    int x = 0;
+    for (int g = 0; g < 4; ++g)
+    {
+        std::vector<Item> items;
+        for (auto* c : units)
+        {
+            auto* u = static_cast<Unit*> (c);
+            u->setVisible (true);
+            if (groupOf (u->getProperties()["block"].toString()) == g) items.push_back ({ u, g, u->preferredWidth() });
+        }
+        if (items.empty()) continue;
+        for (auto& it : items)   // (one after another, a new row when the next won't fit)
+        {
+            if (x > 0 && x + it.w > avail) { rows.push_back ({}); x = 0; }
+            rows.back().push_back (it);
+            x += it.w + gap;
+        }
+    }
+    rack.labels.clear(); rack.arrows.clear();
+    int y = 0;
+    for (auto& row : rows)
+    {
+        if (row.empty()) continue;
+        int used = -gap;
+        for (auto& it : row) used += it.w + gap;
+        // spread the room left over the row (each unit grows by at most a third; the last row only a little)
+        const int extra = &row == &rows.back() ? juce::jmin (avail - used, used / 6) : avail - used;
+        int rx = 0;
+        for (size_t i = 0; i < row.size(); ++i)
+        {
+            auto& it = row[i];
+            const int grow = juce::jmin (it.w / 3, (int) std::lround ((double) extra * it.w / juce::jmax (1, used)));
+            it.u->setBounds (rx, y + labelH, it.w + grow, unitH);
+            if (i == 0 || row[i - 1].group != it.group)
+            {
+                int span = 0;
+                for (size_t j = i; j < row.size() && row[j].group == it.group; ++j) span += row[j].w + gap;
+                rack.labels.push_back ({ { rx, y, span, labelH - 4 }, names[it.group] });
+            }
+            if (i > 0) rack.arrows.push_back ({ rx - gap / 2, y + labelH + unitH / 2 });
+            rx += it.w + grow + gap;
+        }
+        // the labels follow the grown units
+        for (auto& l : rack.labels)
+            if (l.area.getY() == y)
+            {
+                int right = l.area.getX();
+                for (auto& it : row) if (it.u->getX() >= l.area.getX() && l.text == names[it.group]) right = juce::jmax (right, it.u->getRight());
+                l.area.setRight (right);
+            }
+        y += labelH + unitH + rowGap;
+    }
+    rack.setSize (avail, juce::jmax (y, 100));
+    rack.repaint();
+}
+
 void AmpPanel::resized()
 {
     auto r = getLocalBounds();
     auto col = r.removeFromLeft (150).reduced (12, 0);
-    col.removeFromTop (40);
-    presets.setBounds (col.removeFromTop (24)); col.removeFromTop (8);
-    savePresetBtn.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    reloadBtn.setBounds (col.removeFromTop (24)); col.removeFromTop (16);
+    col.removeFromTop (38);
+    // grouped, each with a small heading: the preset, comparing tones, sharing it, finding tones
+    columnHeadings.clear();
+    auto heading = [&] (const juce::String& t) { columnHeadings.push_back ({ col.removeFromTop (16).translated (150 - 150, 0), t }); };
+    presets.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
+    auto sr = col.removeFromTop (24);
+    savePresetBtn.setBounds (sr.removeFromLeft (sr.getWidth() / 2 - 3)); sr.removeFromLeft (6); reloadBtn.setBounds (sr);
+    col.removeFromTop (12);
+    heading ("COMPARE");
     auto ab = col.removeFromTop (24);
     storeA.setBounds (ab.removeFromLeft (ab.getWidth() / 2 - 3)); ab.removeFromLeft (6); loadA.setBounds (ab);
     col.removeFromTop (6);
     auto bb = col.removeFromTop (24);
     storeB.setBounds (bb.removeFromLeft (bb.getWidth() / 2 - 3)); bb.removeFromLeft (6); loadB.setBounds (bb);
-    col.removeFromTop (16);
+    col.removeFromTop (6);
     toAll.setBounds (col.removeFromTop (24));
-    col.removeFromTop (22);
+    col.removeFromTop (12);
+    heading ("TONES");
     browseBtn.setBounds (col.removeFromTop (28)); col.removeFromTop (6);
     myTonesBtn.setBounds (col.removeFromTop (24));
 
@@ -806,6 +978,10 @@ void AmpPanel::resized()
     auto top = area.removeFromTop (26);
     forgeView.setBounds (top.removeFromRight (104));
     rackView.setBounds (top.removeFromRight (96));
+    top.removeFromRight (14);
+    redoBtn.setBounds (top.removeFromRight (58).reduced (0, 1));
+    top.removeFromRight (4);
+    undoBtn.setBounds (top.removeFromRight (58).reduced (0, 1));
     top.removeFromRight (14);
     forgeHint.setBounds (top);
     area.removeFromTop (8);
@@ -833,22 +1009,12 @@ void AmpPanel::resized()
             unit->setVisible (shown);
             if (shown) unit->setBounds (juce::jmax (0, (avail - unit->preferredWidth()) / 2), 0, unit->preferredWidth(), 130);
         }
+        rack.labels.clear(); rack.arrows.clear();
         rack.setSize (juce::jmax (avail, 100), 134);
         return;
     }
     view.setBounds (area);
-    const int avail = view.getWidth() - view.getScrollBarThickness() - 4;
-    int x = 0, y = 0;
-    for (auto* u : units)
-    {
-        auto* unit = static_cast<Unit*> (u);
-        unit->setVisible (true);
-        const int w = unit->preferredWidth();
-        if (x > 0 && x + w > avail) { x = 0; y += 140; }
-        unit->setBounds (x, y, w, 130);
-        x += w + 10;
-    }
-    rack.setSize (juce::jmax (avail, 100), y + 134);
+    layoutRack();
 }
 
 // ================================================================ PluginPanel

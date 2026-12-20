@@ -642,6 +642,7 @@ public:
             window->main->setAmpForgeForTesting (true, "amp");
             st.changed (R_ALL);
         }
+        if (tab == 2 && ! forgeForScreenshots) window->main->setAmpForgeForTesting (false, "amp");
         if (tab == 2 && toneExampleForScreenshots)
             if (auto nams = ToneLibrary::get().list ("nam"); ! nams.empty()) window->main->useTone (nams.front(), "amp");
         window->main->showTab (names[tab]);

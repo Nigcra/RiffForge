@@ -67,6 +67,10 @@ struct RackSettings
     // Returns the new block's id, or {} if it's already there (or eight pedals are).
     juce::String addBlock (const juce::String& kind, int atIndex, const PedalSettings& pedal = {});
     juce::StringArray addable() const;                       // kinds addBlock would take now
+    // A copy of the block, with its settings, right after it: a pedal (up to eight), or the amp or cab as the
+    // second amp or cab. Returns the copy's id, or {} if it can't be copied.
+    juce::String duplicateBlock (const juce::String& id);
+    bool canDuplicate (const juce::String& id) const;
     // The AMP RACK's pedal edits, keeping `order` in step
     void removePedal (int index);
     void swapPedals (int a, int b);

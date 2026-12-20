@@ -49,6 +49,7 @@ void grille (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour cloth)
 ForgeChain::ForgeChain (AppState& s) : st (s)
 {
     setRepaintsOnMouseActivity (false);
+    setWantsKeyboardFocus (true);
     startTimerHz (30);
 }
 
@@ -438,6 +439,7 @@ void ForgeChain::mouseDown (const juce::MouseEvent& e)
         const bool on = rack().isOn (id);
         m.addItem (1, on ? "Switch off" : "Switch on");
         m.addItem (2, "Take it out");
+        m.addItem (5, "Duplicate", rack().canDuplicate (id));
         m.addSeparator();
         m.addItem (3, "Add a block before it...");
         m.addItem (4, "Add a block after it...");
@@ -446,18 +448,16 @@ void ForgeChain::mouseDown (const juce::MouseEvent& e)
                          {
                              if (sp == nullptr) return;
                              auto& R = sp->rack();
-                             if (r == 1) { if (auto* f = R.onFlag (id)) { *f = ! *f; if (sp->onSound) sp->onSound(); sp->repaint(); } }
-                             else if (r == 2) { R.removeBlock (id); sp->edited(); }
+                             if (r == 1) sp->toggle (id);
+                             else if (r == 2) { const auto n = sp->nameOf (id); R.removeBlock (id); sp->edited ({}, "Took out " + n); }
+                             else if (r == 5) sp->duplicate (id);
                              else if (r == 3 || r == 4) sp->showAddMenu (i + (r == 4 ? 1 : 0), where);
                          });
         return;
     }
-    if (powerButton (i).contains (e.position))
-    {
-        if (auto* f = rack().onFlag (id)) { *f = ! *f; if (onSound) onSound(); repaint(); }
-        return;
-    }
-    if ((i == hover || id == selected) && removeButton (i).contains (e.position)) { rack().removeBlock (id); edited(); return; }
+    grabKeyboardFocus();
+    if (powerButton (i).contains (e.position)) { toggle (id); return; }
+    if ((i == hover || id == selected) && removeButton (i).contains (e.position)) { const auto n = nameOf (id); rack().removeBlock (id); edited ({}, "Took out " + n); return; }
     pressed = i;
     dragFrom = dragAt = e.position;
     selected = id;
@@ -484,7 +484,7 @@ void ForgeChain::mouseUp (const juce::MouseEvent& e)
     const auto id = ids[pressed];
     dragging = false;
     pressed = -1;
-    if (dropToRemove) { rack().removeBlock (id); edited(); return; }
+    if (dropToRemove) { const auto n = nameOf (id); rack().removeBlock (id); edited ({}, "Took out " + n); return; }
     int to = 0;
     for (int i = 0; i < ids.size(); ++i) if (cards[(size_t) i].getCentreX() < e.position.x) to = i + 1;
     const int from = ids.indexOf (id);
@@ -495,7 +495,7 @@ void ForgeChain::mouseUp (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    edited (rack().chain()[to - (from < to ? 1 : 0)]);   // (pedals are renumbered as they move)
+    edited (rack().chain()[to - (from < to ? 1 : 0)], "Moved " + nameOf (rack().chain()[to - (from < to ? 1 : 0)]));   // (pedals are renumbered as they move)
 }
 
 void ForgeChain::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
@@ -528,17 +528,72 @@ void ForgeChain::showAddMenu (int atIndex, juce::Point<int> where)
                              if (kind == "cab2") R.cab2 = CabBlock();
                              id = R.addBlock (kind, atIndex);
                          }
-                         if (id.isNotEmpty()) sp->edited (id);
+                         if (id.isNotEmpty()) sp->edited (id, "Added " + sp->nameOf (id));
                      });
 }
 
-void ForgeChain::edited (const juce::String& select)
+juce::String ForgeChain::nameOf (const juce::String& id)
 {
+    if (RackSettings::isPedal (id)) return lookFor (rack(), id).title;
+    return kindLabel (id);
+}
+
+void ForgeChain::toggle (const juce::String& id)
+{
+    auto* f = rack().onFlag (id);
+    if (f == nullptr) return;
+    *f = ! *f;
+    st.toneChanged (nameOf (id) + (*f ? " on" : " off"));
+    if (onSound) onSound();
+    repaint();
+}
+
+void ForgeChain::duplicate (const juce::String& id)
+{
+    const auto n = nameOf (id);
+    const auto copy = rack().duplicateBlock (id);
+    if (copy.isEmpty())
+    {
+        st.say (RackSettings::isPedal (id) ? juce::String ("The chain has eight pedals already") : "There's a second " + kindLabel (id).toLowerCase() + " already");
+        return;
+    }
+    edited (copy, "Duplicated " + n);
+}
+
+void ForgeChain::moveBy (const juce::String& id, int step)
+{
+    const auto c = rack().chain();
+    const int from = c.indexOf (id);
+    if (from < 0) return;
+    const int to = step > 0 ? from + 2 : from - 1;   // (moveBlock: before the block at that place)
+    if (to < 0 || to > c.size()) return;
+    if (! rack().moveBlock (id, to))
+    {
+        st.say ("Chorus, delay and reverb stay at the end of the chain");
+        return;
+    }
+    edited (rack().chain()[from + (step > 0 ? 1 : -1)], "Moved " + nameOf (rack().chain()[from + (step > 0 ? 1 : -1)]));
+}
+
+bool ForgeChain::keyPressed (const juce::KeyPress& k)
+{
+    if (selected.isEmpty() || ! rack().chain().contains (selected)) return false;
+    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { const auto n = nameOf (selected); rack().removeBlock (selected); edited ({}, "Took out " + n); return true; }
+    if (k == juce::KeyPress::leftKey && ! k.getModifiers().isAnyModifierKeyDown()) { moveBy (selected, -1); return true; }
+    if (k == juce::KeyPress::rightKey && ! k.getModifiers().isAnyModifierKeyDown()) { moveBy (selected, 1); return true; }
+    if (k == juce::KeyPress::spaceKey) { toggle (selected); return true; }
+    if (k.getModifiers().isCommandDown() && juce::CharacterFunctions::toLowerCase (k.getKeyCode()) == 'd') { duplicate (selected); return true; }
+    return false;
+}
+
+void ForgeChain::edited (const juce::String& select, const juce::String& what)
+{
+    st.toneChanged (what);
     const auto chainNow = rack().chain();
     if (select.isNotEmpty()) selected = select;
     if (! chainNow.contains (selected)) selected = chainNow.isEmpty() ? juce::String() : chainNow[0];
     layoutCards();
     repaint();
-    if (onEdited) onEdited();
+    if (onEdited) onEdited (what);
     if (onSelect) onSelect (selected);
 }

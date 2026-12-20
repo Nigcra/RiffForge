@@ -1951,11 +1951,18 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     const auto mods = k.getModifiers();
     if (mods.isCommandDown())
     {
-        const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() ? k.getTextCharacter() : (juce::juce_wchar) k.getKeyCode());
+        const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter() >= 32 ? k.getTextCharacter() : (juce::juce_wchar) k.getKeyCode());
         if (c == 's') { cmdSave (mods.isShiftDown()); return true; }
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
+        if ((c == 'z' || c == 'y') && currentTab == 3)   // the AMP RACK tab: undo / redo tone edits
+        {
+            const bool redo = c == 'y' || mods.isShiftDown();
+            const auto what = st.undoTone (redo);
+            st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+            return true;
+        }
         return false;
     }
     if (k == juce::KeyPress::spaceKey)
@@ -2101,6 +2108,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
             for (int i = 0; i < c.size(); ++i) if (RackSettings::isPedal (c[i]) && c[i] != "p" + juce::String ((int) R.pedals.size() - 1)) last = i;
             if (last >= 0) R.moveBlock ("p" + juce::String ((int) R.pedals.size() - 1), last + 1);
         }
+        st.toneChanged ("Pedal " + t.name);
         engine.rackChanged();
         st.changed (R_AMP, false);
         st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
@@ -2108,6 +2116,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     }
     if (slot == "cab") { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = t.id; R.cab.irName = t.name; }
     else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = t.id; R.amp.namName = t.name; }
+    st.toneChanged ((slot == "cab" ? "Cab " : "Amp ") + t.name);
     engine.rackChanged();
     st.changed (R_AMP, false);
     st.say (t.name + (slot == "cab" ? " is the cab" : " is the amp") + " for " + st.riff().name);

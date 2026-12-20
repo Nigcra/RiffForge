@@ -27,7 +27,7 @@ public:
     ~ForgeChain() override;
 
     std::function<void (const juce::String& id)> onSelect;   // a block was clicked (or added)
-    std::function<void()> onEdited;                            // blocks moved, added or taken out
+    std::function<void (const juce::String& what)> onEdited;  // blocks moved, added or taken out ("Moved Delay")
     std::function<void()> onSound;                             // a block switched on or off
 
     void setSelected (const juce::String& id) { selected = id; repaint(); }
@@ -55,6 +55,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    // Keys, once a block's clicked: Delete takes it out, Left/Right move it, Space switches it, Ctrl/Cmd+D duplicates it
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
     void timerCallback() override;
@@ -63,7 +65,11 @@ private:
     juce::Rectangle<float> powerButton (int i) const;
     juce::Rectangle<float> removeButton (int i) const;
     void showAddMenu (int atIndex, juce::Point<int> where);
-    void edited (const juce::String& select = {});
+    void edited (const juce::String& select, const juce::String& what);   // what: how Undo names it
+    void toggle (const juce::String& id);
+    void duplicate (const juce::String& id);
+    void moveBy (const juce::String& id, int step);
+    juce::String nameOf (const juce::String& id);   // "Overdrive", "Second amp"
     RackSettings& rack();
 
     AppState& st;

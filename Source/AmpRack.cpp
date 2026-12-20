@@ -78,6 +78,22 @@ const std::vector<std::pair<juce::String, RackSettings>>& factoryPresets()
         auto pedal = [] (const char* type, float drive, float tone, float level) { PedalSettings p; p.type = type; p.drive = drive; p.tone = tone; p.level = level; return p; };
         withPedals ("Pushed Crunch", "Classic Rock", { pedal ("overdrive", 3, 6, 7) }, [] (RackSettings& r) { r.amp.gain = 5; });
         withPedals ("Fuzz Lead", "Blues Crunch", { pedal ("boost", 2, 6, 5), pedal ("fuzz", 7, 5, 5) }, [] (RackSettings& r) { r.amp.model = "clean"; r.amp.gain = 4; r.delay.on = true; });
+        // AMP FORGE chains (2.4.3): a boost in the amp's effects loop, and one amp pushing another
+        withPedals ("Loop Boost", "Classic Rock", { pedal ("overdrive", 3, 6, 6) }, [] (RackSettings& r)
+        {
+            r.amp.gain = 5;
+            PedalSettings b; b.type = "boost"; b.drive = 3; b.tone = 5; b.level = 5;   // after the amp: louder, not dirtier (for solos)
+            r.addBlock ("pedal", r.chain().indexOf ("cab"), b);
+            r.delay.on = true; r.delay.type = "tape"; r.delay.sync = "1/8."; r.delay.mix = 2;
+        });
+        withPedals ("Amp Stack", "Soaring Lead", {}, [] (RackSettings& r)
+        {
+            r.amp.model = "clean"; r.amp.gain = 6; r.amp.volume = 7; r.amp.bass = 4; r.amp.treble = 6;   // a clean amp turned up, pushing...
+            r.addBlock ("amp2", r.chain().indexOf ("amp") + 1);
+            r.amp2.model = "lead"; r.amp2.gain = 4; r.amp2.mid = 6; r.amp2.volume = 6;                     // ...a lead amp
+            r.cab.type = "2x12";
+            r.moveBlock ("reverb", r.chain().indexOf ("delay"));   // reverb into the delay: washy echoes
+        });
         return v;
     }();
     return list;
@@ -234,6 +250,26 @@ juce::String RackSettings::addBlock (const juce::String& kind, int atIndex, cons
     setOrder (c);
     // the id it has now (pedals are renumbered in chain order)
     return order[juce::jlimit (0, order.size() - 1, atIndex)];
+}
+
+bool RackSettings::canDuplicate (const juce::String& id) const
+{
+    const auto c = chain();
+    if (! c.contains (id)) return false;
+    if (isPedal (id)) return (int) pedals.size() < PedalSettings::kMax;
+    if (id == "amp") return ! c.contains ("amp2");
+    if (id == "cab") return ! c.contains ("cab2");
+    return false;
+}
+
+juce::String RackSettings::duplicateBlock (const juce::String& id)
+{
+    if (! canDuplicate (id)) return {};
+    const int at = chain().indexOf (id) + 1;
+    if (isPedal (id)) return addBlock ("pedal", at, pedals[(size_t) id.getTrailingIntValue()]);
+    if (id == "amp") { amp2 = amp; return addBlock ("amp2", at); }
+    cab2 = cab;
+    return addBlock ("cab2", at);
 }
 
 void RackSettings::removePedal (int index)
