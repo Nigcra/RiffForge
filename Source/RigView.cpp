@@ -33,6 +33,29 @@ void speaker (juce::Graphics& g, juce::Point<float> c, float rad)
     g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawEllipse (c.x - rad * 0.65f, c.y - rad * 0.65f, rad * 1.3f, rad * 1.3f, 1.0f);
 }
 
+// The flat themes (everything but the OG theme) draw the rig like AMP FORGE's cards: the theme's
+// own panel colour, see-through so glass and frosted panels show through, with thin lines.
+bool flat() { return Theme::modern(); }
+juce::Colour card (float a = 0.75f) { return Theme::panel2.withAlpha (a); }
+
+void flatWeave (juce::Graphics& g, juce::Rectangle<float> r, float corner)
+{
+    g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (r, corner);
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (r.toNearestInt());
+    g.setColour (Theme::text.withAlpha (0.05f));
+    for (float x = r.getX() - r.getHeight(); x < r.getRight(); x += 5.0f) g.drawLine (x, r.getBottom(), x + r.getHeight(), r.getY(), 0.8f);
+    g.setColour (Theme::line); g.drawRoundedRectangle (r.reduced (0.5f), corner, 1);
+}
+
+void flatSpeaker (juce::Graphics& g, juce::Point<float> c, float rad)
+{
+    g.setColour (Theme::panel2.withAlpha (0.55f)); g.fillEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2);
+    g.setColour (Theme::muted.withAlpha (0.45f)); g.drawEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2, 1.2f);
+    g.setColour (Theme::muted.withAlpha (0.25f)); g.drawEllipse (c.x - rad * 0.65f, c.y - rad * 0.65f, rad * 1.3f, rad * 1.3f, 1.0f);
+    g.setColour (Theme::line2.withAlpha (0.8f)); g.fillEllipse (c.x - rad * 0.3f, c.y - rad * 0.3f, rad * 0.6f, rad * 0.6f);
+}
+
 void led (juce::Graphics& g, juce::Point<float> c, float r, bool on, juce::Colour lit)
 {
     if (on) { g.setColour (lit.withAlpha (0.35f)); g.fillEllipse (c.x - r * 2, c.y - r * 2, r * 4, r * 4); }
@@ -128,8 +151,17 @@ void RigPart::paint (juce::Graphics& g)
         juce::Path p; p.addRoundedRectangle (b.reduced (1.5f), 10);
         juce::PathStrokeType st (1.6f); const float dash[] = { 6, 5 };
         st.createDashedStroke (p, p, dash, 2);
-        g.setColour (juce::Colours::black.withAlpha (over ? 0.35f : 0.22f)); g.fillRoundedRectangle (b.reduced (1.5f), 10);
-        g.setColour (juce::Colour (over ? 0xffe4dccd : 0xffb3a993)); g.fillPath (p);
+        if (flat())
+        {
+            g.setColour (card (over ? 0.6f : 0.3f)); g.fillRoundedRectangle (b.reduced (1.5f), 10);
+            g.setColour (over ? Theme::text : Theme::line2); g.fillPath (p);
+            g.setColour (over ? Theme::text : Theme::muted);
+        }
+        else
+        {
+            g.setColour (juce::Colours::black.withAlpha (over ? 0.35f : 0.22f)); g.fillRoundedRectangle (b.reduced (1.5f), 10);
+            g.setColour (juce::Colour (over ? 0xffe4dccd : 0xffb3a993)); g.fillPath (p);
+        }
         g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
         g.drawText ("+", b.withHeight (b.getHeight() * 0.6f), juce::Justification::centredBottom);
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.1f));
@@ -138,7 +170,7 @@ void RigPart::paint (juce::Graphics& g)
     }
     if (kind == Kind::stomp)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (b.translated (0, 4).reduced (2, 0), 10);
+        g.setColour (juce::Colours::black.withAlpha (flat() ? 0.22f : 0.5f)); g.fillRoundedRectangle (b.translated (0, 4).reduced (2, 0), 10);
         g.setGradientFill (juce::ColourGradient (colour.brighter (0.2f), 0, 0, colour.darker (0.45f), b.getRight(), b.getBottom(), false));
         g.fillRoundedRectangle (b.reduced (2, 0).withTrimmedBottom (4), 10);
         g.setColour (juce::Colours::white.withAlpha (0.2f)); g.drawRoundedRectangle (b.reduced (2.5f, 0.5f).withTrimmedBottom (4), 10, 1);
@@ -161,6 +193,30 @@ void RigPart::paint (juce::Graphics& g)
         g.fillEllipse (fs);
         g.setColour (juce::Colour (over ? 0xfff5c518 : 0xff5d5a55)); g.drawEllipse (fs, over ? 2.0f : 1.4f);
         if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (b.reduced (2, 0).withTrimmedBottom (40), 10); }
+        return;
+    }
+    if (kind == Kind::amp && flat())
+    {
+        g.setColour (card()); g.fillRoundedRectangle (b, 12);
+        g.setColour (Theme::line2); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
+        auto panel = b.reduced (12, 10).withTrimmedBottom (30);
+        // the amp's colour as a tint of the theme's panel, with a stripe of it down the left
+        const auto tint = colour.interpolatedWith (Theme::panel2, 0.8f);
+        g.setGradientFill (juce::ColourGradient (tint.withAlpha (0.8f), 0, panel.getY(), tint.withAlpha (0.55f), 0, panel.getBottom(), false));
+        g.fillRoundedRectangle (panel, 8);
+        g.setColour (colour.withAlpha (0.9f)); g.fillRoundedRectangle (panel.withWidth (4).reduced (0, 6), 2);
+        g.setColour (Theme::line2.withAlpha (0.8f)); g.drawRoundedRectangle (panel.reduced (0.5f), 8, 1);
+        auto left = panel.withWidth (200).reduced (14, 0);
+        g.setColour (Theme::text);
+        g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.12f));
+        g.drawText (title.toUpperCase(), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawFittedText (sub, left.withY (panel.getY() + 70).withHeight (30).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
+        if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (left.getRight() - 36, panel.getY() + 14, 34, 14));
+        if (! on) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (panel, 8); }
+        led (g, switchArea().getCentre(), 6.0f, on, Theme::ok);
+        flatWeave (g, juce::Rectangle<float> (b.getX() + 12, b.getBottom() - 34, b.getWidth() - 24, 24), 4);
         return;
     }
     if (kind == Kind::amp)
@@ -188,34 +244,50 @@ void RigPart::paint (juce::Graphics& g)
     }
     if (kind == Kind::cab)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (b.translated (0, 4), 12);
-        g.setColour (juce::Colour (0xff1d1b1b)); g.fillRoundedRectangle (b, 12);
-        g.setColour (juce::Colour (0xff3a3030)); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
+        if (flat())
+        {
+            g.setColour (card()); g.fillRoundedRectangle (b, 12);
+            g.setColour (Theme::line2); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
+        }
+        else
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (b.translated (0, 4), 12);
+            g.setColour (juce::Colour (0xff1d1b1b)); g.fillRoundedRectangle (b, 12);
+            g.setColour (juce::Colour (0xff3a3030)); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
+        }
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
         g.drawText (title.toUpperCase(), juce::Rectangle<float> (14, 8, b.getWidth() - 60, 22), juce::Justification::centredLeft, true);
         led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
         auto front = juce::Rectangle<float> (12, 34, b.getWidth() - 24, b.getHeight() - 76);
-        weave (g, front, juce::Colour (0xff2e2b29));
+        if (flat()) flatWeave (g, front, 6); else weave (g, front, juce::Colour (0xff2e2b29));
         const int cols = speakers >= 2 ? 2 : 1, rows = speakers >= 4 ? 2 : 1;
         const float cw = front.getWidth() / (float) cols, ch = front.getHeight() / (float) rows;
         for (int r = 0; r < rows; ++r)
             for (int c = 0; c < cols; ++c)
-                speaker (g, { front.getX() + cw * ((float) c + 0.5f), front.getY() + ch * ((float) r + 0.5f) }, juce::jmin (cw, ch) * 0.42f);
+                (flat() ? flatSpeaker : speaker) (g, { front.getX() + cw * ((float) c + 0.5f), front.getY() + ch * ((float) r + 0.5f) }, juce::jmin (cw, ch) * 0.42f);
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (b.getWidth() - 84, 12, 34, 14));
-        if (! on) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (front, 4); }
+        if (! on) { g.setColour ((flat() ? Theme::bg : juce::Colours::black).withAlpha (0.45f)); g.fillRoundedRectangle (front, 4); }
         return;
     }
     // a rack unit
-    g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (b.translated (0, 3), 6);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2f3340), 0, 0, juce::Colour (0xff1d2029), 0, b.getBottom(), false));
-    g.fillRoundedRectangle (b, 6);
-    g.setColour (Theme::line2); g.drawRoundedRectangle (b.reduced (0.5f), 6, 1);
-    screwAt (g, 6, 7); screwAt (g, 6, b.getBottom() - 7);
+    if (flat())
+    {
+        g.setColour (card()); g.fillRoundedRectangle (b, 8);
+        g.setColour (Theme::line2); g.drawRoundedRectangle (b.reduced (0.5f), 8, 1);
+    }
+    else
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (b.translated (0, 3), 6);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2f3340), 0, 0, juce::Colour (0xff1d2029), 0, b.getBottom(), false));
+        g.fillRoundedRectangle (b, 6);
+        g.setColour (Theme::line2); g.drawRoundedRectangle (b.reduced (0.5f), 6, 1);
+        screwAt (g, 6, 7); screwAt (g, 6, b.getBottom() - 7);
+    }
     g.setColour (Theme::text);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
     g.drawText (title.toUpperCase(), juce::Rectangle<float> (16, 8, 200, 20), juce::Justification::centredLeft);
-    if (! on) { g.setColour (juce::Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (b, 6); }
+    if (! on) { g.setColour ((flat() ? Theme::bg : juce::Colours::black).withAlpha (0.4f)); g.fillRoundedRectangle (b, flat() ? 8.0f : 6.0f); }
     led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
 }
 
@@ -296,15 +368,27 @@ void RigView::paint (juce::Graphics& g)
     if (board.isEmpty()) return;
     // the board: wooden slats under the pedals, a cable along it, and a tag on to the amp
     auto bf = board.toFloat();
-    g.setColour (juce::Colour (0xff26221d)); g.fillRoundedRectangle (bf, 12);
+    if (flat())
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (board);
-        g.setColour (juce::Colour (0xff2e2821));
-        for (float x = bf.getX(); x < bf.getRight(); x += 6.0f) g.fillRect (x + 2.0f, bf.getY(), 4.0f, bf.getHeight());
+        // the theme's panel, with faint rails across it (where the pedals sit)
+        g.setColour (card (0.45f)); g.fillRoundedRectangle (bf, 12);
+        g.setColour (Theme::text.withAlpha (0.04f));
+        for (float y = bf.getY() + 16; y < bf.getBottom() - 8; y += 22.0f) g.fillRect (bf.getX() + 10, y, bf.getWidth() - 20, 1.0f);
+        g.setColour (Theme::line2); g.drawRoundedRectangle (bf.reduced (0.5f), 12, 1);
+        g.setColour (Theme::muted.withAlpha (0.55f));
     }
-    g.setColour (juce::Colour (0xff3a342b)); g.drawRoundedRectangle (bf.reduced (0.5f), 12, 1);
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    else
+    {
+        g.setColour (juce::Colour (0xff26221d)); g.fillRoundedRectangle (bf, 12);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (board);
+            g.setColour (juce::Colour (0xff2e2821));
+            for (float x = bf.getX(); x < bf.getRight(); x += 6.0f) g.fillRect (x + 2.0f, bf.getY(), 4.0f, bf.getHeight());
+        }
+        g.setColour (juce::Colour (0xff3a342b)); g.drawRoundedRectangle (bf.reduced (0.5f), 12, 1);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+    }
     g.fillRect (juce::Rectangle<float> (bf.getX(), bf.getY() + 10 + kStompH * 0.42f, bf.getWidth(), 3.0f));
     if (! showTag) return;
     auto tag = juce::Rectangle<float> (bf.getRight() - 128, bf.getY() + 10 + kStompH * 0.42f - 14, 112, 28);

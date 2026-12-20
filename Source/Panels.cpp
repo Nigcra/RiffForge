@@ -1081,21 +1081,32 @@ void AmpPanel::resized()
     if (forge)
     {
         // the chain on top, the clicked block's knobs under it
-        chainView->setBounds (area.removeFromTop (juce::jlimit (130, 230, area.getHeight() - 138)));
+        // (both grow with the window: on a full screen the cards get bigger and the knobs are scaled up)
+        chainView->setBounds (area.removeFromTop (juce::jlimit (130, 380, juce::jmin (area.getHeight() - 138, (int) (area.getHeight() * 0.5f)))));
         area.removeFromTop (10);
         view.setBounds (area);
         const int avail = view.getWidth() - view.getScrollBarThickness() - 4;
+        int rackH = 134;
         for (auto* u : units)
         {
             auto* unit = static_cast<Unit*> (u);
             const bool shown = unit->getProperties()["block"].toString() == forgeSel;
             unit->setVisible (shown);
-            if (shown) unit->setBounds (juce::jmax (0, (avail - unit->preferredWidth()) / 2), 0, unit->preferredWidth(), 130);
+            unit->setTransform ({});
+            if (! shown) continue;
+            const int pw = unit->preferredWidth();
+            const float s = juce::jlimit (1.0f, 2.0f, juce::jmin ((float) (avail - 20) / (float) pw, (float) (view.getHeight() - 8) / 130.0f));
+            unit->setBounds (0, 0, pw, 130);
+            // centred in the room under the chain (a little above the middle)
+            const float spare = juce::jmax (0.0f, (float) view.getHeight() - 4 - 130.0f * s);
+            unit->setTransform (juce::AffineTransform::scale (s).translated ((float) juce::jmax (0, (int) ((float) avail - (float) pw * s) / 2), std::floor (spare * 0.4f)));
+            rackH = (int) std::ceil (130.0f * s + spare * 0.4f) + 4;
         }
         rack.labels.clear(); rack.arrows.clear();
-        rack.setSize (juce::jmax (avail, 100), 134);
+        rack.setSize (juce::jmax (avail, 100), rackH);
         return;
     }
+    for (auto* u : units) u->setTransform ({});
     view.setBounds (area);
     layoutRack();
 }

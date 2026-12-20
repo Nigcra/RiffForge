@@ -252,7 +252,9 @@ void ForgeChain::layoutCards()
     lane = r.reduced (6, 0);
     const int n = ids.size();
     const float plusW = 54;   // (the add card: just its +)
-    const float w = juce::jlimit (kCardMin, kCardMax, (lane.getWidth() - plusW - kGap * (float) n) / (float) juce::jmax (1, n));
+    // cards grow with the room (a full screen gets big cards), keeping their shape
+    const float cardMax = juce::jmax (kCardMax, (lane.getHeight() - 14) * 0.62f);
+    const float w = juce::jlimit (kCardMin, cardMax, (lane.getWidth() - plusW - kGap * (float) n) / (float) juce::jmax (1, n));
     contentWidth = w * (float) n + kGap * (float) n + plusW;
     scroll = juce::jlimit (0.0f, juce::jmax (0.0f, contentWidth - lane.getWidth()), scroll);
     const float x0 = lane.getX() + juce::jmax (0.0f, (lane.getWidth() - contentWidth) / 2) - scroll;

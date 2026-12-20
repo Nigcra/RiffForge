@@ -263,7 +263,7 @@ struct ToneBrowserPanel::Item : public juce::Component
             g.setFont (juce::FontOptions (11.0f));
             const auto txt = downloading ? juce::String ("getting...") : (inLibrary ? juce::String (juce::CharPointer_UTF8 ("\xe2\x9c\x93  ")) : juce::String())
                                                                          + juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x93 ")) + countText (remote.downloads);
-            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.0f), txt) + 4;
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.0f), txt) + 18;   // room for fallback-font arrows
             g.drawText (txt, juce::Rectangle<float> (x - w, right.getY(), w, right.getHeight()), juce::Justification::centredRight);
             x -= w + 10;
         }
@@ -303,6 +303,19 @@ struct ToneBrowserPanel::Details : public juce::Component
             addChildComponent (h);
         }
         pageLink.setFont (juce::FontOptions (12.0f), false, juce::Justification::centred);
+        // the creator's description can be long (links, settings, mics...): it scrolls in the room that's left
+        about.setMultiLine (true, true);
+        about.setReadOnly (true);
+        about.setCaretVisible (false);
+        about.setScrollbarsShown (true);
+        about.setWantsKeyboardFocus (false);
+        about.setPopupMenuEnabled (true);
+        about.setFont (juce::FontOptions (12.0f));
+        about.setIndents (0, 0);
+        about.setBorder ({});
+        for (auto id : { juce::TextEditor::backgroundColourId, juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId, juce::TextEditor::shadowColourId })
+            about.setColour (id, juce::Colours::transparentBlack);
+        addChildComponent (about);
     }
 
     void show (Item* it)
@@ -358,6 +371,13 @@ struct ToneBrowserPanel::Details : public juce::Component
             secondary.setButtonText ("GET ONLY");
             secondary.onClick = [this] { if (item) item->act (true); };
             if (I.remote.user.url.isNotEmpty()) { creator.setButtonText (I.remote.user.credit()); creator.setURL (juce::URL (I.remote.user.url)); creator.setVisible (true); }
+            if (I.remote.description.trim().isNotEmpty())
+            {
+                about.setColour (juce::TextEditor::textColourId, Theme::text.withAlpha (0.8f));
+                about.setText (I.remote.description.trim(), false);
+                about.moveCaretToTop (false);
+                about.setVisible (true);
+            }
             if (I.remote.url.isNotEmpty())
             {
                 pageLink.setButtonText (juce::String (juce::CharPointer_UTF8 ("Open on TONE3000 \xe2\x86\x97")));
@@ -390,9 +410,25 @@ struct ToneBrowserPanel::Details : public juce::Component
         r.removeFromTop (lines * 22);
         creatorY = r.getY() + 1;
         r.removeFromTop (20 + 8);
-        if (! I.isLocal && I.remote.description.isNotEmpty()) r.removeFromTop (50 + 8);
         const int cw = (r.getWidth() - 8) / 2;
         licArea = juce::Rectangle<int> (r.getX() + cw + 8, r.getY() + 46, cw, 40).reduced (6, 4).withTrimmedTop (15);
+        r.removeFromTop (2 * 46 + 4);
+        if (! I.uses.isEmpty()) r.removeFromTop (16 + 2 + usesRows (r.getWidth()) * 22 + 6);
+        aboutTop = r.getY();
+    }
+
+    // how many rows the "Used in this song" chips take (as paint() wraps them; at most 3)
+    int usesRows (int width) const
+    {
+        if (item == nullptr || item->uses.isEmpty()) return 0;
+        int rows = 1; float x = 0;
+        for (auto& u : item->uses)
+        {
+            const float w = juce::jmin ((float) width, tagWidth (u.toUpperCase()));
+            if (x > 0 && x + w > (float) width) { ++rows; x = 0; }
+            x += w + 6;
+        }
+        return juce::jmin (rows, 3);
     }
 
     void resized() override
@@ -401,6 +437,7 @@ struct ToneBrowserPanel::Details : public juce::Component
         auto r = getLocalBounds().reduced (16);
         auto bottom = r.removeFromBottom (item != nullptr && item->isLocal ? 30 + 8 + 36 : (pageLink.isVisible() ? 22 + 8 : 0) + 36 + (secondary.isVisible() ? 8 + 30 : 0));
         if (item == nullptr) return;
+        const int buttonsTop = bottom.getY();
         if (item->isLocal)
         {
             auto row1 = bottom.removeFromTop (36);
@@ -420,6 +457,11 @@ struct ToneBrowserPanel::Details : public juce::Component
         // the creator's name and the licence sit where paint() leaves room for them
         creator.setBounds (16 + 22, creatorY, getWidth() - 54, 18);
         lic.setBounds (licArea);
+        // the description: under an "About" label, down to the buttons
+        auto ab = juce::Rectangle<int> (r.getX(), aboutTop + 18, r.getWidth(), buttonsTop - 10 - (aboutTop + 18));
+        aboutRoom = ab.getHeight() >= 40;
+        about.setBounds (aboutRoom ? ab : juce::Rectangle<int>());
+
     }
 
     void paint (juce::Graphics& g) override
@@ -459,13 +501,6 @@ struct ToneBrowserPanel::Details : public juce::Component
         else g.drawText (I.isLocal && I.local.source == "tone3000" ? "from TONE3000" + (I.local.creator.isNotEmpty() ? juce::String (" by ") + I.local.creator : juce::String())
                                                                   : I.sourceText(), by, juce::Justification::centredLeft, true);
         r.removeFromTop (8);
-        if (! I.isLocal && I.remote.description.isNotEmpty())
-        {
-            g.setColour (Theme::text.withAlpha (0.8f));
-            g.setFont (juce::FontOptions (12.0f));
-            g.drawFittedText (I.remote.description, r.removeFromTop (50).toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
-            r.removeFromTop (8);
-        }
         // the facts, two by two
         juce::StringArray names, values;
         names.add ("Kind"); values.add (I.kindText() + (I.archTag() != "IR" ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + I.archTag() : juce::String()));
@@ -500,11 +535,16 @@ struct ToneBrowserPanel::Details : public juce::Component
             for (auto& u : I.uses)
             {
                 const float w = juce::jmin ((float) r.getWidth(), tagWidth (u.toUpperCase()));
-                if (x + w > (float) r.getRight()) { x = (float) r.getX(); y += 22; }
-                if (y > (float) r.getBottom() - 120) break;
+                if (x > (float) r.getX() && x + w > (float) r.getRight()) { x = (float) r.getX(); y += 22; }
+                if (y >= (float) r.getY() + 2 + 3 * 22) break;
                 drawTag (g, { x, y, w, 18 }, u.toUpperCase(), u.startsWith (panel.st.riff().name + " ") ? hi() : Theme::muted);
                 x += w + 6;
             }
+        }
+        if (about.isVisible() && aboutRoom)
+        {
+            g.setColour (Theme::muted); g.setFont (juce::FontOptions (10.5f));
+            g.drawText ("About", juce::Rectangle<int> (16, aboutTop, getWidth() - 32, 16), juce::Justification::centredLeft);
         }
     }
 
@@ -512,7 +552,9 @@ struct ToneBrowserPanel::Details : public juce::Component
     Item* item = nullptr;
     juce::TextButton primary, secondary, showFile, removeBtn;
     juce::HyperlinkButton creator, lic, pageLink;
-    int creatorY = 0;
+    juce::TextEditor about;
+    int creatorY = 0, aboutTop = 0;
+    bool aboutRoom = false;
     juce::Rectangle<int> licArea;
 };
 
@@ -1010,7 +1052,7 @@ void ToneBrowserPanel::resized()
     header = r.removeFromTop (60).reduced (20, 12);
     footer = r.removeFromBottom (52).reduced (20, 11);
     sidebar = r.removeFromLeft (kSideW);
-    auto detailsArea = r.removeFromRight (kDetailsW);
+    auto detailsArea = r.removeFromRight (juce::jlimit (kDetailsW, 400, getWidth() / 5));
     details->setBounds (detailsArea);
     middle = r.reduced (14, 0);
 
@@ -1215,11 +1257,10 @@ void ToneBrowserPanel::MarkButton::paintButton (juce::Graphics& g, bool over, bo
     auto markArea = r.removeFromLeft (38).toFloat().withSizeKeepingCentre (38, 14);
     T3kBrand::draw (g, T3kBrand::mark(), markArea, true);
     r.removeFromLeft (6);
-    // the text, drawn the way the look-and-feel draws button text, in the space after the mark
-    juce::Graphics::ScopedSaveState ss (g);
-    g.reduceClipRegion (r);
-    g.setOrigin (r.getX() - 12 - 22, 0);
-    lf.drawButtonText (g, *this, over, down);
+    // the text, in the look-and-feel's button font, fitted into the space after the mark
+    g.setFont (lf.getTextButtonFont (*this, getHeight()));
+    g.setColour (findColour (getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+    g.drawFittedText (getButtonText(), r, juce::Justification::centred, 1, 0.8f);
 }
 
 // ------------------------------------------------------------------ starter tones
