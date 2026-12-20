@@ -43,6 +43,7 @@
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
+#include "Brand.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -5105,6 +5106,30 @@ int main (int argc, char** argv)
         RecentList empty (juce::StringArray {});
         CHECK (empty.numListed() == 0 && ! empty.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)), "recents: an empty list ignores Enter");
         dir.deleteRecursively();
+    }
+
+    {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
+        juce::Image board (juce::Image::ARGB, 1024, 1024, true);
+        {
+            juce::Image::BitmapData d (board, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < 1024; ++y)
+                for (int x = 0; x < 1024; ++x) d.setPixelColour (x, y, (x + y) % 2 ? juce::Colours::white : juce::Colours::black);
+        }
+        for (int size : { 50, 64, 75, 100 })
+        {
+            const auto small = Brand::shrink (board, size, size);
+            int lo = 255, hi = 0, alpha = 255;
+            for (int y = 0; y < small.getHeight(); ++y)
+                for (int x = 0; x < small.getWidth(); ++x)
+                {
+                    const auto c = small.getPixelAt (x, y);
+                    lo = juce::jmin (lo, (int) c.getRed()); hi = juce::jmax (hi, (int) c.getRed()); alpha = juce::jmin (alpha, (int) c.getAlpha());
+                }
+            CHECK (small.getWidth() == size && small.getHeight() == size && lo >= 122 && hi <= 133 && alpha == 255,
+                   "icon: a fine pattern at " << size << " px becomes an even grey (" << lo << " to " << hi << ")");
+        }
+        const auto mark = Brand::projectMark().bold.getBounds().getUnion (Brand::projectMark().light.getBounds());
+        CHECK (mark.getX() >= 0 && mark.getY() >= 0 && mark.getRight() <= 220 && mark.getRight() > 215 && mark.getBottom() <= 34, "header: the project lettering fits above the transport keys");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()
