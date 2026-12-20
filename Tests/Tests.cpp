@@ -4885,6 +4885,21 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     }
 
+    // Windowsill writes the labels its own way; every other theme keeps them as they are
+    {
+        const auto before = Theme::style;
+        Theme::apply (Theme::Style::light);
+        CHECK (Theme::label ("SAVE AS...") == "SAVE AS...", "windowsill: other themes keep their capitals");
+        Theme::apply (Theme::Style::windowsill);
+        CHECK (Theme::label ("SAVE AS...") == "Save as..." && Theme::label ("+ ADD LAYER") == "+ Add layer", "windowsill: labels are in sentence case");
+        CHECK (Theme::label ("AMP RACK", true) == "Amp Rack", "windowsill: tabs capitalise every word");
+        CHECK (Theme::label ("TEMPO (BPM)") == "Tempo (BPM)" && Theme::label ("IMPORT MIDI...") == "Import MIDI...", "windowsill: abbreviations stay in capitals");
+        CHECK (Theme::label ("1 BAR COUNT-IN") == "1 bar count-in" && Theme::label ("1  RHYTHM") == "1  Rhythm", "windowsill: numbers and the names after them");
+        CHECK (Theme::label ("Modern Dark") == "Modern Dark" && Theme::label ("M") == "M" && Theme::label ("4 / 4") == "4 / 4", "windowsill: anything else is left alone");
+        CHECK (Theme::fluent() && Theme::modern() && Theme::isLight && ! Theme::animated(), "windowsill: a flat, light, still theme");
+        Theme::apply (before);
+    }
+
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()
     {
         auto& t3k = T3k::Session::get();

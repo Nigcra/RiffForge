@@ -258,6 +258,7 @@ private:
     LedToggle glowToggle;
     LcdNumber glowLevel { 1, 10, 1 };
     void setGlow (bool on, int level, bool save = true);
+    void styleEditors();   // the riff name's and notes' font, for the theme
     void updateTabLights();
     void repaintGlowAreas();
     void paintGlow (juce::Graphics&);

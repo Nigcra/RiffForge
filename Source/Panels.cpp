@@ -46,7 +46,7 @@ static juce::String latencyTip()
 static void paintPresetColumn (juce::Graphics& g, Skin::Texture& tex, juce::Rectangle<int> r, const juce::String& title)
 {
     tex.draw (g, r, Theme::beigeHi, Theme::beigeLo, 77, 0.05f);
-    g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
+    g.setColour (Theme::fluent() ? Theme::line : juce::Colours::black.withAlpha (0.5f)); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
     Skin::engrave (g, title, r.withHeight (30).translated (0, 6), juce::Justification::centred, 12.0f);
 }
 
@@ -82,8 +82,8 @@ struct Unit : juce::Component
             g.fillRoundedRectangle (r, 12);
             g.setColour (amp ? Theme::ampBorder : Theme::line2); g.drawRoundedRectangle (r, 12, 1);
             g.setColour (amp ? Theme::ampTitle : Theme::muted);
-            g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
-            g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
+            g.setFont (Theme::fluent() ? Skin::ui (13.0f, true) : juce::Font (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f)));
+            g.drawText (Theme::label (title.toUpperCase()), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
             if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> ((float) getWidth() - 88, 8, 34, 14));
             if (! led.getToggleState()) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (r.withTrimmedTop (28), 12); }
             return;
@@ -1660,20 +1660,20 @@ void DrumPanel::paint (juce::Graphics& g)
     {
         g.setColour (Theme::panel); g.fillRoundedRectangle (f, 12);
         g.setColour (Theme::line2); g.drawRoundedRectangle (f, 12, 1);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
-        auto lab = [&] (juce::Component& c, const char* t) { g.drawText (t, c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
+        g.setColour (Theme::muted); g.setFont (Theme::fluent() ? Skin::ui (12.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f)));
+        auto lab = [&] (juce::Component& c, const char* t) { g.drawText (Theme::label (t), c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
         lab (style, "PATTERN"); lab (unit, "FEEL");
-        g.drawText ("ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
+        g.drawText (Theme::fluent() ? "On" : "ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
         auto sc = screen().toFloat();
         g.setColour (Theme::screen); g.fillRoundedRectangle (sc, 8);
         g.setColour (Theme::line); g.drawRoundedRectangle (sc, 8, 1);
         auto in = sc.reduced (10);
         const auto& d = st.riff().drums;
-        g.setColour (Theme::accent); g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+        g.setColour (Theme::accent); g.setFont (Skin::font (20.0f, true));
         g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.55f).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.0f));
+        g.setColour (Theme::muted); g.setFont (Skin::font (12.0f));
         g.drawFittedText (patternLine(), in.removeFromTop (16).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
-        g.setFont (juce::FontOptions (10.5f));
+        g.setFont (Skin::font (10.5f));
         g.drawFittedText (kitLine(), in.toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
         auto gb = grid.getBounds().toFloat().expanded (6, 6);
         g.setColour (Theme::screen); g.fillRoundedRectangle (gb, 8);
@@ -1808,12 +1808,13 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
     auto area = cellArea();
     const float rowH = (float) area.getHeight() / Lane::count;
     const float colW = (float) area.getWidth() / (barsShown() * spb);
-    g.setFont (juce::FontOptions (juce::jlimit (7.5f, 11.0f, rowH * 0.85f), juce::Font::bold));   // smaller rows, smaller labels
+    const float labelSize = juce::jlimit (7.5f, 11.0f, rowH * 0.85f);   // smaller rows, smaller labels
+    g.setFont (Theme::fluent() ? Skin::ui (labelSize) : juce::Font (juce::FontOptions (labelSize, juce::Font::bold)));
     for (int l = 0; l < Lane::count; ++l)
     {
         const float y = (float) area.getY() + l * rowH;
         g.setColour (Theme::muted);
-        g.drawText (juce::String (laneLabel (l)).toUpperCase(), 0, (int) y, 64, (int) rowH, juce::Justification::centredRight);
+        g.drawText (Theme::label (juce::String (laneLabel (l)).toUpperCase()), 0, (int) y, 64, (int) rowH, juce::Justification::centredRight);
         for (int i = 0; i < steps; ++i)
         {
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
