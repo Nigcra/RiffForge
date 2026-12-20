@@ -114,23 +114,27 @@ namespace Theme
     inline juce::String label (const juce::String& t, bool everyWord = false)
     {
         if (! fluent() || t.length() < 2 || t != t.toUpperCase() || t == t.toLowerCase()) return t;
-        static const juce::StringArray keep { "AI", "ASIO", "AU", "BPM", "CC", "CPU", "DI", "EQ", "FLAC", "IR", "LFO", "MIDI", "MP3", "NAM", "NAM2",
+        static const juce::StringArray keep { "AI", "ASIO", "AU", "BPM", "CC", "CPU", "DI", "EQ", "FLAC", "GB", "IR", "KB", "LFO", "MB", "MIDI", "MP3", "NAM", "NAM2",
                                               "OK", "SFZ", "TONE3000", "USB", "VST3", "WAV" };
         juce::String out, word;
         bool capital = ! juce::CharacterFunctions::isDigit (t[0]);   // "1 BAR COUNT-IN" is "1 bar count-in"
+        int i = 0;
+        auto moreWords = [&] { for (int k = i; k < t.length(); ++k) if (juce::CharacterFunctions::isLetter (t[k])) return true; return false; };
         auto endWord = [&]
         {
             if (word.isEmpty()) return;
             if (word == "RIFFFORGE")      out << "RiffForge";
             else if (word == "RIFFWORKS") out << "RiffWorks";
-            else if (keep.contains (word) || (word.length() == 1 && word != "A")) out << word;
+            else if (word == "DISCORD")   out << "Discord";
+            else if (! everyWord && out.isNotEmpty() && (word == "IN" || word == "OF")) out << word.toLowerCase();
+            else if (keep.contains (word) || (word.length() == 1 && (word != "A" || ! moreWords()))) out << word;   // ("LOAD A", but "USE AS A CAB")
             else if (capital) out << word.substring (0, 1) << word.substring (1).toLowerCase();
             else out << word.toLowerCase();
             word = {};
             capital = everyWord;
         };
         int spaces = 0;
-        for (int i = 0; i < t.length(); ++i)
+        for (; i < t.length(); ++i)
         {
             const auto c = t[i];
             if (juce::CharacterFunctions::isLetterOrDigit (c))
@@ -328,8 +332,14 @@ namespace Skin
     // Text painted on the flat panels: the usual font, or Windowsill's
     inline juce::Font font (float size, bool strong = false)
     {
-        if (Theme::fluent()) return ui (juce::jmax (10.5f, size * 0.92f), strong);
+        if (Theme::fluent()) return ui (size < 10.0f ? size * 0.92f : juce::jmax (10.5f, size * 0.92f), strong);
         return juce::FontOptions (size, strong ? juce::Font::bold : juce::Font::plain);
+    }
+    // ...and for the spaced-out bold capitals of headings and captions
+    inline juce::Font caption (float size, float kerning)
+    {
+        if (Theme::fluent()) return size <= 12.5f ? ui (12.0f) : ui (size * 0.92f, true);
+        return juce::FontOptions (size, juce::Font::bold).withKerningFactor (kerning);
     }
 
     // Windowsill's controls: a flat fill, a hairline border and a darker bottom edge.
@@ -575,7 +585,7 @@ public:
         setColour (juce::Slider::trackColourId, line2);
         setColour (juce::Slider::backgroundColourId, juce::Colour (0xff0d0d0f));
         setColour (juce::Slider::textBoxTextColourId, lcdText);
-        setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff1a1a1a));
+        setColour (juce::Slider::textBoxOutlineColourId, fluent() ? line2 : juce::Colour (0xff1a1a1a));
         setColour (juce::Slider::textBoxBackgroundColourId, lcd);
         setColour (juce::ToggleButton::textColourId, text);
         // ticks (e.g. SETTINGS' active input channels): the modern themes' "LCD" is the dark field colour,
@@ -812,7 +822,7 @@ public:
         if (b.getToggleState()) { if (Theme::modern()) { g.setColour (Theme::accent); g.fillRoundedRectangle (box.reduced (3.5f), 1.5f); } else Skin::led (g, box.reduced (3.5f), true, Theme::lcd); }
         g.setColour (b.findColour (juce::ToggleButton::textColourId));
         g.setFont (Skin::font (13.0f));
-        g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (22), juce::Justification::centredLeft, 1);
+        g.drawFittedText (Theme::label (b.getButtonText()), b.getLocalBounds().withTrimmedLeft (22), juce::Justification::centredLeft, 1);
     }
 
     // Knob styles via slider property "knob": chrome (default), red, black
@@ -832,7 +842,7 @@ public:
             if (pos > 0.001f)
             {
                 val.addCentredArc (mid.x, mid.y, size / 2, size / 2, 0, a0, ang, true);
-                g.setColour (style == "black" ? Theme::accent2 : Theme::accent); g.strokePath (val, stroke);
+                g.setColour (Theme::accent); g.strokePath (val, stroke);
             }
             const auto cap = ring.reduced (juce::jmin (6.0f, size * 0.16f));
             g.setColour (Theme::line2); g.fillEllipse (cap.translated (0, 1));
@@ -1127,11 +1137,13 @@ public:
     {
         if (Theme::fluent())
         {
-            auto m = getLocalBounds().toFloat().reduced (0.5f).withSizeKeepingCentre (juce::jmin (36.0f, (float) getWidth() - 1.0f), 17.0f);
+            const float h = juce::jmin (17.0f, (float) getHeight() - 1.0f), dot = h - 7.0f;
+            auto m = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (34.0f, (float) getWidth() - 1.0f), h);
             const bool on = getToggleState();
-            Skin::control (g, m, on ? Theme::accent : over ? Theme::hover : Theme::toggleOff, on ? Theme::accent : Theme::toggleOffRim, on ? Theme::accent : Theme::toggleOffRim, 8.5f);
+            const auto rim = on ? Theme::accent : Theme::toggleOffRim;
+            Skin::control (g, m, on ? Theme::accent : over ? Theme::hover : Theme::toggleOff, rim, rim, h * 0.5f);
             g.setColour (on ? Theme::onAccent : Theme::toggleKnob);
-            g.fillEllipse (juce::Rectangle<float> (10, 10).withCentre ({ on ? m.getRight() - 8.5f : m.getX() + 8.5f, m.getCentreY() }));
+            g.fillEllipse (juce::Rectangle<float> (dot, dot).withCentre ({ on ? m.getRight() - h * 0.5f : m.getX() + h * 0.5f, m.getCentreY() }));
             return;
         }
         if (Theme::modern())

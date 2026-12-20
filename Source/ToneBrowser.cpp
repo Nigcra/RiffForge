@@ -41,7 +41,7 @@ static void drawBadge (juce::Graphics& g, juce::Rectangle<float> r, const juce::
 {
     g.setColour (c.withAlpha (0.16f)); g.fillRoundedRectangle (r, 6);
     g.setColour (c); g.drawRoundedRectangle (r.reduced (0.5f), 6, 1.0f);
-    g.setFont (juce::FontOptions (r.getHeight() > 30 ? 15.0f : 10.5f, juce::Font::bold).withKerningFactor (0.06f));
+    g.setFont (Skin::caption (r.getHeight() > 30 ? 15.0f : 10.5f, 0.06f));
     g.drawText (text, r, juce::Justification::centred);
 }
 
@@ -62,7 +62,7 @@ struct ToneBrowserPanel::TabButton : public juce::Button
         if (selected) { g.setColour (hi().withAlpha (0.18f)); g.fillRoundedRectangle (r, 6); g.setColour (hi()); g.fillRoundedRectangle (r.withWidth (3), 1.5f); }
         else if (over) { g.setColour (Theme::text.withAlpha (0.06f)); g.fillRoundedRectangle (r, 6); }
         g.setColour (selected ? Theme::text : Theme::text.withAlpha (0.78f));
-        g.setFont (juce::FontOptions (13.5f, selected ? juce::Font::bold : juce::Font::plain));
+        g.setFont (Skin::font (13.5f, selected ? juce::Font::bold : juce::Font::plain));
         g.drawText (getName(), r.withTrimmedLeft (12), juce::Justification::centredLeft);
     }
     juce::String tabId; bool selected = false;
@@ -227,12 +227,12 @@ struct ToneBrowserPanel::Row : public juce::Component
 
         auto r = getLocalBounds().reduced (12, 10).withTrimmedLeft (kRowH - 4 + 8).withTrimmedRight (166);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.setFont (Skin::font (15.0f, true));
         g.drawFittedText (isLocal ? local.name : remote.title, r.removeFromTop (22), juce::Justification::centredLeft, 1, 0.8f);
 
         auto line = r.removeFromTop (20);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (Skin::font (12.5f));
         juce::String sub = subtitle();
         if (isLocal && local.creator.isNotEmpty()) sub << "  \xc2\xb7  by " << local.creator;
         if (! isLocal) sub << "  by ";
@@ -266,14 +266,14 @@ struct ToneBrowserPanel::Row : public juce::Component
         if (! lic.isVisible() && ! page.isVisible() && isLocal)
         {
             g.setColour (Theme::muted.withAlpha (0.8f));
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (Skin::font (12.0f));
             g.drawText (ToneLibrary::get().getRoot().getChildFile (local.file).getFileName(), r.removeFromBottom (18), juce::Justification::centredLeft);
         }
         if (! isLocal && inLibrary)
         {
             auto pr = juce::Rectangle<float> ((float) getWidth() - 162, (float) getHeight() - 30, 150, 18);
             g.setColour (Theme::ok);
-            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.setFont (Skin::font (11.0f, true));
             g.drawText ("IN YOUR TONES", pr, juce::Justification::centred);
         }
     }
@@ -642,10 +642,10 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
     g.fillAll (windowBg());
     auto h = header;
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
+    g.setFont (Skin::font (21.0f, true));
     g.drawText ("Tones", h.removeFromTop (26), juce::Justification::centredLeft);
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (12.5f));
+    g.setFont (Skin::font (12.5f));
     g.drawText ("NAM and NAM2 amp captures and cab impulse responses for the AMP RACK", h.withTrimmedRight (380), juce::Justification::centredLeft);
 
     if (signedIn())
@@ -660,20 +660,20 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
             g.setOpacity (1.0f);
             g.drawImage (avatar, av, juce::RectanglePlacement::fillDestination);
         }
-        else { g.setColour (hi().withAlpha (0.3f)); g.fillEllipse (av); g.setColour (Theme::text); g.setFont (juce::FontOptions (14.0f, juce::Font::bold)); g.drawText (u.credit().substring (0, 1).toUpperCase(), av, juce::Justification::centred); }
+        else { g.setColour (hi().withAlpha (0.3f)); g.fillEllipse (av); g.setColour (Theme::text); g.setFont (Skin::font (14.0f, true)); g.drawText (u.credit().substring (0, 1).toUpperCase(), av, juce::Justification::centred); }
         right.removeFromRight (10);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+        g.setFont (Skin::font (13.5f, true));
         g.drawText (u.credit().isNotEmpty() ? u.credit() : juce::String ("Signed in"), right.removeFromTop (right.getHeight() / 2 + 2), juce::Justification::bottomRight);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (Skin::font (11.5f));
         g.drawText ("TONE3000", right, juce::Justification::topRight);
     }
     if (codeShown.isNotEmpty())
     {
         auto c = header.withTrimmedRight (92).removeFromRight (380);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (Skin::font (12.0f));
         g.drawText ("Enter this code on TONE3000:", c.removeFromTop (c.getHeight() / 2), juce::Justification::bottomRight);
         g.setColour (hi());
         g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
@@ -684,7 +684,7 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
     auto heading = [&] (juce::Rectangle<int> a, const juce::String& t)
     {
         g.setColour (hi());
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
+        g.setFont (Skin::caption (11.0f, 0.15f));
         g.drawText (t, a, juce::Justification::bottomLeft);
     };
     heading (sidebar.withHeight (20), "MY TONES");
@@ -711,14 +711,14 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
         title.removeFromLeft (10);
     }
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (Skin::font (16.0f, true));
     g.drawText (t, title, juce::Justification::centredLeft);
 
     // "Powered by" + the logo, linking to tone3000.com
     {
         auto pr = powered.getBounds();
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (Skin::font (11.5f));
         const int w = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.5f), "Powered by") + 6;
         g.drawText ("Powered by", pr.removeFromLeft (w), juce::Justification::centredLeft);
         T3kBrand::draw (g, T3kBrand::logo(), pr.withSizeKeepingCentre (pr.getWidth(), 14).toFloat());
@@ -745,12 +745,12 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
         }
         in.removeFromTop (8);
         g.setColour (Theme::text.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawFittedText ("TONE3000 is a free community library of amp captures and cab impulse responses, made by players and creators. "
                           "Sign in with your TONE3000 account to browse tones and download the ones you like straight into RiffForge.",
                           in.removeFromTop (76).toNearestInt(), juce::Justification::centredTop, 4, 0.9f);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (Skin::font (12.0f));
         g.drawFittedText ("No account? You can make one on the sign-in page. Every download keeps its creator's name and licence.",
                           in.removeFromTop (34).toNearestInt(), juce::Justification::centredTop, 2, 0.9f);
         return;
@@ -758,13 +758,13 @@ void ToneBrowserPanel::paint (juce::Graphics& g)
     if (loading || message.isNotEmpty())
     {
         g.setColour (message.isNotEmpty() ? Theme::text.withAlpha (0.85f) : Theme::muted);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawFittedText (loading ? juce::String ("Loading from TONE3000...") : message, splash.reduced (40, 60), juce::Justification::centredTop, 8, 0.9f);
     }
     if (prevBtn.isVisible())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (Skin::font (12.5f));
         g.drawText ("Page " + juce::String (page) + " of " + juce::String (totalPages),
                     juce::Rectangle<int> (prevBtn.getRight(), prevBtn.getY(), nextBtn.getX() - prevBtn.getRight(), prevBtn.getHeight()), juce::Justification::centred);
     }

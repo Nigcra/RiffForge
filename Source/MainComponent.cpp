@@ -1018,6 +1018,7 @@ void MainComponent::paint (juce::Graphics& g)
     // brand
     {
         auto b = brandBox.toFloat();
+        if (Theme::fluent()) g.setOpacity (1.0f);
         g.drawImage (appIcon(), juce::Rectangle<float> (b.getX() - 4, b.getCentreY() - 28, 48, 48), juce::RectanglePlacement::centred);
         g.setColour (Theme::modern() ? Theme::text : juce::Colour (0xfff2ede2));
         g.setFont (Theme::fluent() ? Skin::ui (26.0f, true) : juce::Font (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic)));
@@ -1723,6 +1724,26 @@ void MainComponent::setMeter (int n)
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
 
+// Labels keep the colours they were given when they were made, so after switching the theme they could be
+// unreadable (the old theme's cream text on the new one's light grey). The old theme's text colours become the new one's.
+using TextColours = std::array<juce::Colour, 6>;
+static TextColours textColours() { return { Theme::text, Theme::muted, Theme::accent, Theme::ok, Theme::rec, Theme::ink }; }
+static void recolourLabels (juce::Component& parent, const TextColours& was, const TextColours& now)
+{
+    for (auto* c : parent.getChildren())
+    {
+        const int id = dynamic_cast<juce::Label*> (c) != nullptr ? (int) juce::Label::textColourId
+                     : dynamic_cast<juce::HyperlinkButton*> (c) != nullptr ? (int) juce::HyperlinkButton::textColourId : 0;
+        if (id != 0 && c->isColourSpecified (id))
+        {
+            const auto col = c->findColour (id);
+            for (size_t i = 0; i < was.size(); ++i)
+                if ((was[i].getARGB() & 0xffffffu) == (col.getARGB() & 0xffffffu)) { c->setColour (id, now[i].withAlpha (col.getAlpha())); break; }
+        }
+        recolourLabels (*c, was, now);
+    }
+}
+
 void MainComponent::applyTheme (Theme::Style s, bool save)
 {
     Diagnostics::uiDoing ("changing the theme");
@@ -1737,7 +1758,9 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
         st.props.getUserSettings()->setValue ("panelStyle", (int) Theme::panelStyle);
     }
     const bool wasFluent = Theme::fluent();
+    const auto oldText = textColours();
     Theme::apply (s);
+    recolourLabels (*this, oldText, textColours());
     if (wasFluent != Theme::fluent()) setGlow (st.props.getUserSettings()->getBoolValue (glowKey(), ! Theme::fluent()), Theme::glowLevel, false);
     refreshAmbient();
     look.refresh();

@@ -425,7 +425,7 @@ struct TrackRow : RowBase
         if (takeId.isEmpty() || it == st.project.takes.end())
         {
             g.setColour (Theme::muted.withAlpha (0.65f));
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (Skin::font (12.0f));
             g.drawText (st.armed == index ? "Armed - press Record to record this riff" : "Empty", body.withTrimmedLeft (14), juce::Justification::centredLeft);
             return;
         }
@@ -498,7 +498,7 @@ void LanesComponent::Overlay::paint (juce::Graphics& g)
     const auto c = rec ? Theme::rec : Theme::accent;
     if (Theme::fluent())
     {
-        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight());
+        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight() - 46.0f);   // down to the last lane, not past the add button
         g.fillEllipse (x - 4.5f, 0.0f, 9.0f, 9.0f);
         return;
     }
@@ -563,7 +563,7 @@ void LanesComponent::paint (juce::Graphics& g)
 {
     if (st.riff().numLayers() > 0) return;
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (Skin::font (13.0f));
     g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
                 addLayerBtn.getBounds().withX (addLayerBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
 }

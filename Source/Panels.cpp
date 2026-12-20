@@ -105,7 +105,7 @@ struct Unit : juce::Component
                         juce::Point<float> (r.getX() + 9, r.getBottom() - 9), juce::Point<float> (r.getRight() - 9, r.getBottom() - 9) })
             Skin::screw (g, p, 3.5f, p.x * 0.1f);
         g.setColour (juce::Colour (0xfff4efe2));
-        g.setFont (juce::FontOptions (amp ? 15.0f : 13.0f, juce::Font::bold).withKerningFactor (0.08f));
+        g.setFont (Skin::caption (amp ? 15.0f : 13.0f, 0.08f));
         g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
         if (mark.isValid())
         {
@@ -533,8 +533,8 @@ void AmpPanel::paint (juce::Graphics& g)
         g.setColour (Theme::text.withAlpha (0.08f));
         g.fillRect (reampStrip.withHeight (1).translated (0, -6));
         g.setColour (Theme::text.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-        g.drawText ("RE-AMP", reampStrip.withWidth (64), juce::Justification::centredLeft);
+        g.setFont (Skin::font (12.5f, true));
+        g.drawText (Theme::label ("RE-AMP"), reampStrip.withWidth (64), juce::Justification::centredLeft);
     }
 }
 
@@ -736,9 +736,9 @@ struct PluginRow : juce::Component
         g.setColour (Theme::line2); g.drawRoundedRectangle (r.reduced (0.5f), 10, 1);
         g.setColour (Theme::muted); g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain));
         g.drawText (juce::String (index + 1), 12, 0, 20, getHeight(), juce::Justification::centredLeft);
-        g.setColour (active.getToggleState() ? Theme::text : Theme::muted); g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setColour (active.getToggleState() ? Theme::text : Theme::muted); g.setFont (Skin::font (14.0f, true));
         g.drawText (name, 34, 0, 300, getHeight(), juce::Justification::centredLeft);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.0f));
+        g.setColour (Theme::muted); g.setFont (Skin::font (12.0f));
         g.drawText (maker, 340, 0, 260, getHeight(), juce::Justification::centredLeft);
     }
     void resized() override
@@ -811,7 +811,7 @@ void PluginPanel::paint (juce::Graphics& g)
     if (rows.isEmpty())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawFittedText ("Your guitar runs through: Input  ->  Built-in rack  ->  [your plugins]  ->  Track\n"
                           "Add amp sims, pedals or reverbs (" + pluginFormats() + "). "
                           "To use only a plugin amp, pick the \"DI (No Amp)\" preset on the Amp tab.",
@@ -1648,11 +1648,11 @@ void DrumPanel::paint (juce::Graphics& g)
     paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "DRUM PRESETS");
     {
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xff2e2a24));
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.15f));
-        g.drawText ("KIT", kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
-        g.drawText ("FEEL", unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+        g.setFont (Skin::caption (10.5f, 0.15f));
+        g.drawText (Theme::label ("KIT"), kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+        g.drawText (Theme::label ("FEEL"), unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xffd9d0b8));
-        g.drawText ("ROOM", room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
+        g.drawText (Theme::label ("ROOM"), room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
     }
     auto f = faceplate().toFloat();
     const bool md = Theme::modern();
@@ -1662,8 +1662,9 @@ void DrumPanel::paint (juce::Graphics& g)
         g.setColour (Theme::line2); g.drawRoundedRectangle (f, 12, 1);
         g.setColour (Theme::muted); g.setFont (Theme::fluent() ? Skin::ui (12.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f)));
         auto lab = [&] (juce::Component& c, const char* t) { g.drawText (Theme::label (t), c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
-        lab (style, "PATTERN"); lab (unit, "FEEL");
-        g.drawText (Theme::fluent() ? "On" : "ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
+        lab (style, "PATTERN");
+        if (! Theme::fluent()) lab (unit, "FEEL");   // (the column on the left has written it already)
+        g.drawText (Theme::fluent() ? "On" : "ON", enabled.getBounds().translated (0, Theme::fluent() ? -18 : -14), juce::Justification::centred);
         auto sc = screen().toFloat();
         g.setColour (Theme::screen); g.fillRoundedRectangle (sc, 8);
         g.setColour (Theme::line); g.drawRoundedRectangle (sc, 8, 1);
@@ -1695,15 +1696,15 @@ void DrumPanel::paint (juce::Graphics& g)
         const auto strip = juce::Rectangle<float> (f.getX() + 14, f.getY(), 18, f.getHeight());
         g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, strip.getCentreX(), strip.getCentreY()));
         g.setColour (juce::Colour (0xfff4efe2));
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.2f));
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText ("VIRTUAL DRUMMER", juce::Rectangle<float> (strip.getCentreX() - f.getHeight() / 2, strip.getCentreY() - 9, f.getHeight(), 18), juce::Justification::centred);
+        g.setFont (Skin::caption (11.0f, 0.2f));
+        g.setFont (Skin::caption (10.0f, 0.12f));
+        g.drawText (Theme::label ("VIRTUAL DRUMMER"), juce::Rectangle<float> (strip.getCentreX() - f.getHeight() / 2, strip.getCentreY() - 9, f.getHeight(), 18), juce::Justification::centred);
     }
     // cream label plates
     auto plate = [&] (juce::Rectangle<int> r, const juce::String& t)
     {
         g.setColour (juce::Colour (0xfff1e9d2)); g.fillRoundedRectangle (r.toFloat(), 4);
-        g.setColour (juce::Colour (0xff1d1b18)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.setColour (juce::Colour (0xff1d1b18)); g.setFont (Skin::font (11.0f, true));
         g.drawText (t, r.withHeight (16).translated (8, 2), juce::Justification::centredLeft);
     };
     plate (style.getBounds().expanded (8, 0).withTop (style.getY() - 20).withBottom (style.getBottom() + 8), "SESSION");
@@ -1720,16 +1721,16 @@ void DrumPanel::paint (juce::Graphics& g)
     g.fillEllipse (icon.withSizeKeepingCentre (6, 6));
     const auto& d = st.riff().drums;
     g.setColour (juce::Colour (0xff111111));
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (Skin::font (16.0f, true));
     g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.5f).reduced (8, 0).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
-    g.setFont (juce::FontOptions (11.5f));
+    g.setFont (Skin::font (11.5f));
     g.setColour (juce::Colour (0xff444444));
     auto info = in.reduced (8, 0);
     g.drawFittedText (patternLine(), info.removeFromTop (15).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
-    g.setFont (juce::FontOptions (10.0f));
+    g.setFont (Skin::font (10.0f));
     g.drawFittedText (kitLine(), info.toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
     // power label
-    g.setColour (juce::Colour (0xfff4efe2)); g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setColour (juce::Colour (0xfff4efe2)); g.setFont (Skin::font (10.0f, true));
     g.drawText ("ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
     // grid backdrop
     auto gb = grid.getBounds().toFloat().expanded (6, 6);
@@ -1847,9 +1848,9 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
             const float x = (float) area.getX() + b * spb * colW;
             if (b > 0) { g.setColour ((Theme::modern() ? Theme::accent : juce::Colour (0xfff1e9d2)).withAlpha (0.7f)); g.fillRect (x - 1.0f, (float) area.getY(), 2.0f, (float) area.getHeight()); }
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.setFont (Skin::font (9.5f, true));
             const int bar = first / spb + b + 1;
-            g.drawText ("BAR " + juce::String (bar) + (paged() && b == 0 ? " OF " + juce::String (d.bars) : juce::String()),
+            g.drawText (Theme::label ("BAR ") + juce::String (bar) + (paged() && b == 0 ? (Theme::fluent() ? " of " : " OF ") + juce::String (d.bars) : juce::String()),
                         juce::Rectangle<float> (x + 3, (float) area.getY() - 13, 90, 12), juce::Justification::centredLeft);
         }
     if (paged())
@@ -1950,7 +1951,7 @@ void TunerPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (20);
     const bool inTune = has && std::abs (cents) <= 4;
     g.setColour (inTune ? Theme::ok : (has ? Theme::text : Theme::muted));
-    g.setFont (juce::FontOptions (64.0f, juce::Font::bold));
+    g.setFont (Skin::font (64.0f, true));
     auto noteArea = r.removeFromTop (76);
     g.drawText (has ? note + juce::String (octave) : "-", noteArea, juce::Justification::centred);
     auto scale = r.removeFromTop (44).withSizeKeepingCentre (460, 40).toFloat();

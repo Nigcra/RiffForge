@@ -400,7 +400,7 @@ void CompEditor::paint (juce::Graphics& g)
     auto body = area.withTrimmedLeft (kHeadW);
     // ruler: bar numbers and beat ticks
     auto ruler = body.withHeight (kRulerH);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.setFont (Skin::font (11.0f, true));
     for (int b = 0; b < bars * beatsPerBar; ++b)
     {
         const int x = sampleToX (length * b / (bars * beatsPerBar));
@@ -418,8 +418,8 @@ void CompEditor::paint (juce::Graphics& g)
     {
         auto lane = laneBounds (-1);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-        g.drawText ("COMP", lane.withWidth (kHeadW - 10), juce::Justification::centredLeft);
+        g.setFont (Skin::font (12.5f, true));
+        g.drawText (Theme::label ("COMP"), lane.withWidth (kHeadW - 10), juce::Justification::centredLeft);
         paintListen (g, -1, listening < 0, Theme::text);
         auto wb = lane.withTrimmedLeft (kHeadW);
         g.setColour (Theme::bg.withAlpha (0.6f)); g.fillRoundedRectangle (wb.toFloat(), 4);
@@ -442,7 +442,7 @@ void CompEditor::paint (juce::Graphics& g)
         const auto col = Theme::trackColour (i);
         g.setColour (col); g.fillRoundedRectangle (lane.withWidth (6).toFloat().reduced (0, 4), 2);
         g.setColour (Theme::text.withAlpha (0.9f));
-        g.setFont (juce::FontOptions (12.5f));
+        g.setFont (Skin::font (12.5f));
         g.drawText (src.label, lane.withWidth (kHeadW - 44).withTrimmedLeft (12), juce::Justification::centredLeft, true);
         paintListen (g, i, listening == i, col);
         if (listening == i) { g.setColour (col); g.drawRoundedRectangle (lane.toFloat().reduced (0.5f), 4, 2); }
