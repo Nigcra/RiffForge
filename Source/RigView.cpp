@@ -379,6 +379,8 @@ int RigView::place (int width, Arrangement arrangement)
         if ((int) i > 0 && (int) i % perRow == 0) { ++row; x = 22; }
         auto* p = stomps[i];
         p->setBounds (x, y + 10 + row * (kBoardH - 10), p->preferredWidth(), kStompH);
+        for (auto* c : p->getChildren())   // (their knobs sit on a dark plate in every theme)
+            if (auto* k = dynamic_cast<Knob*> (c)) k->setOnDark (true);
         x += p->preferredWidth() + 18;
     }
     if (fxColW > 0)

@@ -1063,7 +1063,8 @@ void MainComponent::paint (juce::Graphics& g)
         g.setColour (soft ? Theme::muted : Theme::modern() ? Theme::accent : Theme::lcd);
         g.fillPath (line, juce::AffineTransform::translation (textX, y + tile - line.getBounds().getBottom()));
     }
-    Brand::drawProjectMark (g, { (float) transportBox.getX(), (float) transportBox.getY() - 36.0f }, ! Theme::modern(), Theme::text.withAlpha (0.85f));
+    if (! Theme::soft())   // (Bloom in the Window's cards leave no room above the transport keys)
+        Brand::drawProjectMark (g, { (float) transportBox.getX(), (float) transportBox.getY() - 36.0f }, ! Theme::modern(), Theme::text.withAlpha (0.85f));
     for (auto& e : engravings)
         Skin::engrave (g, e.text, e.r, e.just, e.size, e.light ? Theme::text : Theme::ink);
 }

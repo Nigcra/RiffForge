@@ -1097,9 +1097,13 @@ public:
     double getValue() const { return slider.getValue(); }
     void lookAndFeelChanged() override
     {
-        label.setColour (juce::Label::textColourId, Theme::text.withAlpha (0.9f));
-        value.setColour (juce::Label::textColourId, Theme::text.withAlpha (0.65f));
+        const auto txt = onDark ? juce::Colour (0xfff2f2f2) : Theme::text;
+        label.setColour (juce::Label::textColourId, txt.withAlpha (0.9f));
+        value.setColour (juce::Label::textColourId, txt.withAlpha (0.65f));
     }
+    // On a dark plate whatever the theme (The Rig's stompboxes): light lettering
+    void setOnDark (bool d) { if (d != onDark) { onDark = d; lookAndFeelChanged(); } }
+    bool onDark = false;
     bool beside = false;   // Bloom in the Window: the name and value next to the knob instead of under it
     void resized() override
     {
