@@ -2416,6 +2416,45 @@ int main (int argc, char** argv)
                 eng2.shutdown();
             }
             eng.shutdown();
+            // undo: a plugin taken out comes back where it was, with its settings and its id
+            {
+                AudioEngine eng3;
+                Project p3 = Project::createDemo();
+                eng3.setProject (&p3);
+                auto pump = [] (std::function<bool()> ready) { for (int i = 0; i < 100 && ! ready(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20); };
+                for (int k = 0; k < 3; ++k) { bool in = false; eng3.addPlugin (*found[0], [&] (juce::String) { in = true; }); pump ([&] { return in; }); }
+                const auto before = eng3.pluginChain();
+                CHECK (before.size() == 3 && before[0].uid.isNotEmpty() && before[0].uid != before[1].uid && before[1].uid != before[2].uid, "undo: every plugin in the chain has an id of its own");
+                if (before.size() == 3)
+                {
+                    eng3.plugin (1)->getParameters()[0]->setValueNotifyingHost (0.75f);
+                    eng3.setPluginBypassed (1, true);
+                    const auto was = eng3.pluginChain();
+                    const auto parked = eng3.pluginState (1);
+                    eng3.removePlugin (1);
+                    bool back = false; juce::String e3;
+                    eng3.insertPlugin (parked, 1, [&] (juce::String e) { back = true; e3 = e; });
+                    pump ([&] { return back; });
+                    CHECK (back && e3.isEmpty() && eng3.pluginChain() == was && std::abs (eng3.plugin (1)->getParameters()[0]->getValue() - 0.75f) < 1e-3f,
+                           "undo: a removed plugin comes back in its place, with its settings, still bypassed");
+                    auto turned = was; std::swap (turned[0], turned[2]); turned[1].bypassed = false;
+                    eng3.arrangePlugins (turned);
+                    CHECK (eng3.pluginChain() == turned, "undo: the chain goes back into the order it had");
+                    auto broken = parked; broken.descriptionXml = "<nonsense/>";
+                    juce::String e4;
+                    eng3.insertPlugin (broken, 0, [&] (juce::String e) { e4 = e; });
+                    CHECK (e4.isNotEmpty() && eng3.numPlugins() == 3, "undo: a plugin that can't be loaded says so and leaves the chain alone");
+                    // one still loading when another song is opened isn't put into that song
+                    bool late = false, opened = false;
+                    eng3.insertPlugin (parked, 0, [&] (juce::String) { late = true; });
+                    eng3.addPlugin (*found[0], [&] (juce::String) { late = true; });
+                    p3.plugins.clear();
+                    eng3.restorePlugins ([&] (juce::StringArray) { opened = true; });
+                    for (int i = 0; i < 25; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                    CHECK (opened && ! late && eng3.numPlugins() == 0, "undo: a plugin still loading isn't put into the next song");
+                }
+                eng3.shutdown();
+            }
         }
     }
    #endif
@@ -2451,6 +2490,23 @@ int main (int argc, char** argv)
             eng.setDrumPlugin (*found[0], {}, [&] (juce::String e) { loadErr = e; loaded = true; });
             pump ([&] { return loaded; });
             CHECK (loaded && loadErr.isEmpty() && eng.hasDrumPlugin() && eng.drumPluginName() == "RF Test Drum", "drum plugin: loads " + loadErr);
+            {   // undo: unloaded and loaded again, it's the same one; the last one asked for wins
+                proj.drumPlugin.uid = "drums-1";
+                bool again = false;
+                eng.setDrumPlugin (*found[0], {}, [&] (juce::String) { again = true; }, "drums-1");
+                pump ([&] { return again; });
+                const auto parked = eng.drumPluginState();
+                CHECK (parked.uid == "drums-1" && parked.stateBase64.isNotEmpty() && parked.descriptionXml == proj.drumPlugin.descriptionXml, "undo: the drum plugin's settings are kept when it goes");
+                bool late = false;
+                eng.setDrumPlugin (*found[0], {}, [&] (juce::String) { late = true; }, "drums-2");
+                eng.clearDrumPlugin();
+                for (int i = 0; i < 25; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                CHECK (! late && ! eng.hasDrumPlugin(), "undo: a drum plugin let go while it's still loading stays gone");
+                bool back = false; juce::String backErr;
+                eng.setDrumPlugin (*found[0], parked.stateBase64, [&] (juce::String e) { back = true; backErr = e; }, parked.uid);
+                pump ([&] { return back; });
+                CHECK (back && backErr.isEmpty() && eng.hasDrumPlugin() && eng.drumPluginState().uid == "drums-1", "undo: the drum plugin comes back");
+            }
 
             // export: the drum hits go to the plugin as MIDI notes
             juce::AudioBuffer<float> b;
@@ -4919,33 +4975,240 @@ int main (int argc, char** argv)
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
     }
 
-    // 2.4.3: undo for tone edits (AMP RACK and AMP FORGE)
+    // 2.4.3: undo and redo for the whole song (History.h)
     {
         AudioEngine eng;
         juce::ApplicationProperties props;
-        juce::PropertiesFile::Options o; o.applicationName = "rf_tone_undo"; o.filenameSuffix = ".settings";
-        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_tone_undo").getFullPathName();
+        juce::PropertiesFile::Options o; o.applicationName = "rf_history"; o.filenameSuffix = ".settings";
+        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_history").getFullPathName();
         props.setStorageParameters (o);
         AppState st (eng, props);
-        st.project = Project::createDefault();
-        st.selRiff = st.project.riffs[0].id;
-        auto& R = st.riff().rack;
-        st.toneSeen();
-        const float gain0 = R.amp.gain;
-        for (int k = 1; k <= 5; ++k) { R.amp.gain = gain0 + (float) k * 0.5f; st.toneChanged ("Amp gain"); }   // one knob turned: one step
-        R.delay.on = true; st.toneChanged ("Delay on");
-        R.moveBlock ("reverb", R.chain().indexOf ("chorus")); st.toneChanged ("Moved Reverb");
-        CHECK (st.toneUndo.size() == 3, "tone undo: turning one knob is one step (" + juce::String ((int) st.toneUndo.size()) + " steps)");
-        const auto w1 = st.undoTone();
-        const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
-        const auto w2 = st.undoTone();
-        const auto w3 = st.undoTone();
-        CHECK (w1 == "Moved Reverb" && orderBack && w2 == "Delay on" && ! st.riff().rack.delay.on && w3 == "Amp gain" && st.riff().rack.amp.gain == gain0 && st.undoTone().isEmpty(),
-               "tone undo: each edit undone in turn, back to how it was");
-        const auto r1 = st.undoTone (true);
-        CHECK (r1 == "Amp gain" && st.riff().rack.amp.gain == gain0 + 2.5f && st.toneRedo.size() == 2, "tone undo: and redone");
-        st.riff().rack.cab.on = ! st.riff().rack.cab.on; st.toneChanged ("Cab on");
-        CHECK (st.toneRedo.empty(), "tone undo: a new edit clears what could be redone");
+        auto& h = st.history;
+        auto& p = st.project;
+        auto fresh = [&]
+        {
+            p = Project::createDemo();
+            p.riffs[0].name = "Verse"; p.riffs[1].name = "Chorus";
+            st.selRiff = p.riffs[0].id; st.armed = 0;
+            h.reset (st);
+        };
+        auto edit = [&] (std::function<void()> f) { f(); st.changed (0, false); h.settle (st); };
+        auto go = [&] (bool redo) { auto s = h.step (st, redo); if (s) { s->state.applyTo (p); h.restored (st); } return s; };
+        auto same = [] (const Project& a, const Project& b)
+        {
+            return a.riffs == b.riffs && a.song == b.song && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
+                && a.drumRoomLevel == b.drumRoomLevel && a.drumNotes == b.drumNotes && a.drumMidiChannel == b.drumMidiChannel;
+        };
+
+        // ---- every kind of edit: one step, with its name, and there and back again
+        const std::vector<std::pair<juce::String, std::function<void()>>> edits {
+            { "Volume Lead",               [&] { p.riffs[0].mix[1].volume = 0.2f; } },
+            { "Pan Lead",                  [&] { p.riffs[0].mix[1].pan = -0.5f; } },
+            { "Mute Lead",                 [&] { p.riffs[0].mix[1].mute = true; } },
+            { "Solo Rhythm",               [&] { p.riffs[0].mix[0].solo = true; } },
+            { "Volume Drums",              [&] { p.riffs[0].drumVolume = 0.1f; } },
+            { "Mute Bass",                 [&] { p.riffs[0].bassMute = true; } },
+            { "Add layer Solo",            [&] { Project::addLayer (p.riffs[0], "Solo"); } },
+            { "Delete layer Lead",         [&] { Project::removeLayer (p.riffs[0], 1); } },
+            { "Rename layer Lead",         [&] { p.riffs[0].names[1] = "Melody"; } },
+            { "Change the take of Rhythm", [&] { p.riffs[0].takes[0] = "another"; } },
+            { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
+            { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
+            { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
+            { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
+            { "Notes of Verse",            [&] { p.riffs[0].notes = "palm-mute"; } },
+            { "Edit the drums in Verse",   [&] { auto& v = p.riffs[0].drums.pattern[Lane::snare][3]; v = v == Step::off ? Step::hit : Step::off; p.riffs[0].drums.style = "Custom"; } },
+            { "Drum intensity in Verse",   [&] { p.riffs[0].drums.intensity = 0.9f; } },
+            { "Drums off in Verse",        [&] { p.riffs[0].drums.enabled = false; } },
+            { "Edit the bass line in Verse", [&] { p.riffs[0].bass.notes.push_back ({ 0, 2, 40, 100 }); p.riffs[0].bass.style = "Edited"; } },
+            { "Tone of Verse",             [&] { p.riffs[0].rack.amp.gain = 9; } },
+            { "Tone of Verse",             [&] { p.riffs[0].rack.delay.on = ! p.riffs[0].rack.delay.on; } },
+            { "Create Outro",              [&] { p.riffs.push_back (p.makeRiff ("Outro")); } },
+            { "Add Verse to the song",     [&] { p.song.push_back ({ p.riffs[0].id, 1 }); } },
+            { "Take Verse out of the song", [&] { p.song.erase (p.song.begin()); } },
+            { "Repeats of Verse",          [&] { p.song[0].repeats = 5; } },
+            { "Drum kit Red Zeppelin",     [&] { p.drumKit = "Red Zeppelin"; } },
+            { "Drum room level",           [&] { p.drumRoomLevel = 0.9f; } },
+            { "Drum plugin notes",         [&] { p.drumNotes.kick = 24; } },
+        };
+        for (auto& [name, change] : edits)
+        {
+            fresh();
+            const Project before = p;
+            edit (change);
+            const Project after = p;
+            const auto label = h.undoLabel();
+            const bool one = h.position() == 1 && ! same (before, after);
+            go (false);
+            const bool undone = same (p, before) && ! h.canUndo() && h.redoLabel() == label;
+            go (true);
+            CHECK (one && label == name && undone && same (p, after) && h.canUndo() && ! h.canRedo(), "history: " + name + (label != name ? " (said \"" + label + "\")" : juce::String()));
+        }
+
+        // ---- what isn't the song's music isn't a step
+        fresh();
+        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; });
+        edit ([&] { p.riffs[0].name = "Verse"; });   // (the name field says changed() whenever it's left)
+        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES and latency aren't steps, nor is no change");
+
+        // ---- a deleted riff comes back with its blocks in the song, and is the riff to show
+        fresh();
+        {
+            const auto id = p.riffs[1].id;
+            const Project before = p;
+            edit ([&]
+            {
+                p.riffs.erase (p.riffs.begin() + 1);
+                p.song.erase (std::remove_if (p.song.begin(), p.song.end(), [&] (auto& b) { return b.riffId == id; }), p.song.end());
+            });
+            const auto label = h.undoLabel();
+            const auto s = go (false);
+            CHECK (label == "Delete Chorus" && same (p, before) && s && s->riffId == id, "history: a deleted riff comes back, with its place in the song");
+        }
+
+        // ---- the riff to show is the one that was edited, not the one selected at the step before
+        fresh();
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        st.selRiff = p.riffs[1].id; h.settle (st);
+        edit ([&] { p.riffs[1].mix[0].volume = 0.1f; });
+        {
+            const auto s = go (false);
+            CHECK (s && s->riffId == p.riffs[1].id && s->selRiff == p.riffs[1].id, "history: undo goes to the riff the edit was made in");
+        }
+
+        // ---- steps share the riffs that didn't change, and never hold audio
+        fresh();
+        {
+            edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+            edit ([&] { p.riffs[0].mix[0].pan = 0.1f; });
+            const auto b = h.step (st, false), a = h.step (st, false);
+            CHECK (a && b && a->state.riffs[1] == b->state.riffs[1] && a->state.riffs[0] != b->state.riffs[0], "history: steps share the riffs that didn't change");
+        }
+        fresh();
+        edit ([&] { p.takes["new"] = { std::make_shared<juce::AudioBuffer<float>> (2, 64), 48000.0, nullptr }; p.riffs[0].takes[0] = "new"; });
+        go (false);
+        CHECK (p.takes.count ("new") == 1 && p.riffs[0].takes[0] != "new", "history: an undone take is still there");
+        go (true);
+        CHECK (p.riffs[0].takes[0] == "new", "history: ...to be brought back");
+
+        // ---- one knob turned is one step; two things done are two
+        fresh();
+        for (int k = 0; k < 5; ++k) edit ([&] { p.riffs[0].mix[0].volume = 0.1f + 0.1f * (float) k; });
+        const int turned = h.position();
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        edit ([&] { p.riffs[0].mix[1].mute = true; });
+        edit ([&] { p.riffs[0].mix[0].volume = 0.9f; });
+        CHECK (turned == 1 && h.position() == 4, "history: turning one knob is one step (" + juce::String (turned) + ", then " + juce::String (h.position()) + ")");
+        fresh();
+        for (int k = 0; k < 3; ++k) edit ([&] { p.riffs[0].drums.style = "Custom"; p.riffs[0].drums.pattern[Lane::tom][(size_t) k] = Step::accent; });
+        CHECK (h.position() == 3, "history: each drum hit is a step of its own");
+        fresh();
+        {
+            const float v = p.riffs[0].mix[0].volume;
+            edit ([&] { p.riffs[0].mix[0].volume = 0.11f; });
+            edit ([&] { p.riffs[0].mix[0].volume = v; });
+            CHECK (h.position() == 0 && h.atSaved (st), "history: a knob turned back to where it was is no step");
+        }
+        fresh();
+        for (int k = 0; k < 4; ++k)
+        {   // typing, with the knob of another layer in the middle
+            if (k == 2) edit ([&] { p.riffs[0].mix[0].volume = 0.3f; });
+            p.riffs[0].notes << "x"; st.changed (0, false); h.settle (st, true);
+        }
+        CHECK (h.labels().joinIntoString ("|") == "Notes of Verse|Volume Rhythm|Notes of Verse", "history: typing is one step, until something else is done (" + h.labels().joinIntoString ("|") + ")");
+
+        // ---- names given by the edit
+        fresh();
+        h.name ("Record Rhythm");
+        edit ([&] { p.riffs[0].takes[0] = "t1"; });
+        edit ([&] { p.riffs[0].takes[0] = "t2"; });
+        CHECK (h.labels().joinIntoString ("|") == "Record Rhythm|Change the take of Rhythm", "history: a name an edit gives is for that step only");
+        fresh();
+        h.name ("Left over"); h.settle (st);
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        CHECK (h.undoLabel() == "Volume Rhythm", "history: a name with no edit is forgotten");
+
+        // ---- held: one step for everything meanwhile
+        fresh();
+        {
+            {
+                History::Hold hold (h);
+                edit ([&] { p.riffs[0].takes[0] = "a"; });
+                edit ([&] { p.riffs[0].takes[0] = "b"; });
+                CHECK (h.held() && h.position() == 0 && h.pending (st), "history: no steps while it's held");
+            }
+            h.settle (st);
+            CHECK (! h.held() && h.position() == 1, "history: then one for all of it");
+        }
+
+        // ---- a new edit after an undo; jumping; the limit
+        fresh();
+        for (int k = 0; k < 6; ++k) edit ([&] { p.riffs[0].names[0] = "n" + juce::String (k); p.riffs[0].mix[0].mute = ! p.riffs[0].mix[0].mute; });
+        {
+            auto jump = [&] (int to) { if (auto s = h.jumpTo (st, to)) { s->state.applyTo (p); h.restored (st); } };
+            jump (1); const auto at1 = p.riffs[0].names[0];
+            jump (5); const auto at5 = p.riffs[0].names[0];
+            jump (0); const auto at0 = p.riffs[0].names[0];
+            jump (3);
+            CHECK (at1 == "n0" && at5 == "n4" && at0 == "Rhythm" && p.riffs[0].names[0] == "n2" && h.position() == 3 && h.labels().size() == 6, "history: straight to any step");
+        }
+        edit ([&] { p.riffs[0].mix[1].mute = true; });
+        CHECK (! h.canRedo() && h.position() == 4, "history: a new edit clears what could be redone");
+        fresh();
+        for (int k = 0; k < History::kMaxSteps + 20; ++k) edit ([&] { p.riffs[0].mix[0].mute = ! p.riffs[0].mix[0].mute; });
+        CHECK (h.position() == History::kMaxSteps && h.hasForgotten(), "history: keeps the last " + juce::String (History::kMaxSteps) + " steps");
+
+        // ---- saved or not
+        fresh();
+        CHECK (h.atSaved (st), "history: a song just opened is as saved");
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        const bool unsaved = ! h.atSaved (st);
+        h.markSaved (st);
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        go (false);
+        const bool backAtSaved = h.atSaved (st);
+        go (false);
+        const bool before = ! h.atSaved (st);
+        go (true);
+        CHECK (unsaved && backAtSaved && before && h.atSaved (st), "history: knows when it's back at the saved song");
+        edit ([&] { p.metronome = ! p.metronome; });
+        CHECK (! h.atSaved (st), "history: ...also when something that isn't a step was changed");
+        fresh(); h.neverSaved();
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        go (false);
+        CHECK (! h.atSaved (st), "history: a recovered or imported song isn't saved until it's saved");
+
+        // ---- plugins no step can bring back are forgotten
+        fresh();
+        {
+            PluginSlotState gone; gone.uid = "u1"; gone.name = "Amp"; gone.descriptionXml = "<x/>";
+            p.drumPlugin = gone; p.drumPlugin.uid = "d1"; p.drumKit = Kits::pluginKit;
+            h.reset (st);
+            h.park (gone); h.park (p.drumPlugin);
+            edit ([&] { p.drumPlugin = {}; p.drumKit = Kits::defaultKit(); });
+            CHECK (h.undoLabel() == "Drum kit " + juce::String (Kits::defaultKit()) && h.parked ("d1") != nullptr && h.parked ("u1") == nullptr, "history: keeps the plugins a step can bring back, not the others");
+            const auto s = h.step (st, false);
+            CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
+        }
+
+        // ---- the AMP RACK's and AMP FORGE's edits are steps like any other
+        fresh();
+        {
+            auto& R = st.riff().rack;
+            const float gain0 = R.amp.gain;
+            for (int k = 1; k <= 5; ++k) { h.name ("Amp gain"); edit ([&] { R.amp.gain = gain0 + (float) k * 0.5f; }); }
+            h.name ("Delay on"); edit ([&] { R.delay.on = true; });
+            h.name ("Moved Reverb"); edit ([&] { R.moveBlock ("reverb", R.chain().indexOf ("chorus")); });
+            CHECK (h.labels().joinIntoString ("|") == "Amp gain|Delay on|Moved Reverb", "tone undo: turning one knob is one step (" + h.labels().joinIntoString ("|") + ")");
+            go (false);
+            const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
+            go (false); const bool delayBack = ! st.riff().rack.delay.on;
+            go (false);
+            CHECK (orderBack && delayBack && st.riff().rack.amp.gain == gain0 && ! h.canUndo(), "tone undo: each edit undone in turn, back to how it was");
+            go (true);
+            CHECK (st.riff().rack.amp.gain == gain0 + 2.5f && h.labels().size() == 3, "tone undo: and redone");
+        }
+        p = Project::createDefault();
     }
 
     // 2.4.3: the instrument shown on each layer (LayerIcons.h)

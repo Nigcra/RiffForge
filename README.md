@@ -101,7 +101,8 @@ Turn the launch check on or off under **SETTINGS → App updates**, or in the up
 RiffForge has to be able to write to the folder it's installed in. On macOS, keep RiffForge.app in your Applications folder; when it runs from Downloads or a disk image, macOS gives it a read-only copy. If RiffForge can't replace itself, the update window says why and offers the download page instead. On Linux, updates work for the AppImage and the zip build, and use `curl` or `wget`.
 
 ## Features
-- **Riff workflow:** each riff has its own layers, like RiffWorks: up to 99 of them, looping together. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), **take comping** (build one layer from the best parts of several takes), **punch-in** (re-record just a few beats), undo, and notes per riff. See [Comping and punch-in](#comping-and-punch-in).
+- **Riff workflow:** each riff has its own layers, like RiffWorks: up to 99 of them, looping together. Add or delete layers, copy and paste them between riffs, a count-in of up to 4 bars, loop recording (take after take, each on its own layer), **take comping** (build one layer from the best parts of several takes), **punch-in** (re-record just a few beats), and notes per riff. See [Comping and punch-in](#comping-and-punch-in).
+- **Undo and redo** for the whole song: recordings, layers, mix, drums, bass, tone, plugins, riffs and the song timeline, up to 100 steps back. See [Undo and redo](#undo-and-redo).
 - **Re-amping:** every take keeps your dry guitar, so you can change its tone after recording: hear the take through a new amp, capture or plugin while it loops, then print it. See [Re-amping](#re-amping).
 - **Foot switch:** record, play and switch riffs hands-free with a MIDI foot switch or controller (or a keyboard's sustain pedal). Page-turner pedals that act like a keyboard work too. See [Foot switch](#foot-switch).
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
@@ -211,7 +212,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   - PLUGINS: at least one plugin is active (not bypassed)
   - TUNER: the input is on
   - SETTINGS: an audio device is open
-- SCROLL, DELETE ALL and UNSOLO ALL are on the right.
+- SCROLL, DELETE ALL and UNSOLO ALL are on the right, with undo, redo and HISTORY at the bottom.
 
 **INPUT / MONITOR (bottom)**
 - Input on/off and the input channel, with an input LED meter.
@@ -227,9 +228,19 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 5. Drag riffs onto the song timeline and press the song play button.
 6. Use **MIX DOWN** to export. An **Exporting** window shows how far along it is and which file it's on (the mix, then each stem), with **Cancel**; a message with **Show** says when it's done.
 
-**Keyboard:** Space = play/stop (pause/carry on while the song plays) · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export
+**Keyboard:** Space = play/stop (pause/carry on while the song plays) · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export · Ctrl/Cmd + Z / Shift+Z (or Y) = undo / redo
 
 **If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
+
+### Undo and redo
+The two arrows at the bottom right (or **Ctrl/Cmd+Z** and **Shift+Ctrl/Cmd+Z**) take back what you did, one step at a time, and do it again. They work while the riff or the song plays, but not while you record.
+- **What's a step:** recording (a whole loop session is one), clearing, pasting, importing and comping takes; adding, deleting and renaming layers; volume, pan, mute and solo; drum patterns and settings, bass lines, and the tone; tempo, length and time signature; creating, deleting and importing riffs; the song timeline; the drum kit, room and bass; and adding, removing, moving and bypassing plugins, the drum plugin too. Turning one knob is one step.
+- **HISTORY** lists every step by name. Click one to go straight to it, back or forward.
+- Undo shows the riff the step was made in.
+- A plugin you took out is loaded again with the settings it had. Changes inside a plugin's own window aren't steps.
+- The metronome, LEAD IN, TAKES, latency, the master gain and the theme aren't steps either.
+- The last 100 steps are kept until you open another song or quit. Saving keeps them.
+- While you type in a text field, **Ctrl/Cmd+Z** undoes the typing.
 
 ### Stems
 **MIX DOWN** > *Also export stems* writes one file per **layer name**, plus the drums (and the bass, when the Virtual Bassist plays). "Guitar 2" in the verse and "Guitar 2" in the bridge go into one Guitar 2 file, at their places in the song, repeats included. Every stem runs the whole song, with silence where that layer isn't playing, so they line up when you drop them into Logic, Cubase, Reaper or any other DAW. Name a part the same in every riff and it's one stem.
@@ -251,7 +262,7 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
 ### Importing audio and REX loops
-Right-click a layer and choose **Import audio...**, or drop a file anywhere on RiffForge, to put audio into a layer of the riff you're on (a dropped file goes into the first empty layer, or a new one). **Undo** in the message puts the layer back.
+Right-click a layer and choose **Import audio...**, or drop a file anywhere on RiffForge, to put audio into a layer of the riff you're on (a dropped file goes into the first empty layer, or a new one). **Undo** puts the layer back.
 - **WAV, AIFF, FLAC, OGG and MP3** come in as they are, from bar 1, cut to the riff's length.
 - **REX loops** (`.rx2`, `.rex` and ReCycle's `.rcy`) play at the riff's tempo, whatever tempo they were made at, and repeat to fill the riff. A REX loop is cut into slices (each drum hit or note), so at another tempo each slice just starts in its new place: nothing is stretched, and transients stay sharp. Slices muted in ReCycle stay silent.
 - **Drums from audio** reads REX loops too, and uses the loop's own tempo, so there's nothing to guess.
@@ -283,7 +294,7 @@ Good to know:
 ### Foot switch
 Record and play hands-free. Under **SETTINGS → Foot switch**, **SET UP...** opens the foot switch window:
 - **MIDI input:** the pedal or controller to listen to (all MIDI inputs at first).
-- **LEARN:** press it next to an action, then press the pedal. The actions are record/stop, play/stop, stop, next riff, previous riff, arm the next layer, metronome, and mute/hear loop takes. Pedals can send CCs, notes or program changes. **X** forgets a pedal.
+- **LEARN:** press it next to an action, then press the pedal. The actions are record/stop, play/stop, stop, next riff, previous riff, arm the next layer, metronome, mute/hear loop takes, undo and redo (a take went wrong: undo, and record again). Pedals can send CCs, notes or program changes. **X** forgets a pedal.
 - **Latching pedal:** for pedals that send "on" with one press and "off" with the next, so both count.
 - Out of the box, a keyboard's **sustain pedal** (CC 64) records and its **soft pedal** (CC 67) plays and stops. The window shows the last message it heard, to help with setup.
 
@@ -333,7 +344,7 @@ Each riff's **AMP RACK** can have up to **four pedals** between COMP and the AMP
 - Each riff keeps its own chain, and songs switch between them as they play, like any tone. Recording latency follows the chain: a second amp adds its own small delay, which is taken off your takes too.
 - **Duplicate** (right-click a block, or Ctrl/Cmd+D) copies a pedal with its settings right after it, or the amp or cab as the second amp or cab.
 - **Keys**, once you've clicked a block: **Left / Right** move it, **Space** switches it on or off, **Delete** takes it out.
-- **Undo** every edit, here and in AMP RACK: the **UNDO** and **REDO** buttons, or **Ctrl/Cmd+Z** and **Shift+Ctrl/Cmd+Z**. Turning one knob is one step, and moving, adding or taking out a block shows what it did with an Undo button.
+- **Undo** every edit, here and in AMP RACK: the **UNDO** and **REDO** buttons are the song's own (see [Undo and redo](#undo-and-redo)), next to the tone. Turning one knob is one step, and moving, adding or taking out a block shows what it did with an Undo button.
 - Two factory presets show it off: **Loop Boost** (an overdrive into the amp, and a clean boost in its effects loop for solos) and **Amp Stack** (a clean amp turned up into a lead amp, with the reverb feeding the delay).
 - **AMP RACK** shows the standard order only. When a riff's chain has a second amp or cab, more than four pedals, or its own order, AMP RACK says what it is (a second amp, say, or "Boost after Amp"), with **OPEN AMP FORGE** and **BACK TO THE STANDARD ORDER** (which takes the extras out, with Undo).
 
@@ -563,6 +574,7 @@ Source/KitManager.*       The Drum Kits window
 Source/PluginScanner.*    Scans plugins in a separate helper process
 Source/Ambient*.*         The animated theme backgrounds
 Source/Project.*          Data model and .riffforge file format
+Source/History.*          Undo and redo: the song's states, what changed between them, and which plugins to bring back
 Source/RiffWorks.*        Opening RiffWorks songs (.rws)
 Source/DrumTranscriber.*  Drum audio to Virtual Drummer hits (for RiffWorks bounces)
 Source/Widgets.h          Hardware skin: brushed panels, screws, chrome knobs, keycaps, LCDs, VU + LED meters

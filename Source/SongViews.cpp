@@ -446,17 +446,19 @@ void RiffGrid::showRiffMenu (int idx)
         else if (r == 3)
         {
             auto copy = rf; copy.id = newId(); copy.name += " copy";
+            st.history.name ("Duplicate " + rf.name);
             st.project.riffs.insert (st.project.riffs.begin() + idx + 1, copy);
             st.changed (R_RIFFS | R_SONG);
             if (st.selectRiff) st.selectRiff (copy.id);
         }
         else if (r == 4)
         {
-            const auto id = rf.id;
+            const auto id = rf.id, name = rf.name;
             st.project.riffs.erase (st.project.riffs.begin() + idx);
             auto& song = st.project.song;
             song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
             st.changed (R_RIFFS | R_SONG);
+            st.sayWithUndo ("Deleted " + name);
             if (st.selRiff == id && st.selectRiff) st.selectRiff (st.project.riffs[(size_t) juce::jmax (0, idx - 1)].id);
         }
     });

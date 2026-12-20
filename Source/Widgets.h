@@ -1536,7 +1536,10 @@ public:
         if (auto* p = getParentComponent()) setCentrePosition (p->getWidth() / 2, p->getHeight() - 110);
         setVisible (true); toFront (false);
         startTimer (showForMs > 0 ? showForMs : buttons > 0 ? 6000 : 3200);
+        ++shown;
     }
+    int message() const { return isVisible() ? shown : 0; }   // which message is up (0: none)
+    void hide() { stopTimer(); setVisible (false); }
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat().reduced (1);
@@ -1553,6 +1556,7 @@ public:
 private:
     void timerCallback() override { stopTimer(); setVisible (false); }
     juce::Label label; juce::TextButton action, action2; std::function<void()> fn, fn2;
+    int shown = 0;
 };
 
 // ---------------------------------------------------------------- tuner pitch detection (YIN-style)

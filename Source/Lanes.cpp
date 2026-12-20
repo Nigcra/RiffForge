@@ -307,14 +307,9 @@ struct TrackRow : RowBase
         clear.onClick = [this]
         {
             auto& r = st.riff();
-            const auto old = r.takes[(size_t) index];
-            const auto riffId = r.id;
             r.takes[(size_t) index] = {};
             st.changed (R_EDITOR | R_RIFFS);
-            st.toast ("Cleared " + r.layerName (index), "Undo", [s = &st, riffId, old, i = index]
-            {
-                if (auto* rr = s->project.findRiff (riffId)) { rr->takes[(size_t) i] = old; s->changed (R_EDITOR | R_RIFFS); }
-            });
+            st.sayWithUndo ("Cleared " + r.layerName (index));
         };
         for (auto* lbl : { &panL, &panR })
         {
@@ -350,18 +345,15 @@ struct TrackRow : RowBase
     void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); }
     void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) showLayerMenu(); }
 
-    // Put `take` into riff/track, with an undo toast.
+    // Put `take` into riff/track. what: what that was, for the message and for undo.
     void placeTake (const juce::String& riffId, int track, const juce::String& take, const juce::String& what)
     {
         auto* r = st.project.findRiff (riffId);
         if (! r) return;
-        const auto old = r->takes[(size_t) track];
         r->takes[(size_t) track] = take;
+        st.history.name (what);
         st.changed (R_EDITOR | R_RIFFS);
-        st.toast (what, "Undo", [s = &st, riffId, track, old]
-        {
-            if (auto* rr = s->project.findRiff (riffId)) { rr->takes[(size_t) track] = old; s->changed (R_EDITOR | R_RIFFS); }
-        });
+        st.sayWithUndo (what);
     }
 
     void showLayerMenu()
@@ -568,8 +560,8 @@ void LanesComponent::importAudio (const juce::File& f, int layer)
             t.audio = std::make_shared<const juce::AudioBuffer<float>> (a->audio);
             const auto id = newId();
             st.project.takes[id] = std::move (t);
-            const auto old = r->takes[(size_t) at];
             r->takes[(size_t) at] = id;
+            st.history.name ("Import " + f.getFileName());
             st.changed (R_EDITOR | R_RIFFS);
             juce::String what = "Imported " + f.getFileName() + " into " + r->layerName (at);
             if (a->loopBpm > 0)
@@ -577,10 +569,7 @@ void LanesComponent::importAudio (const juce::File& f, int layer)
                      << " BPM, playing at " << Project::bpmText (r->bpm) << " BPM";
             else if (a->audio.getNumSamples() < (int) (seconds * a->sampleRate) - 1)
                 what << " (shorter than the riff)";
-            st.toast (what, "Undo", [s = &st, riffId, at, old]
-            {
-                if (auto* rr = s->project.findRiff (riffId); rr != nullptr && at < rr->numLayers()) { rr->takes[(size_t) at] = old; s->changed (R_EDITOR | R_RIFFS); }
-            });
+            st.sayWithUndo (what);
         });
     });
 }

@@ -172,7 +172,7 @@ void AmpPanel::addToneFile (bool cab, int pedal, bool second)
         if (cab) { C.on = true; C.source = "ir"; C.ir = id; C.irName = info->name; }
         else if (pedal >= 0 && pedal < (int) R.pedals.size()) { auto& Pd = R.pedals[(size_t) pedal]; Pd.on = true; Pd.source = "nam"; Pd.nam = id; Pd.namName = info->name; }
         else { A.on = true; A.source = "nam"; A.nam = id; A.namName = info->name; }
-        safe->st.toneChanged ("Tone " + info->name);
+        safe->st.history.name ("Tone " + info->name);
         safe->st.engine.rackChanged();
         safe->st.changed (R_AMP, false);
         safe->st.say ("Now playing through " + info->name);
@@ -210,16 +210,11 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     toAll.onClick = [this]
     {
         const auto tone = st.riff().rack;
-        std::vector<std::pair<juce::String, RackSettings>> before;
-        for (auto& r : st.project.riffs) { before.push_back ({ r.id, r.rack }); r.rack = tone; }
+        for (auto& r : st.project.riffs) r.rack = tone;
         st.engine.rackChanged();
+        st.history.name ("Tone to every riff");
         st.changed (R_AMP, false);
-        st.toast ("Every riff now has this tone", "Undo", [s = &st, before]
-        {
-            for (auto& [id, old] : before) if (auto* r = s->project.findRiff (id)) r->rack = old;
-            s->engine.rackChanged();
-            s->changed (R_AMP, false);
-        });
+        st.sayWithUndo ("Every riff now has this tone");
     };
     presets.getProperties().set ("lcd", true);
     view.setViewedComponent (&rack, false);
@@ -231,7 +226,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     auto load = [this] (const RackSettings& r, const juce::String& what)
     {
         previous = st.riff().rack;
-        st.riff().rack = r; st.toneChanged ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
+        st.riff().rack = r; st.history.name ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
     };
     reloadBtn.onClick = [this, load] { load (previous, "previous settings"); };
     storeA.onClick = [this] { slotA = st.riff().rack; hasA = true; st.say ("Stored tone in A"); };
@@ -266,7 +261,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     {
         st.engine.rackChanged();
         st.changed (R_AMP, false);
-        st.toast (what, "Undo", [sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->undoTone (false); });
+        st.sayWithUndo (what);
     };
     chainView->onSound = [this] { st.engine.rackChanged(); st.changed (0, false); rebuild(); };
     for (auto* b : { &rackView, &forgeView })
@@ -300,50 +295,29 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     standardOrder.onClick = [this]
     {
         auto& R = st.riff().rack;
-        const auto before = R;
         R.removeBlock ("amp2");
         R.removeBlock ("cab2");
         while ((int) R.pedals.size() > RackSettings::kRackPedals) R.removePedal ((int) R.pedals.size() - 1);
         R.order.clear();
-        st.toneChanged ("Back to the standard order");
+        st.history.name ("Back to the standard order");
         st.engine.rackChanged();
         st.changed (R_AMP, false);
-        st.toast ("The tone's blocks are back in the standard order", "Undo", [s = &st, riffId = st.selRiff, before]
-        {
-            if (auto* r = s->project.findRiff (riffId)) { r->rack = before; s->engine.rackChanged(); s->changed (R_AMP, false); }
-        });
+        st.sayWithUndo ("The tone's blocks are back in the standard order");
     };
     for (auto* b : { &undoBtn, &redoBtn }) { addAndMakeVisible (b); small (*b); }
-    undoBtn.setTooltip ("Undo the last tone edit (Ctrl/Cmd+Z)");
-    redoBtn.setTooltip ("Redo it (Shift+Ctrl/Cmd+Z)");
-    undoBtn.onClick = [this] { undoTone (false); };
-    redoBtn.onClick = [this] { undoTone (true); };
+    undoBtn.onClick = [this] { if (st.undo) st.undo (false); };   // (the song's: the same as under MIX TO ALL RIFFS)
+    redoBtn.onClick = [this] { if (st.undo) st.undo (true); };
     forge = st.props.getUserSettings()->getValue ("ampView") == "forge";
     rebuild();
 }
 
 void AmpPanel::updateUndo()
 {
-    undoBtn.setEnabled (! st.toneUndo.empty());
-    redoBtn.setEnabled (! st.toneRedo.empty());
-    undoBtn.setTooltip (st.toneUndo.empty() ? juce::String ("No tone edits to undo") : "Undo: " + st.toneUndo.back().what + " (Ctrl/Cmd+Z)");
-    redoBtn.setTooltip (st.toneRedo.empty() ? juce::String ("Nothing to redo") : "Redo: " + st.toneRedo.back().what + " (Shift+Ctrl/Cmd+Z)");
-}
-
-bool AmpPanel::keyPressed (const juce::KeyPress& k)
-{
-    if (! k.getModifiers().isCommandDown()) return false;
-    const int c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
-    if (c == 'Z') { undoTone (k.getModifiers().isShiftDown()); return true; }
-    if (c == 'Y') { undoTone (true); return true; }
-    return false;
-}
-
-void AmpPanel::undoTone (bool redo)
-{
-    const auto what = st.undoTone (redo);
-    st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
-    updateUndo();
+    const bool ready = ! st.history.held() && ! st.engine.isRecording();
+    undoBtn.setEnabled (ready && st.history.canUndo());
+    redoBtn.setEnabled (ready && st.history.canRedo());
+    undoBtn.setTooltip (st.history.undoTip (false));
+    redoBtn.setTooltip (st.history.undoTip (true));
 }
 
 void AmpPanel::setForge (bool on)
@@ -367,7 +341,7 @@ void AmpPanel::applyPreset (int id)
         st.riff().rack = RackSettings::fromVar (props.getValueAt (k));
     }
     const auto name = presets.getText();
-    st.toneChanged ("Preset " + name);
+    st.history.name ("Preset " + name);
     st.engine.rackChanged();
     st.changed (R_AMP, false);
     st.say ("Loaded \"" + name + "\"");
@@ -406,7 +380,6 @@ void AmpPanel::rebuild()
     }
 
     units.clear();
-    st.toneSeen();   // (the tone as it is now: the next edit's "before")
     updateUndo();
     auto& R = st.riff().rack;
     // AMP RACK or AMP FORGE (2.4.3). The AMP RACK shows the standard order only: a chain arranged in
@@ -450,8 +423,8 @@ void AmpPanel::rebuild()
         resized();
         return;
     }
-    // every edit goes on the tone's undo list (what: how Undo names it; the same edit in a row is one step)
-    auto push = [this] (const juce::String& what = "Tone change") { st.toneChanged (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); updateUndo(); };
+    // what: how undo names the edit
+    auto push = [this] (const juce::String& what = "Tone change") { st.history.name (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); };
     // each unit is a block of the chain (its id, for AMP FORGE: it shows the clicked block's only)
     juce::String unitId;
     auto blockName = [] (const juce::String& id) { return RackSettings::isPedal (id) ? "Pedal " + juce::String (id.getTrailingIntValue() + 1) : ForgeChain::kindLabel (id); };
@@ -922,7 +895,6 @@ void AmpPanel::printTone()
             self.printing = false;
             auto* r = self.st.project.findRiff (riffId);
             if (! ok || r == nullptr) { self.updateReamp(); self.st.say ("Couldn't print the tone: " + err); return; }
-            std::vector<std::pair<int, juce::String>> undo;
             juce::StringArray names;
             for (auto& j : *jobs)
             {
@@ -930,23 +902,16 @@ void AmpPanel::printTone()
                 const auto id = newId();
                 self.st.project.takes[id] = j.out;
                 r->takes[(size_t) j.track] = id;
-                undo.push_back ({ j.track, j.oldId });
                 names.add (r->layerName (j.track));
             }
-            self.st.changed (R_EDITOR | R_RIFFS);
+            if (! names.isEmpty())
+            {
+                self.st.history.name ("Re-amp " + names.joinIntoString (", "));
+                self.st.changed (R_EDITOR | R_RIFFS);
+            }
             self.updateReamp();
-            if (undo.empty()) return;
-            auto& st = self.st;
-            const auto msg = "Re-amped " + names.joinIntoString (", ") + " in " + riffName + (pluginError.isNotEmpty() ? " (" + pluginError + ")" : juce::String());
-            if (st.toast)
-                st.toast (msg, "Undo", [&st, riffId, undo]
-                {
-                    if (auto* rr = st.project.findRiff (riffId))
-                    {
-                        for (auto& [track, old] : undo) if (track < (int) rr->takes.size()) rr->takes[(size_t) track] = old;
-                        st.changed (R_EDITOR | R_RIFFS);
-                    }
-                });
+            if (names.isEmpty()) return;
+            self.st.sayWithUndo ("Re-amped " + names.joinIntoString (", ") + " in " + riffName + (pluginError.isNotEmpty() ? " (" + pluginError + ")" : juce::String()));
         });
     });
 }
@@ -1209,6 +1174,7 @@ void PluginPanel::rebuild()
             [this, i, p]
             {
                 editors.erase (p);
+                st.history.park (st.engine.pluginState (i));   // (so undo can load it again as it was)
                 st.engine.removePlugin (i);
                 st.changed (0, false);
             }));
@@ -1637,17 +1603,12 @@ void DrumPanel::choosePart (const juce::String& part)
     auto& d = r.drums;
     const auto base = DrumPatterns::get().find (d.patternId);
     if (! base || part == d.part) return;
-    const auto old = d;
-    const auto rid = r.id;
     const bool edited = d.style == "Custom";
     DrumParts::make (*base, part).applyTo (d, r.beatsPerBar);
     d.part = part;
+    st.history.name ("Drum part " + part + " in " + r.name);
     st.changed (R_DRUMS | R_EDITOR);
-    if (edited && st.toast)
-        st.toast (part + ": made from " + base->name + " (your edits to the pattern were replaced)", "Undo", [this, rid, old]
-        {
-            if (auto* rr = st.project.findRiff (rid)) { rr->drums = old; st.changed (R_DRUMS | R_EDITOR); }
-        });
+    if (edited) st.sayWithUndo (part + ": made from " + base->name + " (your edits to the pattern were replaced)");
 }
 
 void DrumPanel::setLength (int bars)
@@ -1843,8 +1804,6 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 auto* r = st.project.findRiff (riffId);
                 if (r == nullptr) return;
                 if (! got) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Drums from audio", err); return; }
-                const auto old = r->drums;
-                const double oldBpm = r->bpm;
                 auto pat = got->pattern;
                 pat.name = f.getFileNameWithoutExtension();
                 pat.id = "audio:" + juce::String::toHexString (pat.name.hashCode64());
@@ -1857,15 +1816,10 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 if (setTempo) r->bpm = Project::clampBpm (bpm);
                 const auto note = "Drums: transcribed from " + f.getFileName() + ".";
                 if (! r->notes.contains (note)) r->notes = r->notes.isEmpty() ? note : r->notes + "\n" + note;
+                st.history.name ("Drums from " + f.getFileName());
                 st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT);
-                if (st.toast)
-                    st.toast ("Transcribed " + juce::String (got->hits) + " hits from " + f.getFileName()
-                              + (got->wholeRiff ? " (the whole riff, as played)" : " (its main groove, looped)") + ". Undo?", "Undo",
-                              [sp, riffId, old, oldBpm]
-                              {
-                                  if (sp == nullptr) return;
-                                  if (auto* rr = sp->st.project.findRiff (riffId)) { rr->drums = old; rr->bpm = oldBpm; sp->st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT); }
-                              });
+                st.sayWithUndo ("Transcribed " + juce::String (got->hits) + " hits from " + f.getFileName()
+                                + (got->wholeRiff ? " (the whole riff, as played)" : " (its main groove, looped)") + ". Undo?");
             });
         });
     }), true);

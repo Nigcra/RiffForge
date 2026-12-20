@@ -83,6 +83,21 @@ void MonitorButton::paintButton (juce::Graphics& g, bool over, bool down)
     g.fillEllipse (c.x - s * 0.35f, c.y + s * 0.55f, s * 0.7f, s * 0.7f);
 }
 
+void TurnButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (buttonColourId), over, down);
+    const auto r = getLocalBounds().toFloat().reduced (4);
+    const float s = juce::jmin (r.getWidth(), r.getHeight(), 18.0f) / 18.0f;
+    juce::Path p;
+    p.startNewSubPath (-3.5f, -7.5f); p.lineTo (-7.5f, -3.5f); p.lineTo (-3.5f, 0.5f);
+    p.startNewSubPath (-7.0f, -3.5f); p.lineTo (2.5f, -3.5f);
+    p.addCentredArc (2.5f, 1.25f, 4.75f, 4.75f, 0, 0, juce::MathConstants<float>::pi);
+    p.lineTo (-2.5f, 6.0f);
+    p.applyTransform (juce::AffineTransform::scale (redo ? -s : s, s).translated (r.getCentreX(), r.getCentreY() + 0.75f * s));
+    g.setColour ((Theme::modern() ? Theme::text : Theme::keyText).withAlpha (isEnabled() ? 1.0f : 0.35f));
+    g.strokePath (p, juce::PathStrokeType (2.1f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 static void setRecursiveNoFocus (juce::Component& c)
 {
     for (auto* ch : c.getChildren())
@@ -236,6 +251,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.onDirty = [this] { updateTitle(); };
     st.refresh = [this] (int f) { refresh (f); };
     st.toast = [this] (const juce::String& m, const juce::String& a, std::function<void()> fn) { toast.show (m, a, std::move (fn)); };
+    st.toastWithUndo = [this] (const juce::String& m) { sayWithUndo (m); };
+    st.undo = [this] (bool redo) { undo (redo); };
+    st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
@@ -254,18 +272,15 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
     engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)
     {
-        st.dirty = true; updateTitle();
+        auto* r = st.project.findRiff (riffId);
+        st.history.name ("Record " + (r ? r->layerName (track) : juce::String()));
+        st.changed (R_EDITOR | R_RIFFS, false);   // (the engine plays it already)
         if (pendingPunch.from < pendingPunch.to && pendingPunch.riffId == riffId && old.isNotEmpty())
         {
             punchIn (riffId, track, id, old);
             return;
         }
-        refresh (R_EDITOR | R_RIFFS);
-        auto* r = st.project.findRiff (riffId);
-        const auto msg = "Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String());
-        if (old.isNotEmpty())
-            toast.show (msg, "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
-        else toast.show (msg);
+        sayWithUndo ("Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String()));
     };
 
     // ---------------- SONG section
@@ -409,6 +424,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
     drumPanel->onDrumPluginOff = [this]
     {   // another kit was picked: unload the plugin (big samplers hold a lot of memory)
+        parkDrumPlugin();
         if (auto* p = engine.getDrumPlugin()) pluginPanel->closeEditorFor (p);
         engine.clearDrumPlugin();
         st.project.drumPlugin = {};
@@ -486,39 +502,38 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bMixToAll.onClick = [this]
     {
         const auto& src = st.riff();
-        std::vector<std::pair<juce::String, Riff>> before;
-        for (auto& r : st.project.riffs) before.push_back ({ r.id, r });
         for (auto& r : st.project.riffs)
         {
             if (r.id == src.id) continue;
             Project::copyMixByName (src, r);
             r.drumVolume = src.drumVolume; r.drumMute = src.drumMute; r.drumSolo = src.drumSolo;
         }
+        st.history.name ("Mix of " + src.name + " to every riff");
         st.changed (R_EDITOR);
-        toast.show ("Copied the mix of " + src.name + " to every riff", "Undo", [this, before]
-        {
-            for (auto& [id, old] : before)
-                if (auto* r = st.project.findRiff (id); r != nullptr && r->mix.size() == old.mix.size()) { r->mix = old.mix; r->drumVolume = old.drumVolume; r->drumMute = old.drumMute; r->drumSolo = old.drumSolo; }
-            st.changed (R_EDITOR);
-        });
+        sayWithUndo ("Copied the mix of " + src.name + " to every riff");
     };
     bDeleteAll.onClick = [this]
     {
         auto& r = st.riff();
         if (r.numTakes() == 0) return;
-        const auto old = r.takes; const auto id = r.id;
         for (auto& t : r.takes) t = {};
         st.changed (R_EDITOR | R_RIFFS);
-        toast.show ("Cleared all layers in " + r.name, "Undo", [this, old, id] { if (auto* x = st.project.findRiff (id); x != nullptr && x->takes.size() == old.size()) { x->takes = old; st.changed (R_EDITOR | R_RIFFS); } });
+        sayWithUndo ("Cleared all layers in " + r.name);
     };
     bUnsoloAll.onClick = [this]
     {   // every riff, so no solo stays hidden in another one
         for (auto& r : st.project.riffs) { for (auto& m : r.mix) m.solo = false; r.drumSolo = false; }
+        st.history.name ("Unsolo all");
         st.changed (R_EDITOR);
     };
+    bUndo.onClick = [this] { undo (false); };
+    bRedo.onClick = [this] { undo (true); };
+    bHistory.onClick = [this] { showHistory(); };
+    bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
     for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel, &takesSel,
-                                                             &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll })
+                                                             &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
+                                                             &bUndo, &bRedo, &bHistory })
         addAndMakeVisible (c);
 
     // ---------------- INPUT / MONITOR strip
@@ -879,6 +894,13 @@ void MainComponent::resized()
         bDeleteAll.setBounds (right.removeFromTop (26).reduced (6, 0)); right.removeFromTop (8);
         bUnsoloAll.setBounds (right.removeFromTop (26).reduced (6, 0)); right.removeFromTop (8);
         bMixToAll.setBounds (right.removeFromTop (26).reduced (6, 0));
+        {   // at the bottom (there's room in the smallest window too)
+            auto h = right.removeFromBottom (58).reduced (6, 0);
+            bHistory.setBounds (h.removeFromBottom (26));
+            h.removeFromBottom (6);
+            bUndo.setBounds (h.removeFromLeft ((h.getWidth() - 6) / 2));
+            bRedo.setBounds (h.withTrimmedLeft (6));
+        }
     }
     // ---- INPUT / MONITOR
     if (cards)
@@ -1246,6 +1268,7 @@ void MainComponent::offerRecovery (std::function<void (bool recovered)> then)
                                       p.name = info.name;
                                       loadProject (std::move (p), info.original.existsAsFile() ? info.original : juce::File(), true);
                                       st.dirty = true;   // still unsaved: SAVE puts it back where it was
+                                      st.history.neverSaved();
                                       updateTitle();
                                       toast.show ("Recovered " + info.name + ". Save it to keep it.", "Save", [this] { cmdSave (false); }, {}, {}, 12000);
                                       if (then) then (true);
@@ -1280,6 +1303,7 @@ void MainComponent::timerCallback()
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
     watchLoad();
+    historyTick();
     autosaveTick();
     repaintGlowAreas();
     updateTabLights();
@@ -1430,8 +1454,7 @@ void MainComponent::loopTake (const juce::String& riffId, int track, int pass, c
     const auto layer = r->names[(size_t) track];
     if (pass == 0)
     {
-        loopSession.riffId = riffId; loopSession.oldTake = r->takes[(size_t) track]; loopSession.takeName = layer;
-        loopSession.track = track; loopSession.newLayers.clear();
+        loopSession.riffId = riffId; loopSession.takeName = layer; loopSession.newLayers.clear();
         r->takes[(size_t) track] = takeId;
     }
     else
@@ -1499,24 +1522,12 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
     const auto msg = loopMessage (takes, session.takeName, r->name, canComp);
     int layerIndex = -1;
     for (int i = 0; i < r->numLayers(); ++i) if (r->names[(size_t) i] == session.takeName) { layerIndex = i; break; }
-    auto undo = [this, session]
-    {
-        engine.stop();
-        auto* rr = st.project.findRiff (session.riffId);
-        if (rr == nullptr) return;
-        for (auto it = session.newLayers.rbegin(); it != session.newLayers.rend(); ++it)
-            for (int i = rr->numLayers(); --i >= 0;)
-                if (rr->names[(size_t) i] == *it) { Project::removeLayer (*rr, i); break; }
-        for (int i = 0; i < rr->numLayers(); ++i)
-            if (rr->names[(size_t) i] == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
-        if (st.armed >= 0) st.armed = st.riff().numLayers() == 0 ? -1 : juce::jlimit (0, st.riff().numLayers() - 1, st.armed);
-        st.changed (R_EDITOR | R_RIFFS);
-    };
+    // (the whole session is one step: none are made while it's recording)
+    st.history.name (takes == 1 ? "Record " + session.takeName : "Record " + juce::String (takes) + " takes of " + session.takeName);
     if (canComp && layerIndex >= 0)
-        toast.show (msg, "Comp", [this, layerIndex, riffId] { if (st.selRiff != riffId) selectRiff (riffId); st.openComp (layerIndex); },
-                    "Undo", undo, 10000);
+        sayWithUndo (msg, "Comp", [this, layerIndex, riffId] { if (st.selRiff != riffId) selectRiff (riffId); st.openComp (layerIndex); }, 10000);
     else
-        toast.show (msg, "Undo", undo);
+        sayWithUndo (msg);
 }
 
 juce::Image MainComponent::appIcon()
@@ -1684,6 +1695,7 @@ void MainComponent::duplicateRiff()
     auto copy = st.project.duplicateRiff (st.riff(), st.riff().name + " copy");   // its layers and takes too
     auto it = std::find_if (st.project.riffs.begin(), st.project.riffs.end(), [this] (auto& r) { return r.id == st.selRiff; });
     st.project.riffs.insert (it + 1, copy);
+    st.history.name ("Duplicate " + st.riff().name);
     st.changed (R_RIFFS | R_SONG);
     selectRiff (copy.id);
 }
@@ -1697,10 +1709,12 @@ void MainComponent::deleteRiff()
         auto& rs = st.project.riffs;
         auto it = std::find_if (rs.begin(), rs.end(), [&] (auto& r) { return r.id == id; });
         const auto idx = (size_t) std::distance (rs.begin(), it);
+        const auto name = it->name;
         rs.erase (it);
         auto& song = st.project.song;
         song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
         st.changed (R_RIFFS | R_SONG);
+        sayWithUndo ("Deleted " + name);
         selectRiff (rs[idx > 0 ? idx - 1 : 0].id);
     };
     if (st.riff().numTakes() == 0) { doDelete(); return; }
@@ -1994,15 +2008,18 @@ void MainComponent::chooseDrumPlugin()
         const auto desc = (*instruments)[idx];
         if (auto* old = engine.getDrumPlugin()) pluginPanel->closeEditorFor (old);
         st.say ("Loading " + desc.name + "...");
-        engine.setDrumPlugin (desc, {}, [this, desc] (juce::String err)
+        parkDrumPlugin();
+        const auto uid = newId();
+        engine.setDrumPlugin (desc, {}, [this, desc, uid] (juce::String err)
         {
             if (err.isNotEmpty()) { st.say (err); return; }
             st.project.drumKit = Kits::pluginKit;
-            if (auto xml = desc.createXml()) st.project.drumPlugin = { xml->toString (juce::XmlElement::TextFormat().singleLine()), desc.name, {}, false };
+            if (auto xml = desc.createXml()) st.project.drumPlugin = { xml->toString (juce::XmlElement::TextFormat().singleLine()), desc.name, {}, false, uid };
+            st.history.name ("Drum plugin " + desc.name);
             st.changed (R_DRUMS);
             st.say ("The Virtual Drummer now plays " + desc.name + ". Load a kit in its window.");
             if (auto* p = engine.getDrumPlugin()) pluginPanel->openProcessorEditor (p);
-        });
+        }, uid);
     });
 }
 
@@ -2053,6 +2070,8 @@ void MainComponent::showTapTempo()
     if (auto* w = tapWindow.getComponent()) w->setIcon (appIcon());
 }
 
+static bool editingText() { return dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr; }
+
 bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
@@ -2063,11 +2082,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
-        if ((c == 'z' || c == 'y') && currentTab == 3)   // the AMP RACK tab: undo / redo tone edits
+        if (c == 'z' || c == 'y')
         {
-            const bool redo = c == 'y' || mods.isShiftDown();
-            const auto what = st.undoTone (redo);
-            st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+            if (! editingText()) undo (c == 'y' || mods.isShiftDown());   // (a text field undoes its own typing)
             return true;
         }
         return false;
@@ -2120,6 +2137,193 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
+// ---------------------------------------------------------------- undo and redo (History.h)
+void MainComponent::historyTick()
+{
+    // a knob being turned, a take being recorded: the step is made once it's over
+    if (! engine.isRecording() && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+        st.history.settle (st, editingText());
+
+    // a message's UNDO button is for the edit it tells of: it goes when there's a newer one
+    if (undoToast.message != 0)
+    {
+        if (toast.message() != undoToast.message) undoToast = {};
+        else if (undoToast.step == 0) { if (! st.history.pending (st) && ! st.history.held()) undoToast.step = st.history.serial(); }
+        else if (undoToast.step != st.history.serial()) { toast.hide(); undoToast = {}; }
+    }
+
+    const auto now = juce::String (st.history.serial()) + " " + juce::String (st.history.position()) + " " + juce::String ((int) st.history.canRedo()) + " " + juce::String ((int) historyBusy());
+    if (now == historyShown) return;
+    historyShown = now;
+    bUndo.setEnabled (! historyBusy() && st.history.canUndo());
+    bRedo.setEnabled (! historyBusy() && st.history.canRedo());
+    bHistory.setEnabled (! historyBusy() && (st.history.canUndo() || st.history.canRedo()));
+    bUndo.setTooltip (st.history.undoTip (false));
+    bRedo.setTooltip (st.history.undoTip (true));
+    ampPanel->updateUndo();
+}
+
+void MainComponent::sayWithUndo (const juce::String& message, const juce::String& action, std::function<void()> fn, int showForMs)
+{
+    const int from = st.history.serial();
+    auto undoIt = [this, from]
+    {
+        st.history.settle (st);
+        if (st.history.serial() == from) st.say ("Nothing to undo");   // (it changed nothing)
+        else undo (false);
+    };
+    if (action.isNotEmpty()) toast.show (message, action, std::move (fn), "Undo", undoIt, showForMs);
+    else toast.show (message, "Undo", undoIt, {}, {}, showForMs);
+    undoToast = { toast.message(), 0 };
+}
+
+void MainComponent::undo (bool redo)
+{
+    if (engine.isRecording()) { st.say ("Stop recording first"); return; }
+    if (st.history.held() || juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) return;   // (a plugin's loading, a knob's being turned, a window's open)
+    grabKeyboardFocus();   // a text field being typed in is done
+    st.history.settle (st);
+    if (auto s = st.history.step (st, redo)) restore (*s, (redo ? "Redid: " : "Undid: ") + s->label);
+    else st.say (redo ? "Nothing to redo" : "Nothing to undo");
+}
+
+void MainComponent::showHistory()
+{
+    if (historyBusy()) return;
+    grabKeyboardFocus();
+    st.history.settle (st);
+    const auto steps = st.history.labels();
+    const int here = st.history.position();
+    juce::PopupMenu m;
+    m.addItem (1, st.history.hasForgotten() ? "As far back as it goes" : "The song as it was opened", true, here == 0);
+    for (int i = 0; i < steps.size(); ++i)
+    {
+        juce::PopupMenu::Item item (steps[i]);
+        item.setID (i + 2).setTicked (i + 1 == here);
+        if (i + 1 > here) item.setColour (Theme::muted);   // undone
+        m.addItem (item);
+    }
+    const int w = 240;   // opens upwards, over the arrows, in line with their right edge
+    const auto area = bUndo.getScreenBounds().getUnion (bHistory.getScreenBounds());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bHistory).withTargetScreenArea (area.withLeft (area.getRight() - w)).withMinimumWidth (w)
+                         .withPreferredPopupDirection (juce::PopupMenu::Options::PopupDirection::upwards).withItemThatMustBeVisible (here + 1), [this, steps, serial = st.history.serial()] (int r)
+    {
+        if (r <= 0 || historyBusy() || serial != st.history.serial()) return;
+        if (auto s = st.history.jumpTo (st, r - 1)) restore (*s, r == 1 ? juce::String ("Back to the start") : "At: " + steps[r - 2]);
+    });
+}
+
+void MainComponent::restore (const History::Step& s, const juce::String& message)
+{
+    const auto was = st.selRiff;
+    const int layersWas = st.riff().numLayers();
+    s.state.applyTo (st.project);
+    // show the riff the edit was made in
+    if (st.project.findRiff (s.riffId) != nullptr) st.selRiff = s.riffId;
+    else if (st.project.findRiff (was) == nullptr) st.selRiff = st.project.findRiff (s.selRiff) != nullptr ? s.selRiff : st.project.riffs.front().id;
+    const int layers = st.riff().numLayers();
+    if (st.selRiff != was || layers != layersWas) st.armed = s.selRiff == st.selRiff ? s.armed : layers > 0 ? 0 : -1;
+    st.armed = juce::jlimit (-1, layers - 1, st.armed);
+    st.punch = {};                   // (it, and HEAR IT, go by the layers and bars there were)
+    engine.setReampPreview (-1);
+    selectRiff (st.selRiff);
+    engine.rackChanged();            // (and the rest of the song: projectChanged)
+    st.changed (R_ALL, false);
+    st.history.restored (st);
+    handleUpdateNowIfNeeded();       // now, not later: the AMP RACK's knobs point into the riffs there were
+    toast.show (message);
+    applyPlugins (s.state, message);
+    if (st.history.atSaved (st)) { st.dirty = false; Recovery::clear(); updateTitle(); }
+}
+
+void MainComponent::parkDrumPlugin() { st.history.park (engine.drumPluginState()); }
+
+void MainComponent::applyPlugins (const History::State& to, const juce::String& message)
+{
+    auto wanted = [&to] (const juce::String& uid) { return std::any_of (to.plugins.begin(), to.plugins.end(), [&] (auto& p) { return p.uid == uid; }); };
+    // ---- the ones that go
+    const auto chain = engine.pluginChain();
+    for (int i = (int) chain.size(); --i >= 0;)
+        if (! wanted (chain[(size_t) i].uid))
+        {
+            st.history.park (engine.pluginState (i));
+            pluginPanel->closeEditorFor (engine.plugin (i));
+            engine.removePlugin (i);
+        }
+    auto& drum = st.project.drumPlugin;
+    const bool otherDrum = drum.uid != to.drumPluginUid;
+    if (otherDrum)
+    {
+        parkDrumPlugin();
+        if (auto* p = engine.getDrumPlugin()) pluginPanel->closeEditorFor (p);
+        engine.clearDrumPlugin();
+        const auto* back = st.history.parked (to.drumPluginUid);
+        drum = back != nullptr ? *back : PluginSlotState();
+    }
+    // ---- the ones that come back: loaded one after the other, with the history on hold meanwhile
+    struct Loading
+    {
+        std::vector<std::pair<PluginSlotState, int>> plugins;   // and their places in the chain
+        size_t next = 0;
+        std::vector<PluginRef> order;
+        PluginSlotState drum;
+        juce::StringArray failed;
+        juce::String message;
+        std::unique_ptr<History::Hold> hold;
+        std::function<void()> step;
+    };
+    auto load = std::make_shared<Loading>();
+    load->order = to.plugins;
+    load->message = message;
+    for (size_t i = 0; i < to.plugins.size(); ++i)
+        if (std::none_of (chain.begin(), chain.end(), [&] (auto& p) { return p.uid == to.plugins[i].uid; }))
+            if (auto* p = st.history.parked (to.plugins[i].uid)) load->plugins.push_back ({ *p, (int) i });
+    if (otherDrum) load->drum = drum;
+
+    auto finish = [this] (Loading& l)
+    {
+        if (engine.pluginChain() != l.order) engine.arrangePlugins (l.order);
+        st.history.notePlugins (st);
+        l.hold = nullptr;
+        refresh (R_PLUGINS | R_DRUMS);
+    };
+    if (load->plugins.empty() && load->drum.descriptionXml.isEmpty()) { finish (*load); return; }
+
+    load->hold = std::make_unique<History::Hold> (st.history);
+    toast.show (message + ". Loading " + (load->plugins.empty() ? load->drum.name : load->plugins.front().first.name) + "...", {}, {}, {}, {}, 60000);
+    load->step = [this, finish, weak = std::weak_ptr<Loading> (load)]
+    {
+        auto l = weak.lock();   // (each load below keeps it alive)
+        if (l == nullptr) return;
+        auto loaded = [l] (juce::String err)
+        {
+            if (err.isNotEmpty()) l->failed.add (err);
+            l->step();
+        };
+        if (l->next < l->plugins.size())
+        {
+            const auto& [plugin, at] = l->plugins[l->next++];
+            engine.insertPlugin (plugin, at, loaded);
+            return;
+        }
+        if (l->drum.descriptionXml.isNotEmpty())
+        {
+            const auto d = std::exchange (l->drum, {});
+            juce::PluginDescription desc;
+            if (auto xml = juce::parseXML (d.descriptionXml); xml != nullptr && desc.loadFromXml (*xml))
+            {
+                engine.setDrumPlugin (desc, d.stateBase64, loaded, d.uid);
+                return;
+            }
+            l->failed.add ("Couldn't load " + d.name);
+        }
+        finish (*l);
+        toast.show (l->failed.isEmpty() ? l->message : l->message + ". " + l->failed.joinIntoString (". "));
+    };
+    load->step();
+}
+
 // ---------------------------------------------------------------- files
 void MainComponent::confirmDiscard (std::function<void()> then)
 {
@@ -2168,8 +2372,12 @@ void MainComponent::loadProject (Project&& p, const juce::File& f, bool recoveri
     st.selRiff = st.project.riffs.front().id;
     st.armed = st.riff().numLayers() > 0 ? 0 : -1;
     engine.setProject (&st.project);
-    engine.restorePlugins ([this] (juce::StringArray missing)
+    st.history.reset (st);
+    auto hold = std::make_shared<std::unique_ptr<History::Hold>> (std::make_unique<History::Hold> (st.history));   // (its plugins coming in aren't edits)
+    engine.restorePlugins ([this, hold] (juce::StringArray missing)
     {
+        st.history.notePlugins (st);
+        hold->reset();
         if (! missing.isEmpty()) toast.show ("Missing plugins on this computer: " + missing.joinIntoString (", "));
         refresh (R_PLUGINS);
     });
@@ -2215,7 +2423,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
             for (int i = 0; i < c.size(); ++i) if (RackSettings::isPedal (c[i]) && c[i] != "p" + juce::String ((int) R.pedals.size() - 1)) last = i;
             if (last >= 0) R.moveBlock ("p" + juce::String ((int) R.pedals.size() - 1), last + 1);
         }
-        st.toneChanged ("Pedal " + t.name);
+        st.history.name ("Pedal " + t.name);
         engine.rackChanged();
         st.changed (R_AMP, false);
         st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
@@ -2223,7 +2431,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     }
     if (slot == "cab") { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = t.id; R.cab.irName = t.name; }
     else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = t.id; R.amp.namName = t.name; }
-    st.toneChanged ((slot == "cab" ? "Cab " : "Amp ") + t.name);
+    st.history.name ((slot == "cab" ? "Cab " : "Amp ") + t.name);
     engine.rackChanged();
     st.changed (R_AMP, false);
     st.say (t.name + (slot == "cab" ? " is the cab" : " is the amp") + " for " + st.riff().name);
@@ -2598,6 +2806,7 @@ void MainComponent::importRiffWorks (const juce::File& file, bool asRiffs, const
             shown->project = {};
             sp->loadProject (std::move (im->project), {});
             sp->st.dirty = true;      // not saved as a RiffForge song yet
+            sp->st.history.neverSaved();
             sp->updateTitle();
             sp->addRecent (f);
             sp->st.say ("Imported " + sp->st.project.name + " from RiffWorks");
@@ -2626,6 +2835,7 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::
     keep->project = {};
     loadProject (std::move (im->project), {});
     st.dirty = true;
+    st.history.neverSaved();
     updateTitle();
     lastImportForTesting = keep;
     return true;
@@ -2691,8 +2901,8 @@ void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> t
         {
             if (! sp) return;
             auto& st = sp->st;
-            std::vector<Riff> before = st.project.riffs;
             const int n = AutoParts::apply (st.project, *written);
+            st.history.name ("AI parts for " + juce::String (n) + (n == 1 ? " riff" : " riffs"));
             st.changed (R_ALL);
             juce::String msg;
             if (! written->drums.empty()) msg << "The AI Drummer wrote " << (int) written->drums.size() << " drum parts";
@@ -2700,13 +2910,8 @@ void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> t
             if (msg.isEmpty()) msg = written->error.isNotEmpty() ? written->error : juce::String ("No parts were written");
             else if (written->failed > 0) msg << " (" << written->failed << " riffs had too little to go on)";
             Diagnostics::log ("AI parts for every riff: " + msg);
-            sp->toast.show (msg, n > 0 ? "Undo" : juce::String(), [sp, before]
-            {
-                if (! sp) return;
-                for (auto& old : before)
-                    if (auto* r = sp->st.project.findRiff (old.id)) { r->drums = old.drums; r->bass = old.bass; }
-                sp->st.changed (R_ALL);
-            }, {}, {}, 12000);
+            if (n > 0) sp->sayWithUndo (msg, {}, {}, 12000);
+            else sp->toast.show (msg, {}, {}, {}, {}, 12000);
             if (then) then();
         });
     });
@@ -2758,7 +2963,7 @@ void MainComponent::saveTo (const juce::File& f)
     // Saving as "test" makes the song "test": in the title bar, the start window and exported files.
     const auto oldName = st.project.name;
     st.project.name = f.getFileNameWithoutExtension();
-    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
+    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; st.history.markSaved (st); Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
     else { st.project.name = oldName; st.say ("Couldn't save: " + err); }
 }
 
@@ -2914,6 +3119,7 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
         dialogContent.reset();
         if (n == 0) return;
         st.project.normalise();          // the other song may have had a different number of layers
+        st.history.name ("Import " + juce::String (n) + (n == 1 ? " riff" : " riffs"));
         st.changed (R_RIFFS | R_SONG);
         st.say ("Imported " + juce::String (n) + " riff(s), each with its own tempo and time signature");
     }), true);
@@ -3138,13 +3344,12 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     st.project.takes[cid] = comped;
     st.project.comps[cid] = pieces;
     r->takes[(size_t) track] = cid;
-    engine.projectChanged();
-    refresh (R_EDITOR | R_RIFFS);
+    st.history.name ("Punch in " + r->layerName (track));
+    st.changed (R_EDITOR | R_RIFFS);
     const auto& rf = *r;
     const double beat = comped.sampleRate * 60.0 / rf.bpm;
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
-    toast.show ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
-                "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
+    sayWithUndo ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat));
 }
 
 void MainComponent::stepRiff (int delta)
@@ -3183,6 +3388,8 @@ void MainComponent::footAction (FootSwitch::Action a)
             break;
         case A::metronome: st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); break;
         case A::loopMute:  if (st.project.loopTakes) setLoopMute (! st.project.loopMuteTakes); break;
+        case A::undo:      undo (false); break;
+        case A::redo:      undo (true); break;
         case A::count: break;
     }
 }
