@@ -143,8 +143,9 @@ void Project::copyMixByName (const Riff& from, Riff& to)
     for (int i = 0; i < to.numLayers(); ++i)
     {
         const int nth = seen[to.names[(size_t) i]]++;
+        const auto icon = to.mix[(size_t) i].icon;
         for (int k = 0, n = 0; k < from.numLayers(); ++k)
-            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; break; }
+            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; to.mix[(size_t) i].icon = icon; break; }
     }
 }
 
@@ -402,6 +403,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         {
             auto lv = mixVar (r.mix[(size_t) i], r.names[(size_t) i]);
             lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
+            if (const auto& icon = r.mix[(size_t) i].icon; icon.isNotEmpty()) lv.getDynamicObject()->setProperty ("icon", icon);
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -535,6 +537,7 @@ static void projectFromVar (Project& p, const juce::var& v)
                     const auto t = lv["take"];
                     r.takes.push_back (t.isVoid() ? juce::String() : t.toString());
                     r.mix.push_back (mixFrom (lv));
+                    r.mix.back().icon = lv.getProperty ("icon", "").toString();
                 }
             }
             else

@@ -19,6 +19,7 @@ public:
     int preferredHeight() const { return rowH * (st.riff().numLayers() + 2) + 46; }
     const std::vector<std::pair<float, float>>& peaksFor (const juce::String& takeId);
     void openComp (int layer);   // COMP TAKES next to that layer's lane
+    void pickIcon (int layer);   // the instrument shown on it (LayerIcons.h)
     // Import audio: a WAV/AIFF/FLAC/OGG/MP3 as it is, or a REX loop at the riff's tempo, into a
     // layer of the selected riff (-1: its first empty layer, or a new one), with undo.
     void chooseAudioFor (int layer);
@@ -36,4 +37,5 @@ private:
     Overlay overlay;
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;
+    void setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff);
 };

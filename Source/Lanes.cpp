@@ -5,6 +5,7 @@
 #include "AudioImport.h"
 #include "Folders.h"
 #include "Lanes.h"
+#include "LayerIcons.h"
 #include "CompEditor.h"
 #include "Drums.h"
 
@@ -40,6 +41,7 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
         g.fillRect (head.getRight() - 1, 0, 1, getHeight());
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
         if (accent.isOpaque()) { g.setColour (accent); g.fillRect (0, 0, 3, getHeight() - 1); }
+        if (sign.isNotEmpty()) LayerIcons::draw (g, juce::Rectangle<float> (40.0f, (float) (getHeight() - 28) * 0.5f, 28.0f, 28.0f).reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
         auto body = bodyArea();
         if (tint.getAlpha() > 0) { g.setColour (tint); g.fillRect (body); }
         drawBeatGrid (g, body, st.riff().bars, st.riff().beatsPerBar);
@@ -48,12 +50,14 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     juce::Rectangle<int> bodyArea() const { return getLocalBounds().withTrimmedLeft (LanesComponent::headW).withTrimmedBottom (1); }
     virtual void paintBody (juce::Graphics&, juce::Rectangle<int>) {}
     AppState& st; juce::Colour accent { 0x00000000 }, tint { 0x00000000 };
+    juce::String sign;   // the icon of a lane that isn't a layer (drums, bass)
 };
 
 struct DrumRow : RowBase
 {
     DrumRow (AppState& s) : RowBase (s)
     {
+        sign = "drums";
         name.setText ("Drums", juce::dontSendNotification);
         name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::muted);
@@ -80,7 +84,7 @@ struct DrumRow : RowBase
     {
         auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
         r.removeFromLeft (32);
-        name.setBounds (r.removeFromLeft (80));
+        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
         vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
@@ -112,6 +116,7 @@ struct BassRow : RowBase
 {
     BassRow (AppState& s) : RowBase (s)
     {
+        sign = "bass";
         name.setText ("Bass", juce::dontSendNotification);
         name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::muted);
@@ -139,7 +144,7 @@ struct BassRow : RowBase
     {
         auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
         r.removeFromLeft (32);
-        name.setBounds (r.removeFromLeft (80));
+        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
         vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
@@ -192,6 +197,11 @@ struct TrackRow : RowBase
             const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), layerName);
             name.setFont (juce::FontOptions (juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w)), juce::Font::bold));
         }
+        icon.set (LayerIcons::shown (mx.icon, layerName));
+        icon.setTooltip (LayerIcons::label (LayerIcons::shown (mx.icon, layerName)) + ": click to choose another icon for this layer");
+        icon.setTitle ("Icon");
+        icon.onPick = [this] { owner.pickIcon (index); };
+        icon.addMouseListener (this, false);       // right-click: the layer menu, as on the name
         name.setText (layerName, juce::dontSendNotification);
         name.setCaretPosition (0);
         name.setTooltip (layerName);
@@ -251,7 +261,7 @@ struct TrackRow : RowBase
             lbl->setBorderSize ({});
         }
         panL.setText ("L", juce::dontSendNotification); panR.setText ("R", juce::dontSendNotification);
-        for (auto* c : std::initializer_list<juce::Component*> { &arm, &name, &m, &so, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
         addChildComponent (clear);
         const auto& rm = st.riff().mix;
         const bool anySolo = st.riff().drumSolo || std::any_of (rm.begin(), rm.end(), [] (auto& x) { return x.solo; });
@@ -261,6 +271,7 @@ struct TrackRow : RowBase
     {
         auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
         arm.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
+        icon.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28)); r.removeFromLeft (2);
         name.setBounds (r.removeFromLeft (84).expanded (0, 2)); r.removeFromLeft (4);
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
@@ -323,6 +334,7 @@ struct TrackRow : RowBase
         m.addSeparator();
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
+        m.addItem (8, "Icon...", true);
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
         {
@@ -339,6 +351,7 @@ struct TrackRow : RowBase
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 7) owner.chooseAudioFor (index);
+            else if (r == 8) owner.pickIcon (index);
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
@@ -390,8 +403,38 @@ struct TrackRow : RowBase
         }
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
+    LayerIconButton icon;
     juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
 };
+}
+
+void LanesComponent::pickIcon (int layer)
+{
+    const auto& r = st.riff();
+    const int row = layer + 2;   // (drums, bass, then the layers)
+    if (layer < 0 || layer >= r.numLayers() || row >= rows.size()) return;
+    const auto name = r.layerName (layer);
+    int others = -1;             // (not this one)
+    for (auto& x : st.project.riffs) others += (int) std::count (x.names.begin(), x.names.end(), name);
+    auto picker = std::make_unique<LayerIconPicker> (name, r.mix[(size_t) layer].icon, others);
+    picker->onChoose = [sp = juce::Component::SafePointer<LanesComponent> (this), riffId = r.id, layer] (const juce::String& icon, bool everyRiff)
+    {
+        if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
+    };
+    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH - 16)), nullptr);
+}
+
+void LanesComponent::setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff)
+{
+    auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || layer >= r->numLayers()) return;
+    const auto name = r->layerName (layer);
+    r->mix[(size_t) layer].icon = icon;
+    if (everyRiff)
+        for (auto& x : st.project.riffs)
+            for (int i = 0; i < x.numLayers(); ++i)
+                if (x.names[(size_t) i] == name) x.mix[(size_t) i].icon = icon;
+    st.changed (R_EDITOR, false);
 }
 
 void LanesComponent::chooseAudioFor (int layer)

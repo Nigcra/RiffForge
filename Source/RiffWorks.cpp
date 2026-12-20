@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "RiffWorks.h"
+#include "LayerIcons.h"
 #include "DrumPatterns.h"
 #include "DrumTranscriber.h"
 #include "Engine.h"
@@ -1133,6 +1134,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 m.pan = l.pan;
                 m.mute = l.mute;
                 m.solo = l.solo;
+                m.icon = LayerIcons::fromWords (l.icon);   // the picture it had there, as near as there is
                 ++im.layers;
             }
 
