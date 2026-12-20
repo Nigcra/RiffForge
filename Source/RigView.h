@@ -51,9 +51,20 @@ class RigView : public juce::Component
 public:
     RigPart* add (RigPart* p) { parts.add (p); addAndMakeVisible (p); return p; }
     void clear() { parts.clear(); }
-    int layout (int width);   // places the parts; returns the height it needs
+    // Places the parts; returns the height it takes. With a height, the rig is drawn smaller (down to
+    // kMinScale, its shape kept) so it fits without scrolling; it only scrolls below that.
+    int layout (int width, int height = 0);
+    float getScale() const { return scale; }
+    static constexpr float kMinScale = 0.7f;
     void paint (juce::Graphics&) override;
 private:
+    // At full size, in the rig's own coordinates. For short windows, two more compact arrangements:
+    //   inLine:   the pedalboard, the amp and the cab on one row (the way the signal goes), the effects under them
+    //   fxBeside: the effects rack next to the pedalboard instead of on a row of its own
+    // Returns 0 when that arrangement doesn't fit the width.
+    enum class Arrangement { rows, inLine, fxBeside };
+    int place (int width, Arrangement);
+    float scale = 1.0f;
     juce::OwnedArray<RigPart> parts;
     juce::Rectangle<int> board, ampRow, fxRow;
     bool showTag = true;

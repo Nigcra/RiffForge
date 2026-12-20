@@ -925,7 +925,8 @@ void AmpPanel::layoutRack()
         if (auto* rig = dynamic_cast<RigView*> (units[0]))
         {
             rack.labels.clear(); rack.arrows.clear();
-            const int h = rig->layout (avail);
+            // all of it in view when the window allows (drawn a little smaller if need be); it scrolls only below that
+            const int h = rig->layout (avail, view.getHeight() - 2);
             rig->setBounds (0, 0, avail, h);
             rack.setSize (avail, h);
             return;
