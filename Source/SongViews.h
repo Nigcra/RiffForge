@@ -27,7 +27,12 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    // The playhead, moved by clicking or dragging along the time ruler or by dragging the marker
+    // (2.4.5): song seconds; done = the mouse was let go (playback jumps there then)
+    std::function<void (double seconds, bool done)> onSeek;
 
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragMove (const SourceDetails&) override;
@@ -42,9 +47,11 @@ private:
     int insertIndexFor (float x) const;
     void showBlockMenu (int idx);
 
+    bool onSeekHandle (juce::Point<float>) const;   // the ruler, or the playhead's marker
+    double secondsAt (float x) const;
     AppState& st;
     int selected = -1, insertAt = -1;
-    double playSec = -1;
+    double playSec = -1, scrubSec = -1;   // scrubSec: where the marker's being dragged (-1: it isn't)
     bool dragStarted = false;
 };
 

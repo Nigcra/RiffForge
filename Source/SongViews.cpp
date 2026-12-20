@@ -84,7 +84,35 @@ void RoundButton::paintButton (juce::Graphics& g, bool over, bool down)
 // ================================================================ SongTimeline
 static constexpr float kRulerH = 18.0f;
 
-SongTimeline::SongTimeline (AppState& s) : st (s) { setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there."); }
+SongTimeline::SongTimeline (AppState& s) : st (s) { setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
+
+double SongTimeline::secondsAt (float x) const
+{
+    return juce::jlimit (0.0, st.project.songSeconds(), (x - trackArea().getX()) / pixelsPerSecond());
+}
+
+bool SongTimeline::onSeekHandle (juce::Point<float> p) const
+{
+    if (st.project.song.empty()) return false;
+    const auto track = trackArea();
+    if (p.y < track.getY()) return true;   // the ruler
+    const double at = scrubSec >= 0 ? scrubSec : playSec;
+    return at >= 0 && std::abs (p.x - (track.getX() + (float) (at * pixelsPerSecond()))) <= 5.0f;   // the marker's line
+}
+
+void SongTimeline::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (onSeekHandle (e.position) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void SongTimeline::mouseUp (const juce::MouseEvent& e)
+{
+    if (scrubSec < 0) return;
+    const double at = secondsAt (e.position.x);
+    scrubSec = -1;
+    if (onSeek) onSeek (at, true);
+    repaint();
+}
 
 juce::Rectangle<float> SongTimeline::trackArea() const { return getLocalBounds().toFloat().reduced (6, 4).withTrimmedTop (kRulerH + 2); }
 
@@ -196,9 +224,9 @@ void SongTimeline::paint (juce::Graphics& g)
         const float x = insertAt < (int) rects.size() ? rects[(size_t) insertAt].getX() : (rects.empty() ? track.getX() : rects.back().getRight());
         g.setColour (Theme::modern() ? Theme::accent : Theme::lcd); g.fillRect (x - 1.5f, track.getY() - 2, 3.0f, track.getHeight() + 4);
     }
-    if (playSec >= 0)
+    if (const double at = scrubSec >= 0 ? scrubSec : playSec; at >= 0)
     {
-        const float x = track.getX() + (float) (playSec * pps);
+        const float x = track.getX() + (float) (at * pps);
         g.setColour (Theme::soft() ? Theme::accent : Theme::rec); g.fillRect (x - 1, ruler.getY(), 2.0f, track.getBottom() - ruler.getY());
         juce::Path tri; tri.addTriangle (x - 5, ruler.getY(), x + 5, ruler.getY(), x, ruler.getY() + 7);
         g.fillPath (tri);
@@ -208,6 +236,13 @@ void SongTimeline::paint (juce::Graphics& g)
 void SongTimeline::mouseDown (const juce::MouseEvent& e)
 {
     dragStarted = false;
+    if (! e.mods.isPopupMenu() && onSeekHandle (e.position))
+    {   // the playhead goes where you click, and follows the mouse until you let go
+        scrubSec = secondsAt (e.position.x);
+        if (onSeek) onSeek (scrubSec, false);
+        repaint();
+        return;
+    }
     selected = blockAt (e.position);
     repaint();
     if (selected >= 0 && e.mods.isPopupMenu()) showBlockMenu (selected);
@@ -215,6 +250,13 @@ void SongTimeline::mouseDown (const juce::MouseEvent& e)
 
 void SongTimeline::mouseDrag (const juce::MouseEvent& e)
 {
+    if (scrubSec >= 0)
+    {
+        scrubSec = secondsAt (e.position.x);
+        if (onSeek) onSeek (scrubSec, false);
+        repaint();
+        return;
+    }
     if (selected < 0 || dragStarted || e.getDistanceFromDragStart() < 6 || e.mods.isPopupMenu()) return;
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {

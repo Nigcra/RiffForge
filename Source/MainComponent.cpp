@@ -257,6 +257,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
+    timeline.onSeek = [this] (double s, bool done) { seekSong (s, done); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
     st.importAudio = [this] (const juce::File& f, int layer)
     {
@@ -1408,6 +1409,37 @@ void MainComponent::toggleSongPause()
     }
     songPaused = {};
     playSong (0);
+}
+
+void MainComponent::seekSong (double seconds, bool done)
+{
+    const auto segs = st.project.songSegments();
+    if (segs.empty() || engine.isRecording()) return;
+    // which riff of the song that is, and how far into it
+    double t = 0;
+    int seg = (int) segs.size() - 1;
+    double into = 0;
+    for (int i = 0; i < (int) segs.size(); ++i)
+    {
+        const auto* r = st.project.findRiff (segs[(size_t) i]);
+        const double len = r != nullptr ? st.project.riffSeconds (*r) : 0.0;
+        if (seconds < t + len || i == (int) segs.size() - 1) { seg = i; into = juce::jlimit (0.0, juce::jmax (0.0, len - 0.001), seconds - t); break; }
+        t += len;
+    }
+    const bool playingSong = engine.isPlaying() && engine.mode() == PlayMode::song;
+    if (playingSong && ! done) return;   // (it jumps when the mouse is let go; the marker shows where meanwhile)
+    const auto samples = (juce::int64) std::llround (into * engine.getSampleRate());
+    if (playingSong)
+    {
+        st.mode = PlayMode::song;
+        engine.play (PlayMode::song, st.selRiff, seg, samples);
+        return;
+    }
+    // stopped (or looping a riff): the song waits there, like a pause; PLAY carries on from it
+    if (engine.isPlaying()) engine.stop();
+    songPaused = { seg, samples, segs };
+    pausedAt = t + into;
+    timeline.setPlayhead (pausedAt);
 }
 
 void MainComponent::playSong (int fromBlock)
