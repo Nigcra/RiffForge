@@ -60,6 +60,15 @@ juce::String normaliseVersion (const juce::String& s)
     return v;
 }
 
+juce::String preRelease (const juce::String& s)
+{
+    int i = 0;
+    while (i < s.length() && ! juce::CharacterFunctions::isDigit (s[i])) ++i;
+    while (i < s.length() && (juce::CharacterFunctions::isDigit (s[i]) || s[i] == '.')) ++i;
+    if (i >= s.length() || s[i] != '-') return {};
+    return s.substring (i + 1).upToFirstOccurrenceOf (" ", false, false).trim().toLowerCase();
+}
+
 int compareVersions (const juce::String& a, const juce::String& b)
 {
     auto pa = juce::StringArray::fromTokens (normaliseVersion (a), ".", {});
@@ -69,6 +78,21 @@ int compareVersions (const juce::String& a, const juce::String& b)
         const int x = i < pa.size() ? pa[i].getIntValue() : 0;
         const int y = i < pb.size() ? pb[i].getIntValue() : 0;
         if (x != y) return x < y ? -1 : 1;
+    }
+    // the same numbers: a test build (2.4.4-beta.1) comes before the release (2.4.4), and beta.2 after beta.1
+    const auto ra = preRelease (a), rb = preRelease (b);
+    if (ra == rb) return 0;
+    if (ra.isEmpty()) return 1;
+    if (rb.isEmpty()) return -1;
+    auto ta = juce::StringArray::fromTokens (ra, ".", {}), tb = juce::StringArray::fromTokens (rb, ".", {});
+    for (int i = 0; i < juce::jmax (ta.size(), tb.size()); ++i)
+    {
+        if (i >= ta.size()) return -1;
+        if (i >= tb.size()) return 1;
+        const bool na = ta[i].containsOnly ("0123456789"), nb = tb[i].containsOnly ("0123456789");
+        if (na && nb) { const int x = ta[i].getIntValue(), y = tb[i].getIntValue(); if (x != y) return x < y ? -1 : 1; continue; }
+        if (na != nb) return na ? -1 : 1;
+        if (const int c = ta[i].compare (tb[i]); c != 0) return c < 0 ? -1 : 1;
     }
     return 0;
 }

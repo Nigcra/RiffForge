@@ -67,7 +67,12 @@ class RiffForgeApplication : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return JUCE_APPLICATION_NAME_STRING; }
-    const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
+    // A test build (a pre-release, 2.4.4): "2.4.4-beta.1" (the build workflow sets it from the tag)
+    const juce::String getApplicationVersion() override
+    {
+        const juce::String pre (RIFFFORGE_PRERELEASE);
+        return juce::String (JUCE_APPLICATION_VERSION_STRING) + (pre.isNotEmpty() ? "-" + pre : juce::String());
+    }
     // A plugin-scanner copy of RiffForge runs alongside the main one (see PluginScanner.h).
     // A link (riffforge://...) also starts a second copy, which hands the link to the open one (see AppLinks.h).
     bool moreThanOneInstanceAllowed() override

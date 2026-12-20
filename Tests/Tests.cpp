@@ -2790,6 +2790,10 @@ int main (int argc, char** argv)
         CHECK (normaliseVersion ("v1.4.0") == "1.4.0" && normaliseVersion ("RiffForge 1.3") == "1.3" && normaliseVersion ("1.2.0.") == "1.2.0", "update: version tags normalise");
         CHECK (compareVersions ("1.10.0", "1.9.9") > 0 && compareVersions ("v1.4", "1.4.0") == 0 && compareVersions ("1.3.0", "1.4.0") < 0
                && compareVersions ("2.0", "1.99.99") > 0, "update: versions compare numerically");
+        CHECK (compareVersions ("2.4.4", "2.4.4-beta.1") > 0 && compareVersions ("v2.4.4-beta.2", "2.4.4-beta.1") > 0 && compareVersions ("2.4.4-beta.1", "v2.4.4-beta.1") == 0
+               && compareVersions ("2.4.4-beta.10", "2.4.4-beta.9") > 0 && compareVersions ("2.4.5-beta.1", "2.4.4") > 0 && compareVersions ("2.4.3", "2.4.4-beta.1") < 0
+               && compareVersions ("RiffForge 2.4.3: AMP FORGE", "2.4.3") == 0 && preRelease ("v2.4.4-beta.1") == "beta.1" && preRelease ("v2.4.4").isEmpty(),
+               "update: a test build comes before its release (2.4.4-beta.1 < 2.4.4), so a beta tester is offered it");
 
         const juce::String json = R"({"tag_name":"v1.4.0","name":"RiffForge 1.4.0","draft":false,"prerelease":false,
             "html_url":"https://github.com/WebDevHero2010/RiffForge/releases/tag/v1.4.0","body":"## RiffForge 1.4.0\n### New\n- **Updater** with [notes](https://x.y)\n",

@@ -150,7 +150,10 @@ target_sources(RiffForge PRIVATE
     Source/DrumRoom.cpp
     Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/AiDrummerBox.cpp Source/BassPanel.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp)
 
+# A test build's label ("beta.1"): its version reads 2.4.4-beta.1, and it's offered the 2.4.4 release
+set(RIFFFORGE_PRERELEASE "" CACHE STRING "Pre-release label, e.g. beta.1 (empty for a release)")
 target_compile_definitions(RiffForge PRIVATE
+    RIFFFORGE_PRERELEASE="${RIFFFORGE_PRERELEASE}"
     DONT_SET_USING_JUCE_NAMESPACE=1
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
