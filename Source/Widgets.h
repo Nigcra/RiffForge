@@ -571,20 +571,6 @@ public:
                                  p.contains ("ledColour") ? juce::Colour ((juce::uint32) (juce::int64) p["ledColour"]) : Theme::rec);
     }
 
-    // UNDO and REDO: an arrow that turns back (or on), in the button's text colour
-    static void turnArrow (juce::Graphics& g, juce::Rectangle<float> r, bool redo, juce::Colour c)
-    {
-        const float s = juce::jmin (r.getWidth(), r.getHeight(), 18.0f) / 18.0f;
-        juce::Path p;
-        p.startNewSubPath (-3.5f, -7.5f); p.lineTo (-7.5f, -3.5f); p.lineTo (-3.5f, 0.5f);
-        p.startNewSubPath (-7.0f, -3.5f); p.lineTo (2.5f, -3.5f);
-        p.addCentredArc (2.5f, 1.25f, 4.75f, 4.75f, 0, 0, juce::MathConstants<float>::pi);
-        p.lineTo (-2.5f, 6.0f);
-        p.applyTransform (juce::AffineTransform::scale (redo ? -s : s, s).translated (r.getCentreX(), r.getCentreY() + 0.75f * s));
-        g.setColour (c);
-        g.strokePath (p, juce::PathStrokeType (2.1f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
         auto& p = b.getProperties();
@@ -598,7 +584,6 @@ public:
             if (on && p.contains ("onColour") && ! p["led"]) col = Theme::textOn (juce::Colour ((juce::uint32) (juce::int64) p["onColour"]));
             if (p.contains ("textColour") && ! on) col = juce::Colour ((juce::uint32) (juce::int64) p["textColour"]);
             if (! b.isEnabled()) col = col.withAlpha (0.35f);
-            if (p.contains ("turn")) { turnArrow (g, b.getLocalBounds().toFloat().reduced (4), p["turn"] == "redo", col); return; }
             g.setColour (col);
             g.setFont (juce::FontOptions (tab ? 14.0f : (float) juce::jmin (13, b.getHeight() - 8), juce::Font::bold));
             g.drawFittedText (b.getButtonText(), tab ? b.getLocalBounds().reduced (4, 0).withTrimmedRight (16) : b.getLocalBounds().reduced (4, 0), juce::Justification::centred, 1);
@@ -606,7 +591,6 @@ public:
         }
         if (p.contains ("textColour") && ! b.getToggleState()) col = juce::Colour ((juce::uint32) (juce::int64) p["textColour"]);
         if (! b.isEnabled()) col = col.withAlpha (0.35f);
-        if (p.contains ("turn")) { turnArrow (g, b.getLocalBounds().toFloat().reduced (4), p["turn"] == "redo", col); return; }
         g.setColour (col);
         const float size = tab ? 14.0f : (float) juce::jmin (13, b.getHeight() - 7);
         g.setFont (juce::FontOptions (size, juce::Font::bold).withKerningFactor (0.04f));

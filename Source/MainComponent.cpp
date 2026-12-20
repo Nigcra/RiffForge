@@ -55,6 +55,21 @@ void MonitorButton::paintButton (juce::Graphics& g, bool over, bool)
     g.fillEllipse (c.x - s * 0.35f, c.y + s * 0.55f, s * 0.7f, s * 0.7f);
 }
 
+void TurnButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (buttonColourId), over, down);
+    const auto r = getLocalBounds().toFloat().reduced (4);
+    const float s = juce::jmin (r.getWidth(), r.getHeight(), 18.0f) / 18.0f;
+    juce::Path p;
+    p.startNewSubPath (-3.5f, -7.5f); p.lineTo (-7.5f, -3.5f); p.lineTo (-3.5f, 0.5f);
+    p.startNewSubPath (-7.0f, -3.5f); p.lineTo (2.5f, -3.5f);
+    p.addCentredArc (2.5f, 1.25f, 4.75f, 4.75f, 0, 0, juce::MathConstants<float>::pi);
+    p.lineTo (-2.5f, 6.0f);
+    p.applyTransform (juce::AffineTransform::scale (redo ? -s : s, s).translated (r.getCentreX(), r.getCentreY() + 0.75f * s));
+    g.setColour ((Theme::modern() ? Theme::text : Theme::keyText).withAlpha (isEnabled() ? 1.0f : 0.35f));
+    g.strokePath (p, juce::PathStrokeType (2.1f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 static void setRecursiveNoFocus (juce::Component& c)
 {
     for (auto* ch : c.getChildren())
@@ -480,8 +495,6 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         st.history.name ("Unsolo all");
         st.changed (R_EDITOR);
     };
-    bUndo.getProperties().set ("turn", "undo");
-    bRedo.getProperties().set ("turn", "redo");
     bUndo.onClick = [this] { undo (false); };
     bRedo.onClick = [this] { undo (true); };
     bHistory.onClick = [this] { showHistory(); };
@@ -2090,7 +2103,10 @@ void MainComponent::showHistory()
         if (i + 1 > here) item.setColour (Theme::muted);   // undone
         m.addItem (item);
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bHistory).withItemThatMustBeVisible (here + 1), [this, steps, serial = st.history.serial()] (int r)
+    const int w = 240;   // opens upwards, over the arrows, in line with their right edge
+    const auto area = bUndo.getScreenBounds().getUnion (bHistory.getScreenBounds());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bHistory).withTargetScreenArea (area.withLeft (area.getRight() - w)).withMinimumWidth (w)
+                         .withPreferredPopupDirection (juce::PopupMenu::Options::PopupDirection::upwards).withItemThatMustBeVisible (here + 1), [this, steps, serial = st.history.serial()] (int r)
     {
         if (r <= 0 || historyBusy() || serial != st.history.serial()) return;
         if (auto s = st.history.jumpTo (st, r - 1)) restore (*s, r == 1 ? juce::String ("Back to the start") : "At: " + steps[r - 2]);

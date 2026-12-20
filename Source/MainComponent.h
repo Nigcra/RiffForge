@@ -23,6 +23,16 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
+// UNDO and REDO: a key like the others, with an arrow that turns back (or on) in place of its name.
+class TurnButton : public juce::TextButton
+{
+public:
+    explicit TurnButton (bool forward) : juce::TextButton (forward ? "REDO" : "UNDO"), redo (forward) {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+private:
+    bool redo;
+};
+
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, public juce::FileDragAndDropTarget, private juce::Timer, private juce::AsyncUpdater
 {
 public:
@@ -214,7 +224,8 @@ private:
     juce::Slider laneScroll;
     juce::TextButton bDeleteAll { "DELETE ALL" }, bUnsoloAll { "UNSOLO ALL" }, bMixToAll { "MIX TO ALL RIFFS" };
     // ---- undo and redo (History.h), at the bottom of the same column
-    juce::TextButton bUndo { "UNDO" }, bRedo { "REDO" }, bHistory { "HISTORY" };
+    TurnButton bUndo { false }, bRedo { true };
+    juce::TextButton bHistory { "HISTORY" };
     void undo (bool redo);
     void showHistory();                              // every step, to go straight to one
     void restore (const History::Step&, const juce::String& message);
