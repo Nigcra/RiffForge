@@ -327,11 +327,11 @@ public:
         const auto file = juce::File::createFileWithoutCheckingPath (d.fileOrIdentifier);
         if (! file.existsAsFile()) { error = "Couldn't find " + d.fileOrIdentifier; return {}; }
         const auto dll = inspectDll (file);
-        if (! dll.isPlugin) { error = file.getFileName() + " isn't a VST2 plugin"; return {}; }
+        if (! dll.isPlugin) { error = file.getFileName() + " isn't a Legacy VST plugin"; return {}; }
         const auto exe = helper (dll.is64Bit);
         if (! exe.existsAsFile())
         {
-            error = dll.is64Bit ? "VST2 plugins need " + exe.getFileName() + " next to RiffForge" : d.name + " is a 32-bit plugin, which RiffForge can't load";
+            error = dll.is64Bit ? "Legacy VST plugins need " + exe.getFileName() + " next to RiffForge" : d.name + " is a 32-bit plugin, which RiffForge can't load";
             return {};
         }
         auto client = std::make_unique<Client>();

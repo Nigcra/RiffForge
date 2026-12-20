@@ -32,7 +32,7 @@ static juce::String pluginFormats()
    #if JUCE_MAC
     return "VST3 / Audio Unit";
    #else
-    return VstFormat::isAvailable() ? "VST3 / VST2" : "VST3";
+    return VstFormat::isAvailable() ? "VST3 / Legacy VST" : "VST3";
    #endif
 }
 

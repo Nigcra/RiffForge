@@ -104,7 +104,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Re-amping:** every take keeps your dry guitar, so you can change its tone after recording: hear the take through a new amp, capture or plugin while it loops, then print it. See [Re-amping](#re-amping).
 - **Foot switch:** record, play and switch riffs hands-free with a MIDI foot switch or controller (or a keyboard's sustain pedal). Page-turner pedals that act like a keyboard work too. See [Foot switch](#foot-switch).
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
-- **Your plugins:** hosts VST3 (and Audio Units on macOS, VST2 on Windows) after the built-in rack. Plugin settings are saved inside the project. Each VST2 plugin runs in its own helper program (`RiffForge-vsthost.exe`), so one that crashes doesn't take RiffForge with it.
+- **Your plugins:** hosts VST3 (and Audio Units on macOS, Legacy VST (VST2) plugins on Windows) after the built-in rack. Plugin settings are saved inside the project. Each Legacy VST plugin runs in its own helper program (`RiffForge-vsthost.exe`), so one that crashes doesn't take RiffForge with it.
 - **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (4 types), compressor, up to **4 pedals** before the amp (**8**, anywhere in the chain, in **AMP FORGE**) (built-in boost, overdrive, distortion and fuzz, or NAM pedal captures), chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 11 factory presets, your own presets, A/B tone slots and **Undo** for every tone edit. **AMP FORGE** lets you arrange the chain yourself: drag blocks into any order, pedals after the amp, a second amp and cab. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000) and [AMP FORGE](#amp-forge).
 - **Virtual Drummer:** two real, sampled acoustic kits (**Black Pearl** and **Red Zeppelin**, from Glen MacArthur's AVL Drumkits) with five velocity layers per drum, plus the original synthesized **Classic** kit. Five bigger kits are free optional downloads: the **Muldjord Kit**, the **Salamander Drumkit**, the **DRS Kit**, and two metal kits, the **Black Freitag Kit** and the **Crocell Kit** (see [Downloadable drum kits](#downloadable-drum-kits)). Includes **over 250 drum patterns sorted by genre** (44 of them Metal) (Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul & R&B, Hip-Hop, Reggae, Latin, World and Dance), from real drummers' grooves and RiffForge's own, plus **your own MIDI drum patterns**, and an **AI Drummer** that listens to your riff and writes a part that follows it (see [AI Drummer](#ai-drummer)). Also a **ROOM** to play in (from a tight booth or a ringing garage to a studio live room, a club or an arena), an **INTENSITY** knob for how hard the drummer plays, a step editor with ghost notes and 1, 2 or 4-bar patterns (or the whole riff), swing, crash on beat one, a fill on the last bar, and a metronome. See [Drum patterns](#drum-patterns). Hits vary slightly the way a real drummer's do, and the closed hi-hat cuts off a ringing open one.
 - **Virtual Bassist:** a bass player who listens to your riff and plays along. It hears the riff's notes and chords (single notes, power chords and open chords, clean or distorted) and writes a bass line in a style: **Follow the riff**, **Root eighths**, **Lock to the kick**, **Long notes** or **Groove**. It has its own lane under the drums, a note roll you can edit, and MIDI export. It plays a real sampled bass: Growlybass Lite is built in, and two bigger basses are free downloads, including a 5-string for drop-tuned metal (see [Virtual Bassist](#virtual-bassist)).
@@ -197,7 +197,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   - **LAYERS:** the recorded layers, with mute, solo, volume and pan for this riff.
   - **VIRTUAL DRUMMER:** RiffForge's built-in drums. Pick a **KIT** (Black Pearl, Red Zeppelin, Classic, or a kit you've downloaded) for the whole song, then a **SESSION** (a groove, by genre), its **PART** and the step grid for each riff. **MORE KITS...** opens the Drum Kits window, where you download, use and delete the optional kits. To play your own drum plugin instead (Kontakt, EZdrummer, Superior Drummer, Addictive Drums...), see [Drum plugins](#drum-plugins). New songs start with Black Pearl; songs made before 1.8.0 keep the Classic kit until you change it.
   - **AMP RACK:** this riff's guitar tone: a classic amp or a NAM capture, a classic cab or an IR, and effects, with presets and A/B tone slots. **BROWSE TONE3000** and **MY TONES...** open the Tones window. The **RE-AMP** strip along the bottom changes the tone of takes you've already recorded (see [Re-amping](#re-amping)).
-  - **PLUGINS:** your VST3/AU chain (VST2 too on Windows).
+  - **PLUGINS:** your VST3/AU chain (Legacy VST too on Windows).
   - **TUNER**
   - **SETTINGS:** audio device, guitar input, latency compensation, app updates, the **Foot switch** (see [Foot switch](#foot-switch)), **Folders**, and a **Diagnostic log** for troubleshooting.
     - **Folders:** choose where **Projects** start (save, open, share a riff, import riffs and RiffWorks imports; the default is `Documents/RiffForge`) and where **Exports** start (audio, stems and MIDI; the default is the projects folder). **Crash recovery** is where the copy of unsaved work is kept (the default is RiffForge's own folder on this computer); keep it on an internal drive, because if it's on a USB or network drive that isn't connected when RiffForge closes unexpectedly, there's no copy to bring back. **RESET** goes back to the default. If a chosen folder can't be found (a drive that's unplugged, say), RiffForge uses the default until it's back.
@@ -558,7 +558,7 @@ Source/SfzKit.*           Plays downloaded drum kits through sfizz
 Source/KitLibrary.*       The downloadable kit catalogue: download, unpack, check and delete
 Source/KitManager.*       The Drum Kits window
 Source/PluginScanner.*    Scans plugins in a separate helper process
-Source/VstFormat.*        VST2 plugins on Windows: starts a helper program for each and talks to it
+Source/VstFormat.*        Legacy VST (VST2) plugins on Windows: starts a helper program for each and talks to it
 Source/VstHostApp.cpp     That helper program, RiffForge-vsthost.exe
 Source/VstBridge.h        What the two say to each other
 Source/Ambient*.*         The animated theme backgrounds
@@ -566,7 +566,7 @@ Source/Project.*          Data model and .riffforge file format
 Source/RiffWorks.*        Opening RiffWorks songs (.rws)
 Source/DrumTranscriber.*  Drum audio to Virtual Drummer hits (for RiffWorks bounces)
 Source/Widgets.h          Hardware skin: brushed panels, screws, chrome knobs, keycaps, LCDs, VU + LED meters
-Tests/                    Headless engine tests + a tiny VST3 and VST2 used to test hosting
+Tests/                    Headless engine tests + a tiny VST3 and Legacy VST used to test hosting
 ```
 
 ## License
@@ -582,7 +582,7 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 
 **REX loops:** `.rx2`, `.rex` and `.rcy` files are read with [VelociLoops](https://github.com/kunitoki/VelociLoops) by kunitoki (the Unlicense: public domain), a clean-room implementation of the format; it isn't made or endorsed by Reason Studios. It includes Takuya Ooura's FFT package (free for any use). It's in [ThirdParty/velociloops](ThirdParty/velociloops) with its licence and the one change RiffForge makes (a lower length limit, so a damaged file can't use gigabytes of memory). REX, REX2 and ReCycle are trademarks of their owner.
 
-**VST2 plugins:** `RiffForge-vsthost.exe` is built with the headers of [FST](https://git.iem.at/zmoelnig/FST) by IOhannes m zmölnig (GNU GPL version 3 or later), a description of the plugin interface made without Steinberg's SDK. RiffForge doesn't contain or use the VST2 SDK. They're in [ThirdParty/fst](ThirdParty/fst) with the licence and RiffForge's changes.
+**Legacy VST (VST2) plugins:** `RiffForge-vsthost.exe` is built with the headers of [FST](https://git.iem.at/zmoelnig/FST) by IOhannes m zmölnig (GNU GPL version 3 or later), a description of the plugin interface made without Steinberg's SDK. RiffForge doesn't contain or use the VST2 SDK. They're in [ThirdParty/fst](ThirdParty/fst) with the licence and RiffForge's changes.
 
 **WavPack:** RiffWorks takes saved as WavPack (`.wv`) are read with the decoding part of [WavPack](https://www.wavpack.com) by David Bryant (Copyright (c) 1998–2024 David Bryant, BSD 3-Clause licence), in [ThirdParty/wavpack](ThirdParty/wavpack) with its licence.
 
@@ -608,7 +608,7 @@ Questions or ideas before you start? Ask on the [Discord](https://discord.gg/MGC
 Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitations and ideas for next steps
-- VST2 plugins work on Windows only. 32-bit ones also need `RiffForge-vsthost32.exe` next to RiffForge, which a 32-bit build of the `RiffForgeVstHost` target makes.
+- Legacy VST (VST2) plugins work on Windows only. 32-bit ones also need `RiffForge-vsthost32.exe` next to RiffForge, which a 32-bit build of the `RiffForgeVstHost` target makes.
 - The PLUGINS chain is for audio effects, and is the same for the whole song. Instrument plugins can play the Virtual Drummer's drums (see [Drum plugins](#drum-plugins)).
 - Takes don't time-stretch when you change tempo.
 - Possible additions: per-layer plugin inserts, importing audio files onto a layer, time-stretching takes.
