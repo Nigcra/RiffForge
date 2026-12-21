@@ -2585,21 +2585,12 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     settingsBody.addAndMakeVisible (liveLevel);
     for (auto* h : { &inHead, &latHead, &updHead, &communityHead, &footHead, &diagHead, &folderHead }) h->setVisible (false);   // the cards have titles
     communityText.setVisible (false);
-    search.setTextToShowWhenEmpty ("Search settings", Theme::muted);
-    search.setTooltip ("Type to find a setting: the cards that have it stay lit");
-    search.onTextChange = [this] { repaint(); for (auto* c : settingsBody.getChildren()) c->setAlpha (1.0f); resized(); };
-    addAndMakeVisible (search);
+    selector->setItemHeight (22);   // beta 3: a little tighter, so the whole page fits the default window
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
 }
 
 SetupPanel::~SetupPanel() { stopTimer(); st.engine.deviceManager.removeChangeListener (this); }
-
-bool SetupPanel::matches (const Card& c) const
-{
-    const auto q = search.getText().trim();
-    return q.isEmpty() || c.title.containsIgnoreCase (q) || c.words.containsIgnoreCase (q);
-}
 
 void SetupPanel::updateDiagnostics()
 {
@@ -2690,10 +2681,10 @@ void SetupPanel::paint (juce::Graphics& g)
 {
     g.setColour (Theme::accent);
     g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-    g.drawText ("SETTINGS", 14, 6, 130, 30, juce::Justification::centredLeft, false);
+    g.drawText ("SETTINGS", 14, 4, 130, 26, juce::Justification::centredLeft, false);
     g.setColour (Theme::muted);
     g.setFont (juce::FontOptions (11.5f));
-    g.drawText ("Changes save automatically", getLocalBounds().reduced (14, 0).withHeight (40), juce::Justification::centredRight, false);
+    g.drawText ("Changes save automatically", getLocalBounds().reduced (14, 0).withY (4).withHeight (26), juce::Justification::centredRight, false);
 }
 
 // The cards are drawn on the scrolling body, behind their controls
@@ -2705,10 +2696,8 @@ struct SetupCardsPainter : juce::Component
 
 void SetupPanel::resized()
 {
-    auto top = getLocalBounds().reduced (14, 6).removeFromTop (30);
-    top.removeFromLeft (140);
-    search.setBounds (top.removeFromLeft (juce::jmin (320, top.getWidth() / 2)).reduced (0, 1));
-    auto r = getLocalBounds().reduced (10, 0).withTrimmedTop (42).withTrimmedBottom (8);
+    // beta 3: no search box; everything fits at the default window size, and scrolls (wheel too) when smaller
+    auto r = getLocalBounds().reduced (10, 0).withTrimmedTop (34).withTrimmedBottom (6);
     settingsView.setBounds (r);
     const bool scrollsY = r.getHeight() < settingsHeight, scrollsX = r.getWidth() < settingsMinWidth;
     settingsView.setScrollBarsShown (scrollsY, scrollsX);
@@ -2716,49 +2705,50 @@ void SetupPanel::resized()
                           juce::jmax (r.getHeight() - (scrollsX ? settingsView.getScrollBarThickness() + 4 : 0), settingsHeight));
     // three columns, two rows; AUDIO DEVICE is the whole first column
     auto b = settingsBody.getLocalBounds().reduced (2);
-    const int gap = 10, colW = (b.getWidth() - 2 * gap) / 3, rowH = (b.getHeight() - gap) / 2;
+    const int gap = 8, colW = (b.getWidth() - 2 * gap) / 3;
+    const int inputH = 162, foldersH = juce::jmax (190, (b.getHeight() - gap) / 2);
     auto c1 = b.removeFromLeft (colW); b.removeFromLeft (gap);
     auto c2 = b.removeFromLeft (colW); b.removeFromLeft (gap);
     auto c3 = b;
     cards.clear();
     const auto amber = juce::Colour (0xfff5c542), green = juce::Colour (0xff3ddc84), blue = juce::Colour (0xff7aa7ff), purple = juce::Colour (0xffc08bff), orange = juce::Colour (0xffff9f5a);
     cards.push_back ({ c1, "AUDIO DEVICE", "output input device driver test channels sample rate buffer size asio wasapi coreaudio alsa interface", amber });
-    cards.push_back ({ c2.removeFromTop (rowH), "GUITAR INPUT", "input channel gain level meter monitor amp", green });
+    cards.push_back ({ c2.removeFromTop (inputH), "GUITAR INPUT", "input channel gain level meter monitor amp", green });
     c2.removeFromTop (gap);
-    cards.push_back ({ c2, "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
-    cards.push_back ({ c3.removeFromTop (rowH), "LATENCY", "latency compensation round trip offset delay late early memory", blue });
+    cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
     c3.removeFromTop (gap);
+    cards.push_back ({ c2, "LATENCY", "latency compensation round trip offset delay late early memory", blue });
     cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help", orange });
-    auto inner = [] (juce::Rectangle<int> box) { return box.reduced (12, 10).withTrimmedTop (30); };
+    auto inner = [] (juce::Rectangle<int> box) { return box.reduced (12, 8).withTrimmedTop (26); };
 
     // AUDIO DEVICE: JUCE's device selector
     {
         auto a = inner (cards[0].box);
         selView.setBounds (a);
-        selector->setSize (a.getWidth() - (selector->getHeight() > a.getHeight() ? selView.getScrollBarThickness() : 0), juce::jmax (360, selector->getHeight()));
+        selector->setSize (a.getWidth() - (selector->getHeight() > a.getHeight() ? selView.getScrollBarThickness() : 0), juce::jmax (100, selector->getHeight()));
     }
     // GUITAR INPUT
     {
         auto a = inner (cards[1].box);
-        auto row = a.removeFromTop (64);
-        gain->setBounds (row.removeFromLeft (70));
+        auto row = a.removeFromTop (56);
+        gain->setBounds (row.removeFromLeft (64));
         row.removeFromLeft (8);
-        chanLabel.setBounds (row.removeFromTop (22));
+        chanLabel.setBounds (row.removeFromTop (20));
         channel.setBounds (row.removeFromTop (28).reduced (0, 2));
+        a.removeFromTop (4);
+        liveLabel.setBounds (a.removeFromTop (16));
+        liveLevel.setBounds (a.removeFromTop (14));
         a.removeFromTop (6);
-        liveLabel.setBounds (a.removeFromTop (18));
-        liveLevel.setBounds (a.removeFromTop (16));
-        a.removeFromTop (8);
-        monitor.setBounds (a.removeFromTop (26));
+        monitor.setBounds (a.removeFromTop (24));
     }
     // LATENCY
     {
         auto a = inner (cards[3].box);
-        latInfo.setBounds (a.removeFromTop (64));
+        latInfo.setBounds (a.removeFromTop (36));
         auto orow = a.removeFromTop (28);
         offsetLabel.setBounds (orow.removeFromLeft (86));
         offset.setBounds (orow);
-        a.removeFromTop (6);
+        a.removeFromTop (4);
         help.setBounds (a);
     }
     // FOLDERS
@@ -2767,13 +2757,13 @@ void SetupPanel::resized()
         for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
                                                 std::tuple { &recName, &recPath, &recChoose, &recDefault } })
         {
-            auto row = a.removeFromTop (26);
+            auto row = a.removeFromTop (24);
             def->setBounds (row.removeFromRight (58).reduced (0, 1));
             row.removeFromRight (6);
             choose->setBounds (row.removeFromRight (70).reduced (0, 1));
             name->setBounds (row);
-            path->setBounds (a.removeFromTop (18));
-            a.removeFromTop (4);
+            path->setBounds (a.removeFromTop (16));
+            a.removeFromTop (2);
         }
         recNote.setBounds (a);
     }
@@ -2783,12 +2773,12 @@ void SetupPanel::resized()
         auto urow = a.removeFromTop (28);
         checkNow.setBounds (urow.removeFromRight (110).reduced (0, 1));
         updVersion.setBounds (urow);
-        autoUpdate.setBounds (a.removeFromTop (26));
-        auto drow = a.removeFromTop (26);
+        autoUpdate.setBounds (a.removeFromTop (24));
+        auto drow = a.removeFromTop (24);
         diagShow.setBounds (drow.removeFromRight (120).reduced (0, 1));
         diagToggle.setBounds (drow);
-        diagInfo.setBounds (a.removeFromTop (34));
-        a.removeFromTop (6);
+        diagInfo.setBounds (a.removeFromTop (30));
+        a.removeFromTop (4);
         auto brow = a.removeFromTop (28);
         footSetup.setBounds (brow.removeFromLeft ((brow.getWidth() - 8) / 2));
         brow.removeFromLeft (8);
@@ -2796,7 +2786,7 @@ void SetupPanel::resized()
         footStatus.setVisible (false);
         communityText.setVisible (false);
     }
-    // the cards behind, and a search dims the ones without a match
+    // the cards behind the controls
     if (cardsPainter == nullptr)
     {
         cardsPainter = std::make_unique<SetupCardsPainter>();
@@ -2811,28 +2801,19 @@ void SetupPanel::resized()
         {
             auto box = c.box.toFloat().reduced (0.5f);
             const float rad = Theme::corner (10.0f, 40.0f);
-            const bool hit = matches (c);
-            g.setColour (Theme::panel2.withAlpha (hit ? 1.0f : 0.45f)); g.fillRoundedRectangle (box, rad);
+            g.setColour (Theme::panel2); g.fillRoundedRectangle (box, rad);
             g.setColour (Theme::line2); g.drawRoundedRectangle (box, rad, 1.0f);
             {
                 juce::Graphics::ScopedSaveState ss (g);
                 juce::Path clip; clip.addRoundedRectangle (box, rad);
                 g.reduceClipRegion (clip);
-                g.setColour (c.colour.withAlpha (hit ? 1.0f : 0.4f)); g.fillRect (box.withHeight (3.0f));
+                g.setColour (c.colour); g.fillRect (box.withHeight (3.0f));
             }
-            g.setColour (Theme::text.withAlpha (hit ? 1.0f : 0.5f));
+            g.setColour (Theme::text);
             g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
             g.drawText (c.title, c.box.reduced (12, 8).withHeight (24), juce::Justification::centredLeft, false);
         }
     };
-    // controls in a card without a match are dimmed too
-    for (auto* ch : settingsBody.getChildren())
-    {
-        if (ch == cardsPainter.get()) continue;
-        float alpha = 1.0f;
-        for (auto& c : cards) if (c.box.contains (ch->getBounds().getCentre())) alpha = matches (c) ? 1.0f : 0.4f;
-        ch->setAlpha (alpha);
-    }
     cardsPainter->repaint();
     updateFolders();   // (the paths are shortened to fit)
 }

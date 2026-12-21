@@ -73,8 +73,10 @@ namespace Theme
         return std::nullopt;
     }
 
-    // 2.4.4: FX4ALL (the song's FX) has a colour of its own: its button, and every FX button while it's on
-    inline const juce::Colour fx4all { 0xffff8a3d };
+    // 2.4.4: FX4ALL (the song's FX) has a colour of its own: its button, and every FX button while it's on.
+    // Beta 3: a hotter orange, and LAYER FX (a riff's FX on all its layers) gets its own cyan, so the two never look alike
+    inline const juce::Colour fx4all { 0xffff5a00 };
+    inline const juce::Colour layerFx { 0xff1fd2ff };
     inline bool fx4allOn = false;
 
     // 2.4.4: the LOOK window. Corners for buttons, riffs and panels; how many riff slots show at once;
@@ -858,6 +860,7 @@ public:
     static void tabLight (juce::Graphics& g, juce::Button& b, juce::Rectangle<float> r)
     {
         auto& p = b.getProperties();
+        if (p["ownLight"]) return;   // (the SETTINGS cog draws its light in its middle)
         const bool on = engaged (b);
         const auto c = p.contains ("engagedColour") ? juce::Colour ((juce::uint32) (juce::int64) p["engagedColour"]) : Theme::ok;
         if (Theme::modern())

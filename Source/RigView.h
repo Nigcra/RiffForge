@@ -52,10 +52,11 @@ public:
     RigPart* add (RigPart* p) { parts.add (p); addAndMakeVisible (p); return p; }
     void clear() { parts.clear(); }
     // Places the parts; returns the height it takes. With a height, the rig is drawn smaller (down to
-    // kMinScale, its shape kept) so it fits without scrolling; it only scrolls below that.
+    // kMinScale, its shape kept) so it fits without scrolling; it only scrolls below that. With room to
+    // spare it's drawn bigger (up to kMaxScale) so it fills the tab.
     int layout (int width, int height = 0);
     float getScale() const { return scale; }
-    static constexpr float kMinScale = 0.7f;
+    static constexpr float kMinScale = 0.7f, kMaxScale = 1.4f;
     void paint (juce::Graphics&) override;
 private:
     // At full size, in the rig's own coordinates. For short windows, two more compact arrangements:
