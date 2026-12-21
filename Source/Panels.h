@@ -223,16 +223,14 @@ private:
     // all (small screens, or Windows display scaling), rather than cutting off what's at the bottom.
     juce::Component settingsBody;
     juce::Viewport settingsView;
-    static constexpr int settingsHeight = 600, settingsMinWidth = 900;
-    // 2.4.4: design B. Five cards (AUDIO DEVICE, GUITAR INPUT, LATENCY, FOLDERS, APP & HELP) and a search box
+    static constexpr int settingsHeight = 376, settingsMinWidth = 900;   // beta 3: the whole page fits the default window
+    // 2.4.4: design B. Five cards (AUDIO DEVICE, GUITAR INPUT, LATENCY, FOLDERS, APP & HELP)
     struct Card { juce::Rectangle<int> box; juce::String title, words; juce::Colour colour; };
     std::vector<Card> cards;
-    juce::TextEditor search;
     LedMeter liveLevel { 1, 24 };
     juce::Label liveLabel;
     void timerCallback() override { liveLevel.push (st.meterIn); }
     void visibilityChanged() override { if (isVisible()) startTimerHz (25); else stopTimer(); }
-    bool matches (const Card&) const;
     std::unique_ptr<juce::Component> cardsPainter;
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;

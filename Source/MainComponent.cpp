@@ -137,7 +137,7 @@ static constexpr double kOldDefaultMasterGain = 0.5623;
 static juce::String glowKey() { return Theme::soft() ? "glowOnBloom" : "glowOn"; }
 
 // 2.4.4: the user guide, from HELP / SUPPORT
-static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/RiffForge/";
+static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/RiffForge/#help";
 
 // 2.4.4: SETTINGS is a cog at the end of the tabs (it's still the tab called SETTINGS, for showTab)
 class CogTabButton : public juce::TextButton
@@ -146,24 +146,39 @@ public:
     using juce::TextButton::TextButton;
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
+        getProperties().set ("ownLight", true);   // its light sits in the cog's middle, not at the edge
         getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), over, down);
-        auto r = getLocalBounds().toFloat().withSizeKeepingCentre (18.0f, 18.0f);
+        const auto c = getLocalBounds().toFloat().getCentre().translated (0, -0.5f);
+        const float outer = 12.0f, inner = 9.2f, hole = 5.2f;
         juce::Path cog;
-        const auto c = r.getCentre();
         const int teeth = 8;
         for (int i = 0; i < teeth * 2; ++i)
         {
             const float a0 = juce::MathConstants<float>::twoPi * (float) i / (teeth * 2) - 0.12f, a1 = a0 + juce::MathConstants<float>::twoPi / (teeth * 2) + 0.12f;
-            const float rad = (i % 2 == 0) ? 9.0f : 6.8f;
+            const float rad = (i % 2 == 0) ? outer : inner;
             const auto p0 = c.getPointOnCircumference (rad, a0), p1 = c.getPointOnCircumference (rad, a1);
             if (i == 0) cog.startNewSubPath (p0); else cog.lineTo (p0);
             cog.lineTo (p1);
         }
         cog.closeSubPath();
-        cog.addEllipse (c.x - 3.0f, c.y - 3.0f, 6.0f, 6.0f);
+        cog.addEllipse (c.x - hole, c.y - hole, hole * 2, hole * 2);
         cog.setUsingNonZeroWinding (false);
-        g.setColour (getToggleState() ? Theme::accent : Theme::modern() ? Theme::text : juce::Colour (0xffd9d4c7));
+        g.setColour (getToggleState() ? (Theme::modern() ? Theme::accent : Theme::lcd) : Theme::modern() ? Theme::text : juce::Colour (0xffd9d4c7));
         g.fillPath (cog);
+
+        // the tab light: a round lamp set into the cog's middle
+        auto& p = getProperties();
+        const bool on = (bool) p["engaged"];
+        const auto lc = p.contains ("engagedColour") ? juce::Colour ((juce::uint32) (juce::int64) p["engagedColour"]) : Theme::ok;
+        auto lamp = juce::Rectangle<float> (hole * 2 - 2.6f, hole * 2 - 2.6f).withCentre (c);
+        if (on && Theme::glow() > 0)
+            for (int i = 3; i >= 1; --i) { g.setColour (lc.withAlpha ((0.10f + 0.2f * Theme::glow()) / (float) i)); g.fillEllipse (lamp.expanded ((float) i * 1.6f)); }
+        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (lamp.expanded (0.8f));
+        const auto base = on ? lc : juce::Colour (0xff5a5a5a);
+        g.setGradientFill (juce::ColourGradient (base.brighter (on ? 0.5f : 0.2f), lamp.getCentreX() - 1.5f, lamp.getY() + 1.5f, base.darker (0.35f), lamp.getCentreX(), lamp.getBottom(), true));
+        g.fillEllipse (lamp);
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.55f : 0.2f));
+        g.fillEllipse (lamp.getX() + lamp.getWidth() * 0.28f, lamp.getY() + lamp.getHeight() * 0.18f, lamp.getWidth() * 0.3f, lamp.getHeight() * 0.22f);
     }
 };
 
@@ -709,7 +724,9 @@ void MainComponent::applyRefresh (int f)
     {   // every FX button glows in FX4ALL's colour while it's on
         Theme::fx4allOn = p.songFx.active();
         f |= R_EDITOR;
-        bFx4All.repaint();
+        // beta 3: repaint every window straight away, so no FX button keeps (or misses) the glow until something else redraws it
+        for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+            if (auto* c = juce::Desktop::getInstance().getComponent (i)) c->repaint();
     }
     if (f & R_RIFFS) f |= R_AMP;             // the effects panel edits the shown riff's settings directly
     if (f & R_TRANSPORT)
@@ -962,7 +979,7 @@ void MainComponent::resized()
         auto tabsRow = a.removeFromTop (30);
         // each tab as wide as its label (+ room for the status light), shrunk evenly if space is short
         // 2.4.4: the SETTINGS cog at the right-hand edge, FX4ALL after TUNER
-        tabButtons.getLast()->setBounds (tabsRow.removeFromRight (44));
+        tabButtons.getLast()->setBounds (tabsRow.removeFromRight (52));
         tabsRow.removeFromRight (8);
         std::vector<juce::Component*> row;
         for (int i = 0; i < tabButtons.size() - 1; ++i) row.push_back (tabButtons[i]);
@@ -1911,6 +1928,16 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
     applyRefresh (R_ALL);
     resized();
     repaint();
+    // beta 3: open windows (the LOOK window, FX editors...) redraw in the new theme straight away too;
+    // otherwise some of their buttons kept the old theme's colours until the mouse passed over them
+    juce::Component::SafePointer<MainComponent> sp (this);
+    juce::MessageManager::callAsync ([sp]
+    {
+        if (sp == nullptr) return;
+        auto& d = juce::Desktop::getInstance();
+        for (int i = 0; i < d.getNumComponents(); ++i)
+            if (auto* c = d.getComponent (i); c != nullptr && c != sp->getTopLevelComponent()) { c->sendLookAndFeelChange(); c->repaint(); }
+    });
     st.say ("Theme: " + Theme::nameOf (s));
 }
 
