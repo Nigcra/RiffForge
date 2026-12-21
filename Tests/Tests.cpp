@@ -149,6 +149,35 @@ static std::vector<TestNote> testPowerChords()
     return { {0,pc(40)}, {4,pc(43)}, {8,pc(45)}, {12,pc(48)}, {16,pc(50)}, {20,pc(47)}, {24,pc(42)}, {28,pc(40)} };
 }
 
+// ---- plugin menus: plugins with the same name say what tells them apart
+static void testPluginMenuNames()
+{
+    const auto plugin = [] (const char* name, const char* maker, const char* format, const juce::String& file)
+    {
+        juce::PluginDescription d;
+        d.name = name; d.manufacturerName = maker; d.pluginFormatName = format; d.fileOrIdentifier = file;
+        return d;
+    };
+    const juce::File a ("C:\\Program Files\\VstPlugins"), b ("C:\\Program Files\\Steinberg\\VstPlugins");
+    const juce::Array<juce::PluginDescription> list {
+        plugin ("Rig", "NI", "VST", a.getChildFile ("Rig.dll").getFullPathName()),
+        plugin ("Rig", "NI", "VST", b.getChildFile ("Rig.dll").getFullPathName()),
+        plugin ("Rig", "NI", "VST3", "C:\\Program Files\\Common Files\\VST3\\Rig.vst3"),
+        plugin ("Comp", "A", "VST", a.getChildFile ("Comp.dll").getFullPathName()),
+        plugin ("Comp", "A", "VST", a.getChildFile ("Comp x64.dll").getFullPathName()),
+        plugin ("Comp", "B", "VST3", "C:\\Program Files\\Common Files\\VST3\\Comp.vst3"),
+        plugin ("Delay", "A", "VST3", "C:\\Program Files\\Common Files\\VST3\\Delay.vst3") };
+    const auto named = PluginScan::withMenuNames (list);
+    CHECK (named.size() == list.size(), "plugin menu: every plugin is still there, in the same order");
+    CHECK (named[0].name == "Rig (Legacy VST, " + a.getFullPathName() + ")" && named[1].name == "Rig (Legacy VST, " + b.getFullPathName() + ")",
+           "plugin menu: copies of a plugin in two folders show the folder (" + named[0].name + ")");
+    CHECK (named[2].name == "Rig (VST3)", "plugin menu: the same plugin in another format shows the format");
+    CHECK (named[3].name == "Comp (" + a.getChildFile ("Comp.dll").getFullPathName() + ")" && named[4].name.endsWith ("Comp x64.dll)"),
+           "plugin menu: two in the same folder show their files");
+    CHECK (named[5].name == "Comp" && named[6].name == "Delay", "plugin menu: other plugins keep their names (another maker's isn't a copy)");
+    CHECK (named[1].fileOrIdentifier == list[1].fileOrIdentifier && named[1].isDuplicateOf (list[1]), "plugin menu: the chosen entry is still the same plugin");
+}
+
 #ifdef RF_TEST_VST2
 // ---- VST2 plugins, each in its own RiffForge-vsthost.exe (on their own: RiffForgeTests --vst2)
 static void testVst2()
@@ -2654,6 +2683,7 @@ int main (int argc, char** argv)
    #ifdef RF_TEST_VST2
     testVst2();
    #endif
+    testPluginMenuNames();
 
    #ifdef RF_TEST_DRUM_VST3
     // ---- the Virtual Drummer playing a drum instrument plugin (like Kontakt) over MIDI

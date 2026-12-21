@@ -10,6 +10,7 @@
 #include "GroovePacks.h"
 #include "Panels.h"
 #include "VstFormat.h"
+#include "PluginScanner.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
 #include "KitLibrary.h"
@@ -1253,7 +1254,7 @@ void PluginPanel::showAddMenu()
     for (auto& d : st.engine.knownPlugins.getTypes()) if (! d.isInstrument) menuPlugins.add (d);
     if (menuPlugins.isEmpty()) { showScanner(); st.say ("Scan for plugins first"); return; }
     juce::PopupMenu m;
-    juce::KnownPluginList::addToMenu (m, menuPlugins, juce::KnownPluginList::sortByManufacturer);
+    juce::KnownPluginList::addToMenu (m, PluginScan::withMenuNames (menuPlugins), juce::KnownPluginList::sortByManufacturer);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addBtn), [this] (int result)
     {
         const int idx = juce::KnownPluginList::getIndexChosenByMenu (menuPlugins, result);
