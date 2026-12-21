@@ -12,7 +12,7 @@ bool History::State::sameAs (const State& o) const
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
     return song == o.song && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
-        && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
+        && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
 
@@ -24,7 +24,7 @@ void History::State::applyTo (Project& p) const
     p.riffs = std::move (rs);
     p.song = song;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
-    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx;
+    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
     p.bpm = bpm; p.beatsPerBar = beatsPerBar;
 }
@@ -45,7 +45,7 @@ History::State History::capture (AppState& st) const
     }
     s.song = p.song;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
-    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx;
+    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
     s.bpm = p.bpm; s.beatsPerBar = p.beatsPerBar;
     s.plugins = st.engine.pluginChain();
@@ -344,7 +344,8 @@ History::What History::describe (const State& a, const State& b)
     if (a.bassInstrument != b.bassInstrument) return { "Bass " + b.bassInstrument, {} };
     if (a.drumRoom != b.drumRoom) return { "Drum room", {} };
     if (a.drumRoomLevel != b.drumRoomLevel) return { "Drum room level", {}, true };
-    if (! (a.songFx == b.songFx)) return { fxStep ("Song FX", a.songFx, b.songFx), {}, true };
+    if (! (a.songFx == b.songFx)) return { fxStep ("FX4ALL", a.songFx, b.songFx), {}, true };
+    if (a.songFxDrums != b.songFxDrums || a.songFxBass != b.songFxBass) return { "FX4ALL on the drummer and bassist", {}, true };
     if (! (a.drumNotes == b.drumNotes) || a.drumMidiChannel != b.drumMidiChannel) return { "Drum plugin notes", {} };
     return { "Edit the song", {} };
 }

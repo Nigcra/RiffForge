@@ -297,21 +297,22 @@ void SongTimeline::itemDropped (const SourceDetails& d)
 }
 
 // ================================================================ RiffGrid
-RiffGrid::RiffGrid (AppState& s) : st (s) { setTooltip ("Click a riff to work on it. Drag it onto the song timeline. Double-click an empty slot for a new riff."); }
+RiffGrid::RiffGrid (AppState& s) : st (s) { setTooltip ("Click a riff to work on it, double-click it to play it. Drag it onto the song timeline. Double-click an empty slot for a new riff."); }
 
 void RiffGrid::setLive (const juce::String& id) { if (id != live) { live = id; repaint(); } }
 
 juce::Rectangle<float> RiffGrid::cellRect (int vi) const
 {
     auto area = getLocalBounds().toFloat().reduced (4);
-    const float cw = area.getWidth() / cols, ch = area.getHeight() / rows;
-    return { area.getX() + (vi % cols) * cw, area.getY() + (vi / cols) * ch, cw, ch };
+    const int c = cols(), r = rows();
+    const float cw = area.getWidth() / c, ch = area.getHeight() / r;
+    return { area.getX() + (vi % c) * cw, area.getY() + (vi / c) * ch, cw, ch };
 }
 
 int RiffGrid::indexAt (juce::Point<float> p) const
 {
-    for (int vi = 0; vi < cols * rows; ++vi)
-        if (cellRect (vi).contains (p)) return rowOffset * cols + vi;
+    for (int vi = 0; vi < cols() * rows(); ++vi)
+        if (cellRect (vi).contains (p)) return rowOffset * cols() + vi;
     return -1;
 }
 
@@ -321,12 +322,72 @@ void RiffGrid::paint (juce::Graphics& g)
     g.setColour (Theme::screen); g.fillRoundedRectangle (r, 4);
     const bool md = Theme::modern();
     std::vector<std::pair<juce::Rectangle<float>, juce::Colour>> halos;   // glow rings drawn after all tiles
-    for (int vi = 0; vi < cols * rows; ++vi)
+    const int nc = cols(), nr = rows();
+    // 2.4.4: fewer slots, bigger tiles and bigger names
+    const float nameSize = nr * nc <= 8 ? 15.0f : nr * nc <= 12 ? 13.5f : 12.5f;
+    const bool styled = Theme::riffFill != Theme::RiffFill::stripe || Theme::riffLabel != Theme::RiffLabel::name || Theme::corners != Theme::Corners::soft;
+    for (int vi = 0; vi < nc * nr; ++vi)
     {
-        const int idx = rowOffset * cols + vi;
+        const int idx = rowOffset * nc + vi;
         auto cell = cellRect (vi).reduced (2.5f, 2.0f);
-        const auto col = Theme::trackColour (idx % cols);
+        const auto col = Theme::trackColour (idx % 6);
         const bool has = idx < (int) st.project.riffs.size();
+        if (styled || nr * nc != 18)
+        {   // 2.4.4: LOOK's riff colour, label and corners (one way of drawing for every theme)
+            const float rad = Theme::corner (Theme::soft() ? 4.0f : md ? 4.0f : 1.0f, cell.getHeight());
+            if (! has)
+            {
+                g.setColour (Theme::cellEmpty); g.fillRoundedRectangle (cell, rad);
+                g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (cell.reduced (0.5f), rad, 1.0f);
+                if (idx == (int) st.project.riffs.size())
+                {
+                    g.setColour (Theme::muted); g.setFont (Skin::font (nameSize - 1.5f));
+                    g.drawText ("+ Add riff", cell, juce::Justification::centred, false);
+                }
+                continue;
+            }
+            const auto& rf = st.project.riffs[(size_t) idx];
+            const bool sel = rf.id == st.selRiff, isLive = rf.id == live;
+            if (isLive) halos.push_back ({ cell, Theme::ok });
+            else if (sel) halos.push_back ({ cell, col });
+            const bool full = Theme::riffFill == Theme::RiffFill::full;
+            g.setColour (full ? (sel ? col.brighter (0.15f) : col) : sel ? Theme::mix (col, Theme::cellFill, 0.30f) : Theme::cellFill);
+            g.fillRoundedRectangle (cell, rad);
+            if (Theme::riffFill == Theme::RiffFill::stripe)
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                juce::Path clip; clip.addRoundedRectangle (cell, rad);
+                g.reduceClipRegion (clip);
+                g.setColour (col); g.fillRect (cell.withWidth (6.0f));
+            }
+            g.setColour (isLive ? Theme::ok : sel ? (full ? Theme::text : col) : Theme::riffFill == Theme::RiffFill::outline ? col : Theme::line2);
+            g.drawRoundedRectangle (cell.reduced (0.75f), rad, isLive || sel || Theme::riffFill == Theme::RiffFill::outline ? 2.0f : 1.0f);
+            const auto ink = full ? Theme::textOn (col) : Theme::cellText;
+            juce::String sub;
+            if (Theme::riffLabel == Theme::RiffLabel::bars) sub = juce::String (rf.bars) + (rf.bars == 1 ? " bar" : " bars");
+            else if (Theme::riffLabel == Theme::RiffLabel::time)
+            {
+                const double secs = st.project.riffSeconds (rf);
+                sub = juce::String ((int) secs / 60) + ":" + juce::String ((int) secs % 60).paddedLeft ('0', 2);
+            }
+            auto text = cell.reduced (8.0f, 2.0f);
+            g.setColour (ink);
+            if (sub.isNotEmpty() && text.getHeight() >= 26.0f)
+            {
+                auto top = text.removeFromTop (text.getHeight() * 0.58f);
+                g.setFont (Skin::font (nameSize, juce::Font::bold));
+                g.drawFittedText (rf.name, top.toNearestInt(), juce::Justification::centredBottom, 1, 0.8f);
+                g.setColour (ink.withAlpha (0.8f)); g.setFont (Skin::font (nameSize - 3.0f));
+                g.drawFittedText (sub, text.toNearestInt(), juce::Justification::centredTop, 1, 0.8f);
+            }
+            else
+            {
+                g.setFont (Skin::font (nameSize, sel ? juce::Font::bold : juce::Font::plain));
+                g.drawFittedText (sub.isNotEmpty() ? rf.name + "  " + sub : rf.name, text.toNearestInt(), juce::Justification::centred, 1, 0.8f);
+            }
+            if (isLive) Skin::led (g, juce::Rectangle<float> (6, 6).withCentre ({ cell.getRight() - 7 - rad * 0.3f, cell.getY() + 7 + rad * 0.3f }), true, Theme::ok);
+            continue;
+        }
         if (Theme::soft())
         {
             if (! has)
@@ -403,7 +464,7 @@ void RiffGrid::mouseDrag (const juce::MouseEvent& e)
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragStarted = true;
-        auto rc = cellRect (pressed - rowOffset * cols).toNearestInt();
+        auto rc = cellRect (pressed - rowOffset * cols()).toNearestInt();
         auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
         img.multiplyAllAlphas (0.85f);
         dc->startDragging ("riff:" + st.project.riffs[(size_t) pressed].id, this, juce::ScaledImage (img), true,
@@ -414,7 +475,19 @@ void RiffGrid::mouseDrag (const juce::MouseEvent& e)
 void RiffGrid::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int i = indexAt (e.position);
-    if (i >= (int) st.project.riffs.size() && onCreate) onCreate();
+    if (i >= (int) st.project.riffs.size()) { if (onCreate) onCreate(); return; }
+    // 2.4.4: a riff plays at once (and a double-click on another while it plays switches to that one)
+    if (i >= 0 && onPlay && ! e.mods.isPopupMenu()) onPlay (st.project.riffs[(size_t) i].id);
+}
+
+void RiffGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (maxRowOffset() == 0) { Component::mouseWheelMove (e, w); return; }
+    const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
+    if (d == 0) return;
+    const int step = d < 0 ? 1 : -1;
+    if (Theme::riffArrows) pageBy (step);
+    else { setRowOffset (rowOffset + step); if (onScrolled) onScrolled(); }
 }
 
 void RiffGrid::showRiffMenu (int idx)

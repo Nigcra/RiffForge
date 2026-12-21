@@ -491,7 +491,7 @@ struct TrackRow : RowBase
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     LayerIconButton icon;
-    juce::TextButton arm, m, so, fx, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
+    juce::TextButton arm, m, so, clear, del, comp; FxButton fx; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
 };
 }
 
@@ -611,7 +611,7 @@ LanesComponent::LanesComponent (AppState& s) : st (s)
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
-    riffFxBtn.setButtonText ("RIFF FX");
+    riffFxBtn.setButtonText ("LAYER FX");
     riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
     addAndMakeVisible (riffFxBtn);
     overlay.setInterceptsMouseClicks (false, false);
@@ -651,7 +651,7 @@ void LanesComponent::rebuild()
     addAndMakeVisible (rows.add (new BassRow (st)));
     for (int i = 0; i < st.riff().numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
     addLayerBtn.setEnabled (st.riff().numLayers() < kMaxLayers);
-    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "Riff FX");
+    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "LAYER FX");
     overlay.toFront (false);
     resized();
 }
@@ -677,6 +677,6 @@ void LanesComponent::resized()
     int y = 0;
     for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
     addLayerBtn.setBounds (12, y + 10, 140, 26);
-    riffFxBtn.setBounds (addLayerBtn.getRight() + 10, y + 10, 96, 26);
+    riffFxBtn.setBounds (addLayerBtn.getRight() + 10, y + 10, 104, 26);
     overlay.setBounds (getLocalBounds());
 }
