@@ -32,6 +32,7 @@ public:
         juce::String drumKit, bassInstrument, drumRoom;
         float drumRoomLevel = 0;
         FxStrip songFx;
+        bool songFxDrums = true, songFxBass = true;
         KitLaneMap drumNotes;
         int drumMidiChannel = 1;
         double bpm = 120;                   // what new riffs start from (moves with a riff's own)

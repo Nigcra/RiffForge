@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include <optional>
 #include <JuceHeader.h>
 
 // =====================================================================================
@@ -38,6 +39,68 @@ namespace Theme
     inline int glowLevel = 5;
     inline float glow() { return glowOn ? juce::jlimit (1, 10, glowLevel) / 10.0f : 0.0f; }
     inline int glowReach() { return 4 + juce::jlimit (1, 10, glowLevel) * 2; }   // halo size in px
+    // 2.4.4: Stage scenes. A scene gives the glow its colour (Theme: the theme's own colours), and each part
+    // of the window can glow or not.
+    enum class GlowScene { theme = 0, tubeAmp = 1, neonClub = 2, arena = 3, midnight = 4 };
+    inline GlowScene glowScene = GlowScene::theme;
+    enum GlowZone { zoneRiffs = 1, zoneVu = 2, zoneInput = 4, zoneMonitor = 8, zoneLevels = 16, zoneAll = 31 };
+    inline int glowZones = zoneAll;
+    inline bool glowsAt (GlowZone z) { return (glowZones & z) != 0; }
+    inline juce::String sceneName (GlowScene s)
+    {
+        switch (s)
+        {
+            case GlowScene::tubeAmp:  return "Tube Amp";
+            case GlowScene::neonClub: return "Neon Club";
+            case GlowScene::arena:    return "Arena";
+            case GlowScene::midnight: return "Midnight";
+            case GlowScene::theme:    break;
+        }
+        return "Theme";
+    }
+    inline juce::String sceneShort (GlowScene s) { return s == GlowScene::neonClub ? juce::String ("NEON") : s == GlowScene::tubeAmp ? juce::String ("TUBE") : sceneName (s).toUpperCase(); }
+    // The scene's two colours (the main one and a second one, for meters), or none for Theme
+    inline std::optional<std::pair<juce::Colour, juce::Colour>> sceneColours (GlowScene s)
+    {
+        switch (s)
+        {
+            case GlowScene::tubeAmp:  return std::pair { juce::Colour (0xffff9f40), juce::Colour (0xffffd36a) };
+            case GlowScene::neonClub: return std::pair { juce::Colour (0xffff5c9a), juce::Colour (0xff5ac8ff) };
+            case GlowScene::arena:    return std::pair { juce::Colour (0xff5ac8ff), juce::Colour (0xffe8f4ff) };
+            case GlowScene::midnight: return std::pair { juce::Colour (0xff7d6bff), juce::Colour (0xffb7a8ff) };
+            case GlowScene::theme:    break;
+        }
+        return std::nullopt;
+    }
+
+    // 2.4.4: FX4ALL (the song's FX) has a colour of its own: its button, and every FX button while it's on
+    inline const juce::Colour fx4all { 0xffff8a3d };
+    inline bool fx4allOn = false;
+
+    // 2.4.4: the LOOK window. Corners for buttons, riffs and panels; how many riff slots show at once;
+    // how a riff is drawn; and whether the riff bank scrolls with a dial or page arrows.
+    enum class Corners { squared = 0, soft = 1, rounded = 2, pill = 3 };
+    inline Corners corners = Corners::soft;
+    // A corner radius: `normal` is the theme's own (Soft), for a box h tall
+    inline float corner (float normal, float h)
+    {
+        switch (corners)
+        {
+            case Corners::squared: return 0.0f;
+            case Corners::rounded: return juce::jmin (h * 0.5f, juce::jmax (normal, 12.0f));
+            case Corners::pill:    return h * 0.5f;
+            case Corners::soft:    break;
+        }
+        return normal;
+    }
+    inline int riffSlots = 18;                                  // 6, 8, 12 or 18
+    inline int riffCols() { return riffSlots == 6 ? 3 : riffSlots == 8 ? 4 : 6; }
+    inline int riffRows() { return riffSlots == 18 ? 3 : 2; }
+    enum class RiffFill { stripe = 0, outline = 1, full = 2 };
+    inline RiffFill riffFill = RiffFill::stripe;                // stripe: as before
+    enum class RiffLabel { name = 0, bars = 1, time = 2 };
+    inline RiffLabel riffLabel = RiffLabel::name;
+    inline bool riffArrows = false;                             // page arrows instead of the SCROLL dial
     // For the diagnostic log: the theme, panels and glow, e.g. "Modern Dark, frosted panels (55% see-through), glow 5"
     inline juce::String nameOf (Style s);
     inline juce::String describe()
@@ -345,6 +408,7 @@ namespace Skin
     // Bloom in the Window's controls: a flat fill, a hairline border and a darker bottom edge.
     inline void control (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, juce::Colour border, juce::Colour edge, float rad = 4.0f)
     {
+        rad = Theme::corner (rad, r.getHeight());
         g.setColour (fill); g.fillRoundedRectangle (r, rad);
         g.setColour (border); g.drawRoundedRectangle (r, rad, 1.0f);
         if (edge != border) { g.setColour (edge); g.fillRect (r.getX() + rad * 0.7f, r.getBottom() - 0.5f, r.getWidth() - rad * 1.4f, 1.0f); }
@@ -632,17 +696,18 @@ public:
             {
                 if (on)
                 {   // the selected tab: tinted, outlined and underlined in the accent colour, so it can't be missed
-                    g.setColour (Theme::panel2); g.fillRoundedRectangle (r, 7);
-                    g.setColour (Theme::accent.withAlpha (0.16f)); g.fillRoundedRectangle (r, 7);
-                    g.setColour (Theme::accent); g.drawRoundedRectangle (r.reduced (0.75f), 7, 1.5f);
+                    const float tr = Theme::corner (7.0f, r.getHeight());
+                    g.setColour (Theme::panel2); g.fillRoundedRectangle (r, tr);
+                    g.setColour (Theme::accent.withAlpha (0.16f)); g.fillRoundedRectangle (r, tr);
+                    g.setColour (Theme::accent); g.drawRoundedRectangle (r.reduced (0.75f), tr, 1.5f);
                     g.fillRoundedRectangle (r.withTop (r.getBottom() - 4).reduced (5, 0), 2);
                 }
-                else if (over) { g.setColour (Theme::hover.withAlpha (0.6f)); g.fillRoundedRectangle (r, 7); }
+                else if (over) { g.setColour (Theme::hover.withAlpha (0.6f)); g.fillRoundedRectangle (r, Theme::corner (7.0f, r.getHeight())); }
                 tabLight (g, b, r);
                 return;
             }
             juce::Colour fill = Theme::panel2, border = over ? Theme::line2.contrasting (0.15f) : Theme::line2;
-            const float rad = p["round"] ? juce::jmin (r.getWidth(), r.getHeight()) / 2 : 7.0f;
+            const float rad = p["round"] ? juce::jmin (r.getWidth(), r.getHeight()) / 2 : Theme::corner (7.0f, r.getHeight());
             if (on && p["led"]) { fill = Theme::accent.withAlpha (0.08f); border = Theme::accent; }
             else if (on && p.contains ("onColour")) fill = border = juce::Colour ((juce::uint32) (juce::int64) p["onColour"]);
             else if (on) fill = border = Theme::accent;
@@ -654,10 +719,11 @@ public:
         }
         if (p["tab"])
         {
+            const float tr = Theme::corner (3.0f, r.getHeight());
             g.setGradientFill (juce::ColourGradient (on ? juce::Colour (0xff5c5f6a) : over ? juce::Colour (0xff3d3e46) : juce::Colour (0xff35363d), 0, r.getY(),
                                                      on ? juce::Colour (0xff3a3c44) : juce::Colour (0xff222328), 0, r.getBottom(), false));
-            g.fillRoundedRectangle (r, 3);
-            g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, 3, 1);
+            g.fillRoundedRectangle (r, tr);
+            g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, tr, 1);
             g.setColour (juce::Colours::white.withAlpha (on ? 0.3f : 0.15f)); g.fillRect (r.reduced (2, 1).withHeight (1));
             if (on)
             {   // the selected tab: lit outline and a thick amber bar along the bottom
@@ -684,11 +750,12 @@ public:
         if (p["dark"]) { hi = juce::Colour (0xff3a3c45); lo = juce::Colour (0xff25262c); }
         if (over) { hi = hi.brighter (0.06f); lo = lo.brighter (0.06f); }
         if (down) std::swap (hi, lo);
+        const float kr = Theme::corner (3.0f, r.getHeight());
         g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillRoundedRectangle (r.translated (0, 1.2f), 3);
+        g.fillRoundedRectangle (r.translated (0, 1.2f), kr);
         g.setGradientFill (juce::ColourGradient (hi, 0, r.getY(), lo, 0, r.getBottom(), false));
-        g.fillRoundedRectangle (r, 3);
-        g.setColour (juce::Colour (0xff4f4a40)); g.drawRoundedRectangle (r, 3, 1);
+        g.fillRoundedRectangle (r, kr);
+        g.setColour (juce::Colour (0xff4f4a40)); g.drawRoundedRectangle (r, kr, 1);
         g.setColour (juce::Colours::white.withAlpha (0.5f)); g.fillRect (r.reduced (3, 1).withHeight (1));
         if (p["led"]) Skin::led (g, juce::Rectangle<float> (r.getRight() - 14, r.getCentreY() - 5, 7, 10), on,
                                  p.contains ("ledColour") ? juce::Colour ((juce::uint32) (juce::int64) p["ledColour"]) : Theme::rec);

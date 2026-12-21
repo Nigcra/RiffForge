@@ -170,7 +170,8 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
-    FxStrip songFx;                       // 2.4.4: Song FX, on everything that plays, before the master limiter
+    FxStrip songFx;                       // 2.4.4: Song FX (FX4ALL), on everything that plays, before the master limiter
+    bool songFxDrums = true, songFxBass = true;   // FX4ALL on the Virtual Drummer / Virtual Bassist too
     std::map<juce::String, Take> takes;
     int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their

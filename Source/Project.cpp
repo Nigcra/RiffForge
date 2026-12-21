@@ -345,6 +345,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
     if (! (p.songFx == FxStrip())) o->setProperty ("songFx", p.songFx.toVar());
+    if (! p.songFxDrums) o->setProperty ("songFxDrums", false);
+    if (! p.songFxBass) o->setProperty ("songFxBass", false);
     {   // comped takes' pieces
         auto* comps = new juce::DynamicObject();
         const auto used = p.takesUsed (only);
@@ -495,6 +497,8 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.drumRoom = v.getProperty ("drumRoom", "dry").toString();
     p.drumRoomLevel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("drumRoomLevel", 0.35));
     p.songFx = FxStrip::fromVar (v["songFx"]);
+    p.songFxDrums = (bool) v.getProperty ("songFxDrums", true);
+    p.songFxBass = (bool) v.getProperty ("songFxBass", true);
     p.countInBars = v.hasProperty ("countInBars") ? juce::jlimit (0, 4, (int) v.getProperty ("countInBars", 1))
                                                   : ((bool) v.getProperty ("countIn", true) ? 1 : 0);   // before 2.1: on/off
     p.loopTakes = v.getProperty ("loopTakes", false);

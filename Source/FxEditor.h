@@ -35,6 +35,28 @@ private:
     juce::OwnedArray<Card> cards;
     juce::TextButton copyAll, allOff;
     juce::ToggleButton drumsBass { "Drums and bass too" };
+    juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // FX4ALL
     juce::String subtitle;
     static constexpr int cardW = 132, cardH = 280, gap = 8;
+};
+
+// An FX button (2.4.4). While FX4ALL (the song's FX) has anything on, every FX button glows in
+// FX4ALL's colour around its edges, so it's clear that more than this riff's FX are playing.
+class FxButton : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    bool isFx4All = false;   // the FX4ALL button itself: lit in its colour
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        juce::TextButton::paintButton (g, over, down);
+        if (! Theme::fx4allOn) return;
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        const float rad = Theme::corner (Theme::modern() ? 7.0f : 3.0f, r.getHeight());
+        for (int i = 0; i < 3; ++i)
+        {
+            g.setColour (Theme::fx4all.withAlpha (0.9f - 0.28f * (float) i));
+            g.drawRoundedRectangle (r.reduced ((float) i), juce::jmax (0.0f, rad - (float) i), 1.3f);
+        }
+    }
 };

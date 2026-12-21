@@ -46,6 +46,7 @@ struct Snapshot
     std::vector<RiffSnap> riffs;
     std::vector<int> song;   // riff indices, repeats expanded
     FxStrip songFx;          // 2.4.4: on everything (not on stems)
+    bool songFxDrums = true, songFxBass = true;
     int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)
     int indexOf (const juce::String& id) const
     {

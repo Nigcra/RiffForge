@@ -29,7 +29,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
 {
     auto s = std::make_shared<Snapshot>();
     s->sr = sr; s->metronome = p.metronome;
-    if (only == -1) s->songFx = p.songFx;   // (stems are without the song's FX)
+    if (only == -1) { s->songFx = p.songFx; s->songFxDrums = p.songFxDrums; s->songFxBass = p.songFxBass; }   // (stems are without the song's FX)
     s->roomLevel = p.drumRoom == "dry" || DrumRoom::find (p.drumRoom) == nullptr ? 0.0f : juce::jlimit (0.0f, 1.0f, p.drumRoomLevel);
     s->drumKit = Kits::get (p.drumKit);
     if (p.drumKit == Kits::pluginKit)
@@ -175,19 +175,25 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     auto addInto = [n] (std::vector<float>& to, const std::vector<float>& from) { juce::FloatVectorOperations::add (to.data(), from.data(), n); };
     const RiffSnap* fr = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? &s.riffs[(size_t) blockRiff] : nullptr;
     const double bpm = fr != nullptr ? fr->bpm : 120.0;
+    // The drums and the bass join the layers' bus when an FX stage wants them; whatever no stage took
+    // is added after the last one.
+    bool drumsIn = false, bassIn = false;
+    auto addDrums = [&] { if (! drumsIn) { addInto (layL, busL); addInto (layR, busR); drumsIn = true; } };
+    auto addBass = [&] { if (! bassIn) { addInto (layL, basL); addInto (layR, basR); bassIn = true; } };
     if (fr != nullptr && fr->fx.active() && riffFx != nullptr)
     {
-        if (fr->fxDrumsBass) { addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR); }
+        if (fr->fxDrumsBass) { addDrums(); addBass(); }
         riffFx->process (fr->fx, layL.data(), layR.data(), n, bpm);
-        if (! fr->fxDrumsBass) { addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR); }
     }
-    else
+    else if (riffFx != nullptr) riffFx->idle();
+    if (s.songFx.active() && songFx != nullptr)
     {
-        if (riffFx != nullptr) riffFx->idle();
-        addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR);
+        if (s.songFxDrums) addDrums();
+        if (s.songFxBass) addBass();
+        songFx->process (s.songFx, layL.data(), layR.data(), n, bpm);
     }
-    if (s.songFx.active() && songFx != nullptr) songFx->process (s.songFx, layL.data(), layR.data(), n, bpm);
     else if (songFx != nullptr) songFx->idle();
+    addDrums(); addBass();
     juce::FloatVectorOperations::add (L, layL.data(), n);
     juce::FloatVectorOperations::add (R, layR.data(), n);
     idle (n);

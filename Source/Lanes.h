@@ -4,6 +4,7 @@
 
 #pragma once
 #include "AppState.h"
+#include "FxEditor.h"
 
 // Track lanes for the selected riff: drum lane + 8 recorded tracks, with a playhead overlay.
 class LanesComponent : public juce::Component
@@ -36,7 +37,7 @@ private:
     AppState& st;
     juce::OwnedArray<juce::Component> rows;
     juce::TextButton addLayerBtn { "+ ADD LAYER" };
-    juce::TextButton riffFxBtn;   // 2.4.4: RIFF FX
+    FxButton riffFxBtn;   // 2.4.4: LAYER FX (this riff's layers)
     Overlay overlay;
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;
