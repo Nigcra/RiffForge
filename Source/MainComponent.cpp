@@ -633,11 +633,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
                                "Settings - audio device, guitar input, latency and app updates; light is on when an audio device is open" };
         for (int i = 0; i < tabButtons.size(); ++i) tabButtons[i]->setTooltip (tips[i]);
     }
-    // 2.4.4: FX4ALL, between TUNER and the SETTINGS cog: FX on every riff in the song
+    // 2.4.4: MASTER FX, between TUNER and the SETTINGS cog: FX on every riff in the song
     bFx4All.isFx4All = true;
     bFx4All.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
     bFx4All.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::song, {}, -1, bFx4All); };
-    FxStripEditor::styleButton (bFx4All, st.project.songFx, "FX4ALL");
+    FxStripEditor::styleButton (bFx4All, st.project.songFx, "MASTER FX");
     Theme::fx4allOn = st.project.songFx.active();
     addAndMakeVisible (bFx4All);
     tabButtons[0]->setToggleState (true, juce::dontSendNotification);
@@ -805,9 +805,9 @@ void MainComponent::applyRefresh (int f)
 {
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
-    FxStripEditor::styleButton (bFx4All, p.songFx, "FX4ALL");
+    FxStripEditor::styleButton (bFx4All, p.songFx, "MASTER FX");
     if (Theme::fx4allOn != p.songFx.active())
-    {   // every FX button glows in FX4ALL's colour while it's on
+    {   // every FX button glows in MASTER FX's colour while it's on
         Theme::fx4allOn = p.songFx.active();
         f |= R_EDITOR;
         // beta 3: repaint every window straight away, so no FX button keeps (or misses) the glow until something else redraws it
@@ -1094,7 +1094,7 @@ void MainComponent::resized()
         a.removeFromTop (8);
         auto tabsRow = a.removeFromTop (30);
         // each tab as wide as its label (+ room for the status light), shrunk evenly if space is short
-        // 2.4.4: the SETTINGS cog at the right-hand edge, FX4ALL after TUNER
+        // 2.4.4: the SETTINGS cog at the right-hand edge, MASTER FX after TUNER
         tabButtons.getLast()->setBounds (tabsRow.removeFromRight (52));
         tabsRow.removeFromRight (8);
         std::vector<juce::Component*> row;

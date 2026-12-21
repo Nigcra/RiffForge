@@ -261,18 +261,19 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
-### FX: layer, riff and song
+### FX, RIFF FX and MASTER FX
 Add effects to what you've recorded, for mixing. There are **FX strips** in three places, and they all work the same way:
-- **Layer FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
-- **Riff FX:** **RIFF FX**, next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass.
-- **Song FX:** **SONG FX**, next to **MIX DOWN**. On everything that plays, just before the master limiter.
+- **FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
+- **RIFF FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it has anything on, it's cyan, and so is a lamp on every layer's FX button.
+- **MASTER FX:** at the top, after **TUNER**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX button has an orange ring.
 
 Each strip has seven effects in a fixed order: **Filter** (low-, high- or band-pass) → **Drive** (soft, hard clip, fuzz, bit crush) → **EQ** (low shelf, a movable mid, high shelf) → **Compressor** → **Modulation** (chorus, flanger, tremolo, vibrato) → **Delay** (free, or in time with the riff: 1/4, 1/8, dotted 1/8, 1/16, 1/4 triplet; ping-pong) → **Reverb**. Click an effect's name to switch it on; turning a knob on one that's off switches it on too. An FX button lights up when its strip has anything on, and its tooltip says what.
 
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
-- **COPY TO ALL RIFFS** in a layer's strip gives its FX to every layer with that name in the song; in the riff strip, every riff gets the riff's FX. (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
-- **MIX DOWN** includes all of them. **Stems** include the layer and riff FX, but not the song's.
+- **COPY TO ALL LAYERS** in a layer's FX gives them to every other layer in the riff. (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
+- **ALL OFF** switches a strip's effects off and keeps their settings. In RIFF FX it switches off each layer's own FX in the riff too.
+- **MIX DOWN** includes all of them. **Stems** include FX and RIFF FX, but not MASTER FX.
 - They're saved with the song. Older versions of RiffForge ignore them.
 
 ### Importing audio and REX loops

@@ -73,8 +73,8 @@ namespace Theme
         return std::nullopt;
     }
 
-    // 2.4.4: FX4ALL (the song's FX) has a colour of its own: its button, and every FX button while it's on.
-    // Beta 3: a hotter orange, and LAYER FX (a riff's FX on all its layers) gets its own cyan, so the two never look alike
+    // 2.4.4: MASTER FX (the song's FX) has a colour of its own: its button, and every FX button while it's on.
+    // Beta 3: a hotter orange, and RIFF FX (a riff's FX on all its layers) gets its own cyan, so the two never look alike
     inline const juce::Colour fx4all { 0xffff5a00 };
     inline const juce::Colour layerFx { 0xff1fd2ff };
     inline bool fx4allOn = false;

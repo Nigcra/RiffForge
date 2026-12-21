@@ -344,8 +344,8 @@ History::What History::describe (const State& a, const State& b)
     if (a.bassInstrument != b.bassInstrument) return { "Bass " + b.bassInstrument, {} };
     if (a.drumRoom != b.drumRoom) return { "Drum room", {} };
     if (a.drumRoomLevel != b.drumRoomLevel) return { "Drum room level", {}, true };
-    if (! (a.songFx == b.songFx)) return { fxStep ("FX4ALL", a.songFx, b.songFx), {}, true };
-    if (a.songFxDrums != b.songFxDrums || a.songFxBass != b.songFxBass) return { "FX4ALL on the drummer and bassist", {}, true };
+    if (! (a.songFx == b.songFx)) return { fxStep ("MASTER FX", a.songFx, b.songFx), {}, true };
+    if (a.songFxDrums != b.songFxDrums || a.songFxBass != b.songFxBass) return { "MASTER FX on the drummer and bassist", {}, true };
     if (! (a.drumNotes == b.drumNotes) || a.drumMidiChannel != b.drumMidiChannel) return { "Drum plugin notes", {} };
     return { "Edit the song", {} };
 }

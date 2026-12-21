@@ -317,7 +317,7 @@ struct TrackRow : RowBase
         so.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.solo = ! x.solo; st.changed (R_EDITOR); };
         miniButton (fx, "FX", "");
         FxStripEditor::styleButton (fx, mx.fx, "Layer FX");
-        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's LAYER FX covers this layer too
+        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's RIFF FX covers this layer too
         fx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::layer, st.selRiff, index, fx); };
         for (auto* sl : { &vol, &pan })
         {
@@ -644,7 +644,7 @@ LanesComponent::LanesComponent (AppState& s) : st (s)
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
-    riffFxBtn.setButtonText ("LAYER FX");
+    riffFxBtn.setButtonText ("RIFF FX");
     riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
     riffFxBtn.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());   // beta 3: its own colour (cyan)
     addAndMakeVisible (riffFxBtn);
@@ -695,7 +695,7 @@ void LanesComponent::rebuild()
     addBassBtn.setVisible (! r.bass.enabled);
     for (int i = 0; i < r.numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
     addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
-    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "LAYER FX");
+    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "RIFF FX");
     riffFxBtn.repaint();
     overlay.toFront (false);
     resized();
