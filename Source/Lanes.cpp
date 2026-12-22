@@ -55,6 +55,13 @@ juce::Rectangle<float> drawClip (juce::Graphics& g, juce::Rectangle<int> body, j
 struct VirtualBadge : juce::Button
 {
     VirtualBadge() : juce::Button ("Virtual") {}
+    // a right-click is for the lane (its menu), not a click on the badge
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu()) { juce::Button::mouseDown (e); return; }
+        if (auto* lane = getParentComponent()) lane->mouseDown (e.getEventRelativeTo (lane));
+    }
+    void mouseUp (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Button::mouseUp (e); }
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (24.0f, 24.0f);
@@ -319,6 +326,7 @@ struct DrumRow : RowBase
         sign = "drums";
         barX = 57.0f;
         name.setText ("Drums", juce::dontSendNotification);
+        for (auto* l : { &name, &styleLbl }) l->setInterceptsMouseClicks (false, false);   // (a right-click on them is the lane's: its menu)
         name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute drums"); miniButton (so, "S", "Solo drums");
@@ -408,6 +416,7 @@ struct BassRow : RowBase
         sign = "bass";
         barX = 57.0f;
         name.setText ("Bass", juce::dontSendNotification);
+        for (auto* l : { &name, &styleLbl }) l->setInterceptsMouseClicks (false, false);   // (a right-click on them is the lane's: its menu)
         name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute bass"); miniButton (so, "S", "Solo bass");
