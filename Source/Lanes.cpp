@@ -157,7 +157,7 @@ struct DrumRow : RowBase
         name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
+        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
         styleLbl.setBounds (r);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
@@ -196,7 +196,7 @@ struct DrumRow : RowBase
     }
     bool hasClip() const override { return st.riff().drums.enabled; }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL DRUMMER"); }
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
 };
 
 // The Virtual Bassist's lane: its notes, higher notes drawn higher.
@@ -239,7 +239,7 @@ struct BassRow : RowBase
         name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
+        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
         styleLbl.setBounds (r);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
@@ -271,7 +271,7 @@ struct BassRow : RowBase
         return b.enabled && ! b.notes.empty() && b.length() > 0 && b.stepsPerBar * st.riff().bars > 0 && b.stepsPerBar == st.riff().beatsPerBar * 4;
     }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL BASSIST"); }
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
 };
 
 struct TrackRow : RowBase
@@ -324,7 +324,7 @@ struct TrackRow : RowBase
             sl->setSliderStyle (juce::Slider::LinearHorizontal);
             sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         }
-        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff");
+        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff (double-click for the default)");
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
@@ -373,10 +373,10 @@ struct TrackRow : RowBase
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         fx.setBounds (r.removeFromLeft (30)); r.removeFromLeft (6);
         del.setBounds (r.removeFromRight (22).withSizeKeepingCentre (22, 22)); r.removeFromRight (8);
-        vol.setBounds (r.removeFromLeft (64)); r.removeFromLeft (10);
+        vol.setBounds (r.removeFromLeft (64).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (10);   // (values show under the tracks)
         panL.setBounds (r.removeFromLeft (10));
         panR.setBounds (r.removeFromRight (10));
-        pan.setBounds (r.expanded (4, 4));
+        pan.setBounds (r.expanded (4, 0).withY (3).withBottom (getHeight() - 3));
         clear.setBounds (getWidth() - 70, 6, 60, 22);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
@@ -524,7 +524,7 @@ struct TrackRow : RowBase
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     LayerIconButton icon;
-    juce::TextButton arm, m, so, clear, del, comp; FxButton fx; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
+    juce::TextButton arm, m, so, clear, del, comp; FxButton fx; juce::TextEditor name; ValueSlider vol, pan { ValueSlider::pan }; juce::Label panL, panR;
 };
 }
 
