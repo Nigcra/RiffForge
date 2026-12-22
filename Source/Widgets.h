@@ -1571,6 +1571,35 @@ private:
 };
 
 // ---------------------------------------------------------------- toast
+// beta 4: "this takes a moment" on top of a window, for work that holds up the message thread
+// (switching the audio device type, opening a big song). Show it, let it draw, then start the work.
+struct BusyNote : juce::Component
+{
+    juce::String text, detail = "This can take a few seconds. RiffForge isn't frozen.";
+    BusyNote() { setInterceptsMouseClicks (true, true); setAlwaysOnTop (true); }
+    void show (juce::Component& over, const juce::String& what, const juce::String& more = {})
+    {
+        text = what;
+        if (more.isNotEmpty()) detail = more;
+        if (getParentComponent() != &over) over.addChildComponent (*this);
+        setBounds (over.getLocalBounds());
+        setVisible (true);
+        toFront (false);
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.45f));
+        auto box = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (460.0f, (float) getWidth() - 20.0f), 84.0f);
+        g.setColour (Theme::panel2.withAlpha (1.0f)); g.fillRoundedRectangle (box, 10.0f);
+        g.setColour (Theme::accent); g.drawRoundedRectangle (box.reduced (0.5f), 10.0f, 1.5f);
+        g.setColour (Theme::text); g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+        g.drawFittedText (text, box.removeFromTop (50).withTrimmedTop (10).reduced (12, 0).toNearestInt(), juce::Justification::centred, 1);
+        g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.5f));
+        g.drawFittedText (detail, box.withTrimmedBottom (10).reduced (12, 0).toNearestInt(), juce::Justification::centred, 2);
+    }
+};
+
 class Toast : public juce::Component, private juce::Timer
 {
 public:

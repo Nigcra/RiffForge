@@ -205,6 +205,14 @@ private:
 
     // gate / comp
     float gateEnv = 0, gateGain = 0, gateThr = 0, gAtk = 0, gRel = 0, gEnvRel = 0;
+    // the Metal gate (beta 4): keyed from the clean guitar, opened and closed with hysteresis and a hold,
+    // and applied twice: where the gate block is, and again at the end of the amp chain (lined up with its latency)
+    rf::Biquad metalKeyHp;
+    float metalEnv = 0, metalGain = 0, mAtk = 0, mRel = 0, mEnvRel = 0;
+    int metalHold = 0, metalHoldLen = 0; bool metalOpen = false;
+    std::vector<float> metalRing; int metalPos = 0;   // the gain, per sample, for the stages after
+    void metalGate (const float* key, int n) noexcept;   // writes this block's gain into metalRing
+    void applyMetal (float* m, int n, int latency) const noexcept;
     float compEnv = 0, compThrDb = -24, compMakeup = 1, cAtk = 0, cRel = 0;
     juce::AudioBuffer<float> mono;
     // chorus

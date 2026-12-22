@@ -323,6 +323,30 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
 
     engine.onTransportChanged = [this] { refresh (R_TRANSPORT); };
+    engine.onClockMismatch = [this] (double reported, double measured)
+    {   // beta 4: a driver that says one rate while the hardware runs at another (recordings come out at the wrong pitch)
+        const auto real = juce::String ((int) AudioEngine::nearestStandardRate (measured));
+        Diagnostics::log ("Audio device clock: the driver says " + juce::String ((int) reported) + " Hz, but it runs at about "
+                          + juce::String (measured, 0) + " Hz (" + real + " Hz). If takes play out of tune elsewhere, this is why.");
+        // (a warning box that has to be answered: takes recorded meanwhile come out out of tune)
+        const auto said = juce::String ((int) reported);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+            .withTitle ("Your audio device is running at the wrong speed")
+            .withMessage ("Your audio device says it runs at " + said + " Hz, but it's really running at about " + real + " Hz.\n\n"
+                          "Anything you record like this will sound out of tune (higher or lower) when it's played anywhere else.\n\n"
+                          #if JUCE_WINDOWS
+                          "To fix it: open Windows Sound settings, choose the device (output and input), and set its Format to "
+                          + said + " Hz. Then restart RiffForge.\n"
+                         #elif JUCE_MAC
+                          "To fix it: open Audio MIDI Setup, choose the device, and set its Format to " + said + " Hz. Then restart RiffForge.\n"
+                         #else
+                          "To fix it: set the device to " + said + " Hz in your system's sound settings, then restart RiffForge.\n"
+                         #endif
+                          "Or pick " + real + " Hz in RiffForge's Settings.")
+            .withButton ("Open Settings").withButton ("I understand")
+            .withAssociatedComponent (this),
+            [sp = juce::Component::SafePointer<MainComponent> (this)] (int r) { if (sp && r == 1) sp->showTab ("SETTINGS"); });
+    };
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
     engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)
     {
@@ -528,6 +552,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         }
     };
     KitLibrary::get().addChangeListener (&kitWatcher);
+    deviceWatcher.fn = [this]
+    {
+        auto* dev = engine.deviceManager.getCurrentAudioDevice();
+        if (dev != nullptr && dev->isOpen()) { lastDeviceName = dev->getName(); return; }
+        if (lastDeviceName.isNotEmpty()) deviceLost ("\"" + lastDeviceName + "\" stopped");
+    };
+    engine.deviceManager.addChangeListener (&deviceWatcher);
+    engine.onDeviceError = [this] (const juce::String& e) { deviceLost (e); };
     tunerPanel = std::make_unique<TunerPanel> (st);
     setupPanel = std::make_unique<SetupPanel> (st);
     setupPanel->onCheckForUpdates = [this] { checkForUpdates (true); };
@@ -692,9 +724,11 @@ MainComponent::~MainComponent()
     Diagnostics::stopWatchdog();
     juce::Desktop::getInstance().removeGlobalMouseListener (&inputLag);
     KitLibrary::get().removeChangeListener (&kitWatcher);
+    engine.deviceManager.removeChangeListener (&deviceWatcher);
+    engine.onDeviceError = nullptr;
     if (auto* w = kitWindow.getComponent()) delete w;
     engine.onKitMessage = nullptr;
-    engine.onTransportChanged = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
+    engine.onTransportChanged = nullptr; engine.onClockMismatch = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
     engine.onLoopTake = nullptr; engine.onLoopFinished = nullptr;
     engine.stop();
     pluginPanel->closeAllEditors();
@@ -2612,6 +2646,37 @@ void MainComponent::warnAboutMissingTones()
               [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showToneBrowser ("my-all"); });
 }
 
+void MainComponent::deviceLost (const juce::String& why)
+{
+    // Windows changed the output under us (Spatial sound on or off, the default device, a driver reset...).
+    // Wait a moment (a device type switch in Settings closes the device briefly too); if it's still gone,
+    // tell the user and open the same device again; if that fails, point them at Settings.
+    if (reopeningDevice) return;
+    reopeningDevice = true;
+    juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<MainComponent> (this), why]
+    {
+        if (sp == nullptr) return;
+        auto& dm = sp->engine.deviceManager;
+        auto isOpen = [&dm] { auto* d = dm.getCurrentAudioDevice(); return d != nullptr && d->isOpen(); };
+        const auto setup = dm.getAudioDeviceSetup();
+        if (isOpen() || (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty()))   // back already, or switched off on purpose
+        {
+            sp->reopeningDevice = false;
+            if (! isOpen()) sp->lastDeviceName = {};
+            return;
+        }
+        Diagnostics::log ("The audio device went away while RiffForge was running (" + why + "). Reopening it.");
+        sp->st.say ("Windows changed the audio output (for example Spatial sound). Reopening your audio device...");
+        dm.closeAudioDevice();          // (keeps its settings for restartLastAudioDevice)
+        dm.restartLastAudioDevice();
+        sp->reopeningDevice = false;
+        if (isOpen()) { sp->st.say ("Your audio device is back"); Diagnostics::log ("The audio device is open again"); return; }
+        Diagnostics::log ("Couldn't reopen the audio device");
+        sp->st.toast ("RiffForge couldn't reopen your audio device after Windows changed it. Pick it again in Settings.", "SETTINGS",
+                      [sp] { if (sp) sp->showTab ("SETTINGS"); });
+    });
+}
+
 void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
 {
     auto& R = st.riff().rack;
@@ -2689,6 +2754,25 @@ std::unique_ptr<juce::Component> MainComponent::toneBrowserForTesting()
 void MainComponent::openFile (const juce::File& f)
 {
     if (RiffWorks::isSongFile (f)) { importRiffWorks (f, false); return; }
+    // beta 4: a big song takes a while to open: say so first (drawn before the window stops answering)
+    constexpr juce::int64 bigSong = 100 * 1024 * 1024;
+    if (f.getSize() > bigSong && ! busyNote.isVisible())
+    {
+        busyNote.show (*this, "Opening " + f.getFileNameWithoutExtension() + " (" + juce::File::descriptionOfSizeInBytes (f.getSize()) + ")...",
+                       "Big songs take a little longer to open. RiffForge isn't frozen.");
+        juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<MainComponent> (this), f]
+        {
+            if (sp == nullptr) return;
+            sp->openFileNow (f);
+            sp->busyNote.setVisible (false);
+        });
+        return;
+    }
+    openFileNow (f);
+}
+
+void MainComponent::openFileNow (const juce::File& f)
+{
     Project p; juce::String err;
     if (loadProjectFile (p, f, err))
     {
@@ -2739,6 +2823,7 @@ namespace
 // One song opens; a folder's songs are each saved as RiffForge songs in `saveTo`.
 struct RiffWorksImportJob : juce::ThreadWithProgressWindow
 {
+    static juce::int64 songSize (const juce::File& f) { return f.getSize(); }   // (a .rws holds its audio)
     struct Result
     {
         juce::File file, saved;
@@ -2773,11 +2858,15 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
                 if (threadShouldExit()) break;
                 const int k = done_++;
                 const auto who = total > 1 ? f.getFileNameWithoutExtension() + " (" + juce::String (k + 1) + " of " + juce::String (total) + "): " : juce::String();
+                // beta 4: a big song says up front that it takes a while
+                const bool big = songSize (f) > 100 * 1024 * 1024;
+                const auto bigNote = big ? "\nThis is a big song (" + juce::File::descriptionOfSizeInBytes (songSize (f)) + "): importing it can take a few minutes."
+                                         : juce::String();
                 juce::String err;
                 auto im = RiffWorks::importSong (f, err, [&] (float p, const juce::String& what)
                 {
                     setProgress ((k + p * (saveTo == juce::File() ? 1.0 : 0.85)) / total);
-                    setStatusMessage (who + what);
+                    setStatusMessage (who + what + bigNote);
                 }, total == 1 ? songExport : juce::File());
                 if (im) parts.push_back (std::move (*im));
                 else if (together) r.error << (r.error.isEmpty() ? "" : "; ") << f.getFileName() << ": " << err;
@@ -2789,7 +2878,8 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
                 if (together && r.error.isNotEmpty()) r.import->notes.add ("Not imported: " + r.error);
                 if (saveTo != juce::File() && ! threadShouldExit())
                 {
-                    setStatusMessage (name + ": Saving");
+                    setStatusMessage (name + ": Saving" + (r.import->project.audioBytes() > 100 * 1024 * 1024 ? juce::String ("\nBig songs take a minute to save.") : juce::String()));
+                    setProgress (-1.0);   // (the bar keeps moving while it saves)
                     auto target = saveTo.getNonexistentChildFile (juce::File::createLegalFileName (name), ".riffforge", false);
                     juce::String err;
                     r.import->project.name = target.getFileNameWithoutExtension();

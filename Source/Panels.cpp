@@ -2470,6 +2470,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     selector->setSize (520, 360);
     selView.setViewedComponent (selector.get(), false);
     selView.setScrollBarsShown (true, false);
+    hookDeviceTypeBox();
     styleHeading (inHead, "Guitar input"); styleHeading (latHead, "Latency compensation");
     chanLabel.setText ("Input channel", juce::dontSendNotification);
     gain = std::make_unique<Knob> ("Input gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
@@ -2588,6 +2589,33 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     selector->setItemHeight (22);   // beta 3: a little tighter, so the whole page fits the default window
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
+}
+
+void SetupPanel::hookDeviceTypeBox()
+{
+    // JUCE's selector switches the device type as soon as its box changes, on the message thread, and the
+    // window stops answering until the new driver is open. Put a note up first, then switch once it's drawn.
+    const auto& types = st.engine.deviceManager.getAvailableDeviceTypes();
+    for (auto* c : selector->getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (c); box != nullptr && box->getNumItems() == types.size() && types.size() > 1
+                                                          && box->getItemText (0) == types[0]->getTypeName())
+        {
+            auto switchType = box->onChange;
+            box->onChange = [this, box, switchType]
+            {
+                if (box->getText() == st.engine.deviceManager.getCurrentAudioDeviceType()) { if (switchType) switchType(); return; }
+                busy.show (*this, "Changing device type to " + box->getText() + "...");
+                if (Diagnostics::isOn()) Diagnostics::log ("Changing the audio device type to " + box->getText());
+                juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<SetupPanel> (this), switchType]
+                {
+                    if (sp == nullptr) return;
+                    if (switchType) switchType();
+                    sp->busy.setVisible (false);
+                    sp->resized();
+                });
+            };
+            return;
+        }
 }
 
 SetupPanel::~SetupPanel() { stopTimer(); st.engine.deviceManager.removeChangeListener (this); }

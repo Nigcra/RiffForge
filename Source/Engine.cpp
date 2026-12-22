@@ -988,8 +988,33 @@ AudioEngine::Position AudioEngine::getPosition()
     return p;
 }
 
+double AudioEngine::nearestStandardRate (double measured)
+{
+    for (double r : { 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+        if (std::abs (measured / r - 1.0) < 0.015) return r;
+    return 0.0;
+}
+
 void AudioEngine::timerCallback()
 {
+    // beta 4: after the device has run for 7 seconds (measured over the last 5), compare how fast it really goes with what its driver says.
+    // Only a clear match with another standard rate counts (44100 for a "48000" device), so a hiccup or a
+    // stall can't set it off.
+    if (! clockChecked && deviceRunning.load())
+        if (const double first = clockFirstMs.load(); first > 0.0)
+        {
+            // (the first 2 seconds are left out: drivers often stall or catch up while starting)
+            const double now = juce::Time::getMillisecondCounterHiRes(), secs = (now - first) / 1000.0;
+            if (secs >= 2.0 && clockFromMs == 0.0) { clockFromMs = now; clockFromSamples = clockSamples.load(); }
+            else if (clockFromMs > 0.0 && (now - clockFromMs) >= 5000.0)
+            {
+                clockChecked = true;
+                const double reported = sampleRate.load(),
+                             measured = (double) (clockSamples.load() - clockFromSamples) / ((now - clockFromMs) / 1000.0);
+                const double real = nearestStandardRate (measured);
+                if (real > 0.0 && std::abs (real - reported) > 0.5 && onClockMismatch) onClockMismatch (reported, measured);
+            }
+        }
     rackProc->collectGarbage();
     rackLatencyNow.store (processingLatency());
     if (recLoop && recActive.load()) harvestLoop (false);
@@ -1050,11 +1075,19 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     deviceRunning.store (true);
     const bool changed = std::abs (sampleRate.load() - sr) > 0.5;
     sampleRate.store (sr);
+    clockSamples.store (0); clockFirstMs.store (0.0);
+    juce::MessageManager::callAsync ([this] { clockChecked = false; clockFromMs = 0.0; clockFromSamples = 0; });
     if (changed)
         juce::MessageManager::callAsync ([this] { projectChanged(); });
 }
 
 void AudioEngine::audioDeviceStopped() { deviceRunning.store (false); }
+
+void AudioEngine::audioDeviceError (const juce::String& e)
+{
+    deviceRunning.store (false);
+    juce::MessageManager::callAsync ([this, e] { if (onDeviceError) onDeviceError (e); });
+}
 
 int AudioEngine::roundTripLatency() const
 {
@@ -1141,6 +1174,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
                                                     const juce::AudioIODeviceCallbackContext&)
 {
     raiseAudioThread();   // (Windows, once per thread: Pro Audio priority, no power throttling; see PowerThrottling.h)
+    // the device's real speed: count samples from its first callback on (checked in timerCallback)
+    if (clockFirstMs.load (std::memory_order_relaxed) == 0.0) clockFirstMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+    else clockSamples.fetch_add (n, std::memory_order_relaxed);
     for (int off = 0; off < n; off += maxBlock)
         processChunk (in, numIn, out, numOut, off, juce::jmin (maxBlock, n - off));
 }

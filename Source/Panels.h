@@ -232,6 +232,10 @@ private:
     void timerCallback() override { liveLevel.push (st.meterIn); }
     void visibilityChanged() override { if (isVisible()) startTimerHz (25); else stopTimer(); }
     std::unique_ptr<juce::Component> cardsPainter;
+    // beta 4: switching the audio device type stalls the app for a moment (the old driver closes, the new one
+    // opens): this says so on top of the page, drawn before the switch starts
+    BusyNote busy;
+    void hookDeviceTypeBox();   // (puts the note up before JUCE's device type box switches)
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;

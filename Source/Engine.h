@@ -311,12 +311,19 @@ public:
     std::function<void (juce::String riffId, int track, int pass, juce::String takeId)> onLoopTake;
     std::function<void (juce::String riffId, int track, int takes)> onLoopFinished;
     std::function<void()> onTransportChanged;
+    // beta 4: the device runs at another rate than its driver says (measured from the audio callbacks over the
+    // first seconds). Recordings made like that play at the wrong pitch everywhere else. Called on the message thread.
+    std::function<void (double reportedRate, double measuredRate)> onClockMismatch;
+    std::function<void (const juce::String&)> onDeviceError;   // beta 4: the driver reported an error (message thread)
+    // The standard rate (32000...192000) within 1.5% of 'measured', or 0 if none is: for checking the device's clock.
+    static double nearestStandardRate (double measured);
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                            const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override;
+    void audioDeviceError (const juce::String&) override;
 
 private:
     void timerCallback() override;
@@ -400,6 +407,10 @@ private:
     int maxBlock = 512;
     std::atomic<int> deviceLatency { 0 };
     std::atomic<bool> deviceRunning { false };
+    // beta 4: the device's real speed (see onClockMismatch): when its first callback came, and samples since
+    std::atomic<double> clockFirstMs { 0.0 };
+    std::atomic<juce::int64> clockSamples { 0 };
+    bool clockChecked = false; double clockFromMs = 0.0; juce::int64 clockFromSamples = 0;
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
