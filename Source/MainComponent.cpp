@@ -532,6 +532,25 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     lanesView.setScrollBarsShown (true, false);
     ampPanel = std::make_unique<AmpPanel> (st);
     pluginPanel = std::make_unique<PluginPanel> (st);
+    // the layers' own plugins (PLUGINS drawer under a lane): their windows are kept with the PLUGINS tab's
+    st.openPluginEditor = [this] (juce::AudioProcessor* p) { pluginPanel->openProcessorEditor (p); };
+    st.closePluginEditor = [this] (juce::AudioProcessor* p) { pluginPanel->closeEditorFor (p); };
+    st.scanPlugins = [this] { pluginPanel->showScanner(); };
+    st.choosePlugin = [this] (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked) { pluginPanel->chooseEffect (anchor, std::move (picked)); };
+    engine.onLayerPluginsChanged = [this] { lanes.layerPluginsChanged(); };
+    engine.onLayerPluginGone = [this] (juce::AudioPluginInstance* p) { pluginPanel->closeEditorFor (p); };
+    engine.parkedPlugin = [this] (const juce::String& uid) { return st.history.parked (uid); };
+    lanes.onHeightChanged = [this] { sizeLanes(); };
+    lanes.onShowArea = [this] (juce::Rectangle<int> a)
+    {
+        sizeLanes();
+        const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
+        if (maxY == 0) return;
+        int y = lanesView.getViewPositionY();
+        if (a.getHeight() >= lanesView.getHeight() || a.getY() < y) y = a.getY();
+        else if (a.getBottom() > y + lanesView.getHeight()) y = a.getBottom() - lanesView.getHeight();
+        laneScroll.setValue ((double) juce::jlimit (0, maxY, y) / maxY);
+    };
     // plugins are examined in a separate scanner process, so one that crashes can't take RiffForge down
     engine.knownPlugins.setCustomScanner (PluginScan::makeOutOfProcessScanner (juce::File::getSpecialLocation (juce::File::currentExecutableFile)));
     drumPanel = std::make_unique<DrumPanel> (st);
@@ -633,6 +652,15 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
                                "Settings - audio device, guitar input, latency and app updates; light is on when an audio device is open" };
         for (int i = 0; i < tabButtons.size(); ++i) tabButtons[i]->setTooltip (tips[i]);
     }
+    // RIFF FX, before MASTER FX: on in the shown riff, its lane comes (like the drummer's and the bassist's); off, it goes,
+    // and its effects keep their settings
+    bRiffFx.isFx4All = true;
+    bRiffFx.masterRing = false;
+    bRiffFx.tabColour = Theme::layerFx;
+    bRiffFx.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());
+    bRiffFx.setClickingTogglesState (false);
+    bRiffFx.onClick = [this] { auto& r = st.riff(); r.fxOff = ! r.fxOff; st.changed (R_EDITOR); };
+    addAndMakeVisible (bRiffFx);
     // 2.4.4: MASTER FX, between TUNER and the SETTINGS cog: FX on every riff in the song
     bFx4All.isFx4All = true;
     bFx4All.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
@@ -776,6 +804,7 @@ MainComponent::~MainComponent()
     engine.onKitMessage = nullptr;
     engine.onTransportChanged = nullptr; engine.onClockMismatch = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
     engine.onLoopTake = nullptr; engine.onLoopFinished = nullptr;
+    engine.onLayerPluginsChanged = nullptr; engine.onLayerPluginGone = nullptr; engine.parkedPlugin = nullptr;
     engine.stop();
     pluginPanel->closeAllEditors();
     for (auto* p : tabPanels) removeChildComponent (p);
@@ -806,6 +835,9 @@ void MainComponent::applyRefresh (int f)
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
     FxStripEditor::styleButton (bFx4All, p.songFx, "MASTER FX");
+    bRiffFx.setToggleState (! st.riff().fxOff, juce::dontSendNotification);
+    bRiffFx.setTooltip (st.riff().fxOff ? "RIFF FX: off in " + st.riff().name + " (click to switch them on: their lane comes after the layers)"
+                                        : "RIFF FX: on in " + st.riff().name + (st.riff().fx.active() ? ": " + st.riff().fx.summary() : juce::String()) + " (click to switch them off)");
     if (Theme::fx4allOn != p.songFx.active())
     {   // every FX button glows in MASTER FX's colour while it's on
         Theme::fx4allOn = p.songFx.active();
@@ -1099,14 +1131,16 @@ void MainComponent::resized()
         tabsRow.removeFromRight (8);
         std::vector<juce::Component*> row;
         for (int i = 0; i < tabButtons.size() - 1; ++i) row.push_back (tabButtons[i]);
+        row.push_back (&bRiffFx);
         row.push_back (&bFx4All);
         std::vector<int> widths;
         int total = 0;
         for (auto* c : row)
         {
-            const auto text = c == &bFx4All ? bFx4All.getButtonText() : static_cast<juce::TextButton*> (c)->getButtonText();
-            const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)), text) + (c == &bFx4All ? 36 : 52);
-            widths.push_back (juce::jmax (c == &bFx4All ? 90 : 110, w)); total += widths.back();
+            const bool fxTab = c == &bFx4All || c == &bRiffFx;
+            const auto text = static_cast<juce::TextButton*> (c)->getButtonText();
+            const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)), text) + (fxTab ? 36 : 52);
+            widths.push_back (juce::jmax (fxTab ? 90 : 110, w)); total += widths.back();
         }
         const int avail = tabsRow.getWidth() - 6 * ((int) row.size() - 1);
         const float squeeze = total > avail ? (float) avail / (float) total : 1.0f;
@@ -3684,7 +3718,7 @@ void MainComponent::showLayer (int layer)
     // scroll the LAYERS list just enough to show the layer's row (rows: drums and bass when they're on, then the layers)
     const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
     if (maxY == 0 || layer < 0) return;
-    const int top = LanesComponent::rowH() * (layer + lanes.firstLayerRow()), bottom = top + LanesComponent::rowH();
+    const int top = lanes.layerTop (layer), bottom = top + LanesComponent::rowH();
     int y = lanesView.getViewPositionY();
     if (top < y) y = top;
     else if (bottom > y + lanesView.getHeight()) y = bottom - lanesView.getHeight();

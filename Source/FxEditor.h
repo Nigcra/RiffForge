@@ -46,15 +46,45 @@ class FxButton : public juce::TextButton
 {
 public:
     using juce::TextButton::TextButton;
-    bool isFx4All = false;    // the MASTER FX tab itself
+    bool isFx4All = false;    // a tab beside the others: MASTER FX (or RIFF FX)
+    juce::Colour tabColour = Theme::fx4all;   // its colour when it's on (on the OG theme)
     bool layerFxOn = false;   // a layer's FX button: its riff's RIFF FX is on (set by the lanes)
+    bool masterRing = true;   // glows while MASTER FX is on (not the PLUGINS key)
+    enum class Drawer { none, closed, open } drawer = Drawer::none;   // a key that opens a drawer under the lane: a small arrow
 
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (1.0f);
         const float rad = Theme::corner (Theme::modern() ? 7.0f : 3.0f, r.getHeight());
+        if (isFx4All)
+        {   // a tab: its light at the right like the other tabs' (off: unlit; on: in its colour, or the colour
+            // that reads on its filled key in the flat themes). "lamp" keeps the words clear of it.
+            const bool on = getToggleState();
+            getProperties().set ("lamp", true);
+            getProperties().set ("engaged", on);
+            getProperties().set ("engagedColour", (juce::int64) (Theme::modern() ? Theme::textOn (tabColour) : tabColour).getARGB());
+        }
         if (isFx4All && ! Theme::modern()) paintOgTab (g, over, down);
         else juce::TextButton::paintButton (g, over, down);
+        if (isFx4All && Theme::modern())
+        {
+            const auto t = getLocalBounds().toFloat().reduced (0.5f);
+            if (getToggleState())
+            {   // on its filled key: a plain dot in the colour that reads there (a halo of it only smudges)
+                g.setColour (Theme::textOn (tabColour));
+                g.fillEllipse (juce::Rectangle<float> (7, 7).withCentre ({ t.getRight() - 12, t.getCentreY() }));
+            }
+            else RFLook::tabLight (g, *this, t);
+        }
+        if (drawer != Drawer::none)
+        {
+            const auto c = juce::Point<float> (r.getRight() - 8.0f, r.getCentreY());
+            juce::Path p;
+            if (drawer == Drawer::open) p.addTriangle (c.x - 4.0f, c.y - 2.5f, c.x + 4.0f, c.y - 2.5f, c.x, c.y + 3.0f);
+            else p.addTriangle (c.x - 2.5f, c.y - 4.0f, c.x - 2.5f, c.y + 4.0f, c.x + 3.0f, c.y);
+            g.setColour (findColour (getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId));
+            g.fillPath (p);
+        }
 
         if (layerFxOn)
         {   // RIFF FX: a cyan bar along the bottom and a corner lamp, inside the button
@@ -65,7 +95,7 @@ public:
             g.setColour (Theme::layerFx.withAlpha (0.35f)); g.fillEllipse (dot.expanded (2.0f));
             g.setColour (Theme::layerFx); g.fillEllipse (dot);
         }
-        if (Theme::fx4allOn)
+        if (Theme::fx4allOn && masterRing)
         {   // MASTER FX: a bold, hot-orange ring around the outside
             g.setColour (Theme::fx4all.withAlpha (0.25f)); g.drawRoundedRectangle (r.expanded (0.5f), rad + 0.5f, 3.0f);
             g.setColour (Theme::fx4all); g.drawRoundedRectangle (r.reduced (0.5f), juce::jmax (0.0f, rad - 0.5f), 2.2f);
@@ -84,21 +114,15 @@ private:
         g.fillRoundedRectangle (r, tr);
         if (on)
         {
-            g.setGradientFill (juce::ColourGradient (Theme::fx4all.withAlpha (0.38f), 0, r.getY(), Theme::fx4all.withAlpha (0.12f), 0, r.getBottom(), false));
+            g.setGradientFill (juce::ColourGradient (tabColour.withAlpha (0.38f), 0, r.getY(), tabColour.withAlpha (0.12f), 0, r.getBottom(), false));
             g.fillRoundedRectangle (r, tr);
         }
         g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, tr, 1);
         g.setColour (juce::Colours::white.withAlpha (0.15f)); g.fillRect (r.reduced (2, 1).withHeight (1));
-        if (on) { g.setColour (Theme::fx4all); g.fillRoundedRectangle (r.withTop (r.getBottom() - 5).reduced (4, 1), 1.5f); }
+        if (on) { g.setColour (tabColour); g.fillRoundedRectangle (r.withTop (r.getBottom() - 5).reduced (4, 1), 1.5f); }
         g.setColour (on ? juce::Colours::white : juce::Colour (0xffd9d4c7));
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (getButtonText(), r.withTrimmedRight (on ? 16.0f : 0.0f), juce::Justification::centred);
-        if (on)
-        {   // a round lamp, like the other tabs' lights
-            auto lamp = juce::Rectangle<float> (8, 8).withCentre ({ r.getRight() - 12, r.getCentreY() });
-            for (int i = 3; i >= 1; --i) { g.setColour (Theme::fx4all.withAlpha (0.18f / (float) i)); g.fillEllipse (lamp.expanded ((float) i * 2.0f)); }
-            g.setColour (Theme::fx4all); g.fillEllipse (lamp);
-            g.setColour (juce::Colours::white.withAlpha (0.5f)); g.fillEllipse (lamp.getX() + 2, lamp.getY() + 1.5f, 3, 2);
-        }
+        g.drawText (getButtonText(), r.reduced (4, 0).withTrimmedRight (14.0f), juce::Justification::centred);
+        RFLook::tabLight (g, *this, r);   // the LED the other tabs have: unlit while off, in its colour while on
     }
 };

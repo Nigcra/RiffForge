@@ -113,6 +113,7 @@ target_sources(RiffForge PRIVATE
     Source/CompEditor.cpp
     Source/FootSwitch.cpp
     Source/Lanes.cpp
+    Source/LayerDrawer.cpp
     Source/SongViews.cpp
     Source/StartScreen.cpp
     Source/RecentList.cpp

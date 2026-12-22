@@ -263,16 +263,19 @@ The dry guitar is kept with the new take, so you can re-amp it again and again. 
 
 ### FX, RIFF FX and MASTER FX
 Add effects to what you've recorded, for mixing. There are **FX strips** in three places, and they all work the same way:
-- **FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
-- **RIFF FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it has anything on, it's cyan, and so is a lamp on every layer's FX button.
-- **MASTER FX:** at the top, after **TUNER**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX button has an orange ring.
+- **FX:** the **FX** key on each lane: every layer, and the Virtual Drummer's and Bassist's lanes. It opens a drawer under the lane with that lane's FX, on its sound before its volume and pan.
+- **RIFF FX:** the **RIFF FX** tab at the top switches it on in the riff you're on (it's off in a new riff). It then has a lane of its own after the layers, with **ON**, **M** (mute it for a moment) and its **FX** key. It works on the whole riff: its layers (after their own FX) and, with **DRUMS** and **BASS** in its drawer, its drums and bass. While it has anything on, every layer's FX key has a cyan lamp.
+- **MASTER FX:** at the top, after **RIFF FX**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX key has an orange ring.
 
+**Plugins per lane:** the **PLUGINS** key beside **FX** opens a drawer with that lane's own plugins (VST3, or AU on a Mac), after its FX. RIFF FX has one too, after its FX, on the whole riff. **+ ADD PLUGIN** adds one, **OPEN EDITOR** shows its own window, and each can be switched off, moved up or down, or removed. They're saved with the song, settings included. The **PLUGINS** tab is still the chain for your guitar while you play and record.
+
+**Copy FX from lane to lane:** right-click a lane (or its **⋯** menu) and choose **Copy FX and plugins**, then **Paste FX and plugins here** on another lane: both, the FX only, or the plugins only. The recording, volume and pan stay as they are.
 Each strip has seven effects in a fixed order: **Filter** (low-, high- or band-pass) → **Drive** (soft, hard clip, fuzz, bit crush) → **EQ** (low shelf, a movable mid, high shelf) → **Compressor** → **Modulation** (chorus, flanger, tremolo, vibrato) → **Delay** (free, or in time with the riff: 1/4, 1/8, dotted 1/8, 1/16, 1/4 triplet; ping-pong) → **Reverb**. Click an effect's name to switch it on; turning a knob on one that's off switches it on too. An FX button lights up when its strip has anything on, and its tooltip says what.
 
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
 - **COPY TO ALL LAYERS** in a layer's FX gives them to every other layer in the riff. (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
-- **ALL OFF** switches a strip's effects off and keeps their settings. In RIFF FX it switches off each layer's own FX in the riff too.
+- **ALL OFF** switches a strip's effects off and keeps their settings. In RIFF FX it switches off each layer's own FX in the riff too. **ON** on a lane's FX switches its FX as a whole, the same way.
 - **MIX DOWN** includes all of them. **Stems** include FX and RIFF FX, but not MASTER FX.
 - They're saved with the song. Older versions of RiffForge ignore them.
 

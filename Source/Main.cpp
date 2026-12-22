@@ -533,6 +533,36 @@ public:
                     st.changed (R_EDITOR | R_RIFFS);
                 }
             }
+            {
+                // the drawers under a lane: a layer's FX and PLUGINS, and RIFF FX under + ADD LAYER
+                auto& st = window->main->stateForTesting();
+                auto& lanes = window->main->lanesForTesting();
+                if (st.riff().numLayers() > 0)
+                {
+                    const auto before = st.riff().mix[0].fx;
+                    auto& fx = st.riff().mix[0].fx;
+                    fx.mod.on = fx.delay.on = fx.reverb.on = true;
+                    st.changed (R_EDITOR);
+                    window->main->showTab ("LAYERS");
+                    window->main->flushRefreshForTesting();
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, 0);
+                    save (*window->main, "drawer_plugins.png");
+                    st.riff().fxOff = false;   // (its lane shows while it's on)
+                    st.changed (R_EDITOR);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, -1);
+                    save (*window->main, "drawer_riff.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, -1);   // RIFF FX's own plugins
+                    save (*window->main, "drawer_riff_plugins.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, -1);   // (closed again)
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, LayerDrawer::drums);
+                    save (*window->main, "drawer_drums.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, LayerDrawer::drums);
+                    st.riff().mix[0].fx = before;
+                    st.changed (R_EDITOR);
+                }
+            }
             if (aiDrummerForScreenshots.isNotEmpty())
             {
                 // the AI DRUMMER pop-up: first not installed, then installed

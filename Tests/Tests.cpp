@@ -704,6 +704,22 @@ int main (int argc, char** argv)
         f.deleteFile();
     }
 
+    // ---- RIFF FX's own plugins: saved with the song, and counted among the riff's plugin lists
+    {
+        Project p = Project::createDemo();
+        p.riffs[0].fxPlugins = { { "<PLUGIN name=\"Shimmer\"/>", "Shimmer", "c2hpbQ==", true, "s1" } };
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_rifffxplugins.riffforge");
+        juce::String err; saveProjectFile (p, f, err);
+        Project q; loadProjectFile (q, f, err);
+        const auto& back = q.riffs[0].fxPlugins;
+        CHECK (back.size() == 1 && back[0].name == "Shimmer" && back[0].stateBase64 == "c2hpbQ==" && back[0].bypassed && q.riffs[1].fxPlugins.empty(),
+               "RIFF FX plugins: saved with the song (" + err + ")");
+        int lists = 0, found = 0;
+        p.riffs[0].forEachPluginList ([&] (const std::vector<PluginSlotState>& l) { ++lists; for (auto& ps : l) found += ps.name == "Shimmer"; });
+        CHECK (found == 1 && lists == (int) p.riffs[0].mix.size() + 3, "RIFF FX plugins: one of the riff's plugin lists (so they load, undo and save like the others)");
+        f.deleteFile();
+    }
+
     // ---- 2.4.0: drums from audio - a recording of a rock beat at 110 BPM, after a little silence
     {
         juce::ScopedJuceInitialiser_GUI init;
@@ -3126,6 +3142,8 @@ int main (int argc, char** argv)
         // ---- in the song: a riff with one layer (a click at the start)
         Project song;
         Riff r = song.makeRiff ("Verse");
+        CHECK (r.fxOff, "fx: a new riff starts with RIFF FX off");
+        r.fxOff = false;   // (RIFF FX on: these tests are about it)
         r.bpm = 120; r.bars = 1; r.beatsPerBar = 4; r.drums.enabled = false; r.bass.enabled = false;
         r.names = { "Gtr" }; r.takes = { "click" }; r.mix.assign (1, LayerMix()); r.mix[0].volume = 1.0f;
         {
@@ -3159,7 +3177,7 @@ int main (int argc, char** argv)
             renderOffline (d, d.songSegments(), -1, sr, without);
             dr.fx.filter = { true, "low", 150, 0 };
             renderOffline (d, d.songSegments(), -1, sr, through);
-            dr.fxDrumsBass = false;
+            dr.fxDrums = dr.fxBass = false;
             renderOffline (d, d.songSegments(), -1, sr, layersOnly);
             auto bright = [] (const juce::AudioBuffer<float>& b) { double e = 0; for (int i = 1; i < b.getNumSamples(); ++i) { const double v = b.getSample (0, i) - b.getSample (0, i - 1); e += v * v; } return e; };
             CHECK (bright (without) > 0 && bright (through) < bright (without) * 0.05 && std::abs (bright (layersOnly) - bright (without)) < bright (without) * 0.01,
@@ -3168,19 +3186,42 @@ int main (int argc, char** argv)
         // saved with the song and read back; MIX TO ALL RIFFS leaves FX, COPY TO ALL RIFFS copies them
         {
             Project q = song;
-            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrumsBass = false;
+            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrums = false; q.riffs[0].fxOff = true; q.riffs[0].mix[0].fxOff = true;
             Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr", "Lead" }; other.takes = { "", "" }; other.mix.assign (2, LayerMix());
             q.riffs.push_back (other);
             auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fx_test.riffforge");
             juce::String err; Project loaded;
             const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
             file.deleteFile();
-            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrumsBass
+            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrums && loaded.riffs[0].fxBass && loaded.riffs[0].fxOff && loaded.riffs[0].mix[0].fxOff
                    && loaded.songFx == q.songFx && ! loaded.riffs[1].mix[0].fx.active(), "fx: layer, riff and song FX are saved with the song " + err);
             Project::copyMixByName (q.riffs[0], q.riffs[1]);
             CHECK (! q.riffs[1].mix[0].fx.active(), "fx: MIX TO ALL RIFFS doesn't copy FX");
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
+        }
+        // a layer's own plugins (PLUGINS drawer): saved with the song, each back with an id of its own;
+        // their settings aren't an undo step, and MIX TO ALL RIFFS leaves them where they are
+        {
+            Project q = song;
+            q.riffs[0].mix[0].plugins = { { "<PLUGIN name=\"Echo\"/>", "Echo", "c3RhdGU=", false, "a" }, { "<PLUGIN name=\"Comp\"/>", "Comp", "", true, "b" } };
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_layer_plugins_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            const auto& lp = ok ? loaded.riffs[0].mix[0].plugins : std::vector<PluginSlotState>();
+            CHECK (lp.size() == 2 && lp[0].name == "Echo" && lp[0].stateBase64 == "c3RhdGU=" && ! lp[0].bypassed && lp[1].bypassed
+                   && lp[0].uid.isNotEmpty() && lp[0].uid != lp[1].uid,
+                   "plugins: a layer's own plugins are saved with the song " + err);
+            auto a = q.riffs[0].mix[0], b = a;
+            b.plugins[0].stateBase64 = "b3RoZXI=";
+            CHECK (a == b, "plugins: a plugin's settings changing isn't a change to the layer's mix (no undo step)");
+            b.plugins[1].bypassed = false;
+            CHECK (! (a == b), "plugins: switching one on or off is");
+            Riff other = q.riffs[0];
+            other.id = "other"; other.mix[0].plugins.clear();
+            Project::copyMixByName (q.riffs[0], other);
+            CHECK (other.mix[0].plugins.empty(), "plugins: MIX TO ALL RIFFS doesn't copy a layer's plugins");
         }
     }
 
@@ -5422,6 +5463,58 @@ int main (int argc, char** argv)
             CHECK (h.undoLabel() == "Drum kit " + juce::String (Kits::defaultKit()) && h.parked ("d1") != nullptr && h.parked ("u1") == nullptr, "history: keeps the plugins a step can bring back, not the others");
             const auto s = h.step (st, false);
             CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
+        }
+
+        // ---- a layer's FX and plugins alone, onto another layer (its menu: Copy / Paste FX and plugins)
+        fresh();
+        {
+            auto& r = st.riff();
+            r.mix[0].fx.drive.on = true; r.mix[0].fx.drive.amount = 7;
+            r.mix[0].plugins = { { "<PLUGIN name=\"Echo\"/>", "Echo", "c3RhdGU=", false, "a" }, { "<PLUGIN name=\"Comp\"/>", "Comp", "", true, "b" } };
+            r.mix[1].plugins = { { "<PLUGIN name=\"Amp\"/>", "Amp", "YW1w", false, "c" } };
+            const auto take1 = r.takes[1];
+            const float vol1 = r.mix[1].volume;
+            h.reset (st);
+            st.copyLaneFx (0);
+            r.mix[0].fx.drive.amount = 2;   // (copied as it was: later changes don't come along)
+            st.pasteLaneFx (1, true, false);
+            h.settle (st);
+            CHECK (r.mix[1].fx.drive.on && r.mix[1].fx.drive.amount == 7 && r.mix[1].plugins.size() == 1 && r.mix[1].plugins[0].name == "Amp",
+                   "copy FX: FX only leaves the plugins as they were");
+            CHECK (r.takes[1] == take1 && r.mix[1].volume == vol1 && h.undoLabel() == "Paste FX onto " + r.names[1], "copy FX: ...not the recording or the mix, one step (" + h.undoLabel() + ")");
+            st.pasteLaneFx (1, false, true);
+            h.settle (st);
+            const auto& lp = r.mix[1].plugins;
+            CHECK (lp.size() == 2 && lp[0].name == "Echo" && lp[0].stateBase64 == "c3RhdGU=" && lp[1].bypassed
+                   && lp[0].uid.isNotEmpty() && lp[0].uid != "a" && lp[1].uid != "b" && lp[0].uid != lp[1].uid,
+                   "copy FX: plugins with their settings and on or off, each a plugin of its own");
+            CHECK (h.parked ("c") != nullptr && h.parked ("c")->stateBase64 == "YW1w", "copy FX: the plugin it replaces can come back with undo");
+            go (false);
+            const auto& back = st.riff().mix[1];
+            CHECK (back.plugins.size() == 1 && back.plugins[0].uid == "c" && back.fx.drive.amount == 7, "copy FX: undo brings the old plugins back");
+            go (false);
+            CHECK (! st.riff().mix[1].fx.drive.on, "copy FX: ...and the old FX");
+
+            // the drums' and the bass's own FX and plugins: from a layer, onto one another, onto a layer
+            auto& v = st.riff();
+            const auto notes = v.bass.notes.size();
+            st.pasteLaneFx (AppState::laneBass, true, true);
+            h.settle (st);
+            CHECK (v.bassFx.drive.on && v.bassFx.drive.amount == 7 && v.bassPlugins.size() == 2 && v.bassPlugins[0].name == "Echo"
+                   && v.bassPlugins[0].uid != "a" && v.bass.notes.size() == notes && h.undoLabel() == "Paste FX and plugins onto Bass",
+                   "copy FX: a layer's onto the bass, not its notes (" + h.undoLabel() + ")");
+            v.drumFx.reverb.on = true; v.drumFxOff = true;
+            v.drumPlugins = { { "<PLUGIN name=\"Gate\"/>", "Gate", "Z2F0ZQ==", false, "g" } };
+            CHECK (st.laneHasFx (AppState::laneDrums) && ! st.laneHasFx (2) && ! st.laneHasFx (99), "copy FX: knows which lanes have something to copy");
+            st.copyLaneFx (AppState::laneDrums);
+            st.pasteLaneFx (AppState::laneBass, false, true);
+            h.settle (st);
+            CHECK (v.bassPlugins.size() == 1 && v.bassPlugins[0].stateBase64 == "Z2F0ZQ==" && v.bassFx.drive.on && ! v.bassFxOff,
+                   "copy FX: the drums' plugins onto the bass, its FX stay");
+            st.pasteLaneFx (0, true, false);
+            h.settle (st);
+            CHECK (v.mix[0].fx.reverb.on && ! v.mix[0].fx.drive.on && v.mix[0].fxOff && v.mix[0].plugins.size() == 2,
+                   "copy FX: the drums' FX onto a layer, switched off as they were");
         }
 
         // ---- the AMP RACK's and AMP FORGE's edits are steps like any other

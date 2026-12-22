@@ -9,6 +9,7 @@
 #include "AudioImport.h"
 #include "GroovePacks.h"
 #include "Panels.h"
+#include "LayerIcons.h"
 #include "Diagnostics.h"
 #include "AiDrummerBox.h"
 #include "KitLibrary.h"
@@ -182,11 +183,12 @@ void AmpPanel::addToneFile (bool cab, int pedal, bool second)
 AmpPanel::AmpPanel (AppState& s) : st (s)
 {
     for (auto* c : std::initializer_list<juce::Component*> { &presets, &savePresetBtn, &reloadBtn, &storeA, &loadA, &storeB, &loadB, &toAll, &browseBtn, &myTonesBtn, &view,
-                                                             &reampLayer, &hearIt, &printBtn, &withPlugins, &reampInfo }) addAndMakeVisible (c);
+                                                             &reampLayer, &reampIcon, &hearIt, &printBtn, &withPlugins, &reampInfo }) addAndMakeVisible (c);
+    reampIcon.setInterceptsMouseClicks (false, false);
     // ---- RE-AMP
     reampLayer.getProperties().set ("lcd", true);
     reampLayer.setTooltip ("The layer to re-amp. Takes recorded with RiffForge 2.2 or later keep your dry guitar.");
-    reampLayer.onChange = [this] { if (hearIt.getToggleState()) setHearIt (true); };
+    reampLayer.onChange = [this] { showReampIcon(); if (hearIt.getToggleState()) setHearIt (true); };
     hearIt.setClickingTogglesState (true);
     hearIt.setTooltip ("Loop this riff with the layer's dry guitar going through the AMP RACK (and PLUGINS) live, "
                        "instead of its take. Change the tone while it plays, then PRINT TONE to keep it.");
@@ -809,6 +811,20 @@ void AmpPanel::paint (juce::Graphics& g)
 }
 
 // ---- RE-AMP
+void AmpPanel::LayerIconView::paint (juce::Graphics& g)
+{
+    if (icon.isNotEmpty()) LayerIcons::draw (g, getLocalBounds().toFloat().reduced (1.0f), icon, ink, Theme::panel.withAlpha (1.0f));
+}
+
+void AmpPanel::showReampIcon()
+{
+    const auto& r = st.riff();
+    const int i = reampLayer.getSelectedId() - 1;   // (ALL LAYERS and NO DRY TAKES: no icon)
+    reampIcon.icon = i >= 0 && i < r.numLayers() ? LayerIcons::shown (r.mix[(size_t) i].icon, r.names[(size_t) i]) : juce::String();
+    reampIcon.ink = Theme::trackColour (juce::jmax (0, i));
+    reampIcon.repaint();
+}
+
 void AmpPanel::updateReamp()
 {
     const auto& r = st.riff();
@@ -821,13 +837,26 @@ void AmpPanel::updateReamp()
         if (id.isEmpty()) continue;
         auto it = st.project.takes.find (id);
         if (it == st.project.takes.end()) continue;
-        if (it->second.dry != nullptr) { reampLayer.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 1); ++withDry; }
+        if (it->second.dry != nullptr)
+        {   // the layer with its icon, as on its lane
+            const auto icon = LayerIcons::shown (r.mix[(size_t) i].icon, r.names[(size_t) i]);
+            juce::Image img (juce::Image::ARGB, 40, 40, true);
+            {
+                juce::Graphics g (img);
+                LayerIcons::draw (g, { 2.0f, 2.0f, 36.0f, 36.0f }, icon, Theme::trackColour (i), Theme::panel.withAlpha (1.0f));
+            }
+            auto pic = std::make_unique<juce::DrawableImage>();
+            pic->setImage (img);
+            reampLayer.getRootMenu()->addItem (juce::PopupMenu::Item (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase()).setID (i + 1).setImage (std::move (pic)));
+            ++withDry;
+        }
         else ++withoutDry;
     }
     if (withDry > 1) reampLayer.addItem ("ALL " + juce::String (withDry) + " LAYERS", kAllLayers);
     const bool any = withDry > 0;
     if (any) reampLayer.setSelectedId (reampLayer.indexOfItemId (prev) >= 0 ? prev : reampLayer.getItemId (0), juce::dontSendNotification);
     else reampLayer.setText ("NO DRY TAKES", juce::dontSendNotification);
+    showReampIcon();
     reampLayer.setEnabled (any && ! printing);
     hearIt.setEnabled (any && ! printing && reampLayer.getSelectedId() != kAllLayers);
     printBtn.setEnabled (any && ! printing);
@@ -1005,7 +1034,8 @@ void AmpPanel::resized()
     // RE-AMP strip along the bottom
     auto strip = r.removeFromBottom (40).reduced (12, 6);
     reampStrip = strip;
-    strip.removeFromLeft (70);
+    strip.removeFromLeft (66);
+    reampIcon.setBounds (strip.removeFromLeft (26).withSizeKeepingCentre (26, 26)); strip.removeFromLeft (4);
     reampLayer.setBounds (strip.removeFromLeft (170)); strip.removeFromLeft (8);
     hearIt.setBounds (strip.removeFromLeft (90)); strip.removeFromLeft (6);
     printBtn.setBounds (strip.removeFromLeft (110)); strip.removeFromLeft (8);
@@ -1215,16 +1245,8 @@ void PluginPanel::resized()
 
 void PluginPanel::showAddMenu()
 {
-    menuPlugins.clear();
-    for (auto& d : st.engine.knownPlugins.getTypes()) if (! d.isInstrument) menuPlugins.add (d);
-    if (menuPlugins.isEmpty()) { showScanner(); st.say ("Scan for plugins first"); return; }
-    juce::PopupMenu m;
-    juce::KnownPluginList::addToMenu (m, menuPlugins, juce::KnownPluginList::sortByManufacturer);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addBtn), [this] (int result)
+    chooseEffect (addBtn, [this] (const juce::PluginDescription& desc)
     {
-        const int idx = juce::KnownPluginList::getIndexChosenByMenu (menuPlugins, result);
-        if (idx < 0) return;
-        const auto desc = menuPlugins[idx];
         st.say ("Loading " + desc.name + "...");
         st.engine.addPlugin (desc, [this, desc] (juce::String err)
         {
@@ -1233,6 +1255,20 @@ void PluginPanel::showAddMenu()
             st.say ("Added " + desc.name);
             openEditor (st.engine.numPlugins() - 1);
         });
+    });
+}
+
+void PluginPanel::chooseEffect (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked)
+{
+    menuPlugins.clear();
+    for (auto& d : st.engine.knownPlugins.getTypes()) if (! d.isInstrument) menuPlugins.add (d);
+    if (menuPlugins.isEmpty()) { showScanner(); st.say ("Scan for plugins first"); return; }
+    juce::PopupMenu m;
+    juce::KnownPluginList::addToMenu (m, menuPlugins, juce::KnownPluginList::sortByManufacturer);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor), [this, picked] (int result)
+    {
+        const int idx = juce::KnownPluginList::getIndexChosenByMenu (menuPlugins, result);
+        if (idx >= 0 && picked) picked (menuPlugins[idx]);
     });
 }
 

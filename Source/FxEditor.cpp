@@ -252,8 +252,8 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
     else if (kind == Kind::riff)
     {
         drumsBass.setTooltip ("These RIFF FX on this riff's drums and bass too, not only its recorded layers");
-        drumsBass.setToggleState (st.project.findRiff (riffId) == nullptr || st.project.findRiff (riffId)->fxDrumsBass, juce::dontSendNotification);
-        drumsBass.onClick = [this] { if (auto* r = st.project.findRiff (riffId)) { r->fxDrumsBass = drumsBass.getToggleState(); edited (false); } };
+        drumsBass.setToggleState (st.project.findRiff (riffId) == nullptr || (st.project.findRiff (riffId)->fxDrums && st.project.findRiff (riffId)->fxBass), juce::dontSendNotification);
+        drumsBass.onClick = [this] { if (auto* r = st.project.findRiff (riffId)) { r->fxDrums = r->fxBass = drumsBass.getToggleState(); edited (false); } };
         addAndMakeVisible (drumsBass);
         subtitle = "On every layer in this riff (after each layer's own FX). Only this riff: MASTER FX is for the whole song";
     }

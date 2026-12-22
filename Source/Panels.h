@@ -33,6 +33,10 @@ private:
     AppState& st;
     // RE-AMP: play a layer's dry guitar through this tone (HEAR IT), then make it the take (PRINT TONE)
     juce::ComboBox reampLayer;
+    // the layer's icon beside the list (the list shows each one's too)
+    struct LayerIconView : juce::Component { juce::String icon; juce::Colour ink; void paint (juce::Graphics&) override; };
+    LayerIconView reampIcon;
+    void showReampIcon();
     juce::TextButton hearIt { "HEAR IT" }, printBtn { "PRINT TONE" };
     juce::ToggleButton withPlugins { "+ PLUGINS" };
     juce::Label reampInfo;
@@ -84,6 +88,8 @@ private:
     void openEditor (int slot);
 public:
     void showScanner();
+    // The menu of effects (+ Add plugin), at anchor; picked gets the one chosen
+    void chooseEffect (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked);
     void openProcessorEditor (juce::AudioProcessor*);
     void closeEditorFor (juce::AudioProcessor* p) { editors.erase (p); }
 private:
