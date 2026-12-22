@@ -327,11 +327,25 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     {   // beta 4: a driver that says one rate while the hardware runs at another (recordings come out at the wrong pitch)
         const auto real = juce::String ((int) AudioEngine::nearestStandardRate (measured));
         Diagnostics::log ("Audio device clock: the driver says " + juce::String ((int) reported) + " Hz, but it runs at about "
-                          + juce::String (measured, 0) + " Hz (" + real + " Hz). Takes recorded like this play at the wrong pitch elsewhere.");
-        st.toast ("Your audio device says it runs at " + juce::String ((int) reported) + " Hz, but it's really running at " + real
-                  + " Hz. Recordings made like this will sound out of tune on other devices. In Settings, pick " + real
-                  + " Hz (or set the same rate in the device's own control panel).", "SETTINGS",
-                  [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showTab ("SETTINGS"); });
+                          + juce::String (measured, 0) + " Hz (" + real + " Hz). If takes play out of tune elsewhere, this is why.");
+        // (a warning box that has to be answered: takes recorded meanwhile come out out of tune)
+        const auto said = juce::String ((int) reported);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+            .withTitle ("Your audio device is running at the wrong speed")
+            .withMessage ("Your audio device says it runs at " + said + " Hz, but it's really running at about " + real + " Hz.\n\n"
+                          "Anything you record like this will sound out of tune (higher or lower) when it's played anywhere else.\n\n"
+                          #if JUCE_WINDOWS
+                          "To fix it: open Windows Sound settings, choose the device (output and input), and set its Format to "
+                          + said + " Hz. Then restart RiffForge.\n"
+                         #elif JUCE_MAC
+                          "To fix it: open Audio MIDI Setup, choose the device, and set its Format to " + said + " Hz. Then restart RiffForge.\n"
+                         #else
+                          "To fix it: set the device to " + said + " Hz in your system's sound settings, then restart RiffForge.\n"
+                         #endif
+                          "Or pick " + real + " Hz in RiffForge's Settings.")
+            .withButton ("Open Settings").withButton ("I understand")
+            .withAssociatedComponent (this),
+            [sp = juce::Component::SafePointer<MainComponent> (this)] (int r) { if (sp && r == 1) sp->showTab ("SETTINGS"); });
     };
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
     engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)

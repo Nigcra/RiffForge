@@ -1087,7 +1087,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     {
         auto& rw = riffs[id];
         // beta 4: progress through the rest too (it used to sit at 92% here, on big songs for minutes)
-        say (0.92f + 0.04f * (float) built++ / (float) juce::jmax<size_t> (1, order.size()),
+        say (0.92f + 0.04f * (float) built++ / (float) std::max<size_t> (1, order.size()),
              "Building the riffs: " + rw.title + " (" + juce::String (built) + " of " + juce::String ((int) order.size()) + ")");
         const double bpm = Project::clampBpm (rw.tempo);   // 2.4.0: to 0.01 BPM, so it loops exactly as it did
         if (std::abs (rw.tempo - bpm) > 0.005)
@@ -1339,7 +1339,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         for (auto& r : p.riffs)
         {
             if (! inSong.count (r.id)) continue;
-            say (0.96f + 0.035f * (float) balanced++ / (float) juce::jmax<size_t> (1, inSong.size()),
+            say (0.96f + 0.035f * (float) balanced++ / (float) std::max<size_t> (1, inSong.size()),
                  "Balancing the levels: " + r.name + " (" + juce::String (balanced) + " of " + juce::String ((int) inSong.size()) + ")");
             const double sr = 44100.0;
             const int len = (int) (p.riffSeconds (r) * sr);

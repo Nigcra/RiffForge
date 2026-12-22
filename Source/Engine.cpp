@@ -997,18 +997,24 @@ double AudioEngine::nearestStandardRate (double measured)
 
 void AudioEngine::timerCallback()
 {
-    // beta 4: after the device has run for 5 seconds, compare how fast it really goes with what its driver says.
+    // beta 4: after the device has run for 7 seconds (measured over the last 5), compare how fast it really goes with what its driver says.
     // Only a clear match with another standard rate counts (44100 for a "48000" device), so a hiccup or a
     // stall can't set it off.
     if (! clockChecked && deviceRunning.load())
         if (const double first = clockFirstMs.load(); first > 0.0)
-            if (const double secs = (juce::Time::getMillisecondCounterHiRes() - first) / 1000.0; secs >= 5.0)
+        {
+            // (the first 2 seconds are left out: drivers often stall or catch up while starting)
+            const double now = juce::Time::getMillisecondCounterHiRes(), secs = (now - first) / 1000.0;
+            if (secs >= 2.0 && clockFromMs == 0.0) { clockFromMs = now; clockFromSamples = clockSamples.load(); }
+            else if (clockFromMs > 0.0 && (now - clockFromMs) >= 5000.0)
             {
                 clockChecked = true;
-                const double reported = sampleRate.load(), measured = (double) clockSamples.load() / secs;
+                const double reported = sampleRate.load(),
+                             measured = (double) (clockSamples.load() - clockFromSamples) / ((now - clockFromMs) / 1000.0);
                 const double real = nearestStandardRate (measured);
                 if (real > 0.0 && std::abs (real - reported) > 0.5 && onClockMismatch) onClockMismatch (reported, measured);
             }
+        }
     rackProc->collectGarbage();
     rackLatencyNow.store (processingLatency());
     if (recLoop && recActive.load()) harvestLoop (false);
@@ -1070,7 +1076,7 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     const bool changed = std::abs (sampleRate.load() - sr) > 0.5;
     sampleRate.store (sr);
     clockSamples.store (0); clockFirstMs.store (0.0);
-    juce::MessageManager::callAsync ([this] { clockChecked = false; });
+    juce::MessageManager::callAsync ([this] { clockChecked = false; clockFromMs = 0.0; clockFromSamples = 0; });
     if (changed)
         juce::MessageManager::callAsync ([this] { projectChanged(); });
 }
