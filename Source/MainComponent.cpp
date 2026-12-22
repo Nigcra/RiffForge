@@ -917,9 +917,10 @@ void MainComponent::resized()
         {
             // The keys in three bars (a key overlaps the one before it by 1 px, so their edges are one line), then
             // HELP / SUPPORT: the ? key with its menu arrow (user guide, Discord), the same gap after MIX DOWN.
-            // Each key is as wide as its icon and words. When the row is short of room (a narrow window), the words are
-            // first drawn a little narrower, then smaller together (down to 9.5), and only then are the keys squeezed.
-            // Room left over is shared out among the keys (up to a quarter wider), so none of it collects in one place.
+            // Each key is as wide as its icon and words at full size (13), and never wider: in a wide window the room
+            // left over stays after the ? key. When the row is short of room, the words are first drawn narrower, then
+            // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
+            // only then are the keys squeezed.
             struct Key { juce::TextButton* b; bool joinsNext; };
             const std::array<Key, 6> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false } } };
             const int gap = 8, helpW = fb.getHeight() + 18;
@@ -932,12 +933,15 @@ void MainComponent::resized()
                 return w;
             };
             float size = 13.0f, narrow = 1.0f;
-            for (;; size -= 0.5f)
+            for (;; size -= 0.1f)
             {
-                if (keysWidth (size, 1.0f) + gaps <= room) { narrow = 1.0f; break; }
-                if (keysWidth (size, RFLook::iconKeyNarrowest) + gaps <= room || size <= 9.5f) { narrow = RFLook::iconKeyNarrowest; break; }
+                // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
+                const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
+                narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
+                if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
             }
-            const float k = juce::jlimit (0.1f, 1.25f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+            narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
+            const float k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
             for (auto& key : row)
             {
                 key.b->getProperties().set ("fontSize", size);
