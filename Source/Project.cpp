@@ -80,18 +80,53 @@ Riff Project::duplicateRiff (const Riff& from, const juce::String& n) const
     r.id = newId();
     r.name = n;
     r.colour = -1;   // (the colour of the place it goes to, as before)
+    r.slot = -1;     // (the slot after the riff before it)
     return r;
 }
 
-bool Project::moveRiff (int from, int to)
+std::vector<int> Project::riffSlots() const
 {
-    if (from < 0 || from >= (int) riffs.size()) return false;
-    to = juce::jlimit (0, (int) riffs.size() - 1, to);
-    if (to == from) return false;
-    for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].colour < 0) riffs[i].colour = (int) (i % 6);
-    auto r = riffs[(size_t) from];
+    std::vector<int> s;
+    int last = -1;
+    for (auto& r : riffs) { last = r.slot >= 0 ? juce::jmax (r.slot, last + 1) : last + 1; s.push_back (last); }
+    return s;
+}
+
+int Project::riffAtSlot (int slot) const
+{
+    const auto s = riffSlots();
+    for (size_t i = 0; i < s.size(); ++i) if (s[i] == slot) return (int) i;
+    return -1;
+}
+
+int Project::lastRiffSlot() const
+{
+    const auto s = riffSlots();
+    return s.empty() ? -1 : s.back();
+}
+
+bool Project::moveRiff (int from, int toSlot)
+{
+    if (from < 0 || from >= (int) riffs.size() || toSlot < 0) return false;
+    const auto slots = riffSlots();
+    if (slots[(size_t) from] == toSlot) return false;
+    for (size_t i = 0; i < riffs.size(); ++i)
+    {   // every riff keeps its place and colour from now on
+        riffs[i].slot = slots[i];
+        if (riffs[i].colour < 0) riffs[i].colour = slots[i] % 6;
+    }
+    auto moving = riffs[(size_t) from];
     riffs.erase (riffs.begin() + from);
-    riffs.insert (riffs.begin() + to, r);
+    auto taken = [this] (int s) { return std::any_of (riffs.begin(), riffs.end(), [s] (const Riff& r) { return r.slot == s; }); };
+    if (taken (toSlot))
+    {   // make room: that riff and the ones right after it move along by one, up to the next free slot
+        int end = toSlot;
+        while (taken (end)) ++end;
+        for (auto& r : riffs) if (r.slot >= toSlot && r.slot < end) ++r.slot;
+    }
+    moving.slot = toSlot;
+    riffs.push_back (moving);
+    std::stable_sort (riffs.begin(), riffs.end(), [] (const Riff& a, const Riff& b) { return a.slot < b.slot; });
     return true;
 }
 
@@ -424,6 +459,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         auto* ro = new juce::DynamicObject();
         ro->setProperty ("id", r.id); ro->setProperty ("name", r.name); ro->setProperty ("bars", r.bars); ro->setProperty ("notes", r.notes);
         if (r.colour >= 0) ro->setProperty ("colour", r.colour);
+        if (r.slot >= 0) ro->setProperty ("slot", r.slot);
         ro->setProperty ("bpm", bpmVar (r.bpm)); ro->setProperty ("beatsPerBar", r.beatsPerBar);
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
@@ -557,6 +593,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             Riff r;
             r.id = rv.getProperty ("id", newId()).toString(); r.name = rv.getProperty ("name", "Riff").toString();
             r.colour = juce::jlimit (-1, 5, (int) rv.getProperty ("colour", -1));
+            r.slot = juce::jlimit (-1, 9999, (int) rv.getProperty ("slot", -1));
             r.bars = juce::jlimit (1, 64, (int) rv.getProperty ("bars", 4));
             r.notes = rv.getProperty ("notes", "").toString();
             r.bpm = Project::clampBpm ((double) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo

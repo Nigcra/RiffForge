@@ -309,7 +309,7 @@ juce::Rectangle<float> RiffGrid::cellRect (int vi) const
     return { area.getX() + (vi % c) * cw, area.getY() + (vi / c) * ch, cw, ch };
 }
 
-int RiffGrid::indexAt (juce::Point<float> p) const
+int RiffGrid::slotAt (juce::Point<float> p) const
 {
     for (int vi = 0; vi < cols() * rows(); ++vi)
         if (cellRect (vi).contains (p)) return rowOffset * cols() + vi;
@@ -326,12 +326,21 @@ void RiffGrid::paint (juce::Graphics& g)
     // 2.4.4: fewer slots, bigger tiles and bigger names
     const float nameSize = nr * nc <= 8 ? 15.0f : nr * nc <= 12 ? 13.5f : 12.5f;
     const bool styled = Theme::riffFill != Theme::RiffFill::stripe || Theme::riffLabel != Theme::RiffLabel::name || Theme::corners != Theme::Corners::soft;
+    // which riff is in which slot (the bank can have free slots between riffs)
+    std::map<int, int> inSlot;
+    {
+        const auto slots = st.project.riffSlots();
+        for (size_t i = 0; i < slots.size(); ++i) inSlot[slots[i]] = (int) i;
+    }
+    const int addSlot = st.project.lastRiffSlot() + 1;   // "+ Add riff" goes after the last riff
     for (int vi = 0; vi < nc * nr; ++vi)
     {
-        const int idx = rowOffset * nc + vi;
+        const int slot = rowOffset * nc + vi;
         auto cell = cellRect (vi).reduced (2.5f, 2.0f);
-        const bool has = idx < (int) st.project.riffs.size();
-        const auto col = has ? st.riffColour (st.project.riffs[(size_t) idx].id) : Theme::trackColour (idx % 6);   // (a riff's own colour goes with it)
+        const auto found = inSlot.find (slot);
+        const bool has = found != inSlot.end();
+        const int idx = has ? found->second : -1;   // the riff in this slot
+        const auto col = has ? st.riffColour (st.project.riffs[(size_t) idx].id) : Theme::trackColour (slot % 6);   // (a riff's own colour goes with it)
         if (styled || nr * nc != 18)
         {   // 2.4.4: LOOK's riff colour, label and corners (one way of drawing for every theme)
             const float rad = Theme::corner (Theme::soft() ? 4.0f : md ? 4.0f : 1.0f, cell.getHeight());
@@ -339,7 +348,7 @@ void RiffGrid::paint (juce::Graphics& g)
             {
                 g.setColour (Theme::cellEmpty); g.fillRoundedRectangle (cell, rad);
                 g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (cell.reduced (0.5f), rad, 1.0f);
-                if (idx == (int) st.project.riffs.size())
+                if (slot == addSlot)
                 {
                     g.setColour (Theme::muted); g.setFont (Skin::font (nameSize - 1.5f));
                     g.drawText ("+ Add riff", cell, juce::Justification::centred, false);
@@ -447,22 +456,12 @@ void RiffGrid::paint (juce::Graphics& g)
     }
     for (auto& [cell, c] : halos) Skin::glowRing (g, cell, c, 1.0f, md ? 4.0f : 1.0f);
     if (const int vi = dropAt - rowOffset * nc; dropAt >= 0 && vi >= 0 && vi < nc * nr)
-    {   // where the dragged riff would go: that slot outlined, with a bar at the side it goes in on
-        const int from = pressed;
+    {   // where the dragged riff would go: that slot outlined; if a riff is there, a bar at its left (it moves along)
         auto cell = cellRect (vi).reduced (1.0f, 0.5f);
         const auto ink = Theme::isLight ? Theme::text : juce::Colours::white;
         g.setColour (ink.withAlpha (0.9f)); g.drawRoundedRectangle (cell, 3.0f, 2.0f);
-        const auto bar = (from >= 0 && dropAt > from) ? cell.withLeft (cell.getRight() - 3.0f) : cell.withWidth (3.0f);
-        g.fillRoundedRectangle (bar, 1.5f);
+        if (inSlot.count (dropAt) > 0) g.fillRoundedRectangle (cell.withWidth (3.0f), 1.5f);
     }
-}
-
-// The slot a riff dragged to p would move to (a slot past the last riff: the end)
-int RiffGrid::dropTarget (juce::Point<int> p) const
-{
-    const int i = indexAt (p.toFloat());
-    if (i < 0) return -1;
-    return juce::jmin (i, (int) st.project.riffs.size() - 1);
 }
 
 bool RiffGrid::isInterestedInDragSource (const SourceDetails& d)
@@ -472,8 +471,8 @@ bool RiffGrid::isInterestedInDragSource (const SourceDetails& d)
 
 void RiffGrid::itemDragMove (const SourceDetails& d)
 {
-    const int at = dropTarget (d.localPosition);
-    const int show = at == pressed ? -1 : at;   // (over its own slot: nothing to show)
+    const int at = slotAt (d.localPosition.toFloat());
+    const int show = at == pressedSlot ? -1 : at;   // (over its own slot: nothing to show)
     if (show != dropAt) { dropAt = show; repaint(); }
 }
 
@@ -482,20 +481,20 @@ void RiffGrid::itemDragExit (const SourceDetails&) { if (dropAt != -1) { dropAt 
 void RiffGrid::itemDropped (const SourceDetails& d)
 {
     const auto id = d.description.toString().fromFirstOccurrenceOf ("riff:", false, false);
-    const int to = dropTarget (d.localPosition);
+    const int to = slotAt (d.localPosition.toFloat());   // any slot, free or not
     dropAt = -1;
     int from = -1;
     for (size_t i = 0; i < st.project.riffs.size(); ++i) if (st.project.riffs[i].id == id) from = (int) i;
-    if (from < 0 || to < 0 || ! st.moveRiff (from, to)) { repaint(); return; }
-    pressed = to;
+    if (from >= 0 && to >= 0 && st.moveRiff (from, to)) { pressedSlot = to; pressed = st.project.riffAtSlot (to); }
     repaint();
 }
 
 void RiffGrid::mouseDown (const juce::MouseEvent& e)
 {
     dragStarted = false;
-    pressed = indexAt (e.position);
-    if (pressed < 0 || pressed >= (int) st.project.riffs.size()) return;
+    pressedSlot = slotAt (e.position);
+    pressed = st.project.riffAtSlot (pressedSlot);
+    if (pressed < 0) return;
     const auto id = st.project.riffs[(size_t) pressed].id;
     if (st.selRiff != id && st.selectRiff) st.selectRiff (id);
     if (e.mods.isPopupMenu()) showRiffMenu (pressed);
@@ -507,7 +506,7 @@ void RiffGrid::mouseDrag (const juce::MouseEvent& e)
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragStarted = true;
-        auto rc = cellRect (pressed - rowOffset * cols()).toNearestInt();
+        auto rc = cellRect (pressedSlot - rowOffset * cols()).toNearestInt();
         auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
         img.multiplyAllAlphas (0.85f);
         dc->startDragging ("riff:" + st.project.riffs[(size_t) pressed].id, this, juce::ScaledImage (img), true,
@@ -517,10 +516,20 @@ void RiffGrid::mouseDrag (const juce::MouseEvent& e)
 
 void RiffGrid::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    const int i = indexAt (e.position);
-    if (i >= (int) st.project.riffs.size()) { if (onCreate) onCreate(); return; }
+    const int slot = slotAt (e.position);
+    if (slot < 0) return;
+    const int i = st.project.riffAtSlot (slot);
+    if (i < 0)
+    {   // a free slot: a new riff, in that slot
+        const auto before = st.project.riffs.size();
+        if (onCreate) onCreate();
+        if (st.project.riffs.size() == before + 1 && st.project.riffSlots().back() != slot)
+            if (auto* r = st.project.findRiff (st.selRiff); r != nullptr && r->id == st.project.riffs.back().id)
+                { st.project.moveRiff ((int) st.project.riffs.size() - 1, slot); st.changed (R_RIFFS | R_SONG); }
+        return;
+    }
     // 2.4.4: a riff plays at once (and a double-click on another while it plays switches to that one)
-    if (i >= 0 && onPlay && ! e.mods.isPopupMenu()) onPlay (st.project.riffs[(size_t) i].id);
+    if (onPlay && ! e.mods.isPopupMenu()) onPlay (st.project.riffs[(size_t) i].id);
 }
 
 void RiffGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -539,14 +548,15 @@ void RiffGrid::showRiffMenu (int idx)
     m.addItem (1, "Add to end of song");
     m.addItem (2, "Rename...");
     m.addItem (3, "Duplicate");
-    m.addItem (5, "Move left", idx > 0);    // (or drag it to another slot)
-    m.addItem (6, "Move right", idx + 1 < (int) st.project.riffs.size());
+    const int slot = idx < (int) st.project.riffs.size() ? st.project.riffSlots()[(size_t) idx] : 0;
+    m.addItem (5, "Move left", slot > 0);   // one slot along (or drag it to any slot)
+    m.addItem (6, "Move right");
     m.addSeparator();
     m.addItem (4, "Delete", st.project.riffs.size() > 1);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, idx] (int r)
     {
         if (idx >= (int) st.project.riffs.size()) return;
-        if (r == 5 || r == 6) { st.moveRiff (idx, idx + (r == 6 ? 1 : -1)); return; }
+        if (r == 5 || r == 6) { st.moveRiff (idx, st.project.riffSlots()[(size_t) idx] + (r == 6 ? 1 : -1)); return; }
         auto& rf = st.project.riffs[(size_t) idx];
         if (r == 1) { st.project.song.push_back ({ rf.id, 1 }); st.changed (R_SONG); }
         else if (r == 2)
@@ -564,7 +574,7 @@ void RiffGrid::showRiffMenu (int idx)
         }
         else if (r == 3)
         {
-            auto copy = rf; copy.id = newId(); copy.name += " copy"; copy.colour = -1;
+            auto copy = rf; copy.id = newId(); copy.name += " copy"; copy.colour = -1; copy.slot = -1;
             st.history.name ("Duplicate " + rf.name);
             st.project.riffs.insert (st.project.riffs.begin() + idx + 1, copy);
             st.changed (R_RIFFS | R_SONG);

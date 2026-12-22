@@ -61,7 +61,7 @@ public:
     void setRowOffset (int r) { rowOffset = juce::jlimit (0, maxRowOffset(), r); repaint(); }
     int getRowOffset() const { return rowOffset; }
     // There's always room for one more: a full bank gets an empty row (a new page with the arrows)
-    int maxRowOffset() const { return juce::jmax (0, ((int) st.project.riffs.size()) / cols() + 1 - rows()); }
+    int maxRowOffset() const { return juce::jmax (0, (st.project.lastRiffSlot() + 1) / cols() + 1 - rows()); }   // (up to the last riff's slot)
     int numPages() const { return maxRowOffset() / rows() + (maxRowOffset() % rows() != 0 ? 1 : 0) + 1; }
     int currentPage() const { return (rowOffset + rows() - 1) / rows(); }
     void pageBy (int pages) { setRowOffset (pages > 0 ? (currentPage() + pages) * rows() : juce::jmax (0, (currentPage() + pages) * rows())); if (onScrolled) onScrolled(); }
@@ -80,14 +80,13 @@ public:
     std::function<void()> onCreate;
 private:
     juce::Rectangle<float> cellRect (int visibleIndex) const;
-    int indexAt (juce::Point<float>) const;   // riff index (may be >= riffs.size() for empty cells), -1 if none
+    int slotAt (juce::Point<float>) const;   // the bank slot there (free or not), -1 if none
     void showRiffMenu (int idx);
     AppState& st;
-    int rowOffset = 0, pressed = -1;
+    int rowOffset = 0, pressed = -1, pressedSlot = -1;   // (pressed: the riff, pressedSlot: its slot)
     juce::String live;
     bool dragStarted = false;
-    int dropAt = -1;   // while a riff is dragged over the bank: the place it would move to
-    int dropTarget (juce::Point<int>) const;
+    int dropAt = -1;   // while a riff is dragged over the bank: the slot it would move to
 };
 
 // The riff "tape": bar/beat ruler for the selected riff with a moving playhead.
