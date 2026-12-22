@@ -253,6 +253,13 @@ public:
     float takeOutputPeak() { return outPeak.exchange (0.0f); }
     float takeOutputPeakL() { return outPeakL.exchange (0.0f); }
     float takeOutputPeakR() { return outPeakR.exchange (0.0f); }
+    // The output's mean square per channel since the last call (the LEVELS meter's Peak + RMS style)
+    std::pair<float, float> takeOutputMeanSquare()
+    {
+        const float l = outSquaresL.exchange (0.0f), r = outSquaresR.exchange (0.0f);
+        const int k = outSquaresN.exchange (0);
+        return k > 0 ? std::pair<float, float> { l / (float) k, r / (float) k } : std::pair<float, float> { 0.0f, 0.0f };
+    }
     void setMasterGain (float g) { masterGain.store (g); }
     float getMasterGain() const { return masterGain.load(); }
     void setClickLevel (float g) { clickLevel.store (g); }
@@ -414,6 +421,8 @@ private:
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
+    std::atomic<float> outSquaresL { 0 }, outSquaresR { 0 };   // sums of squares since takeOutputMeanSquare, over outSquaresN samples
+    std::atomic<int> outSquaresN { 0 };
     juce::AudioBuffer<float> fx, mix;
     juce::MidiBuffer midi;
     PeakLimiter limiter;

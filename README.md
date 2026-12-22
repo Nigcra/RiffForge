@@ -218,7 +218,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - Input on/off and the input channel, with an input LED meter.
 - The guitar button turns monitoring on and off.
 - CLICK sets metronome volume. GAIN sets input gain.
-- LEVELS shows the output meter. **LOAD** shows how hard the audio is working, green to red. If it stays near the top while you play, or your audio driver reports dropouts, RiffForge suggests what helps: a bigger buffer in SETTINGS, plugging in a laptop, or turning off amps and effects you aren't using. SETTINGS also shows how much memory the song's audio uses.
+- LEVELS shows the output meter. Its style is up to you in **LOOK** under **LEVELS METER**: Classic (as before), Fine, Desk, Thin, Peak + RMS or Smooth, with how fast the level falls, how long the peak mark stays and how fast it falls after that; a preview plays a test riff while you choose. (Bloom in the Window keeps its own bars.) **LOAD** shows how hard the audio is working, green to red. If it stays near the top while you play, or your audio driver reports dropouts, RiffForge suggests what helps: a bigger buffer in SETTINGS, plugging in a laptop, or turning off amps and effects you aren't using. SETTINGS also shows how much memory the song's audio uses.
 
 **Getting started**
 1. **Settings:** pick your interface and a buffer of 64–256 samples, then turn **INPUT** on (use headphones).
