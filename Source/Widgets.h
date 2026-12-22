@@ -445,6 +445,7 @@ namespace Skin
             m["saveAs"]  = line ("M12 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v2M7 3v5h8M7 21v-8h5M19.5 13.5a1.6 1.6 0 0 1 2.3 2.3L16.5 21H14v-2.5z");
             m["mixDown"] = line ("M4 7v2M7.5 5v5M16.5 5v5M20 7v2M12 3v11M8.5 10.5L12 14l3.5-3.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2");
             m["help"]    = line ("M8.5 8.5a3.6 3.6 0 0 1 7 1.2c0 2.4-3.5 3-3.5 5M12 19.2h.01");
+            m["guide"]   = line ("M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z");   // an open book
             // the Discord mark (Simple Icons, CC0)
             m["discord"] = { juce::Drawable::parseSVGPath (
                 "M20.317 4.3698a19.7913 19.7913 0 0 0 -4.8851 -1.5152 .0741 .0741 0 0 0 -.0785 .0371c-.211 .3753 -.4447 .8648 -.6083 1.2495 -1.8447 -.2762 -3.68 -.2762 -5.4868 0 "
@@ -928,7 +929,8 @@ public:
 
     // A key with an icon (the file keys): the icon in the text's colour left of the words, the two centred together.
     // The keys' "fontSize" property sets the words' size (the layout makes it smaller when the row is short of room).
-    // An "iconOnly" key (HELP / SUPPORT, DISCORD) shows just its icon; its name stays for the tooltip and screen readers.
+    // An "iconOnly" key (HELP / SUPPORT) shows just its icon, with "menuArrow" a small arrow after it; its name stays
+    // for the tooltip and screen readers.
     static juce::Font iconKeyFont (float size)
     {
         if (Theme::soft()) return Skin::ui (size);
@@ -937,11 +939,13 @@ public:
     }
     static float iconKeyIcon (float fontSize) { return std::round (fontSize * 14.0f / 13.0f); }
     static float iconKeyGap (float fontSize) { return std::round (fontSize * 5.0f / 13.0f); }
-    // the width a key needs for its icon and words at this size, with room either side
-    static int iconKeyWidth (const juce::TextButton& b, float fontSize)
+    // how much narrower the words may be drawn when a key is short of room (drawFittedText squeezes them)
+    static constexpr float iconKeyNarrowest = 0.88f;
+    // the width a key needs for its icon and words at this size (the words drawn `narrow` times their width), with room either side
+    static int iconKeyWidth (const juce::TextButton& b, float fontSize, float narrow = 1.0f)
     {
         const auto words = juce::GlyphArrangement::getStringWidth (iconKeyFont (fontSize), Theme::label (b.getButtonText()));
-        return (int) std::ceil (iconKeyIcon (fontSize) + iconKeyGap (fontSize) + words + fontSize * 1.2f);
+        return (int) std::ceil (iconKeyIcon (fontSize) + iconKeyGap (fontSize) + words * narrow + fontSize * 0.9f);
     }
     static void iconAndText (juce::Graphics& g, juce::TextButton& b, juce::Rectangle<int> area, const juce::String& text, juce::Colour col)
     {
@@ -950,7 +954,18 @@ public:
         if (p["iconOnly"])
         {
             const float s = p.contains ("iconSize") ? (float) p["iconSize"] : juce::jlimit (8.0f, 15.0f, (float) b.getHeight() - 8.0f);
-            Skin::drawKeyIcon (g, icon, juce::Rectangle<float> (s, s).withCentre (b.getLocalBounds().toFloat().getCentre()), col);
+            auto r = b.getLocalBounds().toFloat();
+            if (p["menuArrow"])
+            {   // a key that opens a menu: the icon, then a small arrow pointing down
+                auto arrow = r.removeFromRight (r.getWidth() * 0.38f).withTrimmedRight (6.0f);
+                juce::Path tri;
+                const auto c = arrow.getCentre();
+                tri.addTriangle (c.x - 3.5f, c.y - 1.5f, c.x + 3.5f, c.y - 1.5f, c.x, c.y + 2.5f);
+                g.setColour (col);
+                g.fillPath (tri);
+                r.removeFromLeft (3.0f);
+            }
+            Skin::drawKeyIcon (g, icon, juce::Rectangle<float> (s, s).withCentre (r.getCentre()), col);
             return;
         }
         const float size = juce::jmin ((float) p.getWithDefault ("fontSize", 13.0f), (float) b.getHeight() - 8.0f);
@@ -962,7 +977,7 @@ public:
         Skin::drawKeyIcon (g, icon, { x, a.getCentreY() - s * 0.5f, s, s }, col);
         g.setColour (col);
         g.setFont (f);
-        g.drawFittedText (text, area.withLeft (juce::roundToInt (x + s + gap)), juce::Justification::centredLeft, 1);
+        g.drawFittedText (text, area.withLeft (juce::roundToInt (x + s + gap)), juce::Justification::centredLeft, 1, iconKeyNarrowest - 0.03f);
     }
 
     // Tabs carry an "engaged" status light, separate from which tab is selected:
