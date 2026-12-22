@@ -175,6 +175,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 - The keys are IMPORT, CREATE, DELETE, EXPORT (share one riff as a file) and DUPLICATE.
 - The **riff bank** shows each riff as its own coloured rectangle, with a small icon of which layers are recorded.
   - Click a riff to work on it. Double-click an empty slot to create one.
+  - **Drag a riff to another slot** to move it: onto a free slot it goes there, onto a taken one the riffs after it move along to the next free slot. Its colour goes with it, as in RiffWorks. **Move left** and **Move right** in its right-click menu do the same one slot at a time. Double-clicking a free slot creates the new riff in that slot.
   - Right-click a riff to rename, duplicate or delete it.
   - The SCROLL knob pages through the bank when you have more than 18 riffs.
 
