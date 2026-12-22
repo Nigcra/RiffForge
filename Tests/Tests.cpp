@@ -5424,6 +5424,40 @@ int main (int argc, char** argv)
             CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
         }
 
+        // ---- moving a riff in the bank: the colours go with the riffs, the song stays, one undo step, saved
+        fresh();
+        {
+            while (p.riffs.size() < 4) p.riffs.push_back (p.makeRiff ("Riff " + juce::String ((int) p.riffs.size() + 1)));
+            h.reset (st);
+            const auto ids = [&] { juce::StringArray a; for (auto& r : p.riffs) a.add (r.id); return a; };
+            const auto before = ids();
+            std::map<juce::String, juce::uint32> colour;
+            for (auto& r : p.riffs) colour[r.id] = st.riffColour (r.id).getARGB();
+            const auto song = p.song;
+            h.name ("Move riff " + p.riffs[0].name);
+            bool moved = false;
+            edit ([&] { moved = p.moveRiff (0, 2); });   // (AppState::moveRiff does the same, then tells the engine)
+            CHECK (moved && ids()[2] == before[0] && ids()[0] == before[1] && ids()[1] == before[2] && p.song == song,
+                   "move riff: the first riff to the third slot, the others shift along, the song stays");
+            bool kept = true;
+            for (auto& r : p.riffs) kept = kept && st.riffColour (r.id).getARGB() == colour[r.id];
+            CHECK (kept, "move riff: every riff keeps its colour");
+            CHECK (h.undoLabel() == "Move riff " + p.riffs[2].name, "move riff: one undo step (" + h.undoLabel() + ")");
+            go (false);
+            CHECK (ids() == before, "move riff: undo puts it back");
+            CHECK (! p.moveRiff (1, 1) && ! p.moveRiff (-1, 0) && ! p.moveRiff (99, 0), "move riff: nowhere to go, nothing happens");
+            p.moveRiff (3, 0);
+            auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_moveriff.riffforge");
+            juce::String err; saveProjectFile (p, f, err);
+            Project q; loadProjectFile (q, f, err);
+            bool same = q.riffs.size() == p.riffs.size();
+            for (size_t i = 0; same && i < q.riffs.size(); ++i) same = q.riffs[i].id == p.riffs[i].id && q.riffs[i].colour == p.riffs[i].colour && q.riffs[i].colour >= 0;
+            CHECK (same, "move riff: the order and the colours are saved with the song");
+            auto copy = p.duplicateRiff (p.riffs[0], "copy");
+            CHECK (copy.colour == -1, "move riff: a duplicate takes the colour of its place, as before");
+            f.deleteFile();
+        }
+
         // ---- the AMP RACK's and AMP FORGE's edits are steps like any other
         fresh();
         {

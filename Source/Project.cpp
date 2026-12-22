@@ -79,7 +79,20 @@ Riff Project::duplicateRiff (const Riff& from, const juce::String& n) const
     Riff r = from;   // layers, takes (the audio is shared and never changed in place), mix, drums, bass, tone
     r.id = newId();
     r.name = n;
+    r.colour = -1;   // (the colour of the place it goes to, as before)
     return r;
+}
+
+bool Project::moveRiff (int from, int to)
+{
+    if (from < 0 || from >= (int) riffs.size()) return false;
+    to = juce::jlimit (0, (int) riffs.size() - 1, to);
+    if (to == from) return false;
+    for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].colour < 0) riffs[i].colour = (int) (i % 6);
+    auto r = riffs[(size_t) from];
+    riffs.erase (riffs.begin() + from);
+    riffs.insert (riffs.begin() + to, r);
+    return true;
 }
 
 void Project::normalise (Riff& r)
@@ -410,6 +423,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (only && ! only->contains (r.id)) continue;
         auto* ro = new juce::DynamicObject();
         ro->setProperty ("id", r.id); ro->setProperty ("name", r.name); ro->setProperty ("bars", r.bars); ro->setProperty ("notes", r.notes);
+        if (r.colour >= 0) ro->setProperty ("colour", r.colour);
         ro->setProperty ("bpm", bpmVar (r.bpm)); ro->setProperty ("beatsPerBar", r.beatsPerBar);
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
@@ -542,6 +556,7 @@ static void projectFromVar (Project& p, const juce::var& v)
         {
             Riff r;
             r.id = rv.getProperty ("id", newId()).toString(); r.name = rv.getProperty ("name", "Riff").toString();
+            r.colour = juce::jlimit (-1, 5, (int) rv.getProperty ("colour", -1));
             r.bars = juce::jlimit (1, 64, (int) rv.getProperty ("bars", 4));
             r.notes = rv.getProperty ("notes", "").toString();
             r.bpm = Project::clampBpm ((double) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo

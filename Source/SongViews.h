@@ -50,7 +50,7 @@ private:
 
 // Riff bank: a grid of riff tiles. Click to select, drag onto the song timeline,
 // double-click an empty slot to create a riff, right-click for more.
-class RiffGrid : public juce::Component, public juce::SettableTooltipClient
+class RiffGrid : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
 {
 public:
     // 2.4.4: how many slots show (LOOK > RIFF SLOTS SHOWN): 3 x 2, 4 x 2, 6 x 2 or 6 x 3
@@ -70,6 +70,11 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    // A riff dragged onto another slot moves there; the riffs between shift along, each keeping its colour
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
     std::function<void (const juce::String&)> onPlay;   // a riff was double-clicked
     std::function<void()> onScrolled;                   // the wheel or arrows moved it
     std::function<void()> onCreate;
@@ -81,6 +86,8 @@ private:
     int rowOffset = 0, pressed = -1;
     juce::String live;
     bool dragStarted = false;
+    int dropAt = -1;   // while a riff is dragged over the bank: the place it would move to
+    int dropTarget (juce::Point<int>) const;
 };
 
 // The riff "tape": bar/beat ruler for the selected riff with a moving playhead.
