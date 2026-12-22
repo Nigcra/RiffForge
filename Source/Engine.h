@@ -10,6 +10,7 @@
 #include "AmpRack.h"
 #include "Bass.h"
 #include "FxProcessor.h"
+#include "LaneWorkers.h"
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
 struct RiffSnap
@@ -59,6 +60,10 @@ struct Snapshot
     int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)
     std::vector<std::shared_ptr<juce::AudioPluginInstance>> plugKeep;   // the layer plugins its riffs play
     int plugBlock = 512;     // the block size they were prepared for (they're never given more)
+    // Lanes that could play at the same time (SongRenderer::ensureWorkers): a riff has plugins on two layers or
+    // more, or on its drums and its bass. plugLayers: how many layers may have plugins (the highest one + 1).
+    bool parallel = false;
+    int plugLayers = 0;
     int indexOf (const juce::String& id) const
     {
         for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].id == id) return (int) i;
@@ -91,14 +96,14 @@ struct Transport
 class SongRenderer
 {
 public:
+    SongRenderer() { scratch[0] = std::make_unique<PlugScratch>(); }
     void prepare (double sr)
     {
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
         for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
-        plugBuf.setSize (kPlugChannels, busSize);
-        plugMidi.ensureSize (256);
+        for (auto& sc : scratch) if (sc != nullptr) { sc->buf.setSize (kPlugChannels, busSize); sc->midi.ensureSize (256); }
         const juce::ScopedLock sl (fxLock);
         fxSr = sr;
         if (riffFx == nullptr)
@@ -119,6 +124,14 @@ public:
     // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
     // them is played (it allocates).
     void ensureLayerFx (int layers);
+    // Threads that play the lanes' FX and plugins at the same time (LaneWorkers.h), and a buffer for each of the
+    // first `layers` layers. Message thread, before a snapshot that can use them (Snapshot::parallel) is played: it
+    // allocates and starts the threads, once. Without it (an offline render) lanes play one after another.
+    // threads: how many (default: by the computer's cores).
+    void ensureWorkers (int layers, int threads = -1);
+    int numWorkers() const { auto* w = workers.load(); return w != nullptr ? w->numThreads() : 0; }
+    // Lanes play at the same time when this many of them have plugins (FX alone are quick enough in turn). Tests: 0.
+    int parallelFrom = 2;
     // The room the drummer plays in (set from the message thread: room.setRoom).
     DrumRoom room;
     // Adds n samples of playback into L/R and advances the transport.
@@ -143,13 +156,29 @@ public:
     // them). Null: no lock (an offline render).
     juce::CriticalSection* plugLock = nullptr;
 private:
-    // A layer's plugins on tmpL/tmpR, in blocks of at most `block`
-    void runLayerPlugins (const std::vector<RiffSnap::LayerPlug>&, float* L, float* R, int n, int block);
-    // a lane's own FX and plugins on its bus (the drums', the bass's)
-    void laneFx (FxProcessor*, const FxStrip*, const std::vector<RiffSnap::LayerPlug>*, float* L, float* R, int n, double bpm, int block);
     static constexpr int kPlugChannels = 8;   // (a plugin that wants more is left out)
-    juce::AudioBuffer<float> plugBuf;
-    juce::MidiBuffer plugMidi;
+    // What a thread needs to play plugins: [0] is the audio thread's, then one for each worker
+    struct PlugScratch { juce::AudioBuffer<float> buf; juce::MidiBuffer midi; };
+    std::array<std::unique_ptr<PlugScratch>, LaneWorkers::maxThreads + 1> scratch;
+    // The lanes' plugins are only played while plugLock can be taken: see there
+    struct PlugGate
+    {
+        explicit PlugGate (juce::CriticalSection* l) : lock (l), open (l == nullptr || l->tryEnter()) {}
+        ~PlugGate() { if (lock != nullptr && open) lock->exit(); }
+        juce::CriticalSection* const lock;
+        const bool open;
+    };
+    static bool anyPlaying (const std::vector<RiffSnap::LayerPlug>& plugs) { for (auto& p : plugs) if (p.p != nullptr && ! p.bypassed) return true; return false; }
+    // Plugins on L/R, one after another, in blocks of at most `block`
+    static void runPlugins (const std::vector<RiffSnap::LayerPlug>&, float* L, float* R, int n, int block, PlugScratch&);
+    // a lane's own FX and plugins on its bus (the drums', the bass's, RIFF FX's)
+    static void laneFx (FxProcessor*, const FxStrip*, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, double bpm, int block, PlugScratch&);
+    // Layer i's take from pos on, through its FX and its plugins, into L/R (not mixed in yet)
+    void playLane (const RiffSnap&, juce::int64 pos, int i, FxProcessor* fx, bool plugs, float* L, float* R, int n, int block, PlugScratch&);
+    std::unique_ptr<LaneWorkers> workersOwned;
+    std::atomic<LaneWorkers*> workers { nullptr };
+    std::array<std::atomic<float*>, kMaxLayers> laneBuf {};   // a layer's own L, then R (busSize each), while lanes play at the same time
+    std::vector<std::unique_ptr<float[]>> laneBufOwned;
     void addHit (const Snapshot&, int lane, float vel, float barPos, int offset);
     void renderBlock (const Snapshot&, Transport&, float* L, float* R, int n, int muteTrack, bool clicks);
     struct NoteOff { juce::int64 at = 0; int note = 0, channel = 1; };

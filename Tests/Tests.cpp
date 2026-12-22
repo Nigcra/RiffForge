@@ -151,6 +151,41 @@ static std::vector<TestNote> testPowerChords()
     return { {0,pc(40)}, {4,pc(43)}, {8,pc(45)}, {12,pc(48)}, {16,pc(50)}, {20,pc(47)}, {24,pc(42)}, {28,pc(40)} };
 }
 
+// A plugin for the lanes' tests: a gain that remembers a little of what it played (so each lane's own one matters),
+// and can take its time like a real one
+struct TestLanePlugin : juce::AudioPluginInstance
+{
+    TestLanePlugin (float g, int waitMs)
+        : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())), gain (g), wait (waitMs) {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        if (wait > 0) juce::Thread::sleep (wait);
+        for (int c = 0; c < juce::jmin (2, b.getNumChannels()); ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, last[c] = last[c] * 0.5f + b.getSample (c, i) * gain);
+        ++blocks;
+    }
+    using juce::AudioPluginInstance::processBlock;
+    const juce::String getName() const override { return "Test"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Test"; }
+    float gain, last[2] {};
+    int wait;
+    std::atomic<int> blocks { 0 };
+};
+
 int main (int argc, char** argv)
 {
     // --ai-ref <model folder> <taps.json> <out.json>: runs the AI Drummer's model on [[step, offset], ...]
@@ -702,6 +737,81 @@ int main (int argc, char** argv)
         Project q; loadProjectFile (q, f, err);
         CHECK (std::abs (q.riffs[0].drums.variation - 0.7f) < 1e-4f && q.riffs[0].drums.part == "Chorus", "variation and part: saved with the song");
         f.deleteFile();
+    }
+
+    // ---- lanes at the same time (LaneWorkers.h): every job runs once, and they don't wait for each other
+    {
+        LaneWorkers pool (3);
+        std::array<std::atomic<int>, 16> ran {};
+        std::atomic<int> wrongThread { 0 };
+        bool once = true;
+        for (int round = 0; round < 3000 && once; ++round)
+        {
+            const int n = 1 + round % 16;
+            for (auto& r : ran) r = 0;
+            auto job = [&] (int index, int thread) { ++ran[(size_t) index]; if (thread < 0 || thread > 3) ++wrongThread; };
+            pool.run (n, job);
+            for (int i = 0; i < 16; ++i) once = once && ran[(size_t) i] == (i < n ? 1 : 0);
+        }
+        CHECK (once && wrongThread == 0 && pool.numThreads() == 3, "lane workers: in 3000 batches every job ran, and ran once");
+        auto slow = [] (int, int) { juce::Thread::sleep (20); };
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        pool.run (4, slow);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        CHECK (ms < 60.0, "lane workers: four jobs of 20 ms each are done in " + juce::String (juce::roundToInt (ms)) + " ms (one after another: 80)");
+    }
+
+    // ---- layers with plugins play at the same time, and sound exactly as they do one after another
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        juce::Random rnd (7);
+        for (int i = 0; i < 4; ++i)
+        {
+            auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, rnd.nextFloat() * 0.4f - 0.2f);
+            p.takes["lane" + juce::String (i)] = Take { audio, sr, {} };
+            r.takes[(size_t) i] = "lane" + juce::String (i);
+            r.mix[(size_t) i].pan = (float) i * 0.2f - 0.3f;
+            r.mix[(size_t) i].plugins = { { "<PLUGIN/>", "Test", {}, false, "p" + juce::String (i) } };
+        }
+        r.mix[1].fx.drive.on = true;                 // (a layer with FX and a plugin)
+        r.mix[4].fx.delay.on = true;                 // (and FX on a layer without a take: nothing to play)
+        r.drums.enabled = false;
+        std::vector<std::shared_ptr<TestLanePlugin>> made;
+        // plays the riff for 40 blocks with new plugins: threads 0 = one after another, as an offline render does
+        auto play = [&] (int threads, int waitMs, double& ms, int& workers)
+        {
+            LayerPluginMap map;
+            made.clear();
+            for (int i = 0; i < 4; ++i) { made.push_back (std::make_shared<TestLanePlugin> (0.5f + 0.1f * (float) i, waitMs)); map["p" + juce::String (i)] = made.back(); }
+            const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, &map, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+            if (threads > 0) ren.ensureWorkers (juce::jmax (s->fxLayers, s->plugLayers), threads);
+            workers = ren.numWorkers();
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            juce::AudioBuffer<float> out (2, 512 * 40);
+            out.clear();
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int b = 0; b < 40; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+            ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            if (! s->parallel || s->plugLayers != 4) out.clear();   // (the snapshot must say that lanes can play at once)
+            return out;
+        };
+        double ms = 0; int workers = 0;
+        const auto inTurn = play (0, 0, ms, workers);
+        CHECK (workers == 0 && inTurn.getMagnitude (0, 512 * 40) > 0.05f && made[3]->blocks == 40, "lanes: without threads the layers play one after another, through their plugins");
+        const auto atOnce = play (3, 0, ms, workers);
+        bool same = true;
+        for (int c = 0; c < 2 && same; ++c) for (int k = 0; k < 512 * 40 && same; ++k) same = inTurn.getSample (c, k) == atOnce.getSample (c, k);
+        CHECK (workers == 3 && same && made[0]->blocks == 40 && made[3]->blocks == 40, "lanes: at the same time they sound exactly the same, sample for sample");
+        double slowInTurn = 0, slowAtOnce = 0;
+        play (0, 2, slowInTurn, workers);
+        play (3, 2, slowAtOnce, workers);
+        CHECK (slowAtOnce < slowInTurn * 0.6, "lanes: four layers with plugins that take their time: " + juce::String (juce::roundToInt (slowAtOnce)) + " ms at the same time, "
+                                             + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
     // ---- RIFF FX's own plugins: saved with the song, and counted among the riff's plugin lists
