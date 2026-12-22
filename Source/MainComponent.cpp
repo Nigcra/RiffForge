@@ -1869,6 +1869,7 @@ void MainComponent::chooseDrumPlugin()
 {
     auto instruments = std::make_shared<juce::Array<juce::PluginDescription>>();
     for (auto& d : engine.knownPlugins.getTypes()) if (d.isInstrument) instruments->add (d);
+    *instruments = PluginScan::forMenus (*instruments);   // (64-bit plugins preferred)
     if (instruments->isEmpty())
     {
         juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)

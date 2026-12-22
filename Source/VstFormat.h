@@ -20,4 +20,8 @@ namespace VstFormat
     // What a DLL is, read from the file without loading it.
     struct DllInfo { bool isPlugin = false, is64Bit = false; };
     DllInfo inspectDll (const juce::File&);
+
+    // Is this a 32-bit Legacy VST plugin (one that runs in RiffForge-vsthost32.exe)? Read from its file, and
+    // remembered until the file changes, so menus can ask about every plugin each time they open.
+    bool is32Bit (const juce::PluginDescription&);
 }

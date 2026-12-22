@@ -200,8 +200,37 @@ std::unique_ptr<juce::KnownPluginList::CustomScanner> makeOutOfProcessScanner (c
     return std::make_unique<OutOfProcess> (executable);
 }
 
-juce::Array<juce::PluginDescription> withMenuNames (const juce::Array<juce::PluginDescription>& plugins)
+// which of them are 32-bit Legacy VST plugins
+static std::vector<bool> bits32 (const juce::Array<juce::PluginDescription>& plugins, const Is32Bit& is32Bit)
 {
+    std::vector<bool> out;
+    for (auto& d : plugins) out.push_back (is32Bit ? is32Bit (d) : VstFormat::is32Bit (d));
+    return out;
+}
+
+juce::Array<juce::PluginDescription> forMenus (const juce::Array<juce::PluginDescription>& plugins, Is32Bit is32Bit)
+{
+    const auto is32 = bits32 (plugins, is32Bit);
+    juce::Array<juce::PluginDescription> out;
+    for (int i = 0; i < plugins.size(); ++i)
+    {
+        const auto& d = plugins.getReference (i);
+        bool has64BitCopy = false;
+        if (is32[(size_t) i])
+            for (int j = 0; j < plugins.size() && ! has64BitCopy; ++j)
+            {
+                const auto& o = plugins.getReference (j);
+                has64BitCopy = ! is32[(size_t) j] && o.pluginFormatName == d.pluginFormatName && o.name == d.name
+                               && o.manufacturerName == d.manufacturerName && o.uniqueId == d.uniqueId;
+            }
+        if (! has64BitCopy) out.add (d);
+    }
+    return out;
+}
+
+juce::Array<juce::PluginDescription> withMenuNames (const juce::Array<juce::PluginDescription>& plugins, Is32Bit is32Bit)
+{
+    const auto is32 = bits32 (plugins, is32Bit);
     const auto formatName = [] (const juce::PluginDescription& d) { return d.pluginFormatName == "VST" ? juce::String ("Legacy VST") : d.pluginFormatName; };
     // Where it is: its folder, or the whole path when another copy is in the same folder ({} for Audio Units)
     const auto place = [] (const juce::PluginDescription& d, bool wholePath)
@@ -220,11 +249,13 @@ juce::Array<juce::PluginDescription> withMenuNames (const juce::Array<juce::Plug
             const auto& o = plugins.getReference (j);
             if (j == i || o.name != d.name || o.manufacturerName != d.manufacturerName) continue;
             if (o.pluginFormatName != d.pluginFormatName) { otherFormat = true; continue; }
+            if (is32[(size_t) j] != is32[(size_t) i]) continue;   // (its 32-bit or 64-bit copy: "32-bit" tells them apart)
             sameFormat = true;
             if (place (o, false) == place (d, false)) sameFolder = true;
         }
         juce::StringArray tell;
         if (otherFormat) tell.add (formatName (d));
+        if (is32[(size_t) i]) tell.add ("32-bit");
         if (const auto p = place (d, sameFolder); sameFormat && p.isNotEmpty()) tell.add (p);
         if (! tell.isEmpty()) out.getReference (i).name = d.name + " (" + tell.joinIntoString (", ") + ")";
     }

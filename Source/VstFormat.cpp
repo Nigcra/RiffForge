@@ -11,6 +11,7 @@ void addFormats (juce::AudioPluginFormatManager& m) { m.addDefaultFormats(); }
 bool isAvailable() { return false; }
 void setHelperFolder (const juce::File&) {}
 DllInfo inspectDll (const juce::File&) { return {}; }
+bool is32Bit (const juce::PluginDescription&) { return false; }
 }
 #else
 
@@ -89,6 +90,21 @@ DllInfo inspectDll (const juce::File& file)
         info.isPlugin = std::strcmp (name, "VSTPluginMain") == 0 || std::strcmp (name, "main") == 0;
     }
     return info;
+}
+
+bool is32Bit (const juce::PluginDescription& d)
+{
+    if (d.pluginFormatName != "VST" || ! juce::File::isAbsolutePath (d.fileOrIdentifier)) return false;
+    static juce::CriticalSection lock;
+    static std::map<juce::String, std::pair<juce::int64, bool>> known;   // by file: when it was last changed, and the answer
+    const juce::File f (d.fileOrIdentifier);
+    const auto changed = f.getLastModificationTime().toMilliseconds();
+    const juce::ScopedLock sl (lock);
+    if (const auto it = known.find (d.fileOrIdentifier); it != known.end() && it->second.first == changed) return it->second.second;
+    const auto dll = inspectDll (f);
+    const bool answer = dll.isPlugin && ! dll.is64Bit;
+    known[d.fileOrIdentifier] = { changed, answer };
+    return answer;
 }
 
 // ------------------------------------------------------------------ one helper process
@@ -331,7 +347,8 @@ public:
         const auto exe = helper (dll.is64Bit);
         if (! exe.existsAsFile())
         {
-            error = dll.is64Bit ? "Legacy VST plugins need " + exe.getFileName() + " next to RiffForge" : d.name + " is a 32-bit plugin, which RiffForge can't load";
+            error = dll.is64Bit ? "Legacy VST plugins need " + exe.getFileName() + " next to RiffForge"
+                                : d.name + " is a 32-bit plugin: it needs " + exe.getFileName() + " next to RiffForge";
             return {};
         }
         auto client = std::make_unique<Client>();
@@ -599,11 +616,17 @@ public:
     {
         return juce::File::createFileWithoutCheckingPath (d.fileOrIdentifier).getLastModificationTime() != d.lastFileModTime;
     }
+    // (A plugin whose helper program is missing counts too, so that loading it says what's missing: JUCE would
+    // only say "No compatible plug-in format exists for this plug-in". Scanning asks canRun.)
     bool fileMightContainThisPluginType (const juce::String& f) override
     {
-        if (! f.endsWithIgnoreCase (".dll") || ! juce::File::isAbsolutePath (f)) return false;
-        const auto dll = inspectDll (juce::File (f));
-        return dll.isPlugin && helper (dll.is64Bit).existsAsFile();
+        return f.endsWithIgnoreCase (".dll") && juce::File::isAbsolutePath (f) && inspectDll (juce::File (f)).isPlugin;
+    }
+    // ...and its helper program, the 64-bit or the 32-bit one, is next to RiffForge
+    bool canRun (const juce::String& f)
+    {
+        if (! fileMightContainThisPluginType (f)) return false;
+        return helper (inspectDll (juce::File (f)).is64Bit).existsAsFile();
     }
 
     juce::FileSearchPath getDefaultLocationsToSearch() override
@@ -635,13 +658,13 @@ public:
         juce::StringArray found;
         for (int i = 0; i < paths.getNumPaths(); ++i)
             for (const auto& f : juce::RangedDirectoryIterator (paths[i], recursive, "*.dll", juce::File::findFiles))
-                if (fileMightContainThisPluginType (f.getFile().getFullPathName())) found.addIfNotAlreadyThere (f.getFile().getFullPathName());
+                if (canRun (f.getFile().getFullPathName())) found.addIfNotAlreadyThere (f.getFile().getFullPathName());
         return found;
     }
 
     void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& results, const juce::String& file) override
     {
-        if (! fileMightContainThisPluginType (file)) return;
+        if (! canRun (file)) return;
         juce::ChildProcess scan;
         const auto exe = helper (inspectDll (juce::File (file)).is64Bit).getFullPathName();
         if (! scan.start (juce::StringArray { exe, "--scan", file }, juce::ChildProcess::wantStdOut)) return;

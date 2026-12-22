@@ -32,7 +32,16 @@ namespace PluginScan
     // apart in brackets: its format ("Legacy VST" for VST2), and for copies of one plugin in different
     // places, the folder it's in ("Guitar Rig 5 (C:\Program Files\VstPlugins)"). Only the names change,
     // in the same order, so getIndexChosenByMenu still takes the original list.
-    juce::Array<juce::PluginDescription> withMenuNames (const juce::Array<juce::PluginDescription>&);
+    // A 32-bit Legacy VST plugin says so ("Guitar Rig 5 (32-bit)"), which also tells it from its 64-bit copy.
+    // is32Bit: VstFormat::is32Bit unless the tests give their own.
+    using Is32Bit = std::function<bool (const juce::PluginDescription&)>;
+    juce::Array<juce::PluginDescription> withMenuNames (const juce::Array<juce::PluginDescription>&, Is32Bit is32Bit = {});
+
+    // The plugins a menu offers: 64-bit plugins are preferred. The 32-bit copy of a plugin that's also there in
+    // 64 bits (the same name, maker, format and id) is left out, so nobody picks it by mistake: it would run
+    // in the 32-bit helper program for no reason. A plugin that only exists in 32 bits stays. Use this list
+    // for the menu and for getIndexChosenByMenu alike.
+    juce::Array<juce::PluginDescription> forMenus (const juce::Array<juce::PluginDescription>&, Is32Bit is32Bit = {});
 
     // Test hook: a format name that makes the scanner process crash, to check recovery.
     inline const char* crashForTesting = "__riffforge_crash__";

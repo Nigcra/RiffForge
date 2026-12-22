@@ -1252,6 +1252,7 @@ void PluginPanel::showAddMenu()
 {
     menuPlugins.clear();
     for (auto& d : st.engine.knownPlugins.getTypes()) if (! d.isInstrument) menuPlugins.add (d);
+    menuPlugins = PluginScan::forMenus (menuPlugins);   // (64-bit plugins preferred: not the 32-bit copy of one that's there in 64 bits)
     if (menuPlugins.isEmpty()) { showScanner(); st.say ("Scan for plugins first"); return; }
     juce::PopupMenu m;
     juce::KnownPluginList::addToMenu (m, PluginScan::withMenuNames (menuPlugins), juce::KnownPluginList::sortByManufacturer);

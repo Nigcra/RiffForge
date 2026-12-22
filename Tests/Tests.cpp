@@ -176,6 +176,19 @@ static void testPluginMenuNames()
            "plugin menu: two in the same folder show their files");
     CHECK (named[5].name == "Comp" && named[6].name == "Delay", "plugin menu: other plugins keep their names (another maker's isn't a copy)");
     CHECK (named[1].fileOrIdentifier == list[1].fileOrIdentifier && named[1].isDuplicateOf (list[1]), "plugin menu: the chosen entry is still the same plugin");
+
+    // 32-bit Legacy VST plugins say so, and a menu prefers 64 bits: it leaves out the 32-bit copy of a plugin that's there in 64 bits too
+    const juce::File x86 ("C:\\Program Files (x86)\\VstPlugins");
+    auto rig64 = plugin ("Rig", "NI", "VST", a.getChildFile ("Rig.dll").getFullPathName()), rig32 = plugin ("Rig", "NI", "VST", x86.getChildFile ("Rig.dll").getFullPathName());
+    auto old32 = plugin ("Old", "A", "VST", x86.getChildFile ("Old.dll").getFullPathName()), other32 = plugin ("Rig", "NI", "VST", x86.getChildFile ("Rig 4.dll").getFullPathName());
+    rig64.uniqueId = rig32.uniqueId = 7; old32.uniqueId = 8; other32.uniqueId = 9;   // ("Rig 4" calls itself Rig too, but is another plugin)
+    const auto in32 = [&x86] (const juce::PluginDescription& d) { return d.fileOrIdentifier.startsWith (x86.getFullPathName()); };
+    const auto bits = PluginScan::withMenuNames ({ rig32, rig64, old32 }, in32);
+    CHECK (bits[0].name == "Rig (32-bit)" && bits[1].name == "Rig" && bits[2].name == "Old (32-bit)", "plugin menu: 32-bit plugins say so, which tells a plugin from its 64-bit copy (" + bits[0].name + ")");
+    const auto offered = PluginScan::forMenus ({ rig32, rig64, old32, other32 }, in32);
+    CHECK (offered.size() == 3 && offered[0].fileOrIdentifier == rig64.fileOrIdentifier && offered[1].name == "Old" && offered[2].uniqueId == 9,
+           "plugin menu: 64 bits preferred, the 32-bit copy is left out; plugins that only exist in 32 bits stay (" + juce::String (offered.size()) + ")");
+    CHECK (PluginScan::forMenus ({ rig32, old32 }, in32).size() == 2 && PluginScan::forMenus (list).size() == list.size(), "plugin menu: without a 64-bit copy nothing is left out");
 }
 
 #ifdef RF_TEST_VST2
@@ -199,6 +212,16 @@ static void testVst2()
     {
         const auto& desc = *found[0];
         juce::String err;
+        {   // without its helper program a plugin is still recognised, isn't scanned, and loading it says what's missing
+            VstFormat::setHelperFolder (juce::File (RF_VSTHOST).getParentDirectory().getChildFile ("no helper here"));
+            juce::String why;
+            auto none = fm.createPluginInstance (desc, 48000, 512, why);
+            juce::OwnedArray<juce::PluginDescription> nothing;
+            vst2->findAllTypesForFile (nothing, RF_TEST_VST2);
+            CHECK (none == nullptr && why.contains ("RiffForge-vsthost") && nothing.isEmpty(), "VST2: without the helper program, loading says what's missing (" + why + ")");
+            VstFormat::setHelperFolder (juce::File (RF_VSTHOST).getParentDirectory());
+            CHECK (VstFormat::is32Bit (desc) == (sizeof (void*) == 4), "VST2: knows a 32-bit plugin from a 64-bit one");
+        }
         auto fill = [] (juce::AudioBuffer<float>& b) { for (int c = 0; c < b.getNumChannels(); ++c) juce::FloatVectorOperations::fill (b.getWritePointer (c), 0.8f, b.getNumSamples()); };
         auto near = [] (float a, float b) { return std::abs (a - b) < 1.0e-4f; };
         juce::MidiBuffer midi;
