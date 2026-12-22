@@ -3414,6 +3414,43 @@ int main (int argc, char** argv)
         }
         // every path through the amp has the same latency, so recordings line up whatever the tone
         {
+            {   // beta 4: the Metal gate. A high-gain amp with a chug, then the guitar stops (only faint hiss left):
+                // with the gate the hiss is gone soon after (hold 12 ms, release 18 ms); without it the amp keeps it going. The chug isn't cut.
+                auto chug = [] (const juce::String& gateType, double& during, double& after)
+                {
+                    AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                    RackSettings s; s.amp.on = true; s.amp.gain = 9; s.cab.on = true;
+                    s.gate.on = gateType.isNotEmpty(); s.gate.type = gateType.isEmpty() ? "classic" : gateType; s.gate.threshold = -50;
+                    r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                    juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; juce::Random rng (7);
+                    double sumD = 0, sumA = 0; int nD = 0, nA = 0;
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
+                    {
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i;
+                            const float hiss = (rng.nextFloat() * 2 - 1) * 0.0006f;   // about -67 dB
+                            const float note = t < 48000 ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 82.4 * (double) t / 48000) : 0.0f;
+                            b.setSample (0, i, note + hiss);
+                        }
+                        b.copyFrom (1, 0, b, 0, 0, 256);
+                        r.processBlock (b, midi);
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i; const double v = b.getSample (0, i);
+                            if (t > 24000 && t < 48000) { sumD += v * v; ++nD; }
+                            if (t > 48000 + 9600) { sumA += v * v; ++nA; }   // from 200 ms after the guitar stops
+                        }
+                    }
+                    during = std::sqrt (sumD / juce::jmax (1, nD)); after = std::sqrt (sumA / juce::jmax (1, nA));
+                };
+                double dOff, aOff, dMetal, aMetal;
+                chug ({}, dOff, aOff); chug ("metal", dMetal, aMetal);
+                const auto db = [] (double v) { return juce::String (juce::Decibels::gainToDecibels (v, -200.0), 1) + " dB"; };
+                CHECK (std::abs (dMetal / dOff - 1.0) < 0.02 && aOff > 1.0e-4 && aMetal < aOff * 0.01,
+                       "Metal gate: the chug comes through untouched (" + db (dOff) + " / " + db (dMetal) + "); the amp's hiss after it stops is gone ("
+                       + db (aOff) + " -> " + db (aMetal) + ")");
+            }
             auto impulseDelay = [&] (const RackSettings& s)
             {
                 AmpRackProcessor r; r.prepareToPlay (44100, 128);
@@ -3562,7 +3599,7 @@ int main (int argc, char** argv)
                     r.setSettings (rs); r.useTones ({ rs }); r.waitForTones (30000);
                     juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
                     std::vector<float> out;
-                    for (int blk = 0; blk < 120; ++blk)
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
                     {
                         sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
                         b.copyFrom (1, 0, b, 0, 0, 256);
@@ -4174,7 +4211,7 @@ int main (int argc, char** argv)
             rack.setSettings (s);
             juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
             double sum = 0; int cnt = 0; peak = 0; bool finite = true;
-            static juce::int64 t = 0;
+            juce::int64 t = 0;   // (each run starts on a pluck, so adding a type doesn't shift the others)
             for (int k = 0; k < blocks; ++k)
             {
                 for (int i = 0; i < 256; ++i, ++t)

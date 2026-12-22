@@ -62,7 +62,9 @@ const std::vector<Type>& gateTypes()
         { "classic",  "Classic", "RiffForge's gate: opens fast, closes smoothly" },
         { "soft",     "Soft",    "Fades out gently as you stop, darkening as it goes (Airwindows SoftGate)" },
         { "tight",    "Tight",   "Snaps shut between notes: for fast, chuggy metal (Airwindows DigitalBlack)" },
-        { "tone",     "Tone",    "Lets the highs fade before the lows, like a real amp dying away (Airwindows Gatelope)" } };
+        { "tone",     "Tone",    "Lets the highs fade before the lows, like a real amp dying away (Airwindows Gatelope)" },
+        { "metal",    "Metal",   "For tight, high-gain metal: listens to your clean guitar, snaps shut between chugs and stops, "
+                                 "and cleans up after the amp too (a keyed gate)" } };
     return t;
 }
 const std::vector<Type>& chorusTypes()
