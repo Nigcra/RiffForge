@@ -500,6 +500,10 @@ int main (int argc, char** argv)
     CHECK (peakOf (drums) > 0.1f, "drum stem has audio (" + juce::String (peakOf (drums), 3) + ")");
     CHECK (std::abs (peakOf (t1) - 0.3f * 0.8f) < 0.02f, "track 1 stem at its volume (" + juce::String (peakOf (t1), 3) + ")");
     CHECK (peakOf (t2) == 0.0f, "empty track stem is silent");
+    // beta 4: the device clock check only counts a clear match with another standard rate
+    CHECK (AudioEngine::nearestStandardRate (44090.0) == 44100.0 && AudioEngine::nearestStandardRate (48000.0) == 48000.0
+           && AudioEngine::nearestStandardRate (46000.0) == 0.0 && AudioEngine::nearestStandardRate (30000.0) == 0.0,
+           "device clock: a measured speed is matched to 44100/48000/... only when it's within 1.5%");
 
     {
         const RackSettings d;

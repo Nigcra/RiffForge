@@ -45,6 +45,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void openFile (const juce::File&);
+    void openFileNow (const juce::File&);   // (openFile, after its "opening a big song" note is up)
     void openFileAsking (const juce::File&);    // asks first when there are unsaved changes
     // Songs and RiffWorks songs dropped on the window open (after asking about unsaved changes).
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
@@ -328,6 +329,13 @@ private:
         std::function<void()> fn;
         void changeListenerCallback (juce::ChangeBroadcaster*) override { if (fn) fn(); }
     } kitWatcher;
+    // beta 4: the audio device going away under the app (Windows' Spatial sound, a driver reset, a cable):
+    // say so and open it again instead of leaving the song silent or crashing
+    KitWatcher deviceWatcher;
+    juce::String lastDeviceName;
+    bool reopeningDevice = false;
+    void deviceLost (const juce::String& why);
+    BusyNote busyNote;   // beta 4: opening a big song
     std::map<juce::String, KitLibrary::State> kitStates;
     void installUpdate (const juce::File& script, const juce::String& version);
     // Launch-time update check: its result is shown on the start window's update button
