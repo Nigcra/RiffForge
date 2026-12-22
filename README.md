@@ -84,7 +84,7 @@ Click **RECENTS** (between NEW and OPEN) any time for the **Recent Projects** wi
 <img src="docs/screenshots/recents-window.png" width="420" alt="Recent Projects window">
 
 ## Community
-Come hang out on the **[RiffForge Discord](https://discord.gg/MGCbetZPn8)**. Share your riffs and songs, get help with setup, report bugs and suggest features. You can also get there from inside the app: **SETTINGS → Community → JOIN THE DISCORD**.
+Come hang out on the **[RiffForge Discord](https://discord.gg/MGCbetZPn8)**. Share your riffs and songs, get help with setup, report bugs and suggest features. You can also get there from inside the app: the round Discord key beside the RiffForge logo, or **SETTINGS → Community → JOIN THE DISCORD**.
 
 ## Download
 Grab the latest build for your system from the **[Releases](../../releases)** page. On Linux, the **AppImage** is the easiest option: download it, make it executable (`chmod +x RiffForge-*.AppImage`, or right-click → Properties → *Allow executing*), and double-click it. The builds are unsigned, so on macOS right-click the app and choose **Open** the first time. On Windows, click **More info → Run anyway** if SmartScreen warns you.
@@ -163,7 +163,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **SONG (top)**
 - The transport buttons are back to start, stop, play/pause, and next block. While the song plays, the play button is a pause button: press it again (or Space) and the song carries on from where it paused. **STOP** goes back to the start.
-- The file keys are NEW, RECENTS (your recent songs, see [Recent projects](#recent-projects)), OPEN, SAVE, SAVE AS... and MIX DOWN (export).
+- The file keys are NEW, RECENTS (your recent songs, see [Recent projects](#recent-projects)), OPEN, SAVE, SAVE AS... and MIX DOWN (export), each with its icon. At the right end of the row, the round **?** key opens the user guide. The round Discord key beside the RiffForge logo opens the [RiffForge Discord](https://discord.gg/MGCbetZPn8).
 - The **song timeline** shows your arrangement as a row of riff blocks on a time ruler:
   - **Drag a riff tile** from the riff bank onto the timeline to add it.
   - Drag blocks to reorder them.
