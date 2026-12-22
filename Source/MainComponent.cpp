@@ -138,6 +138,35 @@ static juce::String glowKey() { return Theme::soft() ? "glowOnBloom" : "glowOn";
 
 // 2.4.4: the user guide, from HELP / SUPPORT
 static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/RiffForge/#help";
+// the RiffForge Discord, from the ? key's menu (the same invite as SETTINGS > Community)
+static constexpr const char* kDiscord = "https://discord.gg/MGCbetZPn8";
+
+// The ? key (HELP / SUPPORT) opens a menu: the user guide, or the Discord. Each item shows its icon in the menu's text colour.
+static void showHelpMenu (juce::Component& key)
+{
+    const auto c = key.getLookAndFeel().findColour (juce::PopupMenu::textColourId);
+    auto icon = [c] (const char* name)
+    {
+        const auto& k = Skin::keyIcon (name);
+        auto d = std::make_unique<juce::DrawablePath>();
+        d->setPath (k.path);
+        if (k.filled) d->setFill (c);
+        else
+        {
+            d->setFill (juce::Colours::transparentBlack);
+            d->setStrokeFill (c);
+            d->setStrokeType (juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        return d;
+    };
+    juce::PopupMenu m;
+    juce::PopupMenu::Item guide (Theme::label ("User guide")), discord (Theme::label ("RiffForge Discord"));
+    guide.setImage (icon ("guide")).setAction ([] { juce::URL (kUserGuide).launchInDefaultBrowser(); });
+    discord.setImage (icon ("discord")).setAction ([] { juce::URL (kDiscord).launchInDefaultBrowser(); });
+    m.addItem (std::move (guide));
+    m.addItem (std::move (discord));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&key));
+}
 
 // 2.4.4: SETTINGS is a cog at the end of the tabs (it's still the tab called SETTINGS, for showTab)
 class CogTabButton : public juce::TextButton
@@ -377,10 +406,27 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
-    bHelp.onClick = [] { juce::URL (kUserGuide).launchInDefaultBrowser(); };
-    bHelp.setTooltip ("Open the RiffForge user guide in your web browser");
+    bHelp.onClick = [this] { showHelpMenu (bHelp); };
+    bHelp.setTooltip ("Help and community: the RiffForge user guide or the RiffForge Discord, in your web browser");
     bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
     bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
+    {
+        // The file keys carry icons, in three bars: NEW | RECENTS | OPEN, SAVE | SAVE AS..., and MIX DOWN in the
+        // accent colour. HELP / SUPPORT is a ? key with a menu arrow at the end of the row.
+        const std::pair<juce::TextButton*, const char*> icons[] { { &bNew, "new" }, { &bRecents, "recents" }, { &bOpen, "open" }, { &bSave, "save" },
+                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bHelp, "help" } };
+        for (auto& [b, icon] : icons) b->getProperties().set ("icon", icon);
+        for (auto* b : { &bNew, &bRecents, &bOpen, &bSave, &bSaveAs }) b->getProperties().set ("joined", true);
+        bNew.setConnectedEdges (juce::Button::ConnectedOnRight);
+        bRecents.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+        bOpen.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        bSave.setConnectedEdges (juce::Button::ConnectedOnRight);
+        bSaveAs.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        bMix.getProperties().set ("hot", true);
+        bHelp.getProperties().set ("iconOnly", true);
+        bHelp.getProperties().set ("menuArrow", true);
+        bHelp.getProperties().set ("iconSize", 19);   // (the ? only fills the middle of its grid)
+    }
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
@@ -903,11 +949,41 @@ void MainComponent::resized()
         fileBox = a.removeFromTop (30);
         auto fb = fileBox.reduced (6, 4);
         {
-            // their widths, scaled down together when the window is narrow
-            const std::array<std::pair<juce::TextButton*, int>, 7> row { { { &bNew, 56 }, { &bRecents, 80 }, { &bOpen, 60 }, { &bSave, 56 }, { &bSaveAs, 84 }, { &bMix, 84 }, { &bHelp, 120 } } };
-            const int gap = 6, wanted = 56 + 80 + 60 + 56 + 84 + 84 + 120 + gap * 6;
-            const float k = juce::jmin (1.0f, (float) fb.getWidth() / (float) wanted);
-            for (auto& [b, w] : row) { b->setBounds (fb.removeFromLeft (juce::roundToInt (w * k))); fb.removeFromLeft (juce::roundToInt (gap * k)); }
+            // The keys in three bars (a key overlaps the one before it by 1 px, so their edges are one line), then
+            // HELP / SUPPORT: the ? key with its menu arrow (user guide, Discord), the same gap after MIX DOWN.
+            // Each key is as wide as its icon and words at full size (13), and never wider: in a wide window the room
+            // left over stays after the ? key. When the row is short of room, the words are first drawn narrower, then
+            // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
+            // only then are the keys squeezed.
+            struct Key { juce::TextButton* b; bool joinsNext; };
+            const std::array<Key, 6> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false } } };
+            const int gap = 8, helpW = fb.getHeight() + 18;
+            const int room = fb.getWidth() - gap - helpW;          // for the keys and the gaps between them
+            const int gaps = gap * 2 - 3;                          // two gaps between the bars, less the joins' overlaps
+            auto keysWidth = [&] (float size, float narrow)
+            {
+                int w = 0;
+                for (auto& key : row) w += RFLook::iconKeyWidth (*key.b, size, narrow);
+                return w;
+            };
+            float size = 13.0f, narrow = 1.0f;
+            for (;; size -= 0.1f)
+            {
+                // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
+                const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
+                narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
+                if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+            }
+            narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
+            const float k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+            for (auto& key : row)
+            {
+                key.b->getProperties().set ("fontSize", size);
+                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) RFLook::iconKeyWidth (*key.b, size, narrow) * k)));
+                if (key.joinsNext) fb.setLeft (fb.getX() - 1);
+                else fb.removeFromLeft (gap);
+            }
+            bHelp.setBounds (fb.removeFromLeft (helpW));
         }
         a.removeFromTop (8);
         timelineBox = a;

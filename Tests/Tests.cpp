@@ -5692,6 +5692,20 @@ int main (int argc, char** argv)
         CHECK (Theme::soft() && Theme::modern() && Theme::isLight && ! Theme::animated(), "bloom theme: a flat, light, still theme");
         Theme::apply (before);
     }
+    {   // the file keys' icons: each one parses whole and fills most of its 24-unit grid without leaving it
+        for (auto* name : { "new", "recents", "open", "save", "saveAs", "mixDown", "help", "guide", "discord" })
+        {
+            const auto r = Skin::keyIcon (name).path.getBounds();
+            CHECK (r.getX() >= -0.5f && r.getY() >= -0.5f && r.getRight() <= 24.5f && r.getBottom() <= 24.5f && r.getWidth() >= 6.0f && r.getHeight() >= 10.0f,
+                   "file keys: the " << name << " icon fits its grid (" << r.toString() << ")");
+        }
+        // the Discord mark is 24 wide and about 18 tall (a little more with its curves' control points);
+        // read wrongly (".0741.0741" as one number) its shape falls apart
+        const auto d = Skin::keyIcon ("discord").path.getBounds();
+        CHECK (Skin::keyIcon ("discord").filled && d.getWidth() > 23.5f && d.getWidth() < 25.0f && d.getHeight() > 17.5f && d.getHeight() < 19.0f,
+               "file keys: the Discord mark is whole and filled (" << d.toString() << ")");
+        CHECK (! Skin::keyIcon ("save").filled && Skin::keyIcon ("nope").path.isEmpty(), "file keys: the others are lines, and an unknown name draws nothing");
+    }
     {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
         juce::Image board (juce::Image::ARGB, 1024, 1024, true);
         {
