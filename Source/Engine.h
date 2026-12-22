@@ -11,6 +11,7 @@
 #include "Bass.h"
 #include "FxProcessor.h"
 #include "LaneWorkers.h"
+#include <deque>
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
 struct RiffSnap
@@ -352,6 +353,12 @@ public:
     void storeLayerPluginStates();                          // their settings into the song, as they are now
     PluginSlotState layerPluginState (const PluginSlotState&);   // one of them, with its settings as they are now
     std::function<void()> onLayerPluginsChanged;            // one finished loading, or couldn't
+    // A plugin is made on the message thread, which holds the window up while it loads. So they load one at a
+    // time, with a moment between them for the window to say how far it is: onLayerPluginLoad is called before
+    // each one loads, and once more when the last one has (total is 0 then).
+    struct LayerPluginLoad { int done = 0, total = 0; juce::String name; };   // name: the one about to load
+    LayerPluginLoad layerPluginLoad() const { return { layerPlugsDone, layerPlugsTotal, layerPlugNow }; }
+    std::function<void()> onLayerPluginLoad;
     std::function<void (juce::AudioPluginInstance*)> onLayerPluginGone;   // about to be let go: close its editor
     // Undo's copy of a plugin that left a layer (History::parked), so it comes back as it was
     std::function<const PluginSlotState* (const juce::String& uid)> parkedPlugin;
@@ -433,6 +440,12 @@ private:
     juce::CriticalSection layerPlugMapLock;            // changes to layerPlugs
     juce::CriticalSection layerPlugLock;               // playing them: the audio thread only try-locks it; a mixdown holds it
     std::set<juce::String> layerPlugsLoading;
+    struct LayerPlugJob { juce::String uid, name, state; juce::PluginDescription desc; };
+    std::deque<LayerPlugJob> layerPlugQueue;           // the ones waiting to load (see onLayerPluginLoad)
+    bool layerPlugBusy = false;                        // one of them is loading, or about to
+    int layerPlugsDone = 0, layerPlugsTotal = 0;
+    juce::String layerPlugNow;
+    void loadNextLayerPlugin();
     std::map<juce::String, juce::String> layerPlugProblems;   // uid: why it couldn't load
     double layerPlugSr = 0;
     int layerPlugBlock = 0, layerPlugGeneration = 0;

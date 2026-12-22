@@ -814,6 +814,27 @@ int main (int argc, char** argv)
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
+    // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
+    {
+        AudioEngine eng;
+        Project p = Project::createDemo();
+        juce::PluginDescription d;
+        d.name = "Nowhere"; d.pluginFormatName = "VST3"; d.fileOrIdentifier = "C:\\nowhere\\Nowhere.vst3";
+        const auto xml = d.createXml()->toString();
+        for (int i = 0; i < 3; ++i) p.riffs[0].mix[(size_t) i].plugins = { { xml, "Nowhere " + juce::String (i + 1), {}, false, "load" + juce::String (i) } };
+        juce::StringArray said;
+        eng.onLayerPluginLoad = [&] { const auto l = eng.layerPluginLoad(); said.add (juce::String (l.done) + "/" + juce::String (l.total) + " " + l.name); };
+        FakeDevice dev;
+        eng.setProject (&p);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        CHECK (eng.isLayerPluginLoading ("load0") && eng.isLayerPluginLoading ("load2") && said.isEmpty(), "plugin loading: nothing loads while the song is still being opened");
+        for (int i = 0; i < 200 && (said.isEmpty() || ! said[said.size() - 1].startsWith ("0/0")); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        CHECK (said.joinIntoString (", ") == "0/3 Nowhere 1, 1/3 Nowhere 2, 2/3 Nowhere 3, 0/0 ", "plugin loading: one at a time, saying which and how far (" + said.joinIntoString (", ") + ")");
+        CHECK (! eng.isLayerPluginLoading ("load1") && eng.layerPluginProblem ("load1").startsWith ("Couldn't load Nowhere 2"), "plugin loading: one that can't be loaded says so, and the next one loads");
+        eng.onLayerPluginLoad = nullptr;
+    }
+
     // ---- RIFF FX's own plugins: saved with the song, and counted among the riff's plugin lists
     {
         Project p = Project::createDemo();

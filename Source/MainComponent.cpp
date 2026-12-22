@@ -538,6 +538,16 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.scanPlugins = [this] { pluginPanel->showScanner(); };
     st.choosePlugin = [this] (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked) { pluginPanel->chooseEffect (anchor, std::move (picked)); };
     engine.onLayerPluginsChanged = [this] { lanes.layerPluginsChanged(); };
+    // The lanes' plugins load one at a time, and each holds the window up while it does: say which one, and how far it is
+    engine.onLayerPluginLoad = [this]
+    {
+        const auto load = engine.layerPluginLoad();
+        if (load.total == 0) { if (std::exchange (pluginNote, false)) busyNote.setVisible (false); return; }
+        pluginNote = true;
+        busyNote.show (*this, load.total == 1 ? "Loading " + load.name + "..."
+                                              : "Loading plugins: " + juce::String (load.done + 1) + " of " + juce::String (load.total),
+                       (load.total == 1 ? juce::String() : load.name + ". ") + "Plugins take a moment to load. RiffForge isn't frozen.");
+    };
     engine.onLayerPluginGone = [this] (juce::AudioPluginInstance* p) { pluginPanel->closeEditorFor (p); };
     engine.parkedPlugin = [this] (const juce::String& uid) { return st.history.parked (uid); };
     lanes.onHeightChanged = [this] { sizeLanes(); };
@@ -804,7 +814,7 @@ MainComponent::~MainComponent()
     engine.onKitMessage = nullptr;
     engine.onTransportChanged = nullptr; engine.onClockMismatch = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
     engine.onLoopTake = nullptr; engine.onLoopFinished = nullptr;
-    engine.onLayerPluginsChanged = nullptr; engine.onLayerPluginGone = nullptr; engine.parkedPlugin = nullptr;
+    engine.onLayerPluginsChanged = nullptr; engine.onLayerPluginGone = nullptr; engine.parkedPlugin = nullptr; engine.onLayerPluginLoad = nullptr;
     engine.stop();
     pluginPanel->closeAllEditors();
     for (auto* p : tabPanels) removeChildComponent (p);

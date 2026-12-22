@@ -338,6 +338,7 @@ private:
     bool reopeningDevice = false;
     void deviceLost (const juce::String& why);
     BusyNote busyNote;   // beta 4: opening a big song
+    bool pluginNote = false;   // ...and it's showing that the lanes' plugins are loading (AudioEngine::onLayerPluginLoad)
     std::map<juce::String, KitLibrary::State> kitStates;
     void installUpdate (const juce::File& script, const juce::String& version);
     // Launch-time update check: its result is shown on the start window's update button

@@ -793,6 +793,12 @@ void AudioEngine::setProject (Project* p)
     ++layerPlugGeneration;
     layerPlugsLoading.clear();
     layerPlugProblems.clear();
+    layerPlugQueue.clear();
+    if (std::exchange (layerPlugBusy, false))
+    {
+        layerPlugsDone = layerPlugsTotal = 0; layerPlugNow = {};
+        if (onLayerPluginLoad) onLayerPluginLoad();   // (nothing is loading any more)
+    }
     {
         const juce::CriticalSection::ScopedLockType ml (layerPlugMapLock);
         if (onLayerPluginGone) for (auto& [uid, inst] : layerPlugs) onLayerPluginGone (inst.get());
@@ -1741,29 +1747,16 @@ void AudioEngine::syncLayerPlugins()
                 if (parkedPlugin)   // (back from undo: with its settings as they were when it left)
                     if (auto* parked = parkedPlugin (ps.uid); parked != nullptr && parked->stateBase64.isNotEmpty()) state = parked->stateBase64;
                 layerPlugsLoading.insert (ps.uid);
-                std::weak_ptr<bool> alive = aliveToken;
-                formatManager.createPluginInstanceAsync (d, sr, maxBlock,
-                    [this, alive, uid = ps.uid, name = ps.name, state, generation = layerPlugGeneration] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
-                    {
-                        if (alive.expired() || generation != layerPlugGeneration) return;
-                        layerPlugsLoading.erase (uid);
-                        if (inst == nullptr)
-                        {
-                            layerPlugProblems[uid] = "Couldn't load " + name + (err.isNotEmpty() ? ": " + err : juce::String());
-                            if (onLayerPluginsChanged) onLayerPluginsChanged();
-                            return;
-                        }
-                        juce::MemoryBlock mb;
-                        if (state.isNotEmpty() && mb.fromBase64Encoding (state) && mb.getSize() > 0) inst->setStateInformation (mb.getData(), (int) mb.getSize());
-                        prepareLayerPlugin (*inst, sampleRate.load(), maxBlock);
-                        {
-                            const juce::CriticalSection::ScopedLockType ml (layerPlugMapLock);
-                            layerPlugs[uid] = std::shared_ptr<juce::AudioPluginInstance> (inst.release());
-                        }
-                        projectChanged();   // (it plays from the next snapshot on)
-                        if (onLayerPluginsChanged) onLayerPluginsChanged();
-                    });
+                layerPlugQueue.push_back ({ ps.uid, ps.name, state, d });   // (they load one at a time: loadNextLayerPlugin)
+                ++layerPlugsTotal;
             }
+    if (! layerPlugQueue.empty() && ! layerPlugBusy)
+    {
+        layerPlugBusy = true;
+        std::weak_ptr<bool> alive = aliveToken;
+        // (not from in here: whoever changed the song finishes first, a song being opened for one)
+        juce::Timer::callAfterDelay (1, [this, alive, generation = layerPlugGeneration] { if (! alive.expired() && generation == layerPlugGeneration) loadNextLayerPlugin(); });
+    }
     // what no layer has any more (a snapshot still playing it keeps it until it's done with it)
     const juce::CriticalSection::ScopedLockType ml (layerPlugMapLock);
     for (auto it = layerPlugs.begin(); it != layerPlugs.end();)
@@ -1771,6 +1764,50 @@ void AudioEngine::syncLayerPlugins()
         else { if (onLayerPluginGone) onLayerPluginGone (it->second.get()); it = layerPlugs.erase (it); }
     for (auto it = layerPlugProblems.begin(); it != layerPlugProblems.end();)
         it = used.count (it->first) > 0 ? std::next (it) : layerPlugProblems.erase (it);
+}
+
+// The next of the lanes' plugins that are waiting: says so first (onLayerPluginLoad), gives the window a moment
+// to show it, then loads it, which holds the window up until it's there.
+void AudioEngine::loadNextLayerPlugin()
+{
+    if (layerPlugQueue.empty())
+    {
+        layerPlugBusy = false;
+        layerPlugsDone = layerPlugsTotal = 0; layerPlugNow = {};
+        if (onLayerPluginLoad) onLayerPluginLoad();
+        return;
+    }
+    layerPlugNow = layerPlugQueue.front().name;
+    if (onLayerPluginLoad) onLayerPluginLoad();
+    std::weak_ptr<bool> alive = aliveToken;
+    juce::Timer::callAfterDelay (layerPlugsDone == 0 ? 120 : 30, [this, alive, generation = layerPlugGeneration]
+    {
+        if (alive.expired() || generation != layerPlugGeneration) return;
+        if (layerPlugQueue.empty()) { loadNextLayerPlugin(); return; }
+        auto job = std::move (layerPlugQueue.front());
+        layerPlugQueue.pop_front();
+        formatManager.createPluginInstanceAsync (job.desc, sampleRate.load(), maxBlock,
+            [this, alive, uid = job.uid, name = job.name, state = job.state, generation] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
+            {
+                if (alive.expired() || generation != layerPlugGeneration) return;
+                layerPlugsLoading.erase (uid);
+                ++layerPlugsDone;
+                if (inst == nullptr) layerPlugProblems[uid] = "Couldn't load " + name + (err.isNotEmpty() ? ": " + err : juce::String());
+                else
+                {
+                    juce::MemoryBlock mb;
+                    if (state.isNotEmpty() && mb.fromBase64Encoding (state) && mb.getSize() > 0) inst->setStateInformation (mb.getData(), (int) mb.getSize());
+                    prepareLayerPlugin (*inst, sampleRate.load(), maxBlock);
+                    {
+                        const juce::CriticalSection::ScopedLockType ml (layerPlugMapLock);
+                        layerPlugs[uid] = std::shared_ptr<juce::AudioPluginInstance> (inst.release());
+                    }
+                    projectChanged();   // (it plays from the next snapshot on)
+                }
+                if (onLayerPluginsChanged) onLayerPluginsChanged();
+                loadNextLayerPlugin();
+            });
+    });
 }
 
 PluginSlotState AudioEngine::drumPluginState()
