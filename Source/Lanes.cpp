@@ -86,6 +86,9 @@ struct VirtualBadge : juce::Button
 // A layer's head, in one line (and the RIFF FX lane's, so its keys stand under the layers'): REC, the icon,
 // the name, M and S, FX and PLUGINS, volume, pan and the layer's menu.
 struct HeadSlots { juce::Rectangle<int> arm, icon, name, m, s, fx, plugins, vol, pan, more; };
+// An FX or PLUGINS key's face sits under its badge, so in a box centred on the lane it hangs lower than M and S:
+// lifted by this much, its middle is level with theirs
+constexpr int iconKeyLift = 2;
 HeadSlots headSlots (int height)
 {
     HeadSlots o;
@@ -98,8 +101,8 @@ HeadSlots headSlots (int height)
     // (volume and pan take the row's height: their values show under them, as ValueSlider draws them)
     o.pan = right (34, height - 6); r.removeFromRight (2);
     o.vol = right (52, height - 6); r.removeFromRight (6);
-    o.plugins = right (38, 32); r.removeFromRight (2);
-    o.fx = right (38, 32); r.removeFromRight (6);
+    o.plugins = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (2);
+    o.fx = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (6);
     o.s = right (24, 24); r.removeFromRight (4);
     o.m = right (24, 24); r.removeFromRight (8);
     o.name = r.withSizeKeepingCentre (r.getWidth(), 24);
@@ -642,8 +645,8 @@ struct TrackRow : RowBase
             r.removeFromTop (4);
             m.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 24)); r.removeFromLeft (4);
             so.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 24)); r.removeFromLeft (6);
-            fx.setBounds (r.removeFromLeft (38)); r.removeFromLeft (2);
-            plugins.setBounds (r.removeFromLeft (38)); r.removeFromLeft (6);
+            fx.setBounds (r.removeFromLeft (38).translated (0, -iconKeyLift)); r.removeFromLeft (2);
+            plugins.setBounds (r.removeFromLeft (38).translated (0, -iconKeyLift)); r.removeFromLeft (6);
             envBtn.setBounds (r.removeFromLeft (40).withSizeKeepingCentre (40, 24));
             clear.setBounds (getWidth() - 70, 6, 60, 22);
             return;
