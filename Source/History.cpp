@@ -229,6 +229,7 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
     if (a.beatsPerBar != b.beatsPerBar) return what ("Time signature of " + b.name, true);
     if (a.bars != b.bars) return what ("Length of " + b.name, true);
     if (a.bpm != b.bpm) return what ("Tempo of " + b.name, true);
+    if (a.gain != b.gain) return what ("RIFF GAIN of " + b.name, true);
 
     // ---- the Virtual Drummer and the Virtual Bassist
     if (! (a.drums == b.drums))

@@ -411,6 +411,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         auto* ro = new juce::DynamicObject();
         ro->setProperty ("id", r.id); ro->setProperty ("name", r.name); ro->setProperty ("bars", r.bars); ro->setProperty ("notes", r.notes);
         ro->setProperty ("bpm", bpmVar (r.bpm)); ro->setProperty ("beatsPerBar", r.beatsPerBar);
+        if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);   // (2.4.5: RIFF GAIN; older versions ignore it)
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
         for (int i = 0; i < r.numLayers(); ++i)
@@ -546,6 +547,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.notes = rv.getProperty ("notes", "").toString();
             r.bpm = Project::clampBpm ((double) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo
             r.beatsPerBar = juce::jlimit (1, 16, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
+            r.gain = juce::jlimit (juce::Decibels::decibelsToGain (Riff::minGainDb), juce::Decibels::decibelsToGain (Riff::maxGainDb), (float) (double) rv.getProperty ("gain", 1.0));
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
             if (auto* layers = rv["layers"].getArray())

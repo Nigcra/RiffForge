@@ -53,7 +53,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         rs.id = r.id; rs.bars = r.bars; rs.bpm = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.drums = r.drums;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
-        rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass;
+        rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass; rs.gain = r.gain;
         rs.layerFx.resize ((size_t) nt);
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             if (r.mix[(size_t) i].fx.active()) { rs.layerFx[(size_t) i] = r.mix[(size_t) i].fx; s->fxLayers = juce::jmax (s->fxLayers, i + 1); }
@@ -164,6 +164,12 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     {
         blockL = L; blockR = R;
         renderBlock (s, t, L, R, n, muteTrack, clicks);
+        if (blockRiff >= 0 && blockRiff < (int) s.riffs.size() && s.riffs[(size_t) blockRiff].gain != 1.0f)
+        {   // (no buses for a block this big: RIFF GAIN on all of it)
+            juce::FloatVectorOperations::multiply (L, s.riffs[(size_t) blockRiff].gain, n);
+            juce::FloatVectorOperations::multiply (R, s.riffs[(size_t) blockRiff].gain, n);
+        }
+        lastRiffGain = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? s.riffs[(size_t) blockRiff].gain : 1.0f;
         idle (n);
         return;
     }
@@ -185,6 +191,23 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         riffFx->process (fr->fx, layL.data(), layR.data(), n, bpm);
     }
     else if (riffFx != nullptr) riffFx->idle();
+    {   // RIFF GAIN, after the riff's FX: on what went through them, and on the drums and bass still to come.
+        // It glides across the block when it changes (a new riff, or the knob), so there's no click.
+        const float g = fr != nullptr ? fr->gain : 1.0f;
+        if (lastRiffGain < 0.0f) lastRiffGain = g;   // (the very first block: nothing to glide from)
+        if (g != 1.0f || lastRiffGain != 1.0f)
+        {
+            auto ramp = [&] (std::vector<float>& v)
+            {
+                const float step = (g - lastRiffGain) / (float) n;
+                for (int i = 0; i < n; ++i) v[(size_t) i] *= lastRiffGain + step * (float) (i + 1);
+            };
+            ramp (layL); ramp (layR);
+            if (! drumsIn) { ramp (busL); ramp (busR); }
+            if (! bassIn) { ramp (basL); ramp (basR); }
+        }
+        lastRiffGain = g;
+    }
     if (s.songFx.active() && songFx != nullptr)
     {
         if (s.songFxDrums) addDrums();
