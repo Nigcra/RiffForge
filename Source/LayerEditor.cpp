@@ -118,14 +118,42 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     addAndMakeVisible (ruler);
     addAndMakeVisible (song);
     song.setTooltip ("The song: click a block to edit that riff");
+    // 2.4.5 Beta 2: play keys, so you can hear the edits without leaving the editor
+    songBack.setTooltip ("Back to the song's previous block, playing");
+    songPlay.setTooltip ("Play or pause the song (Space plays the riff)");
+    songNext.setTooltip ("On to the song's next block, playing");
+    riffPlay.setTooltip ("Play or stop this riff, looping");
+    songBack.onClick = [this] { if (st.transport) st.transport (AppState::songBack); };
+    songPlay.onClick = [this] { if (st.transport) st.transport (AppState::songPlayPause); };
+    songNext.onClick = [this] { if (st.transport) st.transport (AppState::songNext); };
+    riffPlay.onClick = [this] { if (st.transport) st.transport (AppState::riffPlayStop); };
+    for (auto* b : { &songBack, &songPlay, &songNext, &riffPlay })
+    {
+        b->setClickingTogglesState (false);
+        b->setWantsKeyboardFocus (false);
+        addAndMakeVisible (b);
+    }
     lanes.onSelection = [this] { updateStatus(); };
     refresh (R_EDITOR | R_RIFFS);
 }
 
 LayerEditor::~LayerEditor() { hbar.removeListener (this); }
 
+void LayerEditor::setTransport (bool songPlaying, bool riffPlaying)
+{
+    songPlay.setToggleState (songPlaying, juce::dontSendNotification);
+    songPlay.setIcon (songPlaying ? RoundButton::pause : RoundButton::play);
+    riffPlay.setToggleState (riffPlaying, juce::dontSendNotification);
+    riffPlay.setIcon (riffPlaying ? RoundButton::pause : RoundButton::play);
+    const bool hasSong = ! st.project.song.empty();
+    songBack.setEnabled (hasSong);
+    songPlay.setEnabled (hasSong);
+    songNext.setEnabled (hasSong);
+}
+
 void LayerEditor::refresh (int flags)
 {
+    if (flags & R_SONG) setTransport (songPlay.getToggleState(), riffPlay.getToggleState());   // (enabled with a song)
     if (flags & R_EDITOR)
     {
         if (lastRiff != st.selRiff) { lanes.viewFrom = 0; lanes.viewBeats = 0; lanes.sel = {}; lastRiff = st.selRiff; }
@@ -304,6 +332,10 @@ void LayerEditor::resized()
     {   // the song
         auto s = r.removeFromBottom (40).reduced (14, 6);
         songLabel.setBounds (s.removeFromLeft (52));
+        const int k = s.getHeight();
+        songBack.setBounds (s.removeFromLeft (k)); s.removeFromLeft (4);
+        songPlay.setBounds (s.removeFromLeft (k)); s.removeFromLeft (4);
+        songNext.setBounds (s.removeFromLeft (k)); s.removeFromLeft (10);
         song.setBounds (s);
     }
     r.removeFromBottom (4);
@@ -320,7 +352,9 @@ void LayerEditor::resized()
     r.removeFromLeft (1);
     {   // the lanes: ruler, then the layers (scrolling down), then the scroll bar along the riff
         auto top = r.removeFromTop (26);
-        layersLabel.setBounds (top.removeFromLeft (lanes.headW).reduced (14, 0));
+        auto head = top.removeFromLeft (lanes.headW).reduced (14, 0);
+        riffPlay.setBounds (head.removeFromRight (head.getHeight()).reduced (1));
+        layersLabel.setBounds (head);
         ruler.setBounds (top.withTrimmedRight (view.getScrollBarThickness()));
         hbar.setBounds (r.removeFromBottom (14).withTrimmedLeft (lanes.headW).withTrimmedRight (view.getScrollBarThickness()));
         view.setBounds (r);
