@@ -479,6 +479,7 @@ struct TrackRow : RowBase
         m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
         m.addSeparator();
         m.addItem (7, has ? juce::String ("Import audio (replace)...") : juce::String ("Import audio..."), true);
+        m.addItem (10, "Bounce layers to a new layer...", has && st.riff().numLayers() < kMaxLayers);
         m.addSeparator();
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
@@ -500,6 +501,7 @@ struct TrackRow : RowBase
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 7) owner.chooseAudioFor (index);
+            else if (r == 10) owner.bounce (index);
             else if (r == 8) owner.pickIcon (index);
             else if (r == 9) { envBtn.setToggleState (! envOpen(), juce::dontSendNotification); envBtn.setVisible (true); envBtn.onClick(); }
             else if (r == 4) st.deleteLayer (index);
@@ -700,6 +702,90 @@ void LanesComponent::setIcon (const juce::String& riffId, int layer, const juce:
             for (int i = 0; i < x.numLayers(); ++i)
                 if (x.names[(size_t) i] == name) x.mix[(size_t) i].icon = icon;
     st.changed (R_EDITOR, false);
+}
+
+namespace
+{
+// The BOUNCE window's list: a tick for each layer with a recording, and whether to mute them afterwards
+struct BounceList : juce::Component
+{
+    BounceList (const Riff& r, int first)
+    {
+        for (int i = 0; i < r.numLayers(); ++i)
+        {
+            if (r.takes[(size_t) i].isEmpty()) continue;
+            const auto& m = r.mix[(size_t) i];
+            auto* b = boxes.add (new juce::ToggleButton (juce::String (i + 1) + "  " + r.names[(size_t) i] + (m.mute ? "  (muted)" : "")));
+            b->setToggleState (i == first || (first < 0 && ! m.mute), juce::dontSendNotification);
+            b->setColour (juce::ToggleButton::textColourId, Theme::text);
+            addAndMakeVisible (b);
+            layers.push_back (i);
+        }
+        muteAfter.setToggleState (true, juce::dontSendNotification);
+        muteAfter.setColour (juce::ToggleButton::textColourId, Theme::text);
+        muteAfter.setTooltip ("So the riff sounds the same: the bounced layer plays them instead. They're kept, to unmute or bounce again.");
+        addAndMakeVisible (muteAfter);
+        setSize (420, juce::jmin (8, boxes.size()) * 26 + 40);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        muteAfter.setBounds (r.removeFromBottom (30));
+        r.removeFromBottom (6);
+        for (auto* b : boxes) b->setBounds (r.removeFromTop (26));
+    }
+    std::vector<int> chosen() const
+    {
+        std::vector<int> out;
+        for (int k = 0; k < boxes.size(); ++k) if (boxes[k]->getToggleState()) out.push_back (layers[(size_t) k]);
+        return out;
+    }
+    juce::OwnedArray<juce::ToggleButton> boxes;
+    std::vector<int> layers;
+    juce::ToggleButton muteAfter { "Mute the layers bounced" };
+};
+}
+
+void LanesComponent::bounce (int layer)
+{
+    const auto& riff = st.riff();
+    if (riff.numLayers() >= kMaxLayers) { st.say (riff.name + " already has " + juce::String (kMaxLayers) + " layers"); return; }
+    auto* list = new BounceList (riff, layer);
+    bounceList.reset (list);
+    auto* aw = new juce::AlertWindow ("Bounce layers",
+        "Mixes the layers you tick into one new layer in " + riff.name + ", as they sound now: their volume, pan, volume envelope and FX. "
+        "LAYER FX, RIFF GAIN and FX4ALL still play on top.", juce::MessageBoxIconType::NoIcon, this);
+    aw->addCustomComponent (list);
+    aw->addButton ("Bounce", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, list, riffId = riff.id] (int result)
+    {
+        const auto chosen = list->chosen();
+        const bool mute = list->muteAfter.getToggleState();
+        bounceList.reset();
+        if (result != 1) return;
+        if (chosen.empty()) { st.say ("Tick at least one layer to bounce"); return; }
+        Take t; juce::String err;
+        if (! bounceLayers (st.project, riffId, chosen, t, err)) { st.say ("Couldn't bounce: " + err); return; }
+        auto* r = st.project.findRiff (riffId);
+        if (r == nullptr) return;
+        const int at = Project::addLayer (*r, "Bounce");
+        if (at < 0) { st.say (r->name + " already has " + juce::String (kMaxLayers) + " layers"); return; }
+        // a name of its own in this riff: Bounce, Bounce 2...
+        for (int n = 2; std::count (r->names.begin(), r->names.end(), r->names[(size_t) at]) > 1; ++n) r->names[(size_t) at] = "Bounce " + juce::String (n);
+        const auto id = newId();
+        st.project.takes[id] = t;
+        r->takes[(size_t) at] = id;
+        auto& m = r->mix[(size_t) at];
+        m.volume = 1.0f; m.pan = 0.0f;   // (the volumes and pans are in it already)
+        if (mute) for (int i : chosen) { r->mix[(size_t) i].mute = true; r->mix[(size_t) i].solo = false; }
+        juce::StringArray names;
+        for (int i : chosen) names.add (r->names[(size_t) i]);
+        const auto what = "Bounced " + names.joinIntoString (", ") + " to " + r->names[(size_t) at];
+        st.history.name (what);
+        st.changed (R_EDITOR | R_RIFFS);
+        st.sayWithUndo (what + (mute ? " (they're muted)" : ""));
+    }), true);
 }
 
 void LanesComponent::chooseAudioFor (int layer)

@@ -629,6 +629,44 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
     return true;
 }
 
+bool bounceLayers (const Project& song, const juce::String& riffId, const std::vector<int>& layers, Take& out, juce::String& error)
+{
+    const auto* src = song.findRiff (riffId);
+    if (src == nullptr) { error = "That riff isn't in the song"; return false; }
+    // A copy with only this riff, its chosen layers under one name (so they render as one stem: volume, pan,
+    // envelope and layer FX, nothing of the riff's or the song's), the rest silent.
+    Project p;
+    p.metronome = false;   // (and the built-in kit: no drums play, so none needs loading)
+    p.takes = song.takes;
+    Riff r = *src;
+    r.fx = {}; r.gain = 1.0f;
+    r.drums.enabled = false; r.bass.enabled = false;
+    const juce::String bus = "RiffForge bounce";
+    int chosen = 0;
+    for (int i = 0; i < r.numLayers(); ++i)
+    {
+        const bool in = std::find (layers.begin(), layers.end(), i) != layers.end() && r.takes[(size_t) i].isNotEmpty();
+        if (in) { r.names[(size_t) i] = bus; ++chosen; }
+        else r.takes[(size_t) i].clear();
+    }
+    if (chosen == 0) { error = "None of those layers has a recording to bounce"; return false; }
+    p.riffs = { r };
+    p.song = { { r.id, 1 } };
+    const double sr = song.nativeRate();
+    const int only = p.layerNamesInSong().indexOf (bus);
+    // twice round, keeping the second: what was still ringing at the end comes round into the start, as it does looping
+    juce::AudioBuffer<float> buf;
+    if (only < 0 || ! renderOffline (p, { r.id, r.id }, only, sr, buf)) { error = "Couldn't render the layers"; return false; }
+    const int len = (int) std::llround (p.riffSeconds (r) * sr);
+    if (len <= 0 || buf.getNumSamples() < 2 * len) { error = "Couldn't render the layers"; return false; }
+    auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+    for (int c = 0; c < 2; ++c) audio->copyFrom (c, 0, buf, c, len, len);
+    out = {};
+    out.audio = audio;
+    out.sampleRate = sr;
+    return true;
+}
+
 // ============================================================ engine
 AudioEngine::AudioEngine()
 {
