@@ -1325,7 +1325,9 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
 
     float pl = 0, pr = 0, sl = 0, sr = 0;
     for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); sl += L[i] * L[i]; sr += R[i] * R[i]; }
-    outSquaresL.store (outSquaresL.load() + sl); outSquaresR.store (outSquaresR.load() + sr); outSquaresN.store (outSquaresN.load() + n);
+    // (added, not stored: the meter takes the sums away from the message thread at any moment)
+    auto addTo = [] (std::atomic<float>& a, float v) { float was = a.load (std::memory_order_relaxed); while (! a.compare_exchange_weak (was, was + v, std::memory_order_relaxed)) {} };
+    addTo (outSquaresL, sl); addTo (outSquaresR, sr); outSquaresN.fetch_add (n, std::memory_order_relaxed);
     if (pl > outPeakL.load()) outPeakL.store (pl);
     if (pr > outPeakR.load()) outPeakR.store (pr);
     const float opk = juce::jmax (pl, pr);
