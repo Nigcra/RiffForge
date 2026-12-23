@@ -88,7 +88,7 @@ juce::String logTail (const juce::File& f, int maxChars)
     const juce::int64 want = juce::jmin (size, (juce::int64) maxChars * 2);
     in.setPosition (size - want);
     juce::MemoryBlock mb;
-    in.readIntoMemoryBlock (mb, (ssize_t) want);
+    in.readIntoMemoryBlock (mb, (size_t) want);
     auto text = juce::String::fromUTF8 ((const char*) mb.getData(), (int) mb.getSize());
     if (text.length() > maxChars) text = text.substring (text.length() - maxChars);
     if (size > want || text.length() == maxChars)
