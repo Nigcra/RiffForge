@@ -485,6 +485,19 @@ public:
                 { if (dynamic_cast<RiffProgress*> (&c)) c.repaint(); for (auto* ch : c.getChildren()) redraw (*ch); };
                 redraw (*window->main);
                 save (*window->main, "punch.png");
+                {   // the messages: a note, a note with a key, an error, the busy note with and without a bar, and a question
+                    const char* names[] { "msg_note.png", "msg_undo.png", "msg_error.png", "msg_loading.png", "msg_busy.png" };
+                    for (int i = 0; i < 5; ++i) { window->main->showMessageForTesting (i); save (*window->main, names[i]); }
+                    window->main->showMessageForTesting (-1);
+                    std::unique_ptr<juce::AlertWindow> ask (window->main->getLookAndFeel().createAlertWindow ("Delete layer", "Delete the layer \"Lead\" and its recording in Verse?",
+                                                                                                             "Delete", "Cancel", {}, juce::MessageBoxIconType::WarningIcon, 2, nullptr));
+                    ask->setLookAndFeel (&window->main->getLookAndFeel());
+                    save (*ask, "msg_ask.png");
+                    std::unique_ptr<juce::AlertWindow> ask2 (window->main->getLookAndFeel().createAlertWindow ("Unsaved changes", "Save the changes to My Song before opening another?",
+                                                                                                              "Save", "Don't save", "Cancel", juce::MessageBoxIconType::QuestionIcon, 3, nullptr));
+                    ask2->setLookAndFeel (&window->main->getLookAndFeel());
+                    save (*ask2, "msg_ask3.png");
+                }
                 st.punch = {};
             }
             {

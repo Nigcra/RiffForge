@@ -754,6 +754,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         c->setBufferedToImage (true);
     refreshAmbient();
     addChildComponent (toast);
+    addChildComponent (questionDim);
+    questionDim.setInterceptsMouseClicks (false, false);
     setWantsKeyboardFocus (true);
     applyRefresh (R_ALL);
     setSize (1440, 900);
@@ -1188,6 +1190,7 @@ void MainComponent::resized()
         levels.setBounds (lv.withSizeKeepingCentre (lv.getWidth(), 26));
     }
     if (toast.isVisible()) toast.setCentrePosition (getWidth() / 2, getHeight() - 110);
+    questionDim.setBounds (getLocalBounds());
 }
 
 void MainComponent::paint (juce::Graphics& g)
@@ -1522,6 +1525,11 @@ void MainComponent::offerRecovery (std::function<void (bool recovered)> then)
 void MainComponent::timerCallback()
 {
     Diagnostics::uiBeat();
+    if (const bool asking = dynamic_cast<juce::AlertWindow*> (juce::Component::getCurrentlyModalComponent()) != nullptr; asking != questionDim.isVisible())
+    {   // a question came up, or was answered
+        questionDim.setVisible (asking);
+        if (asking) questionDim.toFront (false);
+    }
     Diagnostics::uiDoing ("updating the meters and animation");
     if (const bool front = juce::Process::isForegroundProcess(); front != wasInFront)
     {
@@ -1748,6 +1756,17 @@ juce::String MainComponent::loopMessage (int takes, const juce::String& layer, c
     return takes == 1 ? "Recorded " + layer + " on " + riff
          : canComp ? juce::String (takes) + " takes of " + layer + " on " + riff + ": COMP builds one take from the best bars"
                    : "Recorded " + juce::String (takes) + " takes on " + riff + ": take 1 on " + layer + ", the others on new layers";
+}
+
+void MainComponent::showMessageForTesting (int which)
+{
+    toast.hide();
+    busyNote.setVisible (false);
+    if (which == 0) toast.show ("Added Guitar Rig 5");
+    else if (which == 1) toast.show ("Deleted layer Lead", "Undo", [] {});
+    else if (which == 2) toast.show ("Couldn't save: the disk is full");
+    else if (which == 3) busyNote.show (*this, "Loading plugins", "Guitar Rig 5", 3.0f / 23.0f, "3 of 23");
+    else if (which == 4) busyNote.show (*this, "Opening My Song (240 MB)...", "Big songs take a little longer to open. RiffForge isn't frozen.");
 }
 
 void MainComponent::showLoopToastForTesting (int layer, int takes)
