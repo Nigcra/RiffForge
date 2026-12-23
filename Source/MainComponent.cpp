@@ -2550,6 +2550,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
+        // 2.4.5: part of a layer, selected on its lane
+        if ((c == 'x' || c == 'c' || c == 'v') && currentTab == 0 && ! editingText() && ! engine.isRecording()
+            && (c == 'v' ? lanes.sel.riffId == st.selRiff && lanes.sel.layer >= 0 : lanes.hasSelection()))
+        {
+            lanes.edit (c == 'x' ? LanesComponent::Edit::cut : c == 'c' ? LanesComponent::Edit::copy : LanesComponent::Edit::paste);
+            return true;
+        }
         if (c == 'z' || c == 'y')
         {
             if (! editingText()) undo (c == 'y' || mods.isShiftDown());   // (a text field undoes its own typing)
@@ -2565,6 +2572,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         else playRiff();
         return true;
     }
+    if (k == juce::KeyPress::escapeKey && lanes.sel.layer >= 0 && ! engine.isPlaying()) { lanes.edit (LanesComponent::Edit::selectNone); return true; }
     if (k == juce::KeyPress::escapeKey) { songPaused = {}; engine.stop(); refresh (R_TRANSPORT); return true; }
     // page-turner foot pedals send these
     if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
@@ -2579,6 +2587,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         showLayer (st.armed);
         return true;
     }
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && lanes.hasSelection() && ! engine.isRecording())
+    { lanes.edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
