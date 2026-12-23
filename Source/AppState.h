@@ -81,9 +81,23 @@ struct AppState
 
     juce::Colour riffColour (const juce::String& id) const
     {
+        const auto slots = project.riffSlots();   // (without a colour of its own: its slot's, as before)
         for (size_t i = 0; i < project.riffs.size(); ++i)
-            if (project.riffs[i].id == id) return Theme::trackColour ((int) (i % 6));
+            if (project.riffs[i].id == id) return Theme::trackColour (project.riffs[i].colour >= 0 ? project.riffs[i].colour : slots[i] % 6);
         return Theme::muted;
+    }
+
+    // Moves a riff to another place in the riff bank (Project::moveRiff: the colours go with the riffs, as in
+    // RiffWorks), as one undo step
+    bool moveRiff (int from, int toSlot)
+    {
+        if (from < 0 || from >= (int) project.riffs.size()) return false;
+        const auto name = project.riffs[(size_t) from].name;
+        if (! project.moveRiff (from, toSlot)) return false;
+        history.name ("Move riff " + name);
+        changed (R_RIFFS | R_SONG);
+        sayWithUndo ("Moved " + name);
+        return true;
     }
 
     void say (const juce::String& m) { if (toast) toast (m, {}, {}); }

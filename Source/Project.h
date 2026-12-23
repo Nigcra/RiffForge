@@ -93,6 +93,12 @@ struct LayerMix
 struct Riff
 {
     juce::String id, name;
+    // Its colour in the riff bank and the song (Theme::trackColour 0..5). -1: by its place in the bank, as before;
+    // moving a riff gives every riff its colour for good, so each keeps it wherever it goes (AppState::moveRiff).
+    int colour = -1;
+    // Its place in the riff bank (0 = top left, row by row). -1: right after the riff before it, as before; moving a
+    // riff gives every riff its place for good, so the bank can have free slots between riffs (Project::riffSlots).
+    int slot = -1;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
     int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit
@@ -251,6 +257,16 @@ struct Project
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
     // DUPLICATE: a copy of the riff with its own id, layers and takes included (they share audio).
     Riff duplicateRiff (const Riff&, const juce::String& name) const;
+    // Where each riff is in the bank (riffs are kept in that order): its own slot, or the one after the riff
+    // before it; always after the one before
+    std::vector<int> riffSlots() const;
+    int riffAtSlot (int slot) const;   // the riff in that slot, -1 if it's free
+    int lastRiffSlot() const;          // the last slot with a riff (-1: none)
+    // The riff at `from` to slot `toSlot` of the bank: a free slot takes it as it is (its old slot is left free); in a
+    // taken one, that riff and the ones right after it move along by one, up to the next free slot. Every riff first
+    // keeps the slot and colour it has now, so the colours go with the riffs. The song's blocks stay. False if
+    // nothing moved.
+    bool moveRiff (int from, int toSlot);
 
     static void normalise (Riff&);                     // names, takes and mix the same length (a riff can have none)
     void normalise();                                  // every riff
