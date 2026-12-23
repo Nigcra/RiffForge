@@ -3187,6 +3187,37 @@ int main (int argc, char** argv)
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
         }
+        // 2.4.5: RIFF GAIN: the whole riff, after its LAYER FX (riff FX), drums and bass too; saved with the song
+        {
+            Project g = song; g.songFx = {};
+            auto& gr = g.riffs[0];
+            gr.fx = {}; gr.mix[0].fx = {};
+            gr.fx.drive.on = true; gr.fx.drive.amount = 8;   // (a drive: before or after it isn't the same thing)
+            juce::AudioBuffer<float> at0, half;
+            renderOffline (g, g.songSegments(), -1, sr, at0);
+            gr.gain = 0.5f;
+            renderOffline (g, g.songSegments(), -1, sr, half);
+            const float a = at0.getMagnitude (0, 0, 200), b = half.getMagnitude (0, 0, 200);
+            CHECK (a > 0.01f && std::abs (b - 0.5f * a) < 0.01f * a, "riff gain: half the riff, after its FX (" + juce::String (a, 4) + " -> " + juce::String (b, 4) + ")");
+            // the drums, whether they go through the riff's FX or not
+            gr.fx = {}; gr.mix[0].mute = true; gr.drums = song.makeRiff ("x").drums; gr.drums.enabled = true;
+            for (bool through : { true, false })
+            {
+                gr.fxDrumsBass = through;
+                gr.gain = 1.0f; renderOffline (g, g.songSegments(), -1, sr, at0);
+                gr.gain = 0.25f; renderOffline (g, g.songSegments(), -1, sr, half);
+                const float x = at0.getRMSLevel (0, 0, at0.getNumSamples()), y = half.getRMSLevel (0, 0, half.getNumSamples());
+                CHECK (x > 1e-3f && std::abs (y - 0.25f * x) < 0.02f * x, juce::String ("riff gain: the drums too, ") + (through ? "through" : "not through") + " the riff's FX");
+            }
+            // saved and read back (left out at 0 dB), and kept in range
+            Project q = song; q.riffs[0].gain = 0.7f;
+            Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr" }; other.takes = { "" }; other.mix.assign (1, LayerMix()); q.riffs.push_back (other);
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_gain_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs.size() == 2 && std::abs (loaded.riffs[0].gain - 0.7f) < 1e-6f && loaded.riffs[1].gain == 1.0f, "riff gain: saved with the song " + err);
+        }
     }
 
     // ---- 2.4.3: REX loops (VelociLoops): read, played at any tempo; damaged files refused
@@ -4701,6 +4732,33 @@ int main (int argc, char** argv)
             for (auto& n : names) got.add (n);
             CHECK (names == expected, "riffworks: layers keep their RiffWorks names, in slot order (" + got.joinIntoString (", ") + ")");
         }
+        // 2.4.5: RiffWorks' riff gain comes across as RIFF GAIN, and the riff sounds the same as before
+        {
+            RwSong s;
+            const int len = (int) std::llround (1 * 4 * 60.0 / 120.0 * sr);
+            s.data["riffs/riffG/g0.psi"] = int16Stereo ([] (int i, int) { return 0.9f * std::sin (i * 0.02f); }, len);
+            s.text["riffs/riffG/riffG.rif"] = riffText ("riffG", 120, 1, 4, "@recorder.layer0.fullpath\":\"riffs/riffG/g0.psi\"\r\n@layer0.gain.gain\":0.800000\r\n")
+                                                  .replace ("riffgain\":1.000000", "riffgain\":0.500000");
+            s.text["song.sng"] = "\".app.currentsongname\":\"Gain\"\r\n\".app.lb.rs.edit0.riff\":\"riffG\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"
+                + juce::String (len) + "\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+            const auto mb = s.zip();
+            juce::MemoryInputStream in (mb, false);
+            juce::String err;
+            auto im = RiffWorks::importSong (in, "Gain.rws", err);
+            CHECK (im && im->project.riffs.size() == 1, "riffworks: a riff with a riff gain imports (" + err + ")");
+            if (im && im->project.riffs.size() == 1)
+            {
+                const auto& r = im->project.riffs[0];
+                const float level = r.gain * r.mix[0].volume;   // what plays, whatever the balancing did
+                juce::AudioBuffer<float> out, flat;
+                renderOffline (im->project, im->project.songSegments(), -1, sr, out);
+                auto q = im->project; q.riffs[0].mix[0].volume = level; q.riffs[0].gain = 1.0f;
+                renderOffline (q, q.songSegments(), -1, sr, flat);
+                CHECK (std::abs (r.gain - 0.5f) < 1e-4f, "riffworks: the riff gain comes across as RIFF GAIN (" + juce::String (r.gain, 3) + ")");
+                CHECK (std::abs (out.getRMSLevel (0, 0, len) - flat.getRMSLevel (0, 0, len)) < 1e-4f * juce::jmax (1e-3f, flat.getRMSLevel (0, 0, len)),
+                       "riffworks: with RIFF GAIN the riff plays as loud as with it folded into its layers");
+            }
+        }
         // 2.4.0: a fractional tempo comes across exactly, so the riff loops as long as its audio
         {
             RwSong s;
@@ -5272,6 +5330,7 @@ int main (int argc, char** argv)
             { "Change the take of Rhythm", [&] { p.riffs[0].takes[0] = "another"; } },
             { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
+            { "RIFF GAIN of Verse",        [&] { p.riffs[0].gain = 0.5f; } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },
@@ -5734,8 +5793,10 @@ int main (int argc, char** argv)
     }
     {   // messages: one look for all of them (Skin::Message); what a note is comes from its words, and an error stays until it is answered
         CHECK (Toast::kindOf ("Couldn't save: the disk is full") == Skin::Message::error && Toast::kindOf ("RiffForge couldn't reopen your audio device") == Skin::Message::error
+               && Toast::kindOf ("Export failed: check the folder is writable") == Skin::Message::error
+               && Toast::kindOf ("Microphone access is off, so RiffForge can't hear your guitar") == Skin::Message::error
                && Toast::kindOf ("Added Guitar Rig 5") == Skin::Message::done && Toast::kindOf ("Deleted layer Lead") == Skin::Message::done,
-               "messages: a note that something couldn't be done is an error, the others aren't");
+               "messages: a note that something couldn't be done or failed is an error, the others aren't");
         bool icons = true;
         for (auto m : { Skin::Message::done, Skin::Message::working, Skin::Message::ask, Skin::Message::error, Skin::Message::info })
         {

@@ -82,6 +82,10 @@ struct Riff
     double beatBpm() const { return bpm * beatUnit / 4.0; }   // beats of the bottom number a minute
     juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
     static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
+    // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
+    // LAYER FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
+    float gain = 1.0f;
+    static constexpr float minGainDb = -24.0f, maxGainDb = 6.0f;
     juce::String notes;
     DrumPart drums;
     // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always

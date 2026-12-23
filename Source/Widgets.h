@@ -2000,9 +2000,13 @@ public:
     {
         show (msg, actionLabel, std::move (f), {}, {});
     }
-    // What a message is, from its words: RiffForge's errors all say that something couldn't be done
-    // ("Couldn't save: ...", "RiffForge couldn't reopen your audio device...").
-    static Skin::Message kindOf (const juce::String& msg) { return msg.containsIgnoreCase ("couldn't") ? Skin::Message::error : Skin::Message::done; }
+    // What a message is, from its words: RiffForge's errors say that something couldn't be done or failed
+    // ("Couldn't save: ...", "Export failed: ...", "...so RiffForge can't hear your guitar").
+    static Skin::Message kindOf (const juce::String& msg)
+    {
+        for (auto* word : { "couldn't", "failed", "can't" }) if (msg.containsIgnoreCase (word)) return Skin::Message::error;
+        return Skin::Message::done;
+    }
     Skin::Message kind() const { return shownKind; }
     bool staysUntilAnswered() const { return isVisible() && ! isTimerRunning(); }
     // two buttons: the first is the main one (bold); a toast with buttons stays longer. An error has a red badge

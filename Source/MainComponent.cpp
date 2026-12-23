@@ -491,6 +491,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     length.onChange = [this] (double v) { st.riff().bars = (int) v; fitWholeRiff (st.riff().drums, (int) v); st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
     signature.setTooltip ("Beats per bar");
     signature.onChange = [this] (double v) { setMeter ((int) v); };
+    riffGain.setTooltip ("RIFF GAIN: the whole riff louder or softer, after its LAYER FX, without changing its mix (drag or scroll, Shift for 0.1 dB, double-click to type)");
+    riffGain.onChange = [this] (double v) { st.riff().gain = juce::Decibels::decibelsToGain ((float) v); st.changed (0); };
     for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
     sigUnit.setTooltip ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes");
     sigUnit.onChange = [this] (double v) { setUnit (4 << juce::jlimit (0, 2, (int) v)); };
@@ -692,7 +694,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bHistory.onClick = [this] { showHistory(); };
     bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
-    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &leadIn, &armSel, &takesSel,
+    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &riffGain, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
                                                              &bUndo, &bRedo, &bHistory })
         addAndMakeVisible (c);
@@ -840,6 +842,7 @@ void MainComponent::applyRefresh (int f)
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
         sigUnit.setValue (st.riff().beatUnit == 16 ? 2 : st.riff().beatUnit == 8 ? 1 : 0);
+        riffGain.setValue (std::round (juce::Decibels::gainToDecibels (st.riff().gain, Riff::minGainDb) * 10.0f) / 10.0f);
         leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
         takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
         tLoopMute.setToggleState (p.loopMuteTakes, juce::dontSendNotification);
@@ -1049,10 +1052,10 @@ void MainComponent::resized()
         engraving (nameRow.removeFromLeft (84), "RIFF NAME", 12.0f);
         riffName.setBounds (nameRow);
         left.removeFromTop (10);
-        leftPanelA = left.removeFromTop (100);
+        leftPanelA = left.removeFromTop (128);
         {
             auto pa = leftPanelA.reduced (10, 8);
-            for (auto [lc, label] : { std::pair<LcdNumber*, const char*> { &tempo, "TEMPO (BPM)" }, { &length, "LENGTH (BARS)" }, { &signature, "SIGNATURE" } })
+            for (auto [lc, label] : { std::pair<LcdNumber*, const char*> { &tempo, "TEMPO (BPM)" }, { &length, "LENGTH (BARS)" }, { &signature, "SIGNATURE" }, { &riffGain, "RIFF GAIN" } })
             {
                 auto row = pa.removeFromTop (26);
                 engraving (row.removeFromLeft (108), label, 12.0f, true);

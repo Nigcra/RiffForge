@@ -32,6 +32,7 @@ struct RiffSnap
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     FxStrip fx;                        // the riff's FX...
     bool fxDrumsBass = true;           // ...on the drums and bass too
+    float gain = 1.0f;                 // 2.4.5: RIFF GAIN, after the riff's FX
 };
 
 struct Snapshot
@@ -153,6 +154,7 @@ private:
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
     std::unique_ptr<FxProcessor> riffFx, songFx;
+    float lastRiffGain = -1.0f;   // RIFF GAIN on the last block (it glides to the new one; -1: none yet)
     juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
     double fxSr = 0;
     bool useBus = false;
