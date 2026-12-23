@@ -5,6 +5,7 @@
 #pragma once
 #include "AppState.h"
 #include "FxEditor.h"
+#include <set>
 
 // Track lanes for the selected riff: the Virtual Drummer's and Bassist's lanes (only while they're on in
 // this riff), then the recorded layers, with a playhead overlay.
@@ -29,6 +30,7 @@ public:
     // layer of the selected riff (-1: its first empty layer, or a new one), with undo.
     void chooseAudioFor (int layer);
     void importAudio (const juce::File&, int layer);
+    std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
 
 private:
     struct Overlay : juce::Component

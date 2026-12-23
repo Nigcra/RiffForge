@@ -30,6 +30,7 @@ struct RiffSnap
     float bassGain = 0.0f;
     RackSettings rack;                 // this riff's guitar tone
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
+    std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
     FxStrip fx;                        // the riff's FX...
     bool fxDrumsBass = true;           // ...on the drums and bass too
     float gain = 1.0f;                 // 2.4.5: RIFF GAIN, after the riff's FX
@@ -86,7 +87,7 @@ public:
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
-        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
+        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR, &envBuf }) v->assign ((size_t) busSize, 0.0f);
         const juce::ScopedLock sl (fxLock);
         fxSr = sr;
         if (riffFx == nullptr) { riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>(); }
@@ -154,6 +155,7 @@ private:
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
     std::unique_ptr<FxProcessor> riffFx, songFx;
+    std::vector<float> envBuf;   // a layer's envelope for this block (sized in prepare: never grows on the audio thread)
     float lastRiffGain = -1.0f;   // RIFF GAIN on the last block (it glides to the new one; -1: none yet)
     juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
     double fxSr = 0;

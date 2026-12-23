@@ -55,6 +55,10 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         rs.rack = r.rack;
         rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass; rs.gain = r.gain;
         rs.layerFx.resize ((size_t) nt);
+        rs.env.resize ((size_t) nt);
+        for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
+            for (auto& pt : r.mix[(size_t) i].env.points)
+                rs.env[(size_t) i].push_back ({ pt.beat * sr * 60.0 / r.beatBpm(), pt.gain });
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             if (r.mix[(size_t) i].fx.active()) { rs.layerFx[(size_t) i] = r.mix[(size_t) i].fx; s->fxLayers = juce::jmax (s->fxLayers, i + 1); }
         // this riff's mix: solo only counts within the riff
@@ -303,6 +307,24 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
     }
 }
 
+// 2.4.5: a layer's volume envelope over [from, from + n) into out (straight lines between its points)
+static void envelopeInto (const std::vector<std::pair<double, float>>& env, juce::int64 from, int n, float* out)
+{
+    size_t j = 0;   // the first point after where we are
+    for (int k = 0; k < n; ++k)
+    {
+        const double at = (double) (from + k);
+        while (j < env.size() && env[j].first <= at) ++j;
+        if (j == 0) out[k] = env.front().second;
+        else if (j == env.size()) out[k] = env.back().second;
+        else
+        {
+            const auto& a = env[j - 1]; const auto& b = env[j];
+            out[k] = a.second + (float) ((at - a.first) / juce::jmax (1.0e-9, b.first - a.first)) * (b.second - a.second);
+        }
+    }
+}
+
 void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const RiffSnap& r, float* L, float* R, int n, int muteTrack, bool clicks)
 {
     fxUsed.fill (false);
@@ -311,6 +333,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         const auto& take = r.takes[(size_t) i];
         if (! take) continue;
+        const auto* env = i < (int) r.env.size() && ! r.env[(size_t) i].empty() ? &r.env[(size_t) i] : nullptr;
         if (i == muteTrack)
         {
             // punch-in: the take plays on outside the punch range
@@ -321,8 +344,10 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             {
                 const juce::int64 at = t.pos + k;
                 if (at >= punchFrom && at < punchTo) continue;
-                L[k] += take->getSample (0, (int) at) * gl;
-                R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr;
+                float e = 1.0f;
+                if (env != nullptr) envelopeInto (*env, at, 1, &e);
+                L[k] += take->getSample (0, (int) at) * gl * e;
+                R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr * e;
             }
             continue;
         }
@@ -347,6 +372,12 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 if (k > 0) juce::FloatVectorOperations::copy (tmpL.data(), take->getReadPointer (0) + t.pos, k);
                 if (k > 0) juce::FloatVectorOperations::copy (tmpR.data(), take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos, k);
                 if (k < n) { juce::FloatVectorOperations::clear (tmpL.data() + k, n - k); juce::FloatVectorOperations::clear (tmpR.data() + k, n - k); }
+                if (env != nullptr && k > 0)
+                {   // the envelope before the FX, so echoes and reverb ring on after it closes
+                    envelopeInto (*env, t.pos, k, envBuf.data());
+                    juce::FloatVectorOperations::multiply (tmpL.data(), envBuf.data(), k);
+                    juce::FloatVectorOperations::multiply (tmpR.data(), envBuf.data(), k);
+                }
                 fx->process (r.layerFx[(size_t) i], tmpL.data(), tmpR.data(), n, r.tempo);
                 juce::FloatVectorOperations::addWithMultiply (L, tmpL.data(), gl, n);
                 juce::FloatVectorOperations::addWithMultiply (R, tmpR.data(), gr, n);
@@ -354,6 +385,19 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 continue;
             }
         if (m <= 0) continue;
+        if (env != nullptr)
+        {
+            const float* a = take->getReadPointer (0) + t.pos;
+            const float* b = take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos;
+            for (int k0 = 0; k0 < m; k0 += 1024)
+            {   // (in pieces: the envelope's buffer stays small even for one big block)
+                const int c = juce::jmin (1024, m - k0);
+                float e[1024];
+                envelopeInto (*env, t.pos + k0, c, e);
+                for (int k = 0; k < c; ++k) { L[k0 + k] += a[k0 + k] * gl * e[k]; R[k0 + k] += b[k0 + k] * gr * e[k]; }
+            }
+            continue;
+        }
         juce::FloatVectorOperations::addWithMultiply (L, take->getReadPointer (0) + t.pos, gl, m);
         juce::FloatVectorOperations::addWithMultiply (R, take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos, gr, m);
     }

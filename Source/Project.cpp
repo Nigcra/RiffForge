@@ -147,6 +147,37 @@ int Project::copyFxByName (const Riff& from, int layer, Riff& to)
     return n;
 }
 
+float Envelope::at (double beat) const
+{
+    if (points.empty()) return 1.0f;
+    if (beat <= points.front().beat) return points.front().gain;
+    if (beat >= points.back().beat) return points.back().gain;
+    const auto it = std::upper_bound (points.begin(), points.end(), beat, [] (double b, const EnvPoint& p) { return b < p.beat; });
+    const auto& b = *it; const auto& a = *(it - 1);
+    const double span = b.beat - a.beat;
+    return span <= 0 ? b.gain : a.gain + (float) ((beat - a.beat) / span) * (b.gain - a.gain);
+}
+
+void Envelope::add (double beat, float gain)
+{
+    beat = juce::jmax (0.0, beat); gain = juce::jlimit (0.0f, 1.0f, gain);
+    for (auto& p : points) if (std::abs (p.beat - beat) < 1.0e-6) { p.gain = gain; return; }
+    points.insert (std::upper_bound (points.begin(), points.end(), beat, [] (double b, const EnvPoint& p) { return b < p.beat; }), { beat, gain });
+}
+
+void Envelope::silence (double from, double to, double fade)
+{
+    if (to <= from) return;
+    fade = juce::jmin (fade, (to - from) * 0.25);
+    // the level just outside the section stays as it was
+    const float before = at (from - fade), after = at (to + fade);
+    const bool wasEmpty = points.empty();
+    points.erase (std::remove_if (points.begin(), points.end(), [&] (const EnvPoint& p) { return p.beat > from - fade && p.beat < to + fade; }), points.end());
+    if (from - fade > 0 || ! wasEmpty) add (juce::jmax (0.0, from - fade), before);
+    add (from, 0.0f); add (to, 0.0f);
+    add (to + fade, after);
+}
+
 void Project::copyMixByName (const Riff& from, Riff& to)
 {
     std::map<juce::String, int> seen;
@@ -155,8 +186,9 @@ void Project::copyMixByName (const Riff& from, Riff& to)
         const int nth = seen[to.names[(size_t) i]]++;
         const auto icon = to.mix[(size_t) i].icon;
         const auto fx = to.mix[(size_t) i].fx;   // (FX have their own COPY TO ALL RIFFS: copyFxByName)
+        const auto env = to.mix[(size_t) i].env;   // (an envelope belongs to its riff: the parts differ)
         for (int k = 0, n = 0; k < from.numLayers(); ++k)
-            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; to.mix[(size_t) i].icon = icon; to.mix[(size_t) i].fx = fx; break; }
+            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; to.mix[(size_t) i].icon = icon; to.mix[(size_t) i].fx = fx; to.mix[(size_t) i].env = env; break; }
     }
 }
 
@@ -421,6 +453,12 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
             if (const auto& icon = r.mix[(size_t) i].icon; icon.isNotEmpty()) lv.getDynamicObject()->setProperty ("icon", icon);
             if (! (r.mix[(size_t) i].fx == FxStrip())) lv.getDynamicObject()->setProperty ("fx", r.mix[(size_t) i].fx.toVar());
+            if (const auto& env = r.mix[(size_t) i].env; env.active())
+            {   // 2.4.5: [[beat, level], ...] (older versions ignore it)
+                juce::Array<juce::var> pts;
+                for (auto& pt : env.points) pts.add (juce::Array<juce::var> { pt.beat, pt.gain });
+                lv.getDynamicObject()->setProperty ("env", pts);
+            }
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -563,6 +601,10 @@ static void projectFromVar (Project& p, const juce::var& v)
                     r.mix.push_back (mixFrom (lv));
                     r.mix.back().icon = lv.getProperty ("icon", "").toString();
                     r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
+                    if (auto* pts = lv["env"].getArray())
+                        for (auto& pt : *pts)
+                            if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
+                                r.mix.back().env.add ((double) (*xy)[0], (float) (double) (*xy)[1]);
                 }
             }
             else
