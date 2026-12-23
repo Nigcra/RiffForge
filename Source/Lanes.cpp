@@ -374,8 +374,9 @@ struct TrackRow : RowBase
         envBtn.setToggleState (envOpen(), juce::dontSendNotification);
         envBtn.onClick = [this] { if (envBtn.getToggleState()) owner.envShown.insert (index); else owner.envShown.erase (index); repaint(); };
         addChildComponent (envBtn);
-        envBtn.setVisible (takeId.isNotEmpty() && (envOpen() || mx.env.active()));
+        envBtn.setVisible (false);   // (no VOL button on the lane: right-click the layer, Volume envelope)
         dim = mx.mute || (st.riff().anySolo() && ! mx.solo);   // (as the engine hears it)
+        setWantsKeyboardFocus (true);   // (its keys go on up to the main window's shortcuts)
     }
     void resized() override
     {
@@ -395,7 +396,7 @@ struct TrackRow : RowBase
         envBtn.setBounds (LanesComponent::headW + 6, 6, 40, 20);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
-    void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); envBtn.setVisible (takeId.isNotEmpty()); }
+    void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); }
     void paint (juce::Graphics& g) override { RowBase::paint (g); paintSelection (g); if (hasClip()) paintEnvelope (g); }
     bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && bodyArea().contains (e.getPosition()); }
     void mouseDown (const juce::MouseEvent& e) override
@@ -423,7 +424,9 @@ struct TrackRow : RowBase
             return;
         }
         if (onBody)
-        {   // 2.4.5: drag across the lane to select part of the layer (snapped to 16ths of a beat; Shift: anywhere)
+        {   // 2.4.5: drag across the lane to select part of the layer (snapped to 16ths of a beat; Shift: anywhere).
+            // The lane takes the keyboard (out of the name box, say), so Ctrl+C, Ctrl+X, Ctrl+V and Delete reach the editing.
+            grabKeyboardFocus();
             selecting = true;
             selAnchor = beatAt ((float) e.x, ! e.mods.isShiftDown());
             owner.select (index, selAnchor, selAnchor);
@@ -586,7 +589,7 @@ struct TrackRow : RowBase
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (8, "Icon...", true);
-        m.addItem (9, "Volume envelope (VOL)", has, envOpen());
+        m.addItem (9, "Volume envelope", has, envOpen());
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has, beat] (int r)
         {
@@ -607,7 +610,7 @@ struct TrackRow : RowBase
             else if (r == 7) owner.chooseAudioFor (index);
             else if (r == 10) owner.bounce (index);
             else if (r == 8) owner.pickIcon (index);
-            else if (r == 9) { envBtn.setToggleState (! envOpen(), juce::dontSendNotification); envBtn.setVisible (true); envBtn.onClick(); }
+            else if (r == 9) { envBtn.setToggleState (! envOpen(), juce::dontSendNotification); envBtn.onClick(); }
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
