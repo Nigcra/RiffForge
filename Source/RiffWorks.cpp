@@ -116,8 +116,8 @@ Import::Grade Import::grade() const
     // the timing: exact, or a time signature shown another way (the same length), or a tempo changed
     double timePoints = 0;
     for (auto& r : riffInfo)
-        timePoints += std::abs (r.rwBpm - r.bpm) > 0.005 && r.rwMeter == juce::String (r.beats) + "/4" ? 0.6     // tempo changed
-                    : r.rwMeter != juce::String (r.beats) + "/4" ? 0.9                                           // 7/8 as 7/4 (same length)
+        timePoints += std::abs (r.rwBpm - r.bpm) > 0.005 && r.rwMeter == juce::String (r.beats) + "/" + juce::String (r.unit) ? 0.6     // tempo changed
+                    : r.rwMeter != juce::String (r.beats) + "/" + juce::String (r.unit) ? 0.9                                           // 7/8 as 7/4 (same length)
                     : 1.0;
     g.timing = riffInfo.empty() ? 100 : (int) std::lround (100.0 * timePoints / (double) riffInfo.size());
     g.percent = (int) std::lround (0.4 * g.takes + 0.4 * g.drums + 0.2 * g.timing);
@@ -255,7 +255,8 @@ struct RwRiff
 {
     juce::String id, title, notes;
     double tempo = 120;          // BPM (quarter notes)
-    int bars = 4, beats = 4;     // as RiffForge counts them: beats are quarter notes (see parseRiff)
+    int bars = 4, beats = 4;     // as RiffForge counts them (see parseRiff)
+    int unit = 4;                // 2.4.5: 8 or 16 for a riff that keeps its x/8 or x/16 (tempo then counts those beats)
     juce::String meterNote;      // how a RiffWorks time signature that isn't x/4 was brought across
     juce::String rwMeter = "4/4";   // the time signature as RiffWorks had it
     double rwTempo = 120;        // the tempo as RiffWorks showed it
@@ -440,9 +441,11 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
             r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here (same length)";
         }
         else
-        {   // 7/8, 9/8...: counted in eighths (or 16ths) at double (or 4x) the tempo
+        {   // 7/8, 9/8...: counted in eighths (or 16ths) at double (or 4x) the tempo. 2.4.5: RiffForge has real
+            // x/8 and x/16 riffs, which play exactly that (a beat is an eighth), so they keep their signature.
             r.tempo *= den / 4.0;
-            r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here at " + Project::bpmText (r.tempo) + " BPM (same length)";
+            if (den == 8 || den == 16) r.unit = den;
+            else r.meterNote = was + " in RiffWorks: " + juce::String (r.beats) + "/4 here at " + Project::bpmText (r.tempo) + " BPM (same length)";
         }
     }
     if (const double sr = get ("transport.samplerate").getDoubleValue(); sr > 1000) r.sampleRate = sr;
@@ -1089,11 +1092,12 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         // beta 4: progress through the rest too (it used to sit at 92% here, on big songs for minutes)
         say (0.92f + 0.04f * (float) built++ / (float) std::max<size_t> (1, order.size()),
              "Building the riffs: " + rw.title + " (" + juce::String (built) + " of " + juce::String ((int) order.size()) + ")");
-        const double bpm = Project::clampBpm (rw.tempo);   // 2.4.0: to 0.01 BPM, so it loops exactly as it did
-        if (std::abs (rw.tempo - bpm) > 0.005)
+        const double quarters = rw.tempo * 4.0 / rw.unit;   // (x/8, x/16: the tempo in quarter notes, as RiffWorks showed it)
+        const double bpm = Project::clampBpm (quarters);   // 2.4.0: to 0.01 BPM, so it loops exactly as it did
+        if (std::abs (quarters - bpm) > 0.005)
             ++im.tempoRounded;
-        if (std::abs (rw.tempo - bpm) > 0.005)
-            note (rw.title + ": tempo " + juce::String (rw.tempo, 3) + " BPM became " + Project::bpmText (bpm) + " (RiffForge tempos go from 40 to 300 BPM in steps of 0.01), so it may loop slightly off.");
+        if (std::abs (quarters - bpm) > 0.005)
+            note (rw.title + ": tempo " + juce::String (quarters, 3) + " BPM became " + Project::bpmText (bpm) + " (RiffForge tempos go from 40 to 300 BPM in steps of 0.01), so it may loop slightly off.");
         if (first) { p.bpm = bpm; p.beatsPerBar = rw.beats; first = false; }
         const int pieces = (rw.bars + maxBars - 1) / maxBars;
         if (pieces > 1) note (rw.title + " is " + juce::String (rw.bars) + " bars long, so it's split into " + juce::String (pieces) + " riffs of up to " + juce::String (maxBars) + " bars.");
@@ -1101,7 +1105,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
         {
             const int bars = juce::jmin (maxBars, rw.bars - piece * maxBars);
             Riff r = p.makeRiff (pieces > 1 ? rw.title + " (" + juce::String (piece + 1) + "/" + juce::String (pieces) + ")" : rw.title);
-            r.bars = bars; r.bpm = bpm; r.beatsPerBar = rw.beats;
+            r.bars = bars; r.bpm = bpm; r.beatsPerBar = rw.beats; r.beatUnit = rw.unit;
             r.notes = rw.notes;
             if (rw.meterNote.isNotEmpty())
             {
@@ -1196,7 +1200,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             {
                 Import::RiffInfo info;
                 info.riffId = r.id; info.name = r.name;
-                info.bpm = r.bpm; info.rwBpm = rw.rwTempo; info.beats = r.beatsPerBar; info.bars = r.bars;
+                info.bpm = r.bpm; info.rwBpm = rw.rwTempo; info.beats = r.beatsPerBar; info.unit = r.beatUnit; info.bars = r.bars;
                 info.rwMeter = rw.rwMeter; info.layers = r.numLayers();
                 info.seconds = r.bars * r.beatsPerBar * 60.0 / r.bpm;
                 if (rw.drummer.isNotEmpty() && rw.drummer != "None") info.drummer = drummerLabel (rw);

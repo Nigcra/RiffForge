@@ -17,8 +17,10 @@ struct RiffSnap
     juce::String id;
     int length = 0;   // samples
     int bars = 4;
-    double bpm = 120;
+    double bpm = 120;      // beats of the bottom number a minute (Riff::beatBpm): the grid the drums, bass and clicks play on
+    double tempo = 120;    // quarter notes a minute (the riff's TEMPO): tempo-synced FX
     int beatsPerBar = 4;
+    int beatUnit = 4;
     DrumPart drums;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one

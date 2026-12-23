@@ -155,6 +155,7 @@ private:
     void playSong (int fromBlock);
     int currentBlock() const;
     void setBpm (double bpm);
+    void setUnit (int unit);
     void setMeter (int beatsPerBar);
     void showTapTempo();
     void applyTheme (Theme::Style s, bool save = true);
@@ -187,8 +188,10 @@ private:
     // ---- RIFF RECORDER section
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
-    LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
+    LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v); } };
     juce::ComboBox leadIn, armSel, takesSel;
+    // 2.4.5: the bottom number of the time signature: 0, 1, 2 = /4, /8, /16
+    LcdNumber sigUnit { 0, 2, 1, [] (double v) { return "/" + juce::String (4 << juce::jlimit (0, 2, (int) v)); } };
     // loop recording: the layers this session made
     struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);

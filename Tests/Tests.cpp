@@ -4988,11 +4988,12 @@ int main (int argc, char** argv)
                            "riffworks: 9/4 and 1/4 riffs come across as they are");
                     CHECK (d && d->beatsPerBar == 4 && d->bars == 2 && d->bpm == 200 && d->notes.contains ("4/16"),
                            "riffworks: 8 bars of 4/16 are 2 bars of 4/4 (RiffWorks' tempo is in quarter notes)");
-                    CHECK (o && o->beatsPerBar == 7 && o->bpm == 240 && o->bars == 2, "riffworks: 7/8 is 7/4 at double the tempo (the same length)");
+                    CHECK (o && o->beatsPerBar == 7 && o->beatUnit == 8 && o->bpm == 120 && o->bars == 2 && ! o->notes.contains ("7/8"),
+                           "riffworks: 7/8 stays 7/8 at its own tempo (2.4.5: real x/8 riffs)");
                     {   // the import summary's details
                         const RiffWorks::Import::RiffInfo* oi = nullptr; const RiffWorks::Import::RiffInfo* di = nullptr;
                         for (auto& ri : tim->riffInfo) { if (ri.name == "Odd") oi = &ri; if (ri.name == "D Main") di = &ri; }
-                        CHECK (tim->riffInfo.size() == tp.riffs.size() && oi && oi->rwMeter == "7/8" && oi->rwBpm == 120 && oi->bpm == 240 && oi->beats == 7
+                        CHECK (tim->riffInfo.size() == tp.riffs.size() && oi && oi->rwMeter == "7/8" && oi->rwBpm == 120 && oi->bpm == 120 && oi->beats == 7 && oi->unit == 8
                                && di && di->rwMeter == "4/16" && di->beats == 4,
                                "import summary: each riff's time signature and tempo, as RiffWorks had them and as they are here");
                         CHECK (tim->songMap.size() == 4 && std::abs (tim->songMap[3].second * 44100 - oddLen) < 2,
@@ -5003,6 +5004,25 @@ int main (int argc, char** argv)
                         if (r) lengths = lengths && std::abs (tp.riffSeconds (*r) * 44100 - len) < 2 && r->numTakes() == 1
                                          && std::abs (tp.takes[r->takes[0]].audio->getNumSamples() - len) < 2;
                     CHECK (lengths, "riffworks: every riff is as long as in RiffWorks, its take read as stereo");
+                    if (o)
+                    {   // 2.4.5: saved and read back as 7/8; a MIDI export says 7/8, with the riff as long as it plays
+                        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_meter_test.riffforge");
+                        juce::String e; Project back;
+                        const bool ok = saveProjectFile (tp, file, e) && loadProjectFile (back, file, e);
+                        file.deleteFile();
+                        const Riff* ob = nullptr; for (auto& r : back.riffs) if (r.name == "Odd") ob = &r;
+                        CHECK (ok && ob && ob->beatUnit == 8 && ob->beatsPerBar == 7 && ob->meterText() == "7/8", "time signatures: a 7/8 riff is saved as 7/8 " + e);
+                        auto mf = SongMidi::drums (tp, { o->id }, SongMidi::Mapping::generalMidi);
+                        bool sig = false; double end = 0;
+                        if (auto* tr = mf.getTrack (0))
+                            for (int i = 0; i < tr->getNumEvents(); ++i)
+                            {
+                                const auto& m = tr->getEventPointer (i)->message;
+                                if (m.isTimeSignatureMetaEvent()) { int nn = 0, dd = 0; m.getTimeSignatureInfo (nn, dd); sig = nn == 7 && dd == 8; }
+                                end = juce::jmax (end, m.getTimeStamp());
+                            }
+                        CHECK (sig && std::abs (end - 2 * 7 * SongMidi::ticksPerQuarter / 2.0) < 1.0, "time signatures: the MIDI export is in 7/8, two bars of seven eighths (" + juce::String (end) + " ticks)");
+                    }
                     CHECK (std::abs (tp.songSeconds() * 44100 - (double) at) < 8, "riffworks: the song is as long as in RiffWorks");
                     // and they stay that way when saved
                     auto sf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_meters.riffforge");
@@ -5254,6 +5274,7 @@ int main (int argc, char** argv)
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
+            { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },
             { "Notes of Verse",            [&] { p.riffs[0].notes = "palm-mute"; } },
             { "Edit the drums in Verse",   [&] { auto& v = p.riffs[0].drums.pattern[Lane::snare][3]; v = v == Step::off ? Step::hit : Step::off; p.riffs[0].drums.style = "Custom"; } },
             { "Drum intensity in Verse",   [&] { p.riffs[0].drums.intensity = 0.9f; } },

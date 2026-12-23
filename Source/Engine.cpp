@@ -50,7 +50,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     {
         const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
-        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.drums = r.drums;
+        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.drums = r.drums;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
         rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass;
@@ -173,7 +173,7 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     room.process (busL.data(), busR.data(), n, s.roomLevel);
     auto addInto = [n] (std::vector<float>& to, const std::vector<float>& from) { juce::FloatVectorOperations::add (to.data(), from.data(), n); };
     const RiffSnap* fr = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? &s.riffs[(size_t) blockRiff] : nullptr;
-    const double bpm = fr != nullptr ? fr->bpm : 120.0;
+    const double bpm = fr != nullptr ? fr->tempo : 120.0;   // (FX sync to quarter notes)
     // The drums and the bass join the layers' bus when an FX stage wants them; whatever no stage took
     // is added after the last one.
     bool drumsIn = false, bassIn = false;
@@ -324,7 +324,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 if (k > 0) juce::FloatVectorOperations::copy (tmpL.data(), take->getReadPointer (0) + t.pos, k);
                 if (k > 0) juce::FloatVectorOperations::copy (tmpR.data(), take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos, k);
                 if (k < n) { juce::FloatVectorOperations::clear (tmpL.data() + k, n - k); juce::FloatVectorOperations::clear (tmpR.data() + k, n - k); }
-                fx->process (r.layerFx[(size_t) i], tmpL.data(), tmpR.data(), n, r.bpm);
+                fx->process (r.layerFx[(size_t) i], tmpL.data(), tmpR.data(), n, r.tempo);
                 juce::FloatVectorOperations::addWithMultiply (L, tmpL.data(), gl, n);
                 juce::FloatVectorOperations::addWithMultiply (R, tmpR.data(), gr, n);
                 fxUsed[(size_t) i] = true;
@@ -1234,8 +1234,8 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 renderer.previewTrack = -1; renderer.dryOut = nullptr;
                 // tempo-synced effects follow the riff that's playing
                 const int cur = transport.curRiff >= 0 ? transport.curRiff : transport.prevRiff;
-                if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].bpm != rackTempo)
-                { rackTempo = s->riffs[(size_t) cur].bpm; rackProc->setTempo (rackTempo); }
+                if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].tempo != rackTempo)
+                { rackTempo = s->riffs[(size_t) cur].tempo; rackProc->setTempo (rackTempo); }
                 // ...and so does the guitar's tone (AMP RACK tones are per riff)
                 if (cur >= 0 && cur < (int) s->riffs.size() && cur != rackRiffIdx)
                 { rackRiffIdx = cur; rackProc->setSettings (s->riffs[(size_t) cur].rack); rackFollowsPlayback.store (true); }
