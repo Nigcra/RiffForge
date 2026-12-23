@@ -70,8 +70,18 @@ jobs:
           head -n 20 "$sdk/changes.txt" 2>/dev/null || true
           echo "ASIO_CMAKE=-DRIFFFORGE_ASIO_SDK=$(cygpath -m "$sdk")" >> "$GITHUB_ENV"
 
+      # A pre-release's tag (v2.4.4-beta.1) labels the build, so it knows it's a test build
+      - name: Pre-release label
+        shell: bash
+        run: |
+          tag="${RELEASE_TAG:-}"
+          label=""
+          if [[ "$tag" =~ ^v?[0-9][0-9.]*-([A-Za-z0-9.]+)$ ]]; then label="${BASH_REMATCH[1]}"; fi
+          echo "Pre-release label: '${label}'"
+          echo "PRERELEASE_CMAKE=-DRIFFFORGE_PRERELEASE=${label}" >> "$GITHUB_ENV"
+
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRIFFFORGE_TESTS=ON ${{ matrix.extra }} ${{ env.ASIO_CMAKE }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRIFFFORGE_TESTS=ON ${{ matrix.extra }} ${{ env.ASIO_CMAKE }} ${{ env.PRERELEASE_CMAKE }}
 
       - name: Build
         run: cmake --build build --config Release --parallel 4

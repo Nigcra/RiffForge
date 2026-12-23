@@ -16,6 +16,7 @@ public:
     std::function<void (const juce::String& tab)> onBrowseTones;   // opens the Tones window on a tab
     void rebuild();
     void updateReamp();   // the RE-AMP strip: which of this riff's layers have a dry guitar
+    void updateUndo();    // UNDO and REDO: whether there's something to undo, and what
     void resized() override;
     void paint (juce::Graphics&) override;
 private:
@@ -63,11 +64,8 @@ private:
     juce::String forgeSel = "amp";
     juce::Label forgeHint, customNote;
     juce::TextButton openForge { "OPEN AMP FORGE" }, standardOrder { "BACK TO THE STANDARD ORDER" };
-    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // tone edits (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z)
-    void updateUndo();
+    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // the song's undo (History.h), next to the tone
     void layoutRack();
-    bool keyPressed (const juce::KeyPress&) override;   // Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl/Cmd+Y
-    void undoTone (bool redo);
 };
 
 // ---------------------------------------------------------------- VST3 / AU plugin chain
@@ -196,7 +194,7 @@ juce::String lookOfWindow (juce::Component&);   // window size and screen scale,
 // The foot switch pop-up (SETTINGS > Foot switch > SET UP...), also for screenshots
 std::unique_ptr<juce::Component> makeFootSwitchBox (FootSwitch&);
 
-class SetupPanel : public juce::Component, private juce::ChangeListener
+class SetupPanel : public juce::Component, private juce::ChangeListener, private juce::Timer
 {
 public:
     explicit SetupPanel (AppState&);
@@ -225,7 +223,19 @@ private:
     // all (small screens, or Windows display scaling), rather than cutting off what's at the bottom.
     juce::Component settingsBody;
     juce::Viewport settingsView;
-    static constexpr int settingsHeight = 664;
+    static constexpr int settingsHeight = 376, settingsMinWidth = 900;   // beta 3: the whole page fits the default window
+    // 2.4.4: design B. Five cards (AUDIO DEVICE, GUITAR INPUT, LATENCY, FOLDERS, APP & HELP)
+    struct Card { juce::Rectangle<int> box; juce::String title, words; juce::Colour colour; };
+    std::vector<Card> cards;
+    LedMeter liveLevel { 1, 24 };
+    juce::Label liveLabel;
+    void timerCallback() override { liveLevel.push (st.meterIn); }
+    void visibilityChanged() override { if (isVisible()) startTimerHz (25); else stopTimer(); }
+    std::unique_ptr<juce::Component> cardsPainter;
+    // beta 4: switching the audio device type stalls the app for a moment (the old driver closes, the new one
+    // opens): this says so on top of the page, drawn before the switch starts
+    BusyNote busy;
+    void hookDeviceTypeBox();   // (puts the note up before JUCE's device type box switches)
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;
@@ -236,10 +246,10 @@ private:
     juce::ToggleButton autoUpdate { "Check for updates when RiffForge starts" };
     juce::TextButton checkNow { "CHECK NOW" };
     juce::Label communityHead, communityText;
-    juce::TextButton discord { "JOIN THE DISCORD" };
+    juce::TextButton discord { "DISCORD" };
     // foot switch (MIDI pedals)
     juce::Label footHead, footStatus;
-    juce::TextButton footSetup { "SET UP..." };
+    juce::TextButton footSetup { "FOOT SWITCH" };
     void updateFootStatus();
     // folders: where save and export dialogs start (see Folders.h)
     juce::Label folderHead, projName, projPath, expName, expPath, recName, recPath, recNote;

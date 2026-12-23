@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "FxEditor.h"
 #include "AudioImport.h"
 #include "Folders.h"
 #include "Lanes.h"
+#include "LayerIcons.h"
 #include "CompEditor.h"
 #include "Drums.h"
 
@@ -23,23 +25,88 @@ void drawBeatGrid (juce::Graphics& g, juce::Rectangle<int> r, int bars, int bpb)
     const int beats = bars * bpb;
     for (int b = 0; b <= beats; ++b)
     {
+        if (Theme::soft() && (b == 0 || b == beats)) continue;   // (its clips have their own edges)
         const int x = r.getX() + (int) std::lround ((double) b / beats * r.getWidth());
         g.setColour (b % bpb == 0 ? Theme::gridBar : Theme::gridBeat);
         g.fillRect (x, r.getY(), 1, r.getHeight());
     }
 }
 
+// ---- Bloom in the Window: recordings, drums and bass lie on the lanes as light cards in their layer's colour
+juce::Colour clipFill (juce::Colour c, float amount = 0.16f) { return Theme::mix (c, Theme::fieldBg, amount); }
+
+// The card, `covered` (0..1) of the lane long, with the beats marked faintly; returns its area.
+juce::Rectangle<float> drawClip (juce::Graphics& g, juce::Rectangle<int> body, juce::Colour c, int bars, int bpb, float amount = 0.16f, float covered = 1.0f)
+{
+    const auto lane = body.toFloat().reduced (0.0f, 4.0f).withTrimmedRight (2.0f);
+    const auto r = lane.withWidth (lane.getWidth() * covered);
+    g.setColour (clipFill (c, amount)); g.fillRoundedRectangle (r, 6);
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (r.toNearestInt());
+        drawBeatGrid (g, body, bars, bpb);
+    }
+    g.setColour (Theme::mix (c, Theme::panel, 0.55f)); g.drawRoundedRectangle (r.reduced (0.5f), 6, 1.0f);
+    return r;
+}
+
+// Where layers have their R: a lane the Virtual Drummer or Bassist plays, nothing to record on.
+// A four-pointed spark in the lane's colour; a click opens its tab.
+struct VirtualBadge : juce::Button
+{
+    VirtualBadge() : juce::Button ("Virtual") {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (24.0f, 24.0f);
+        g.setColour (down ? Theme::mix (Theme::panel2, Theme::bg, 0.5f) : Theme::panel2);
+        g.fillEllipse (r);
+        g.setColour (over ? Theme::text.withAlpha (0.7f) : Theme::line2);
+        g.drawEllipse (r.reduced (0.75f), 1.5f);
+        const auto c = r.getCentre();
+        const float o = 6.5f, i = 1.9f;   // the points, and the waist between them
+        juce::Path p;
+        p.startNewSubPath (c.x, c.y - o);
+        p.lineTo (c.x + i, c.y - i); p.lineTo (c.x + o, c.y); p.lineTo (c.x + i, c.y + i);
+        p.lineTo (c.x, c.y + o); p.lineTo (c.x - i, c.y + i); p.lineTo (c.x - o, c.y); p.lineTo (c.x - i, c.y - i);
+        p.closeSubPath();
+        g.setColour (spark); g.fillPath (p);
+    }
+    juce::Colour spark;
+};
+
 struct RowBase : juce::Component, juce::SettableTooltipClient
 {
     RowBase (AppState& s) : st (s) {}
     void paint (juce::Graphics& g) override
     {
+        if (Theme::soft())
+        {
+            g.setColour (Theme::line); g.fillRect (0, getHeight() - 1, getWidth(), 1);
+            g.setColour (accent.isOpaque() ? accent : Theme::line2);
+            g.fillRoundedRectangle (36.0f, (float) getHeight() * 0.5f - 14.0f, 4.0f, 28.0f, 2.0f);
+            if (sign.isNotEmpty())   // the drums' and bass's instrument, where layers have theirs
+                LayerIcons::draw (g, juce::Rectangle<float> (40.0f, (float) (getHeight() - 28) * 0.5f, 28.0f, 28.0f).reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
+            const auto area = bodyArea();
+            if (! hasClip())
+            {   // an empty lane: every other bar a little lighter
+                const int bars = juce::jmax (1, st.riff().bars);
+                g.setColour (Theme::screen); g.fillRect (area);
+                g.setColour (Theme::mix (Theme::screen, Theme::panel, 0.45f));
+                for (int b = 0; b < bars; b += 2)
+                    g.fillRect (juce::Rectangle<float> ((float) area.getX() + (float) area.getWidth() * (float) b / (float) bars, (float) area.getY(),
+                                                        (float) area.getWidth() / (float) bars, (float) area.getHeight()));
+                drawBeatGrid (g, area, st.riff().bars, st.riff().beatsPerBar);
+            }
+            paintBody (g, area);
+            return;
+        }
         auto head = getLocalBounds().removeFromLeft (LanesComponent::headW);
         g.setColour (Theme::panel); g.fillRect (head);
         g.setColour (Theme::line);
         g.fillRect (head.getRight() - 1, 0, 1, getHeight());
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
         if (accent.isOpaque()) { g.setColour (accent); g.fillRect (0, 0, 3, getHeight() - 1); }
+        if (sign.isNotEmpty()) LayerIcons::draw (g, juce::Rectangle<float> (40.0f, (float) (getHeight() - 28) * 0.5f, 28.0f, 28.0f).reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
         auto body = bodyArea();
         if (tint.getAlpha() > 0) { g.setColour (tint); g.fillRect (body); }
         drawBeatGrid (g, body, st.riff().bars, st.riff().beatsPerBar);
@@ -47,16 +114,19 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     }
     juce::Rectangle<int> bodyArea() const { return getLocalBounds().withTrimmedLeft (LanesComponent::headW).withTrimmedBottom (1); }
     virtual void paintBody (juce::Graphics&, juce::Rectangle<int>) {}
+    virtual bool hasClip() const { return false; }   // something to show on the lane
     AppState& st; juce::Colour accent { 0x00000000 }, tint { 0x00000000 };
+    juce::String sign;   // the icon of a lane that isn't a layer (drums, bass)
 };
 
 struct DrumRow : RowBase
 {
     DrumRow (AppState& s) : RowBase (s)
     {
+        sign = "drums";
         name.setText ("Drums", juce::dontSendNotification);
-        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        name.setColour (juce::Label::textColourId, Theme::muted);
+        name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
+        name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute drums"); miniButton (so, "S", "Solo drums");
         m.setToggleState (st.riff().drumMute, juce::dontSendNotification);
         so.setToggleState (st.riff().drumSolo, juce::dontSendNotification);
@@ -70,20 +140,24 @@ struct DrumRow : RowBase
         vol.setDoubleClickReturnValue (true, 0.8);
         vol.setTooltip ("Drum volume in this riff");
         vol.onValueChange = [this] { st.riff().drumVolume = (float) vol.getValue(); st.changed (0); };
-        styleLbl.setText (st.riff().drums.enabled ? st.riff().drums.style : "off", juce::dontSendNotification);
+        styleLbl.setText (st.riff().drums.style, juce::dontSendNotification);   // (the lane is only there while the drummer is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
         styleLbl.setFont (juce::FontOptions (12.0f));
-        for (auto* c : std::initializer_list<juce::Component*> { &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
+        badge.spark = Theme::accent;
+        badge.setTitle ("Virtual Drummer");
+        badge.setTooltip ("Played by the Virtual Drummer, not recorded. Click to open it (switch it off there).");
+        badge.onClick = [this] { if (st.showTab) st.showTab ("VIRTUAL DRUMMER"); };
+        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
         setTooltip ("Click the lane to open the Virtual Drummer");
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
-        r.removeFromLeft (32);
-        name.setBounds (r.removeFromLeft (80));
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
+        badge.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);   // (where layers have R)
+        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
+        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
         styleLbl.setBounds (r);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
@@ -92,6 +166,23 @@ struct DrumRow : RowBase
         if (! d.enabled) return;
         const int steps = d.stepsPerBar(), total = steps * st.riff().bars, patLen = juce::jmax (1, d.length());
         const int lanes[] = { Lane::kick, Lane::snare, Lane::chh };
+        if (Theme::soft())
+        {
+            const auto clip = drawClip (g, body, Theme::trackColour (7), st.riff().bars, st.riff().beatsPerBar, 0.08f);
+            if (steps <= 0) return;
+            const juce::Colour pads[] = { Theme::accent, Theme::trackColour (1), Theme::trackColour (7) };
+            const float row = (clip.getHeight() - 5.0f) / 3.0f, col = clip.getWidth() / (float) total;
+            for (int k = 0; k < 3; ++k)
+                for (int i = 0; i < total; ++i)
+                {
+                    const int v = playedStep (d, lanes[k], i % patLen).value;
+                    if (! v) continue;
+                    const float w = juce::jmax (2.0f, col - juce::jmin (4.0f, col * 0.25f));
+                    g.setColour (pads[k].withAlpha (v == Step::accent ? 1.0f : v == Step::ghost ? 0.35f : 0.8f));
+                    g.fillRoundedRectangle (clip.getX() + (float) i * col + (col - w) * 0.5f, clip.getY() + 3.5f + (float) k * row, w, row - 2.5f, juce::jmin (2.5f, w * 0.4f));
+                }
+            return;
+        }
         const juce::Colour cols[] = { Theme::accent, juce::Colour (0xffff6b9a), Theme::muted };
         for (int k = 0; k < 3; ++k)
             for (int i = 0; i < total; ++i)
@@ -103,8 +194,9 @@ struct DrumRow : RowBase
                 g.fillRect (x + 1, (float) body.getY() + 9 + k * 12, juce::jmax (2.0f, (float) body.getWidth() / total - 2), 7.0f);
             }
     }
+    bool hasClip() const override { return st.riff().drums.enabled; }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL DRUMMER"); }
-    juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
 };
 
 // The Virtual Bassist's lane: its notes, higher notes drawn higher.
@@ -112,9 +204,10 @@ struct BassRow : RowBase
 {
     BassRow (AppState& s) : RowBase (s)
     {
+        sign = "bass";
         name.setText ("Bass", juce::dontSendNotification);
-        name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        name.setColour (juce::Label::textColourId, Theme::muted);
+        name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
+        name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute bass"); miniButton (so, "S", "Solo bass");
         m.setToggleState (st.riff().bassMute, juce::dontSendNotification);
         so.setToggleState (st.riff().bassSolo, juce::dontSendNotification);
@@ -129,33 +222,37 @@ struct BassRow : RowBase
         vol.setTooltip ("Bass volume in this riff");
         vol.onValueChange = [this] { st.riff().bassVolume = (float) vol.getValue(); st.changed (0); };
         const auto& b = st.riff().bass;
-        styleLbl.setText (b.enabled ? (b.style.isNotEmpty() ? b.style : juce::String ("on")) : juce::String ("off"), juce::dontSendNotification);
+        styleLbl.setText (b.style.isNotEmpty() ? b.style : juce::String ("on"), juce::dontSendNotification);   // (only there while the bassist is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
         styleLbl.setFont (juce::FontOptions (12.0f));
-        for (auto* c : std::initializer_list<juce::Component*> { &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
+        badge.spark = Theme::soft() ? Theme::trackColour (6) : juce::Colour (0xff4fc3f7);   // (its notes' colour)
+        badge.setTitle ("Virtual Bassist");
+        badge.setTooltip ("Played by the Virtual Bassist, not recorded. Click to open it (switch it off there).");
+        badge.onClick = [this] { if (st.showTab) st.showTab ("VIRTUAL BASSIST"); };
+        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
         setTooltip ("Click the lane to open the Virtual Bassist");
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
-        r.removeFromLeft (32);
-        name.setBounds (r.removeFromLeft (80));
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
+        badge.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);   // (where layers have R)
+        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
         so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96)); r.removeFromLeft (8);
+        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
         styleLbl.setBounds (r);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
     {
         const auto& b = st.riff().bass;
-        if (! b.enabled || b.notes.empty() || b.length() <= 0) return;
+        if (! hasClip()) return;
         const int total = b.stepsPerBar * st.riff().bars;
-        if (total <= 0 || b.stepsPerBar != st.riff().beatsPerBar * 4) return;
         int lo = 127, hi = 0;
         for (auto& n : b.notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
         const float span = (float) juce::jmax (12, hi - lo);
         const float top = (float) body.getY() + 8, h = (float) body.getHeight() - 22;
-        g.setColour (juce::Colour (0xff4fc3f7));
+        if (Theme::soft()) drawClip (g, body, Theme::trackColour (6), st.riff().bars, st.riff().beatsPerBar);
+        g.setColour (Theme::soft() ? Theme::trackColour (6) : juce::Colour (0xff4fc3f7));
         for (int rep = 0; rep * b.length() < total; ++rep)
             for (auto& n : b.notes)
             {
@@ -168,8 +265,13 @@ struct BassRow : RowBase
                 g.fillRoundedRectangle (x, y, w, 6.0f, 2.0f);
             }
     }
+    bool hasClip() const override
+    {
+        const auto& b = st.riff().bass;
+        return b.enabled && ! b.notes.empty() && b.length() > 0 && b.stepsPerBar * st.riff().bars > 0 && b.stepsPerBar == st.riff().beatsPerBar * 4;
+    }
     void mouseDown (const juce::MouseEvent& e) override { if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL BASSIST"); }
-    juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
 };
 
 struct TrackRow : RowBase
@@ -190,8 +292,14 @@ struct TrackRow : RowBase
         {
             // long names ("Rhythm Take 2") get smaller to fit the box rather than being cut off
             const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), layerName);
-            name.setFont (juce::FontOptions (juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w)), juce::Font::bold));
+            const float size = juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w));
+            name.setFont (Theme::soft() ? Skin::ui (size, true) : juce::Font (juce::FontOptions (size, juce::Font::bold)));
         }
+        icon.set (LayerIcons::shown (mx.icon, layerName));
+        icon.setTooltip (LayerIcons::label (LayerIcons::shown (mx.icon, layerName)) + ": click to choose another icon for this layer");
+        icon.setTitle ("Icon");
+        icon.onPick = [this] { owner.pickIcon (index); };
+        icon.addMouseListener (this, false);       // right-click: the layer menu, as on the name
         name.setText (layerName, juce::dontSendNotification);
         name.setCaretPosition (0);
         name.setTooltip (layerName);
@@ -207,16 +315,21 @@ struct TrackRow : RowBase
         so.setToggleState (mx.solo, juce::dontSendNotification);
         m.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.mute = ! x.mute; st.changed (R_EDITOR); };
         so.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.solo = ! x.solo; st.changed (R_EDITOR); };
+        miniButton (fx, "FX", "");
+        FxStripEditor::styleButton (fx, mx.fx, "Layer FX");
+        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's LAYER FX covers this layer too
+        fx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::layer, st.selRiff, index, fx); };
         for (auto* sl : { &vol, &pan })
         {
             sl->setSliderStyle (juce::Slider::LinearHorizontal);
             sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         }
-        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff");
+        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff (double-click for the default)");
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
         miniButton (del, "X", "Delete this layer (or select it and press Delete)");
+        del.getProperties().set ("flat", true);   // (Bloom in the Window: a plain cross)
         // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)
         if (CompEditor::hasTakes (st, st.selRiff, i))
         {
@@ -233,14 +346,9 @@ struct TrackRow : RowBase
         clear.onClick = [this]
         {
             auto& r = st.riff();
-            const auto old = r.takes[(size_t) index];
-            const auto riffId = r.id;
             r.takes[(size_t) index] = {};
             st.changed (R_EDITOR | R_RIFFS);
-            st.toast ("Cleared " + r.layerName (index), "Undo", [s = &st, riffId, old, i = index]
-            {
-                if (auto* rr = s->project.findRiff (riffId)) { rr->takes[(size_t) i] = old; s->changed (R_EDITOR | R_RIFFS); }
-            });
+            st.sayWithUndo ("Cleared " + r.layerName (index));
         };
         for (auto* lbl : { &panL, &panR })
         {
@@ -251,42 +359,39 @@ struct TrackRow : RowBase
             lbl->setBorderSize ({});
         }
         panL.setText ("L", juce::dontSendNotification); panR.setText ("R", juce::dontSendNotification);
-        for (auto* c : std::initializer_list<juce::Component*> { &arm, &name, &m, &so, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
         addChildComponent (clear);
-        const auto& rm = st.riff().mix;
-        const bool anySolo = st.riff().drumSolo || std::any_of (rm.begin(), rm.end(), [] (auto& x) { return x.solo; });
-        dim = mx.mute || (anySolo && ! mx.solo);
+        dim = mx.mute || (st.riff().anySolo() && ! mx.solo);   // (as the engine hears it)
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, 12);
+        auto r = getLocalBounds().removeFromLeft (LanesComponent::headW).reduced (8, (getHeight() - 26) / 2);
         arm.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
+        icon.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28)); r.removeFromLeft (2);
         name.setBounds (r.removeFromLeft (84).expanded (0, 2)); r.removeFromLeft (4);
         m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
+        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
+        fx.setBounds (r.removeFromLeft (30)); r.removeFromLeft (6);
         del.setBounds (r.removeFromRight (22).withSizeKeepingCentre (22, 22)); r.removeFromRight (8);
-        vol.setBounds (r.removeFromLeft (64)); r.removeFromLeft (10);
+        vol.setBounds (r.removeFromLeft (64).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (10);   // (values show under the tracks)
         panL.setBounds (r.removeFromLeft (10));
         panR.setBounds (r.removeFromRight (10));
-        pan.setBounds (r.expanded (4, 4));
+        pan.setBounds (r.expanded (4, 0).withY (3).withBottom (getHeight() - 3));
         clear.setBounds (getWidth() - 70, 6, 60, 22);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
     void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); }
     void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) showLayerMenu(); }
 
-    // Put `take` into riff/track, with an undo toast.
+    // Put `take` into riff/track. what: what that was, for the message and for undo.
     void placeTake (const juce::String& riffId, int track, const juce::String& take, const juce::String& what)
     {
         auto* r = st.project.findRiff (riffId);
         if (! r) return;
-        const auto old = r->takes[(size_t) track];
         r->takes[(size_t) track] = take;
+        st.history.name (what);
         st.changed (R_EDITOR | R_RIFFS);
-        st.toast (what, "Undo", [s = &st, riffId, track, old]
-        {
-            if (auto* rr = s->project.findRiff (riffId)) { rr->takes[(size_t) track] = old; s->changed (R_EDITOR | R_RIFFS); }
-        });
+        st.sayWithUndo (what);
     }
 
     void showLayerMenu()
@@ -323,6 +428,7 @@ struct TrackRow : RowBase
         m.addSeparator();
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
+        m.addItem (8, "Icon...", true);
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
         {
@@ -339,6 +445,7 @@ struct TrackRow : RowBase
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 7) owner.chooseAudioFor (index);
+            else if (r == 8) owner.pickIcon (index);
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
@@ -366,7 +473,7 @@ struct TrackRow : RowBase
         if (takeId.isEmpty() || it == st.project.takes.end())
         {
             g.setColour (Theme::muted.withAlpha (0.65f));
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (Skin::font (12.0f));
             g.drawText (st.armed == index ? "Armed - press Record to record this riff" : "Empty  (record, or drop an audio file or REX loop on RiffForge)", body.withTrimmedLeft (14), juce::Justification::centredLeft);
             return;
         }
@@ -375,6 +482,7 @@ struct TrackRow : RowBase
         const double binsPerPx = riffSamples / kPeakBin / body.getWidth();
         const auto col = Theme::trackColour (index);
         const float covered = (float) juce::jmin (1.0, it->second.audio->getNumSamples() / riffSamples);
+        if (Theme::soft()) { paintBars (g, body, peaks, binsPerPx, col, covered); return; }
         g.setColour (col.withAlpha (0.13f));
         g.fillRect (body.toFloat().withWidth (body.getWidth() * covered).reduced (0, 2));
         g.setColour (dim ? col.withAlpha (0.4f) : col);
@@ -389,9 +497,64 @@ struct TrackRow : RowBase
             g.fillRect ((float) body.getX() + x, y1, 1.0f, juce::jmax (1.0f, y2 - y1));
         }
     }
+    bool hasClip() const override { return takeId.isNotEmpty() && st.project.takes.count (takeId) > 0; }
+
+    // Bloom in the Window: the take as round bars, each as tall as the loudest moment it covers. While the riff
+    // plays, the part still to come is paler.
+    void paintBars (juce::Graphics& g, juce::Rectangle<int> body, const std::vector<std::pair<float, float>>& peaks, double binsPerPx, juce::Colour col, float covered)
+    {
+        const auto clip = drawClip (g, body, col, st.riff().bars, st.riff().beatsPerBar, 0.16f, covered);
+        const float pitch = 5.0f, mid = clip.getCentreY(), half = clip.getHeight() * 0.5f - 3.0f;
+        const double progress = owner.playProgress();
+        const float now = progress >= 0 ? (float) body.getX() + (float) progress * (float) body.getWidth() : clip.getRight();
+        juce::Path played, coming;
+        for (int i = 0; (float) (i + 1) * pitch <= clip.getWidth(); ++i)
+        {
+            const size_t a = (size_t) (i * pitch * binsPerPx), b = juce::jmax (a + 1, (size_t) ((i + 1) * pitch * binsPerPx));
+            if (a >= peaks.size()) break;
+            float peak = 0;
+            for (size_t k = a; k < b && k < peaks.size(); ++k) peak = juce::jmax (peak, -peaks[k].first, peaks[k].second);
+            const float x = clip.getX() + (float) i * pitch + 1.0f, h = juce::jmax (1.5f, juce::jmin (1.0f, peak * 1.3f) * half);
+            auto& p = x + 1.5f <= now ? played : coming;
+            p.addRoundedRectangle (x, mid - h, 3.0f, h * 2.0f, 1.5f);
+        }
+        const float alpha = dim ? 0.4f : 1.0f;
+        g.setColour (Theme::mix (col, clipFill (col), 0.5f).withAlpha (alpha)); g.fillPath (coming);
+        g.setColour (Theme::mix (col, Theme::text, 0.88f).withAlpha (alpha)); g.fillPath (played);
+    }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
-    juce::TextButton arm, m, so, clear, del, comp; juce::TextEditor name; juce::Slider vol, pan; juce::Label panL, panR;
+    LayerIconButton icon;
+    juce::TextButton arm, m, so, clear, del, comp; FxButton fx; juce::TextEditor name; ValueSlider vol, pan { ValueSlider::pan }; juce::Label panL, panR;
 };
+}
+
+void LanesComponent::pickIcon (int layer)
+{
+    const auto& r = st.riff();
+    const int row = layer + virtualRows;   // (drums and bass when they're on, then the layers)
+    if (layer < 0 || layer >= r.numLayers() || row >= rows.size()) return;
+    const auto name = r.layerName (layer);
+    int others = -1;             // (not this one)
+    for (auto& x : st.project.riffs) others += (int) std::count (x.names.begin(), x.names.end(), name);
+    auto picker = std::make_unique<LayerIconPicker> (name, r.mix[(size_t) layer].icon, others);
+    picker->onChoose = [sp = juce::Component::SafePointer<LanesComponent> (this), riffId = r.id, layer] (const juce::String& icon, bool everyRiff)
+    {
+        if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
+    };
+    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH() - 16)), nullptr);
+}
+
+void LanesComponent::setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff)
+{
+    auto* r = st.project.findRiff (riffId);
+    if (r == nullptr || layer >= r->numLayers()) return;
+    const auto name = r->layerName (layer);
+    r->mix[(size_t) layer].icon = icon;
+    if (everyRiff)
+        for (auto& x : st.project.riffs)
+            for (int i = 0; i < x.numLayers(); ++i)
+                if (x.names[(size_t) i] == name) x.mix[(size_t) i].icon = icon;
+    st.changed (R_EDITOR, false);
 }
 
 void LanesComponent::chooseAudioFor (int layer)
@@ -435,8 +598,8 @@ void LanesComponent::importAudio (const juce::File& f, int layer)
             t.audio = std::make_shared<const juce::AudioBuffer<float>> (a->audio);
             const auto id = newId();
             st.project.takes[id] = std::move (t);
-            const auto old = r->takes[(size_t) at];
             r->takes[(size_t) at] = id;
+            st.history.name ("Import " + f.getFileName());
             st.changed (R_EDITOR | R_RIFFS);
             juce::String what = "Imported " + f.getFileName() + " into " + r->layerName (at);
             if (a->loopBpm > 0)
@@ -444,17 +607,14 @@ void LanesComponent::importAudio (const juce::File& f, int layer)
                      << " BPM, playing at " << Project::bpmText (r->bpm) << " BPM";
             else if (a->audio.getNumSamples() < (int) (seconds * a->sampleRate) - 1)
                 what << " (shorter than the riff)";
-            st.toast (what, "Undo", [s = &st, riffId, at, old]
-            {
-                if (auto* rr = s->project.findRiff (riffId); rr != nullptr && at < rr->numLayers()) { rr->takes[(size_t) at] = old; s->changed (R_EDITOR | R_RIFFS); }
-            });
+            st.sayWithUndo (what);
         });
     });
 }
 
 void LanesComponent::openComp (int layer)
 {
-    const int row = layer + 2;   // (drums, bass, then the layers)
+    const int row = layer + virtualRows;   // (drums and bass when they're on, then the layers)
     if (layer < 0 || row >= rows.size() || st.riff().takes[(size_t) layer].isEmpty()) return;
     if (CompEditor::candidateCount (st, st.selRiff, layer) < 2)
     {
@@ -469,6 +629,12 @@ void LanesComponent::Overlay::paint (juce::Graphics& g)
     if (progress < 0) return;
     const float x = headW + (float) progress * (getWidth() - headW);
     const auto c = rec ? Theme::rec : Theme::accent;
+    if (Theme::soft())
+    {
+        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight() - 46.0f);   // down to the last lane, not past the add button
+        g.fillEllipse (x - 4.5f, 0.0f, 9.0f, 9.0f);
+        return;
+    }
     g.setColour (c.withAlpha (0.25f)); g.fillRect (x - 3, 0.0f, 6.0f, (float) getHeight());
     g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight());
 }
@@ -478,6 +644,17 @@ LanesComponent::LanesComponent (AppState& s) : st (s)
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
+    riffFxBtn.setButtonText ("LAYER FX");
+    riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
+    riffFxBtn.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());   // beta 3: its own colour (cyan)
+    addAndMakeVisible (riffFxBtn);
+    // The drum and bass lanes are there only while the Virtual Drummer or Bassist is on in the riff; these switch them on
+    addDrumsBtn.setTooltip ("Switch the Virtual Drummer on in this riff: its lane comes back");
+    addDrumsBtn.onClick = [this] { if (st.switchOn) st.switchOn ("drums"); };
+    addBassBtn.setTooltip ("Switch the Virtual Bassist on in this riff: it writes a bass line to your layers and its lane comes back");
+    addBassBtn.onClick = [this] { if (st.switchOn) st.switchOn ("bass"); };
+    addChildComponent (addDrumsBtn);
+    addChildComponent (addBassBtn);
     overlay.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (overlay);
     overlay.setAlwaysOnTop (true);
@@ -510,11 +687,16 @@ void LanesComponent::rebuild()
     for (auto it = peakCache.begin(); it != peakCache.end();)
         it = st.project.takes.count (it->first) ? std::next (it) : peakCache.erase (it);
     rows.clear();
-    auto* d = rows.add (new DrumRow (st));
-    addAndMakeVisible (d);
-    addAndMakeVisible (rows.add (new BassRow (st)));
-    for (int i = 0; i < st.riff().numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
-    addLayerBtn.setEnabled (st.riff().numLayers() < kMaxLayers);
+    const auto& r = st.riff();
+    if (r.drums.enabled) addAndMakeVisible (rows.add (new DrumRow (st)));
+    if (r.bass.enabled) addAndMakeVisible (rows.add (new BassRow (st)));
+    virtualRows = rows.size();
+    addDrumsBtn.setVisible (! r.drums.enabled);
+    addBassBtn.setVisible (! r.bass.enabled);
+    for (int i = 0; i < r.numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
+    addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
+    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "LAYER FX");
+    riffFxBtn.repaint();
     overlay.toFront (false);
     resized();
 }
@@ -530,15 +712,21 @@ void LanesComponent::paint (juce::Graphics& g)
 {
     if (st.riff().numLayers() > 0) return;
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setFont (Skin::font (13.0f));
+    int x = riffFxBtn.getRight();   // (after the last button)
+    for (auto* b : { &addDrumsBtn, &addBassBtn }) if (b->isVisible()) x = b->getRight();
     g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
-                addLayerBtn.getBounds().withX (addLayerBtn.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
+                addLayerBtn.getBounds().withX (x + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
 }
 
 void LanesComponent::resized()
 {
     int y = 0;
-    for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH); y += rowH; }
+    for (auto* r : rows) { r->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
     addLayerBtn.setBounds (12, y + 10, 140, 26);
+    riffFxBtn.setBounds (addLayerBtn.getRight() + 10, y + 10, 104, 26);
+    int x = riffFxBtn.getRight() + 10;
+    for (auto* b : { &addDrumsBtn, &addBassBtn })
+        if (b->isVisible()) { b->setBounds (x, y + 10, 118, 26); x = b->getRight() + 10; }
     overlay.setBounds (getLocalBounds());
 }

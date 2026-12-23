@@ -9,6 +9,7 @@
 #include "DrumRoom.h"
 #include "AmpRack.h"
 #include "Bass.h"
+#include "FxProcessor.h"
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
 struct RiffSnap
@@ -26,6 +27,9 @@ struct RiffSnap
     BassPart bass;                     // the Virtual Bassist's part
     float bassGain = 0.0f;
     RackSettings rack;                 // this riff's guitar tone
+    std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
+    FxStrip fx;                        // the riff's FX...
+    bool fxDrumsBass = true;           // ...on the drums and bass too
 };
 
 struct Snapshot
@@ -41,6 +45,9 @@ struct Snapshot
     int drumChannel = 1;
     std::vector<RiffSnap> riffs;
     std::vector<int> song;   // riff indices, repeats expanded
+    FxStrip songFx;          // 2.4.4: on everything (not on stems)
+    bool songFxDrums = true, songFxBass = true;
+    int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)
     int indexOf (const juce::String& id) const
     {
         for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].id == id) return (int) i;
@@ -76,8 +83,23 @@ public:
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
+        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
+        const juce::ScopedLock sl (fxLock);
+        fxSr = sr;
+        if (riffFx == nullptr) { riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>(); }
+        riffFx->prepare (sr, busSize); songFx->prepare (sr, busSize);
+        for (auto& p : layerFxOwned) if (p != nullptr) p->prepare (sr, busSize);
     }
-    void reset() { drums.reset(); room.reset(); bassReset = true; }
+    void reset()
+    {
+        drums.reset(); room.reset(); bassReset = true;
+        // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
+        if (riffFx != nullptr) { riffFx->idle(); songFx->idle(); }
+        for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
+    }
+    // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
+    // them is played (it allocates).
+    void ensureLayerFx (int layers);
     // The room the drummer plays in (set from the message thread: room.setRoom).
     DrumRoom room;
     // Adds n samples of playback into L/R and advances the transport.
@@ -121,6 +143,16 @@ private:
     float lastBassGain = 0.0f;
     void renderBass (const Snapshot&, const RiffSnap*, const Transport&, float* L, float* R, int n);
     float* blockL = nullptr; float* blockR = nullptr;
+    // 2.4.4 FX: the layers, the bass and a scratch pair get their own buses; clicks go straight out
+    std::vector<float> layL, layR, basL, basR, tmpL, tmpR;
+    float* outL = nullptr; float* outR = nullptr;
+    int blockRiff = -1;   // the riff this block's riff FX come from (the first one in it)
+    std::array<std::atomic<FxProcessor*>, kMaxLayers> layerFx {};
+    std::array<bool, kMaxLayers> fxUsed {};
+    std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
+    std::unique_ptr<FxProcessor> riffFx, songFx;
+    juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
+    double fxSr = 0;
     bool useBus = false;
     DrumSynth drums;
 };
@@ -239,16 +271,24 @@ public:
     juce::AudioPluginInstance* plugin (int i);
     bool isPluginBypassed (int i) const { return slots[(size_t) i].bypassed; }
     void setPluginBypassed (int i, bool b);
-    void addPlugin (const juce::PluginDescription&, std::function<void (juce::String error)> done);
+    void addPlugin (const juce::PluginDescription&, std::function<void (juce::String error)> done);   // (done isn't called if another song is opened meanwhile)
     void removePlugin (int i);
     void movePlugin (int from, int to);
+    // For undo (History.h): each plugin in the chain has an id of its own while the song is open.
+    std::vector<PluginRef> pluginChain() const;
+    PluginSlotState pluginState (int i);            // plugin i with its settings as they are now
+    // Loads a plugin with its settings (and its id) into the chain at that place. done isn't called if another song is opened meanwhile.
+    void insertPlugin (const PluginSlotState&, int index, std::function<void (juce::String error)> done);
+    void arrangePlugins (const std::vector<PluginRef>&);   // the loaded plugins in this order, on or bypassed as it says
     void storePluginStates();
     void restorePlugins (std::function<void (juce::StringArray missing)> done);
     std::function<void()> onPluginsChanged;
 
     // ---- drum instrument plugin (VIRTUAL DRUMMER > KIT > Drum Plugin): Kontakt, EZdrummer and the like,
     // played over MIDI by the Virtual Drummer. Message thread.
-    void setDrumPlugin (const juce::PluginDescription&, const juce::String& stateBase64, std::function<void (juce::String error)> done);
+    // uid: its id for undo (the same as Project::drumPlugin's).
+    void setDrumPlugin (const juce::PluginDescription&, const juce::String& stateBase64, std::function<void (juce::String error)> done, const juce::String& uid = {});
+    PluginSlotState drumPluginState();              // the song's drum plugin with its settings as they are now (empty: it has none)
     void clearDrumPlugin();
     juce::AudioPluginInstance* getDrumPlugin() { return drumInst.get(); }
     bool hasDrumPlugin() const { return drumInstReady.load(); }
@@ -271,12 +311,19 @@ public:
     std::function<void (juce::String riffId, int track, int pass, juce::String takeId)> onLoopTake;
     std::function<void (juce::String riffId, int track, int takes)> onLoopFinished;
     std::function<void()> onTransportChanged;
+    // beta 4: the device runs at another rate than its driver says (measured from the audio callbacks over the
+    // first seconds). Recordings made like that play at the wrong pitch everywhere else. Called on the message thread.
+    std::function<void (double reportedRate, double measuredRate)> onClockMismatch;
+    std::function<void (const juce::String&)> onDeviceError;   // beta 4: the driver reported an error (message thread)
+    // The standard rate (32000...192000) within 1.5% of 'measured', or 0 if none is: for checking the device's clock.
+    static double nearestStandardRate (double measured);
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                            const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override;
+    void audioDeviceError (const juce::String&) override;
 
 private:
     void timerCallback() override;
@@ -288,6 +335,8 @@ private:
 
     std::unique_ptr<juce::AudioPluginInstance> drumInst;
     juce::PluginDescription drumInstDesc;
+    juce::String drumInstUid;
+    int drumGeneration = 0;                  // moves with every setDrumPlugin and clearDrumPlugin: the last one asked for wins
     juce::CriticalSection drumInstLock;      // the audio thread only try-locks it
     std::atomic<bool> drumInstReady { false }, drumAllOff { false };
     std::atomic<int> drumTest { 0 };
@@ -301,8 +350,9 @@ private:
 
     std::unique_ptr<juce::AudioProcessorGraph> graph;
     juce::AudioProcessorGraph::Node::Ptr inNode, outNode, rackNode;
-    struct Slot { juce::AudioProcessorGraph::Node::Ptr node; bool bypassed = false; juce::PluginDescription desc; };
+    struct Slot { juce::AudioProcessorGraph::Node::Ptr node; bool bypassed = false; juce::PluginDescription desc; juce::String uid; };
     std::vector<Slot> slots;
+    int chainGeneration = 0;                 // moves when a song's chain is loaded: a plugin still loading for the one before is dropped
     AmpRackProcessor* rackProc = nullptr;
 
     // snapshot handoff
@@ -357,6 +407,10 @@ private:
     int maxBlock = 512;
     std::atomic<int> deviceLatency { 0 };
     std::atomic<bool> deviceRunning { false };
+    // beta 4: the device's real speed (see onClockMismatch): when its first callback came, and samples since
+    std::atomic<double> clockFirstMs { 0.0 };
+    std::atomic<juce::int64> clockSamples { 0 };
+    bool clockChecked = false; double clockFromMs = 0.0; juce::int64 clockFromSamples = 0;
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };

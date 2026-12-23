@@ -136,7 +136,7 @@ void RecentList::paint (juce::Graphics& g)
     if (entries.isEmpty())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawText ("No recent projects yet - your saved songs will show up here.", getLocalBounds().withHeight (rowHeight), juce::Justification::centredLeft);
         return;
     }
@@ -156,26 +156,26 @@ void RecentList::paint (juce::Graphics& g)
         if (isAsking)
         {
             g.setColour (Theme::text);
-            g.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+            g.setFont (Skin::font (13.5f, true));
             g.drawText ("\"" + e.file.getFileNameWithoutExtension() + "\" wasn't found.", tr.removeFromTop (tr.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (11.5f));
+            g.setFont (Skin::font (11.5f));
             g.drawText ("It may have been moved, renamed or deleted.", tr, juce::Justification::topLeft, true);
             continue;
         }
         auto when = tr.removeFromRight (110);
         g.setColour (e.exists ? Theme::text : Theme::muted);
-        g.setFont (juce::FontOptions (14.5f, juce::Font::bold));
+        g.setFont (Skin::font (14.5f, true));
         g.drawText (e.file.getFileNameWithoutExtension(), tr.removeFromTop (tr.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (Skin::font (11.5f));
         g.drawText (e.file.getParentDirectory().getFullPathName(), tr, juce::Justification::topLeft, true);
         if (e.exists)
             g.drawText (e.file.getLastModificationTime().formatted ("%b %d, %Y"), when, juce::Justification::centredRight);
         else
         {
             g.setColour (Theme::rec);
-            g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+            g.setFont (Skin::font (11.5f, true));
             g.drawText ("File not found", when, juce::Justification::centredRight);
         }
         const bool showButtons = isHover || isSel;
@@ -285,10 +285,10 @@ void RecentsScreen::paint (juce::Graphics& g)
     g.fillAll (Theme::modern() ? Theme::bg : juce::Colour (0xff23252e));
     auto r = getLocalBounds().reduced (28, 22).removeFromTop (44);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    g.setFont (Skin::font (20.0f, true));
     g.drawText ("Recent Projects", r.removeFromTop (26), juce::Justification::centredLeft);
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (11.5f));
+    g.setFont (Skin::font (11.5f));
     const int n = list.numListed();
     g.drawText (n == 0 ? juce::String ("Songs you save show up here.")
                        : juce::String (n) + (n == 1 ? " song" : " songs") + "  " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7"))

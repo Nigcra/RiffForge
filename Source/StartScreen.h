@@ -5,6 +5,7 @@
 #pragma once
 #include "Widgets.h"
 #include "RecentList.h"
+#include "Brand.h"
 
 // The window shown when RiffForge starts: New Project, Open Project..., Import from RiffWorks...,
 // and the recent projects (see RecentList).
@@ -36,9 +37,22 @@ private:
     void showRiffWorksMenu();
 
     juce::Image icon;
+    Brand::Icon brandIcon;
     UpdateState updateState = UpdateState::idle;
     juce::String updateVersion;
     juce::TextButton updateBtn;
     juce::TextButton newBtn { "NEW PROJECT" }, openBtn { "OPEN PROJECT..." };
     juce::TextButton riffWorksBtn { "IMPORT FROM RIFFWORKS..." };
+
+    // The RiffWorks menu: bigger text and rows, so it matches the big buttons above it
+    struct BigMenuLook : RFLook
+    {
+        juce::Font getPopupMenuFont() override { return juce::FontOptions (17.0f); }
+        void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& text) override
+        {
+            g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+            g.setColour (findColour (juce::PopupMenu::headerTextColourId));
+            g.drawFittedText (text, area.reduced (14, 0), juce::Justification::centredLeft, 1);
+        }
+    } menuLook;
 };

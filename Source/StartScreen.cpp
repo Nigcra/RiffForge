@@ -20,18 +20,22 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     setUpdateState (UpdateState::idle);
     addAndMakeVisible (newBtn);
     addAndMakeVisible (openBtn);
+    riffWorksBtn.getProperties().set ("bold", true);
     addAndMakeVisible (riffWorksBtn);
     addAndMakeVisible (list);
-    setSize (620, 230 + 36 + list.preferredHeight() + 40);
+    setSize (620, 230 + 48 + list.preferredHeight() + 40);
 }
 
 void StartScreen::showRiffWorksMenu()
 {
     juce::PopupMenu m;
+    menuLook.refresh();   // pick up the current theme's colours
+    m.setLookAndFeel (&menuLook);
     m.addSectionHeader ("IMPORT FROM RIFFWORKS");
     m.addItem (1, "A song or riff... (.rws, .rwr)");
     m.addItem (2, "A folder of songs...  (each becomes a RiffForge song)");
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&riffWorksBtn).withMinimumWidth (riffWorksBtn.getWidth()),
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&riffWorksBtn).withMinimumWidth (riffWorksBtn.getWidth())
+                                               .withStandardItemHeight (38),
                      [sp = juce::Component::SafePointer<StartScreen> (this)] (int r)
     {
         if (sp == nullptr) return;
@@ -71,20 +75,20 @@ void StartScreen::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (28, 22);
     auto head = r.removeFromTop (96);
     if (icon.isValid())
-        g.drawImage (icon, head.removeFromLeft (96).toFloat(), juce::RectanglePlacement::centred);
+        brandIcon.draw (g, [this] { return icon; }, head.removeFromLeft (96).toFloat());
     head.removeFromLeft (14);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (32.0f, juce::Font::bold | juce::Font::italic));
+    g.setFont (Theme::soft() ? Skin::ui (28.0f, true) : juce::Font (juce::FontOptions (32.0f, juce::Font::bold | juce::Font::italic)));
     g.drawText ("RiffForge", head.removeFromTop (58).withTrimmedTop (14), juce::Justification::bottomLeft);
     g.setColour (hi);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold).withKerningFactor (0.3f));
-    g.drawText ("RIFF RECORDER", head.removeFromTop (20), juce::Justification::topLeft);
+    g.setFont (Skin::caption (12.0f, 0.3f));
+    g.drawText (Theme::label ("RIFF RECORDER"), head.removeFromTop (20), juce::Justification::topLeft);
 
     // under the update button: which version this is
     if (currentVersion.isNotEmpty())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f));
+        g.setFont (Skin::font (11.5f));
         juce::String line = "Version " + currentVersion;
         if (updateState == UpdateState::failed) line << "  " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << "  couldn't check";
         g.drawText (line, updateBtn.getBounds().translated (0, updateBtn.getHeight() + 4).withHeight (16), juce::Justification::centred);
@@ -98,8 +102,8 @@ void StartScreen::paint (juce::Graphics& g)
     }
 
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
-    g.drawText ("RECENT PROJECTS", list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
+    g.setFont (Skin::caption (11.0f, 0.15f));
+    g.drawText (Theme::label ("RECENT PROJECTS"), list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
 }
 
 void StartScreen::resized()
@@ -112,7 +116,7 @@ void StartScreen::resized()
     buttons.removeFromLeft (12);
     openBtn.setBounds (buttons);
     r.removeFromTop (8);
-    riffWorksBtn.setBounds (r.removeFromTop (28));
+    riffWorksBtn.setBounds (r.removeFromTop (40));
     r.removeFromTop (40);
     list.setBounds (r);
 }

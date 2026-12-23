@@ -23,6 +23,7 @@ struct KitLaneMap
     // Some kits open/close the hi-hat with a pedal controller instead of separate notes.
     int hatCC = -1, hatClosedValue = 127, hatOpenValue = 0;
     float trim = 1.0f;   // level match with the other kits
+    bool operator== (const KitLaneMap&) const = default;
 };
 
 class SfzKitPlayer

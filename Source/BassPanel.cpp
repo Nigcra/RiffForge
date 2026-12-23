@@ -23,7 +23,8 @@ BassPanel::BassPanel (AppState& s) : st (s), seed (juce::Time::currentTimeMillis
     {
         auto& b = st.riff().bass;
         b.enabled = enabled.getToggleState();
-        if (b.enabled && b.notes.empty()) { write(); return; }   // switched on with nothing written yet: write one
+        // switched on with nothing written yet: write one (with no takes to listen to, it's just on: its lane shows)
+        if (b.enabled && b.notes.empty() && st.riff().numTakes() > 0) { write(); return; }
         st.changed (R_EDITOR | R_DRUMS);
     };
 
@@ -68,10 +69,9 @@ BassPanel::BassPanel (AppState& s) : st (s), seed (juce::Time::currentTimeMillis
     clearBtn.onClick = [this]
     {
         auto& b = st.riff().bass;
-        auto old = b;
         b.notes.clear(); b.style = "Cleared";
         st.changed (R_EDITOR | R_DRUMS);
-        if (st.toast) st.toast ("Bass line cleared", "Undo", [&s = st, id = st.riff().id, old] { if (auto* r = s.project.findRiff (id)) { r->bass = old; s.changed (R_EDITOR | R_DRUMS); } });
+        st.sayWithUndo ("Bass line cleared");
     };
     label (status, 12.0f, false, Theme::muted);
     status.setJustificationType (juce::Justification::centredLeft);
@@ -207,6 +207,12 @@ void BassPanel::setPlayStep (int step)
     roll.repaint();
 }
 
+void BassPanel::switchOn()
+{
+    enabled.setToggleState (true, juce::dontSendNotification);
+    if (enabled.onClick) enabled.onClick();
+}
+
 void BassPanel::write()
 {
     if (busy) return;
@@ -258,11 +264,10 @@ void BassPanel::write()
                 status.setText (part ? "That riff is gone." : err, juce::dontSendNotification);
                 return;
             }
-            auto old = riff->bass;
             riff->bass = *part;
+            st.history.name ("Bass line for " + riff->name);
             st.changed (R_EDITOR | R_DRUMS);
-            if (st.toast) st.toast ("The bassist wrote a " + part->style.toLowerCase() + " line for " + riff->name, "Undo",
-                                    [&s = st, riffId, old] { if (auto* x = s.project.findRiff (riffId)) { x->bass = old; s.changed (R_EDITOR | R_DRUMS); } });
+            st.sayWithUndo ("The bassist wrote a " + part->style.toLowerCase() + " line for " + riff->name);
         });
     });
 }
@@ -347,17 +352,17 @@ void BassPanel::paint (juce::Graphics& g)
     g.fillAll (Theme::bg.withAlpha (0.0f));
     auto h = header();
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.08f));
-    g.drawText ("VIRTUAL BASSIST", h.removeFromTop (30).removeFromLeft (190), juce::Justification::centredLeft);
+    g.setFont (Skin::caption (18.0f, 0.08f));
+    g.drawText (Theme::label ("VIRTUAL BASSIST"), h.removeFromTop (30).removeFromLeft (190), juce::Justification::centredLeft);
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.15f));
-    auto lab = [&] (juce::Component& c, const char* t) { g.drawText (t, c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
+    g.setFont (Skin::caption (10.5f, 0.15f));
+    auto lab = [&] (juce::Component& c, const char* t) { g.drawText (Theme::label (t), c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
     lab (style, "STYLE"); lab (listen, "LISTEN TO"); lab (octave, "OCTAVE"); lab (variation, "VARIATION");
-    g.drawText ("ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
+    g.drawText (Theme::soft() ? "On" : "ON", enabled.getBounds().translated (0, Theme::soft() ? -18 : -14), juce::Justification::centred);
     if (! downloads.isEmpty())
     {
         auto top = downloads.getFirst()->name.getBounds().getY() - 22;
-        g.drawText ("MORE BASSES (FREE DOWNLOADS)", getLocalBounds().reduced (16, 0).withY (top).withHeight (18), juce::Justification::centredLeft);
+        g.drawText (Theme::label ("MORE BASSES (FREE DOWNLOADS)"), getLocalBounds().reduced (16, 0).withY (top).withHeight (18), juce::Justification::centredLeft);
     }
 }
 
@@ -403,7 +408,7 @@ void BassPanel::Roll::paint (juce::Graphics& g)
         if (pc == 4 || pc == 9 || pc == 2 || pc == 7 || pc == 11)
         {
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (juce::jlimit (8.0f, 11.0f, rh * 0.95f)));
+            g.setFont (Skin::font (juce::jlimit (8.0f, 11.0f, rh * 0.95f)));
             g.drawText (Bassist::noteName (p), 4, (int) y, 36, (int) rh, juce::Justification::centredRight);
         }
     }
@@ -416,8 +421,8 @@ void BassPanel::Roll::paint (juce::Graphics& g)
         if (s % b.stepsPerBar == 0 && s < len)
         {
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-            g.drawText ("BAR " + juce::String (s / b.stepsPerBar + 1), (int) x + 4, 0, 60, 14, juce::Justification::centredLeft);
+            g.setFont (Skin::font (10.0f, true));
+            g.drawText (Theme::label ("BAR ") + juce::String (s / b.stepsPerBar + 1), (int) x + 4, 0, 60, 14, juce::Justification::centredLeft);
         }
     }
     // the notes
@@ -430,7 +435,7 @@ void BassPanel::Roll::paint (juce::Graphics& g)
         if (box.getWidth() > 26 && rh > 9)
         {
             g.setColour (juce::Colours::black.withAlpha (0.75f));
-            g.setFont (juce::FontOptions (juce::jlimit (8.0f, 11.0f, rh * 0.8f), juce::Font::bold));
+            g.setFont (Skin::font (juce::jlimit (8.0f, 11.0f, rh * 0.8f), true));
             g.drawText (Bassist::noteName (n.pitch), box.reduced (3, 0), juce::Justification::centredLeft);
         }
     }
@@ -442,7 +447,7 @@ void BassPanel::Roll::paint (juce::Graphics& g)
     if (! b.enabled || b.notes.empty())
     {
         g.setColour (Theme::muted.withAlpha (0.8f));
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawText (b.notes.empty() ? "No bass line yet" : "Bass is off in this riff", c.toNearestInt(), juce::Justification::centred);
     }
 }

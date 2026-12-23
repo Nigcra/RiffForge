@@ -43,7 +43,10 @@ namespace Update
 
     // "v1.4.0", "1.4", "RiffForge 1.4.0" -> "1.4.0" style; returns the bare dotted number.
     juce::String normaliseVersion (const juce::String& tagOrName);
-    // <0 if a is older than b, 0 if equal, >0 if newer. Missing parts count as 0.
+    // "beta.1" from "v2.4.4-beta.1" or "2.4.4-beta.1" ({} for a release)
+    juce::String preRelease (const juce::String& tagOrVersion);
+    // <0 if a is older than b, 0 if equal, >0 if newer. Missing parts count as 0. A test build comes
+    // before its release: 2.4.4-beta.1 < 2.4.4-beta.2 < 2.4.4.
     int compareVersions (const juce::String& a, const juce::String& b);
 
     Release parseRelease (const juce::var& json);

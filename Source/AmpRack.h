@@ -18,11 +18,13 @@ struct AmpBlock
     // With a capture, GAIN drives its input, the EQ knobs shape its output and VOLUME sets the level.
     bool on = false; juce::String source = "classic", model = "crunch", nam, namName;
     float gain = 5, bass = 5, mid = 5, treble = 6, presence = 5, volume = 6;
+    bool operator== (const AmpBlock&) const = default;
 };
 struct CabBlock
 {
     // The cab is a built-in "classic" voicing or an impulse response ("ir") from the tone library.
     bool on = false; juce::String source = "classic", type = "4x12", ir, irName;
+    bool operator== (const CabBlock&) const = default;
 };
 
 struct RackSettings
@@ -30,15 +32,15 @@ struct RackSettings
     // Every effect starts OFF so plugin users hear their plugins untouched; knob settings are kept.
     // Gate, chorus, delay and reverb each have a type: "classic" (the original) or one of
     // RackFx's (RackEffects.h).
-    struct { bool on = false; float threshold = -58; juce::String type = "classic"; } gate;
-    struct { bool on = false; float amount = 4; } comp;
+    struct Gate { bool on = false; float threshold = -58; juce::String type = "classic"; bool operator== (const Gate&) const = default; } gate;
+    struct Comp { bool on = false; float amount = 4; bool operator== (const Comp&) const = default; } comp;
     // Pedals (2.4.2; Pedals.h), in the order they play: up to four in the AMP RACK, eight in AMP FORGE
     std::vector<PedalSettings> pedals;
     AmpBlock amp, amp2;   // amp2, cab2: AMP FORGE's second amp and cab (only when in `order`)
     CabBlock cab, cab2;
-    struct { bool on = false; float rate = 3, depth = 4, mix = 4; juce::String type = "classic"; } chorus;
-    struct { bool on = false; float time = 380, feedback = 3, mix = 3; juce::String sync = "off", type = "classic"; } delay;
-    struct { bool on = false; float size = 4, mix = 2; juce::String type = "classic"; } reverb;
+    struct Chorus { bool on = false; float rate = 3, depth = 4, mix = 4; juce::String type = "classic"; bool operator== (const Chorus&) const = default; } chorus;
+    struct Delay { bool on = false; float time = 380, feedback = 3, mix = 3; juce::String sync = "off", type = "classic"; bool operator== (const Delay&) const = default; } delay;
+    struct Reverb { bool on = false; float size = 4, mix = 2; juce::String type = "classic"; bool operator== (const Reverb&) const = default; } reverb;
 
     // ---- AMP FORGE (2.4.3): the blocks in any order
     // Block ids: "gate", "comp", "p0".."p7" (pedals[i]), "amp", "amp2", "cab", "cab2", "chorus", "delay", "reverb".
@@ -74,6 +76,8 @@ struct RackSettings
     // The AMP RACK's pedal edits, keeping `order` in step
     void removePedal (int index);
     void swapPedals (int a, int b);
+
+    bool operator== (const RackSettings&) const = default;
 
     juce::var toVar() const;
     static RackSettings fromVar (const juce::var&);
@@ -201,6 +205,14 @@ private:
 
     // gate / comp
     float gateEnv = 0, gateGain = 0, gateThr = 0, gAtk = 0, gRel = 0, gEnvRel = 0;
+    // the Metal gate (beta 4): keyed from the clean guitar, opened and closed with hysteresis and a hold,
+    // and applied twice: where the gate block is, and again at the end of the amp chain (lined up with its latency)
+    rf::Biquad metalKeyHp;
+    float metalEnv = 0, metalGain = 0, mAtk = 0, mRel = 0, mEnvRel = 0;
+    int metalHold = 0, metalHoldLen = 0; bool metalOpen = false;
+    std::vector<float> metalRing; int metalPos = 0;   // the gain, per sample, for the stages after
+    void metalGate (const float* key, int n) noexcept;   // writes this block's gain into metalRing
+    void applyMetal (float* m, int n, int latency) const noexcept;
     float compEnv = 0, compThrDb = -24, compMakeup = 1, cAtk = 0, cRel = 0;
     juce::AudioBuffer<float> mono;
     // chorus

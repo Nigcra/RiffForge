@@ -8,7 +8,7 @@
 class FootSwitch : private juce::MidiInputCallback
 {
 public:
-    enum class Action { record, playStop, stop, nextRiff, prevRiff, armNext, metronome, loopMute, count };   // (new ones last: saved by number)
+    enum class Action { record, playStop, stop, nextRiff, prevRiff, armNext, metronome, loopMute, undo, redo, count };   // (new ones last: saved by number)
     struct Binding
     {
         enum Type { none = 0, cc = 1, note = 2, program = 3 };

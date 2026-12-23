@@ -53,15 +53,25 @@ private:
 class RiffGrid : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    static constexpr int cols = 6, rows = 3;
+    // 2.4.4: how many slots show (LOOK > RIFF SLOTS SHOWN): 3 x 2, 4 x 2, 6 x 2 or 6 x 3
+    static int cols() { return Theme::riffCols(); }
+    static int rows() { return Theme::riffRows(); }
     explicit RiffGrid (AppState&);
     void setLive (const juce::String& riffId);
     void setRowOffset (int r) { rowOffset = juce::jlimit (0, maxRowOffset(), r); repaint(); }
-    int maxRowOffset() const { return juce::jmax (0, ((int) st.project.riffs.size()) / cols + 1 - rows); }
+    int getRowOffset() const { return rowOffset; }
+    // There's always room for one more: a full bank gets an empty row (a new page with the arrows)
+    int maxRowOffset() const { return juce::jmax (0, ((int) st.project.riffs.size()) / cols() + 1 - rows()); }
+    int numPages() const { return maxRowOffset() / rows() + (maxRowOffset() % rows() != 0 ? 1 : 0) + 1; }
+    int currentPage() const { return (rowOffset + rows() - 1) / rows(); }
+    void pageBy (int pages) { setRowOffset (pages > 0 ? (currentPage() + pages) * rows() : juce::jmax (0, (currentPage() + pages) * rows())); if (onScrolled) onScrolled(); }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    std::function<void (const juce::String&)> onPlay;   // a riff was double-clicked
+    std::function<void()> onScrolled;                   // the wheel or arrows moved it
     std::function<void()> onCreate;
 private:
     juce::Rectangle<float> cellRect (int visibleIndex) const;

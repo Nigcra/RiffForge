@@ -20,6 +20,7 @@
 #include "NamAmp.h"
 #include "ToneLibrary.h"
 #include "AudioImport.h"
+#include "FxProcessor.h"
 #include "velociloops.h"
 #include "Tone3000.h"
 #include "DrumPatterns.h"
@@ -44,6 +45,8 @@
 #include "Folders.h"
 #include "PeakLimiter.h"
 #include "CompEditor.h"
+#include "LayerIcons.h"
+#include "Brand.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -781,6 +784,15 @@ int main (int argc, char** argv)
     CHECK (peakOf (drums) > 0.1f, "drum stem has audio (" + juce::String (peakOf (drums), 3) + ")");
     CHECK (std::abs (peakOf (t1) - 0.3f * 0.8f) < 0.02f, "track 1 stem at its volume (" + juce::String (peakOf (t1), 3) + ")");
     CHECK (peakOf (t2) == 0.0f, "empty track stem is silent");
+    // 2.4.4: lane volume and pan sliders show their value
+    CHECK (ValueSlider::volumeText (0.8) == "-1.9 dB" && ValueSlider::volumeText (1.0) == "0.0 dB" && ValueSlider::volumeText (1.2) == "+1.6 dB"
+           && ValueSlider::volumeText (0.0) == "-inf dB" && ValueSlider::panText (0.0) == "C" && ValueSlider::panText (-0.3) == "L 30"
+           && ValueSlider::panText (1.0) == "R 100",
+           "lanes: volume shows in dB and pan as L/C/R (" + ValueSlider::volumeText (0.8) + ", " + ValueSlider::panText (-0.3) + ")");
+    // beta 4: the device clock check only counts a clear match with another standard rate
+    CHECK (AudioEngine::nearestStandardRate (44090.0) == 44100.0 && AudioEngine::nearestStandardRate (48000.0) == 48000.0
+           && AudioEngine::nearestStandardRate (46000.0) == 0.0 && AudioEngine::nearestStandardRate (30000.0) == 0.0,
+           "device clock: a measured speed is matched to 44100/48000/... only when it's within 1.5%");
 
     {
         const RackSettings d;
@@ -819,6 +831,14 @@ int main (int argc, char** argv)
         renderOffline (q, { q.riffs[0].id, q.riffs[1].id }, -1, 48000, b2);
         CHECK (b2.getMagnitude (0, 1000, seg - 2000) < 1e-4f && b2.getMagnitude (1, seg + 1000, seg - 2000) > 0.1f, "riffs: solo only applies inside its own riff");
         q.riffs[0].mix[1].solo = false;
+        // the drum and bass lanes' solo only counts while they're on: switched off, their lanes aren't shown
+        q.riffs[0].drumSolo = true; q.riffs[0].bassSolo = true;   // (drums and bass are off here)
+        juce::AudioBuffer<float> b2b;
+        renderOffline (q, { q.riffs[0].id }, -1, 48000, b2b);
+        CHECK (b2b.getMagnitude (0, 1000, seg - 2000) > 0.1f && ! q.riffs[0].anySolo(), "riffs: a soloed drum or bass lane that's off doesn't silence the layers");
+        q.riffs[0].drums.enabled = true;
+        CHECK (q.riffs[0].anySolo(), "riffs: ...and counts again once the drummer is on");
+        q.riffs[0].drums.enabled = false; q.riffs[0].drumSolo = false; q.riffs[0].bassSolo = false;
         // drum lane per riff
         for (auto& r : q.riffs) { r.drums.enabled = true; r.mix[0].mute = true; }
         q.riffs[0].drumVolume = 0.0f;
@@ -2699,6 +2719,45 @@ int main (int argc, char** argv)
                 eng2.shutdown();
             }
             eng.shutdown();
+            // undo: a plugin taken out comes back where it was, with its settings and its id
+            {
+                AudioEngine eng3;
+                Project p3 = Project::createDemo();
+                eng3.setProject (&p3);
+                auto pump = [] (std::function<bool()> ready) { for (int i = 0; i < 100 && ! ready(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20); };
+                for (int k = 0; k < 3; ++k) { bool in = false; eng3.addPlugin (*found[0], [&] (juce::String) { in = true; }); pump ([&] { return in; }); }
+                const auto before = eng3.pluginChain();
+                CHECK (before.size() == 3 && before[0].uid.isNotEmpty() && before[0].uid != before[1].uid && before[1].uid != before[2].uid, "undo: every plugin in the chain has an id of its own");
+                if (before.size() == 3)
+                {
+                    eng3.plugin (1)->getParameters()[0]->setValueNotifyingHost (0.75f);
+                    eng3.setPluginBypassed (1, true);
+                    const auto was = eng3.pluginChain();
+                    const auto parked = eng3.pluginState (1);
+                    eng3.removePlugin (1);
+                    bool back = false; juce::String e3;
+                    eng3.insertPlugin (parked, 1, [&] (juce::String e) { back = true; e3 = e; });
+                    pump ([&] { return back; });
+                    CHECK (back && e3.isEmpty() && eng3.pluginChain() == was && std::abs (eng3.plugin (1)->getParameters()[0]->getValue() - 0.75f) < 1e-3f,
+                           "undo: a removed plugin comes back in its place, with its settings, still bypassed");
+                    auto turned = was; std::swap (turned[0], turned[2]); turned[1].bypassed = false;
+                    eng3.arrangePlugins (turned);
+                    CHECK (eng3.pluginChain() == turned, "undo: the chain goes back into the order it had");
+                    auto broken = parked; broken.descriptionXml = "<nonsense/>";
+                    juce::String e4;
+                    eng3.insertPlugin (broken, 0, [&] (juce::String e) { e4 = e; });
+                    CHECK (e4.isNotEmpty() && eng3.numPlugins() == 3, "undo: a plugin that can't be loaded says so and leaves the chain alone");
+                    // one still loading when another song is opened isn't put into that song
+                    bool late = false, opened = false;
+                    eng3.insertPlugin (parked, 0, [&] (juce::String) { late = true; });
+                    eng3.addPlugin (*found[0], [&] (juce::String) { late = true; });
+                    p3.plugins.clear();
+                    eng3.restorePlugins ([&] (juce::StringArray) { opened = true; });
+                    for (int i = 0; i < 25; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                    CHECK (opened && ! late && eng3.numPlugins() == 0, "undo: a plugin still loading isn't put into the next song");
+                }
+                eng3.shutdown();
+            }
         }
     }
    #endif
@@ -2739,6 +2798,23 @@ int main (int argc, char** argv)
             eng.setDrumPlugin (*found[0], {}, [&] (juce::String e) { loadErr = e; loaded = true; });
             pump ([&] { return loaded; });
             CHECK (loaded && loadErr.isEmpty() && eng.hasDrumPlugin() && eng.drumPluginName() == "RF Test Drum", "drum plugin: loads " + loadErr);
+            {   // undo: unloaded and loaded again, it's the same one; the last one asked for wins
+                proj.drumPlugin.uid = "drums-1";
+                bool again = false;
+                eng.setDrumPlugin (*found[0], {}, [&] (juce::String) { again = true; }, "drums-1");
+                pump ([&] { return again; });
+                const auto parked = eng.drumPluginState();
+                CHECK (parked.uid == "drums-1" && parked.stateBase64.isNotEmpty() && parked.descriptionXml == proj.drumPlugin.descriptionXml, "undo: the drum plugin's settings are kept when it goes");
+                bool late = false;
+                eng.setDrumPlugin (*found[0], {}, [&] (juce::String) { late = true; }, "drums-2");
+                eng.clearDrumPlugin();
+                for (int i = 0; i < 25; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                CHECK (! late && ! eng.hasDrumPlugin(), "undo: a drum plugin let go while it's still loading stays gone");
+                bool back = false; juce::String backErr;
+                eng.setDrumPlugin (*found[0], parked.stateBase64, [&] (juce::String e) { back = true; backErr = e; }, parked.uid);
+                pump ([&] { return back; });
+                CHECK (back && backErr.isEmpty() && eng.hasDrumPlugin() && eng.drumPluginState().uid == "drums-1", "undo: the drum plugin comes back");
+            }
 
             // export: the drum hits go to the plugin as MIDI notes
             juce::AudioBuffer<float> b;
@@ -3020,6 +3096,10 @@ int main (int argc, char** argv)
         CHECK (normaliseVersion ("v1.4.0") == "1.4.0" && normaliseVersion ("RiffForge 1.3") == "1.3" && normaliseVersion ("1.2.0.") == "1.2.0", "update: version tags normalise");
         CHECK (compareVersions ("1.10.0", "1.9.9") > 0 && compareVersions ("v1.4", "1.4.0") == 0 && compareVersions ("1.3.0", "1.4.0") < 0
                && compareVersions ("2.0", "1.99.99") > 0, "update: versions compare numerically");
+        CHECK (compareVersions ("2.4.4", "2.4.4-beta.1") > 0 && compareVersions ("v2.4.4-beta.2", "2.4.4-beta.1") > 0 && compareVersions ("2.4.4-beta.1", "v2.4.4-beta.1") == 0
+               && compareVersions ("2.4.4-beta.10", "2.4.4-beta.9") > 0 && compareVersions ("2.4.5-beta.1", "2.4.4") > 0 && compareVersions ("2.4.3", "2.4.4-beta.1") < 0
+               && compareVersions ("RiffForge 2.4.3: AMP FORGE", "2.4.3") == 0 && preRelease ("v2.4.4-beta.1") == "beta.1" && preRelease ("v2.4.4").isEmpty(),
+               "update: a test build comes before its release (2.4.4-beta.1 < 2.4.4), so a beta tester is offered it");
 
         const juce::String json = R"({"tag_name":"v1.4.0","name":"RiffForge 1.4.0","draft":false,"prerelease":false,
             "html_url":"https://github.com/WebDevHero2010/RiffForge/releases/tag/v1.4.0","body":"## RiffForge 1.4.0\n### New\n- **Updater** with [notes](https://x.y)\n",
@@ -3219,6 +3299,184 @@ int main (int argc, char** argv)
         tmp.deleteRecursively();
     }
 
+
+    // ---- 2.4.4: FX strips (layer, riff and song)
+    {
+        const double sr = 44100;
+        auto sine = [sr] (juce::AudioBuffer<float>& b, double hz, float level)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, level * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr));
+        };
+        auto rmsOf = [] (const juce::AudioBuffer<float>& b, int from, int len)
+        {
+            double e = 0; len = juce::jmin (len, b.getNumSamples() - from);
+            for (int i = from; i < from + len; ++i) e += (double) b.getSample (0, i) * b.getSample (0, i);
+            return std::sqrt (e / juce::jmax (1, len));
+        };
+        auto finite = [] (const juce::AudioBuffer<float>& b)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c) for (int i = 0; i < b.getNumSamples(); ++i) if (! std::isfinite (b.getSample (c, i))) return false;
+            return true;
+        };
+        auto run = [sr] (FxProcessor& p, const FxStrip& fx, juce::AudioBuffer<float>& b, double bpm = 120)
+        {
+            for (int at = 0; at < b.getNumSamples(); at += 512)
+            {
+                const int n = juce::jmin (512, b.getNumSamples() - at);
+                p.process (fx, b.getWritePointer (0, at), b.getWritePointer (1, at), n, bpm);
+            }
+            juce::ignoreUnused (sr);
+        };
+        // the settings
+        FxStrip f;
+        CHECK (! f.active() && f.summary().isEmpty() && f.toVar().getDynamicObject()->getProperties().size() == 0, "fx: a new strip is all off, and saves as nothing");
+        f.reverb.on = true; f.reverb.mix = 40; f.delay.on = true; f.delay.sync = "1/8"; f.filter.type = "high";
+        const auto back = FxStrip::fromVar (juce::JSON::parse (juce::JSON::toString (f.toVar())));
+        CHECK (back == f && back.active() && back.numOn() == 2 && back.summary() == "Delay, Reverb", "fx: saved and read back the same (" + back.summary() + ")");
+        CHECK (std::abs (FxStrip::delayMs (f.delay, 120) - 250.0f) < 0.01f && std::abs (FxStrip::delayMs ({ true, 300, "off" }, 120) - 300.0f) < 0.01f,
+               "fx: a delay in time with the riff (an eighth at 120 BPM is 250 ms)");
+        {
+            auto bad = juce::JSON::parse (R"({"eq":{"on":true,"low":99,"midFreq":-5},"mod":{"type":"warp"},"delay":{"feedback":500}})");
+            const auto g = FxStrip::fromVar (bad);
+            CHECK (g.eq.on && g.eq.low == 15 && g.eq.midFreq == 200 && g.mod.type == "chorus" && g.delay.feedback == 95, "fx: values from a file are kept in range");
+        }
+
+        FxProcessor p; p.prepare (sr, 512);
+        // nothing on: untouched
+        {
+            juce::AudioBuffer<float> a (2, 4096), b (2, 4096); sine (a, 440, 0.5f); b.makeCopyOf (a);
+            run (p, FxStrip(), b);
+            bool same = true; for (int i = 0; i < 4096; ++i) same = same && a.getSample (0, i) == b.getSample (0, i);
+            CHECK (same, "fx: a strip with nothing on leaves the sound as it is");
+        }
+        // filter: a low-pass at 500 Hz keeps 100 Hz and cuts 8 kHz
+        {
+            FxStrip x; x.filter.on = true; x.filter.cutoff = 500; x.filter.resonance = 0;
+            juce::AudioBuffer<float> lo (2, 8192), hi (2, 8192); sine (lo, 100, 0.5f); sine (hi, 8000, 0.5f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, hi);
+            CHECK (rmsOf (lo, 4096, 4096) > 0.3 && rmsOf (hi, 4096, 4096) < 0.01, "fx: the low-pass filter passes the lows and cuts the highs");
+            x.filter.type = "high"; sine (lo, 100, 0.5f); p.reset(); run (p, x, lo);
+            CHECK (rmsOf (lo, 4096, 4096) < 0.05, "fx: the high-pass filter cuts the lows");
+        }
+        // EQ: +12 dB on the lows raises 60 Hz by about 12 dB and leaves 2 kHz alone
+        {
+            FxStrip x; x.eq.on = true; x.eq.low = 12;
+            juce::AudioBuffer<float> lo (2, 16384), mid (2, 16384); sine (lo, 60, 0.05f); sine (mid, 2000, 0.05f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, mid);
+            const double gLo = juce::Decibels::gainToDecibels (rmsOf (lo, 8192, 8192) / (0.05 / std::sqrt (2.0)));
+            const double gMid = juce::Decibels::gainToDecibels (rmsOf (mid, 8192, 8192) / (0.05 / std::sqrt (2.0)));
+            CHECK (gLo > 10.5 && gLo < 12.5 && std::abs (gMid) < 1.0, "fx: the EQ's low shelf boosts the lows (" + juce::String (gLo, 1) + " dB) and not the mids (" + juce::String (gMid, 1) + " dB)");
+        }
+        // compressor: a loud sine is brought down, a quiet one is left
+        {
+            FxStrip x; x.comp.on = true; x.comp.threshold = -20; x.comp.ratio = 10;
+            juce::AudioBuffer<float> loud (2, 22050), quiet (2, 22050); sine (loud, 200, 0.9f); sine (quiet, 200, 0.02f);
+            p.reset(); run (p, x, loud); p.reset(); run (p, x, quiet);
+            CHECK (rmsOf (loud, 11025, 11025) < 0.25 && std::abs (rmsOf (quiet, 11025, 11025) - 0.02 / std::sqrt (2.0)) < 0.002, "fx: the compressor turns loud parts down and leaves quiet ones");
+        }
+        // delay: an impulse comes back after 250 ms (an eighth at 120 BPM), and again quieter
+        {
+            FxStrip x; x.delay.on = true; x.delay.sync = "1/8"; x.delay.feedback = 50; x.delay.mix = 100;
+            juce::AudioBuffer<float> b (2, 44100); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b, 120);
+            const float e1 = b.getMagnitude (0, 11000, 200), e2 = b.getMagnitude (0, 22030, 200), between = b.getMagnitude (0, 2000, 8000);
+            CHECK (e1 > 0.2f && e2 > 0.05f && e2 < e1 && between < 1e-4f, "fx: the delay repeats on the beat, each repeat quieter");
+            // switched off and on again: nothing left over from before
+            juce::AudioBuffer<float> z (2, 22050); z.clear();
+            run (p, FxStrip(), z); run (p, x, z, 120);
+            CHECK (z.getMagnitude (0, z.getNumSamples()) < 1e-6f, "fx: a slot switched on again starts clean");
+        }
+        // reverb: a tail after an impulse; ping-pong delay: the first echo on the left, the next on the right
+        {
+            FxStrip x; x.reverb.on = true; x.reverb.mix = 50;
+            juce::AudioBuffer<float> b (2, 44100); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b);
+            CHECK (rmsOf (b, 4410, 8820) > 1e-4, "fx: the reverb rings on after the sound");
+            FxStrip y; y.delay.on = true; y.delay.time = 100; y.delay.pingPong = true; y.delay.feedback = 60; y.delay.mix = 100;
+            juce::AudioBuffer<float> c (2, 22050); c.clear(); c.setSample (0, 0, 1.0f); c.setSample (1, 0, 1.0f);
+            p.reset(); run (p, y, c);
+            CHECK (c.getMagnitude (0, 4400, 200) > 0.2f && c.getMagnitude (1, 4400, 200) < 1e-3f && c.getMagnitude (1, 8810, 200) > 0.1f,
+                   "fx: ping-pong echoes go left, then right");
+        }
+        // everything on, loud noise: no blow-ups, nothing that isn't a number
+        {
+            FxStrip x;
+            for (auto& id : FxStrip::slotIds()) x.setOn (id, true);
+            x.drive.amount = 10; x.filter.resonance = 10; x.delay.feedback = 95; x.comp.makeup = 24;
+            juce::Random rnd (7);
+            bool ok = true;
+            for (auto type : { "soft", "hard", "fuzz", "crush" })
+                for (auto mt : { "chorus", "flanger", "tremolo", "vibrato" })
+                {
+                    x.drive.type = type; x.mod.type = mt;
+                    juce::AudioBuffer<float> b (2, 22050);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, rnd.nextFloat() * 2 - 1);
+                    p.reset(); run (p, x, b);
+                    ok = ok && finite (b) && b.getMagnitude (0, b.getNumSamples()) < 200.0f;   // (+24 dB makeup on a resonant filter is loud: but it doesn't run away)
+                }
+            CHECK (ok, "fx: every slot on, flat out, on loud noise: stays finite and bounded");
+        }
+        // ---- in the song: a riff with one layer (a click at the start)
+        Project song;
+        Riff r = song.makeRiff ("Verse");
+        r.bpm = 120; r.bars = 1; r.beatsPerBar = 4; r.drums.enabled = false; r.bass.enabled = false;
+        r.names = { "Gtr" }; r.takes = { "click" }; r.mix.assign (1, LayerMix()); r.mix[0].volume = 1.0f;
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, (int) sr * 2); a->clear();
+            for (int i = 0; i < 64; ++i) { a->setSample (0, i, 0.5f); a->setSample (1, i, 0.5f); }
+            t.audio = a; song.takes["click"] = t;
+        }
+        song.riffs.push_back (r); song.song = { { r.id, 1 } };
+        juce::AudioBuffer<float> plain, layerFx, riffFx, songFx, stem;
+        renderOffline (song, song.songSegments(), -1, sr, plain);
+        song.riffs[0].mix[0].fx.delay = { true, 250, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, layerFx);
+        CHECK (plain.getMagnitude (0, 11000, 300) < 1e-4f && layerFx.getMagnitude (0, 11000, 300) > 0.05f, "fx: a layer's FX are heard in the song (its echo)");
+        // the riff's FX: on the whole riff; the song's FX: in the mix, not in stems
+        song.riffs[0].mix[0].fx = {};
+        song.riffs[0].fx.delay = { true, 500, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, riffFx);
+        CHECK (riffFx.getMagnitude (0, 22000, 300) > 0.05f && riffFx.getMagnitude (0, 11000, 300) < 1e-4f, "fx: the riff's FX are heard on its layers");
+        song.riffs[0].fx = {};
+        song.songFx.delay = { true, 750, "off", 0, 50, false };
+        renderOffline (song, song.songSegments(), -1, sr, songFx);
+        renderOffline (song, song.songSegments(), 0, sr, stem);
+        CHECK (songFx.getMagnitude (0, 33000, 300) > 0.05f && stem.getMagnitude (0, 33000, 300) < 1e-4f, "fx: the song's FX are in the mix but not in a stem");
+        // drums and bass through the riff's FX, or not: a low-pass on the riff takes the hi-hats with it
+        {
+            Project d = song; d.songFx = {};
+            auto& dr = d.riffs[0];
+            dr.drums = song.makeRiff ("x").drums; dr.drums.enabled = true; dr.mix[0].mute = true;
+            juce::AudioBuffer<float> without, through, layersOnly;
+            renderOffline (d, d.songSegments(), -1, sr, without);
+            dr.fx.filter = { true, "low", 150, 0 };
+            renderOffline (d, d.songSegments(), -1, sr, through);
+            dr.fxDrumsBass = false;
+            renderOffline (d, d.songSegments(), -1, sr, layersOnly);
+            auto bright = [] (const juce::AudioBuffer<float>& b) { double e = 0; for (int i = 1; i < b.getNumSamples(); ++i) { const double v = b.getSample (0, i) - b.getSample (0, i - 1); e += v * v; } return e; };
+            CHECK (bright (without) > 0 && bright (through) < bright (without) * 0.05 && std::abs (bright (layersOnly) - bright (without)) < bright (without) * 0.01,
+                   "fx: the riff's FX take in the drums when that's on, and leave them when it's off");
+        }
+        // saved with the song and read back; MIX TO ALL RIFFS leaves FX, COPY TO ALL RIFFS copies them
+        {
+            Project q = song;
+            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrumsBass = false;
+            Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr", "Lead" }; other.takes = { "", "" }; other.mix.assign (2, LayerMix());
+            q.riffs.push_back (other);
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fx_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrumsBass
+                   && loaded.songFx == q.songFx && ! loaded.riffs[1].mix[0].fx.active(), "fx: layer, riff and song FX are saved with the song " + err);
+            Project::copyMixByName (q.riffs[0], q.riffs[1]);
+            CHECK (! q.riffs[1].mix[0].fx.active(), "fx: MIX TO ALL RIFFS doesn't copy FX");
+            CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
+                   "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
+        }
+    }
 
     // ---- 2.4.3: REX loops (VelociLoops): read, played at any tempo; damaged files refused
     {
@@ -3450,6 +3708,43 @@ int main (int argc, char** argv)
         }
         // every path through the amp has the same latency, so recordings line up whatever the tone
         {
+            {   // beta 4: the Metal gate. A high-gain amp with a chug, then the guitar stops (only faint hiss left):
+                // with the gate the hiss is gone soon after (hold 12 ms, release 18 ms); without it the amp keeps it going. The chug isn't cut.
+                auto chug = [] (const juce::String& gateType, double& during, double& after)
+                {
+                    AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                    RackSettings s; s.amp.on = true; s.amp.gain = 9; s.cab.on = true;
+                    s.gate.on = gateType.isNotEmpty(); s.gate.type = gateType.isEmpty() ? "classic" : gateType; s.gate.threshold = -50;
+                    r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                    juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; juce::Random rng (7);
+                    double sumD = 0, sumA = 0; int nD = 0, nA = 0;
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
+                    {
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i;
+                            const float hiss = (rng.nextFloat() * 2 - 1) * 0.0006f;   // about -67 dB
+                            const float note = t < 48000 ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 82.4 * (double) t / 48000) : 0.0f;
+                            b.setSample (0, i, note + hiss);
+                        }
+                        b.copyFrom (1, 0, b, 0, 0, 256);
+                        r.processBlock (b, midi);
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i; const double v = b.getSample (0, i);
+                            if (t > 24000 && t < 48000) { sumD += v * v; ++nD; }
+                            if (t > 48000 + 9600) { sumA += v * v; ++nA; }   // from 200 ms after the guitar stops
+                        }
+                    }
+                    during = std::sqrt (sumD / juce::jmax (1, nD)); after = std::sqrt (sumA / juce::jmax (1, nA));
+                };
+                double dOff, aOff, dMetal, aMetal;
+                chug ({}, dOff, aOff); chug ("metal", dMetal, aMetal);
+                const auto db = [] (double v) { return juce::String (juce::Decibels::gainToDecibels (v, -200.0), 1) + " dB"; };
+                CHECK (std::abs (dMetal / dOff - 1.0) < 0.02 && aOff > 1.0e-4 && aMetal < aOff * 0.01,
+                       "Metal gate: the chug comes through untouched (" + db (dOff) + " / " + db (dMetal) + "); the amp's hiss after it stops is gone ("
+                       + db (aOff) + " -> " + db (aMetal) + ")");
+            }
             auto impulseDelay = [&] (const RackSettings& s)
             {
                 AmpRackProcessor r; r.prepareToPlay (44100, 128);
@@ -3598,7 +3893,7 @@ int main (int argc, char** argv)
                     r.setSettings (rs); r.useTones ({ rs }); r.waitForTones (30000);
                     juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
                     std::vector<float> out;
-                    for (int blk = 0; blk < 120; ++blk)
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
                     {
                         sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
                         b.copyFrom (1, 0, b, 0, 0, 256);
@@ -4210,7 +4505,7 @@ int main (int argc, char** argv)
             rack.setSettings (s);
             juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
             double sum = 0; int cnt = 0; peak = 0; bool finite = true;
-            static juce::int64 t = 0;
+            juce::int64 t = 0;   // (each run starts on a pluck, so adding a type doesn't shift the others)
             for (int k = 0; k < blocks; ++k)
             {
                 for (int i = 0; i < 256; ++i, ++t)
@@ -4840,6 +5135,7 @@ int main (int argc, char** argv)
                 }
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");
+                CHECK (a.mix[0].icon == "electric" && a.mix[1].icon.isEmpty(), "riffworks: layers keep the instrument of their icon");
                 // (the whole song may be turned down for headroom, so volumes are checked against each other)
                 CHECK (a.mix[0].volume > 0 && a.mix[0].volume <= 0.5f + 1e-4f && std::abs (a.mix[0].pan + 1.0f) < 1e-4f && ! a.mix[0].mute, "riffworks: a layer's volume and pan");
                 CHECK (a.mix[1].mute && std::abs (a.mix[1].volume / a.mix[0].volume - 2.0f) < 1e-3f, "riffworks: a muted layer stays muted; past RiffForge's loudest volume, the level goes into the take");
@@ -5206,33 +5502,312 @@ int main (int argc, char** argv)
         CHECK (! picked.wholeRiff && picked.bars == 1, "whole riff: picking a pattern goes back to a looping pattern");
     }
 
-    // 2.4.3: undo for tone edits (AMP RACK and AMP FORGE)
+    // 2.4.3: undo and redo for the whole song (History.h)
     {
         AudioEngine eng;
         juce::ApplicationProperties props;
-        juce::PropertiesFile::Options o; o.applicationName = "rf_tone_undo"; o.filenameSuffix = ".settings";
-        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_tone_undo").getFullPathName();
+        juce::PropertiesFile::Options o; o.applicationName = "rf_history"; o.filenameSuffix = ".settings";
+        o.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_history").getFullPathName();
         props.setStorageParameters (o);
         AppState st (eng, props);
-        st.project = Project::createDefault();
-        st.selRiff = st.project.riffs[0].id;
-        auto& R = st.riff().rack;
-        st.toneSeen();
-        const float gain0 = R.amp.gain;
-        for (int k = 1; k <= 5; ++k) { R.amp.gain = gain0 + (float) k * 0.5f; st.toneChanged ("Amp gain"); }   // one knob turned: one step
-        R.delay.on = true; st.toneChanged ("Delay on");
-        R.moveBlock ("reverb", R.chain().indexOf ("chorus")); st.toneChanged ("Moved Reverb");
-        CHECK (st.toneUndo.size() == 3, "tone undo: turning one knob is one step (" + juce::String ((int) st.toneUndo.size()) + " steps)");
-        const auto w1 = st.undoTone();
-        const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
-        const auto w2 = st.undoTone();
-        const auto w3 = st.undoTone();
-        CHECK (w1 == "Moved Reverb" && orderBack && w2 == "Delay on" && ! st.riff().rack.delay.on && w3 == "Amp gain" && st.riff().rack.amp.gain == gain0 && st.undoTone().isEmpty(),
-               "tone undo: each edit undone in turn, back to how it was");
-        const auto r1 = st.undoTone (true);
-        CHECK (r1 == "Amp gain" && st.riff().rack.amp.gain == gain0 + 2.5f && st.toneRedo.size() == 2, "tone undo: and redone");
-        st.riff().rack.cab.on = ! st.riff().rack.cab.on; st.toneChanged ("Cab on");
-        CHECK (st.toneRedo.empty(), "tone undo: a new edit clears what could be redone");
+        auto& h = st.history;
+        auto& p = st.project;
+        auto fresh = [&]
+        {
+            p = Project::createDemo();
+            p.riffs[0].name = "Verse"; p.riffs[1].name = "Chorus";
+            st.selRiff = p.riffs[0].id; st.armed = 0;
+            h.reset (st);
+        };
+        auto edit = [&] (std::function<void()> f) { f(); st.changed (0, false); h.settle (st); };
+        auto go = [&] (bool redo) { auto s = h.step (st, redo); if (s) { s->state.applyTo (p); h.restored (st); } return s; };
+        auto same = [] (const Project& a, const Project& b)
+        {
+            return a.riffs == b.riffs && a.song == b.song && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
+                && a.drumRoomLevel == b.drumRoomLevel && a.drumNotes == b.drumNotes && a.drumMidiChannel == b.drumMidiChannel;
+        };
+
+        // ---- every kind of edit: one step, with its name, and there and back again
+        const std::vector<std::pair<juce::String, std::function<void()>>> edits {
+            { "Volume Lead",               [&] { p.riffs[0].mix[1].volume = 0.2f; } },
+            { "Pan Lead",                  [&] { p.riffs[0].mix[1].pan = -0.5f; } },
+            { "Mute Lead",                 [&] { p.riffs[0].mix[1].mute = true; } },
+            { "Solo Rhythm",               [&] { p.riffs[0].mix[0].solo = true; } },
+            { "Volume Drums",              [&] { p.riffs[0].drumVolume = 0.1f; } },
+            { "Mute Bass",                 [&] { p.riffs[0].bassMute = true; } },
+            { "Add layer Solo",            [&] { Project::addLayer (p.riffs[0], "Solo"); } },
+            { "Delete layer Lead",         [&] { Project::removeLayer (p.riffs[0], 1); } },
+            { "Rename layer Lead",         [&] { p.riffs[0].names[1] = "Melody"; } },
+            { "Change the take of Rhythm", [&] { p.riffs[0].takes[0] = "another"; } },
+            { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
+            { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
+            { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
+            { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
+            { "Notes of Verse",            [&] { p.riffs[0].notes = "palm-mute"; } },
+            { "Edit the drums in Verse",   [&] { auto& v = p.riffs[0].drums.pattern[Lane::snare][3]; v = v == Step::off ? Step::hit : Step::off; p.riffs[0].drums.style = "Custom"; } },
+            { "Drum intensity in Verse",   [&] { p.riffs[0].drums.intensity = 0.9f; } },
+            { "Drums off in Verse",        [&] { p.riffs[0].drums.enabled = false; } },
+            { "Edit the bass line in Verse", [&] { p.riffs[0].bass.notes.push_back ({ 0, 2, 40, 100 }); p.riffs[0].bass.style = "Edited"; } },
+            { "Tone of Verse",             [&] { p.riffs[0].rack.amp.gain = 9; } },
+            { "Tone of Verse",             [&] { p.riffs[0].rack.delay.on = ! p.riffs[0].rack.delay.on; } },
+            { "Create Outro",              [&] { p.riffs.push_back (p.makeRiff ("Outro")); } },
+            { "Add Verse to the song",     [&] { p.song.push_back ({ p.riffs[0].id, 1 }); } },
+            { "Take Verse out of the song", [&] { p.song.erase (p.song.begin()); } },
+            { "Repeats of Verse",          [&] { p.song[0].repeats = 5; } },
+            { "Drum kit Red Zeppelin",     [&] { p.drumKit = "Red Zeppelin"; } },
+            { "Drum room level",           [&] { p.drumRoomLevel = 0.9f; } },
+            { "Drum plugin notes",         [&] { p.drumNotes.kick = 24; } },
+        };
+        for (auto& [name, change] : edits)
+        {
+            fresh();
+            const Project before = p;
+            edit (change);
+            const Project after = p;
+            const auto label = h.undoLabel();
+            const bool one = h.position() == 1 && ! same (before, after);
+            go (false);
+            const bool undone = same (p, before) && ! h.canUndo() && h.redoLabel() == label;
+            go (true);
+            CHECK (one && label == name && undone && same (p, after) && h.canUndo() && ! h.canRedo(), "history: " + name + (label != name ? " (said \"" + label + "\")" : juce::String()));
+        }
+
+        // ---- what isn't the song's music isn't a step
+        fresh();
+        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; });
+        edit ([&] { p.riffs[0].name = "Verse"; });   // (the name field says changed() whenever it's left)
+        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES and latency aren't steps, nor is no change");
+
+        // ---- a deleted riff comes back with its blocks in the song, and is the riff to show
+        fresh();
+        {
+            const auto id = p.riffs[1].id;
+            const Project before = p;
+            edit ([&]
+            {
+                p.riffs.erase (p.riffs.begin() + 1);
+                p.song.erase (std::remove_if (p.song.begin(), p.song.end(), [&] (auto& b) { return b.riffId == id; }), p.song.end());
+            });
+            const auto label = h.undoLabel();
+            const auto s = go (false);
+            CHECK (label == "Delete Chorus" && same (p, before) && s && s->riffId == id, "history: a deleted riff comes back, with its place in the song");
+        }
+
+        // ---- the riff to show is the one that was edited, not the one selected at the step before
+        fresh();
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        st.selRiff = p.riffs[1].id; h.settle (st);
+        edit ([&] { p.riffs[1].mix[0].volume = 0.1f; });
+        {
+            const auto s = go (false);
+            CHECK (s && s->riffId == p.riffs[1].id && s->selRiff == p.riffs[1].id, "history: undo goes to the riff the edit was made in");
+        }
+
+        // ---- steps share the riffs that didn't change, and never hold audio
+        fresh();
+        {
+            edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+            edit ([&] { p.riffs[0].mix[0].pan = 0.1f; });
+            const auto b = h.step (st, false), a = h.step (st, false);
+            CHECK (a && b && a->state.riffs[1] == b->state.riffs[1] && a->state.riffs[0] != b->state.riffs[0], "history: steps share the riffs that didn't change");
+        }
+        fresh();
+        edit ([&] { p.takes["new"] = { std::make_shared<juce::AudioBuffer<float>> (2, 64), 48000.0, nullptr }; p.riffs[0].takes[0] = "new"; });
+        go (false);
+        CHECK (p.takes.count ("new") == 1 && p.riffs[0].takes[0] != "new", "history: an undone take is still there");
+        go (true);
+        CHECK (p.riffs[0].takes[0] == "new", "history: ...to be brought back");
+
+        // ---- one knob turned is one step; two things done are two
+        fresh();
+        for (int k = 0; k < 5; ++k) edit ([&] { p.riffs[0].mix[0].volume = 0.1f + 0.1f * (float) k; });
+        const int turned = h.position();
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        edit ([&] { p.riffs[0].mix[1].mute = true; });
+        edit ([&] { p.riffs[0].mix[0].volume = 0.9f; });
+        CHECK (turned == 1 && h.position() == 4, "history: turning one knob is one step (" + juce::String (turned) + ", then " + juce::String (h.position()) + ")");
+        fresh();
+        for (int k = 0; k < 3; ++k) edit ([&] { p.riffs[0].drums.style = "Custom"; p.riffs[0].drums.pattern[Lane::tom][(size_t) k] = Step::accent; });
+        CHECK (h.position() == 3, "history: each drum hit is a step of its own");
+        fresh();
+        {
+            const float v = p.riffs[0].mix[0].volume;
+            edit ([&] { p.riffs[0].mix[0].volume = 0.11f; });
+            edit ([&] { p.riffs[0].mix[0].volume = v; });
+            CHECK (h.position() == 0 && h.atSaved (st), "history: a knob turned back to where it was is no step");
+        }
+        fresh();
+        for (int k = 0; k < 4; ++k)
+        {   // typing, with the knob of another layer in the middle
+            if (k == 2) edit ([&] { p.riffs[0].mix[0].volume = 0.3f; });
+            p.riffs[0].notes << "x"; st.changed (0, false); h.settle (st, true);
+        }
+        CHECK (h.labels().joinIntoString ("|") == "Notes of Verse|Volume Rhythm|Notes of Verse", "history: typing is one step, until something else is done (" + h.labels().joinIntoString ("|") + ")");
+
+        // ---- names given by the edit
+        fresh();
+        h.name ("Record Rhythm");
+        edit ([&] { p.riffs[0].takes[0] = "t1"; });
+        edit ([&] { p.riffs[0].takes[0] = "t2"; });
+        CHECK (h.labels().joinIntoString ("|") == "Record Rhythm|Change the take of Rhythm", "history: a name an edit gives is for that step only");
+        fresh();
+        h.name ("Left over"); h.settle (st);
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        CHECK (h.undoLabel() == "Volume Rhythm", "history: a name with no edit is forgotten");
+
+        // ---- held: one step for everything meanwhile
+        fresh();
+        {
+            {
+                History::Hold hold (h);
+                edit ([&] { p.riffs[0].takes[0] = "a"; });
+                edit ([&] { p.riffs[0].takes[0] = "b"; });
+                CHECK (h.held() && h.position() == 0 && h.pending (st), "history: no steps while it's held");
+            }
+            h.settle (st);
+            CHECK (! h.held() && h.position() == 1, "history: then one for all of it");
+        }
+
+        // ---- a new edit after an undo; jumping; the limit
+        fresh();
+        for (int k = 0; k < 6; ++k) edit ([&] { p.riffs[0].names[0] = "n" + juce::String (k); p.riffs[0].mix[0].mute = ! p.riffs[0].mix[0].mute; });
+        {
+            auto jump = [&] (int to) { if (auto s = h.jumpTo (st, to)) { s->state.applyTo (p); h.restored (st); } };
+            jump (1); const auto at1 = p.riffs[0].names[0];
+            jump (5); const auto at5 = p.riffs[0].names[0];
+            jump (0); const auto at0 = p.riffs[0].names[0];
+            jump (3);
+            CHECK (at1 == "n0" && at5 == "n4" && at0 == "Rhythm" && p.riffs[0].names[0] == "n2" && h.position() == 3 && h.labels().size() == 6, "history: straight to any step");
+        }
+        edit ([&] { p.riffs[0].mix[1].mute = true; });
+        CHECK (! h.canRedo() && h.position() == 4, "history: a new edit clears what could be redone");
+        fresh();
+        for (int k = 0; k < History::kMaxSteps + 20; ++k) edit ([&] { p.riffs[0].mix[0].mute = ! p.riffs[0].mix[0].mute; });
+        CHECK (h.position() == History::kMaxSteps && h.hasForgotten(), "history: keeps the last " + juce::String (History::kMaxSteps) + " steps");
+
+        // ---- saved or not
+        fresh();
+        CHECK (h.atSaved (st), "history: a song just opened is as saved");
+        edit ([&] { p.riffs[0].mix[0].volume = 0.1f; });
+        const bool unsaved = ! h.atSaved (st);
+        h.markSaved (st);
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        go (false);
+        const bool backAtSaved = h.atSaved (st);
+        go (false);
+        const bool before = ! h.atSaved (st);
+        go (true);
+        CHECK (unsaved && backAtSaved && before && h.atSaved (st), "history: knows when it's back at the saved song");
+        edit ([&] { p.metronome = ! p.metronome; });
+        CHECK (! h.atSaved (st), "history: ...also when something that isn't a step was changed");
+        fresh(); h.neverSaved();
+        edit ([&] { p.riffs[0].mix[0].mute = true; });
+        go (false);
+        CHECK (! h.atSaved (st), "history: a recovered or imported song isn't saved until it's saved");
+
+        // ---- plugins no step can bring back are forgotten
+        fresh();
+        {
+            PluginSlotState gone; gone.uid = "u1"; gone.name = "Amp"; gone.descriptionXml = "<x/>";
+            p.drumPlugin = gone; p.drumPlugin.uid = "d1"; p.drumKit = Kits::pluginKit;
+            h.reset (st);
+            h.park (gone); h.park (p.drumPlugin);
+            edit ([&] { p.drumPlugin = {}; p.drumKit = Kits::defaultKit(); });
+            CHECK (h.undoLabel() == "Drum kit " + juce::String (Kits::defaultKit()) && h.parked ("d1") != nullptr && h.parked ("u1") == nullptr, "history: keeps the plugins a step can bring back, not the others");
+            const auto s = h.step (st, false);
+            CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
+        }
+
+        // ---- the AMP RACK's and AMP FORGE's edits are steps like any other
+        fresh();
+        {
+            auto& R = st.riff().rack;
+            const float gain0 = R.amp.gain;
+            for (int k = 1; k <= 5; ++k) { h.name ("Amp gain"); edit ([&] { R.amp.gain = gain0 + (float) k * 0.5f; }); }
+            h.name ("Delay on"); edit ([&] { R.delay.on = true; });
+            h.name ("Moved Reverb"); edit ([&] { R.moveBlock ("reverb", R.chain().indexOf ("chorus")); });
+            CHECK (h.labels().joinIntoString ("|") == "Amp gain|Delay on|Moved Reverb", "tone undo: turning one knob is one step (" + h.labels().joinIntoString ("|") + ")");
+            go (false);
+            const bool orderBack = st.riff().rack.isStandard() && st.riff().rack.delay.on;
+            go (false); const bool delayBack = ! st.riff().rack.delay.on;
+            go (false);
+            CHECK (orderBack && delayBack && st.riff().rack.amp.gain == gain0 && ! h.canUndo(), "tone undo: each edit undone in turn, back to how it was");
+            go (true);
+            CHECK (st.riff().rack.amp.gain == gain0 + 2.5f && h.labels().size() == 3, "tone undo: and redone");
+        }
+        p = Project::createDefault();
+    }
+
+    // 2.4.3: the instrument shown on each layer (LayerIcons.h)
+    {
+        using namespace LayerIcons;
+        struct Guess { const char* name; const char* icon; };
+        const Guess guesses[] = { { "Rhythm", "electric" }, { "Lead Take 2", "electric" }, { "Guitar_Rhythm.png", "electric" }, { "Bass", "bass" }, { "Bass.png", "bass" },
+                                  { "Acoustic L", "acoustic" }, { "Acoustic Bass", "bass" }, { "Bass Drum", "drums" }, { "Backing Vocals", "mic" }, { "Vox 2", "mic" }, { "Grand Piano", "piano" },
+                                  { "Synth pad", "synth" }, { "Violins", "strings" }, { "Horns", "brass" }, { "Tenor Sax", "sax" }, { "Shaker", "percussion" }, { "Loop 120", "loop" },
+                                  { "Layer 3", "" }, { "take011", "" }, { "Bridge", "" }, { "Embassy", "" }, { "", "" } };
+        juce::StringArray wrong;
+        for (auto& x : guesses) if (fromWords (x.name) != x.icon) wrong.add (juce::String (x.name) + ": " + fromWords (x.name));
+        CHECK (wrong.isEmpty(), "layer icons: guessed from the name " + wrong.joinIntoString (", "));
+        CHECK (shown ({}, "Bass") == "bass" && shown ("sax", "Bass") == "sax" && shown ({}, "Layer 3") == "electric" && shown ("from-a-later-version", "Vox") == "mic",
+               "layer icons: the picked one, else the name's, else a guitar");
+
+        // every one draws something, inside its area, and no two are the same
+        std::vector<juce::Image> drawn;
+        juce::StringArray bad;
+        for (auto& i : all())
+        {
+            juce::Image img (juce::Image::ARGB, 40, 40, true);
+            { juce::Graphics g (img); draw (g, { 8, 8, 24, 24 }, i.id, juce::Colours::white, juce::Colours::black); }
+            int ink = 0, outside = 0;
+            for (int y = 0; y < 40; ++y)
+                for (int x = 0; x < 40; ++x)
+                    if (const auto p = img.getPixelAt (x, y); p.getAlpha() > 8) { if (x < 7 || y < 7 || x > 32 || y > 32) ++outside; else ink += p.getBrightness() > 0.5f; }
+            if (ink < 50 || outside > 0) bad.add (juce::String (i.id) + " (" + juce::String (ink) + ", " + juce::String (outside) + ")");
+            for (size_t k = 0; k < drawn.size(); ++k)
+            {
+                int differ = 0;
+                for (int y = 0; y < 40; ++y) for (int x = 0; x < 40; ++x) differ += std::abs (img.getPixelAt (x, y).getBrightness() - drawn[k].getPixelAt (x, y).getBrightness()) > 0.3f;
+                if (differ < 12) bad.add (juce::String (i.id) + " looks like " + all()[k].id);
+            }
+            drawn.push_back (img);
+        }
+        CHECK (bad.isEmpty() && drawn.size() == all().size(), "layer icons: " + juce::String ((int) drawn.size()) + " drawings, each its own " + bad.joinIntoString (", "));
+
+        // an icon goes where its layer goes, and is saved with the song
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        r.mix[1].icon = "acoustic";
+        const int take = Project::addTakeLayer (r, 1, 2, "t2");
+        CHECK (r.mix[(size_t) take].icon == "acoustic", "layer icons: loop takes have their layer's");
+        CHECK (p.duplicateRiff (r, "copy").mix[1].icon == "acoustic", "layer icons: kept when a riff's duplicated");
+        Project::removeLayer (r, 0);
+        CHECK (r.names[0] == "Lead" && r.mix[0].icon == "acoustic", "layer icons: stay with their layer when another's deleted");
+        p.riffs[1].mix[1].icon = "vguitar"; r.mix[0].volume = 0.33f;
+        Project::copyMixByName (r, p.riffs[1]);
+        CHECK (p.riffs[1].mix[1].volume == 0.33f && p.riffs[1].mix[1].icon == "vguitar", "layer icons: MIX TO ALL RIFFS copies the mix, not the icon");
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_icons.riffforge");
+        juce::String err; Project back;
+        const bool ok = saveProjectFile (p, f, err) && loadProjectFile (back, f, err);
+        CHECK (ok && back.riffs.size() == p.riffs.size() && back.riffs[0].mix[0].icon == "acoustic" && back.riffs[0].mix[1].icon.isEmpty() && back.riffs[1].mix[1].icon == "vguitar",
+               "layer icons: saved and opened again " + err);
+        f.deleteFile();
+
+        // the picker: every icon and "by its name", and the same for layers of that name elsewhere
+        juce::String chosen = "none"; bool every = false;
+        {
+            LayerIconPicker picker ("Lead", "acoustic", 3);
+            picker.onChoose = [&] (const juce::String& i, bool e) { chosen = i; every = e; };
+            int buttons = 0; juce::Button* sax = nullptr; juce::ToggleButton* toggle = nullptr;
+            for (auto* c : picker.getChildren())
+                if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) toggle = t;
+                else if (auto* b = dynamic_cast<juce::Button*> (c)) { ++buttons; if (b->getName() == "Sax") sax = b; }
+            if (sax != nullptr && sax->onClick) sax->onClick();
+            CHECK (buttons == (int) all().size() + 1 && toggle != nullptr && toggle->getButtonText().contains ("3 layers called Lead") && chosen == "sax" && every, "layer icons: the picker");
+            LayerIconPicker alone ("Lead", {}, 0);
+            int toggles = 0; for (auto* c : alone.getChildren()) toggles += dynamic_cast<juce::ToggleButton*> (c) != nullptr;
+            CHECK (toggles == 0, "layer icons: nothing to ask when no other layer has the name");
+        }
     }
 
     // 2.3.3: COMP TAKES with the keyboard: arrows move, Shift stretches, up/down and 1-9 pick the take
@@ -5394,6 +5969,59 @@ int main (int argc, char** argv)
         RecentList empty (juce::StringArray {});
         CHECK (empty.numListed() == 0 && ! empty.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)), "recents: an empty list ignores Enter");
         dir.deleteRecursively();
+    }
+
+    // Bloom in the Window writes the labels its own way; every other theme keeps them as they are
+    {
+        const auto before = Theme::style;
+        Theme::apply (Theme::Style::light);
+        CHECK (Theme::label ("SAVE AS...") == "SAVE AS...", "bloom theme: other themes keep their capitals");
+        Theme::apply (Theme::Style::bloom);
+        CHECK (Theme::label ("SAVE AS...") == "Save as..." && Theme::label ("+ ADD LAYER") == "+ Add layer", "bloom theme: labels are in sentence case");
+        CHECK (Theme::label ("AMP RACK", true) == "Amp Rack", "bloom theme: tabs capitalise every word");
+        CHECK (Theme::label ("TEMPO (BPM)") == "Tempo (BPM)" && Theme::label ("IMPORT MIDI...") == "Import MIDI...", "bloom theme: abbreviations stay in capitals");
+        CHECK (Theme::label ("LOAD A") == "Load A" && Theme::label ("USE AS A CAB") == "Use as a cab" && Theme::label ("DOWNLOAD  165 MB") == "Download  165 MB", "bloom theme: a letter on its own, and units");
+        CHECK (Theme::label ("1 BAR COUNT-IN") == "1 bar count-in" && Theme::label ("1  RHYTHM") == "1  Rhythm", "bloom theme: numbers and the names after them");
+        CHECK (Theme::label ("Modern Dark") == "Modern Dark" && Theme::label ("M") == "M" && Theme::label ("4 / 4") == "4 / 4", "bloom theme: anything else is left alone");
+        CHECK (Theme::soft() && Theme::modern() && Theme::isLight && ! Theme::animated(), "bloom theme: a flat, light, still theme");
+        Theme::apply (before);
+    }
+    {   // the file keys' icons: each one parses whole and fills most of its 24-unit grid without leaving it
+        for (auto* name : { "new", "recents", "open", "save", "saveAs", "mixDown", "help", "guide", "discord" })
+        {
+            const auto r = Skin::keyIcon (name).path.getBounds();
+            CHECK (r.getX() >= -0.5f && r.getY() >= -0.5f && r.getRight() <= 24.5f && r.getBottom() <= 24.5f && r.getWidth() >= 6.0f && r.getHeight() >= 10.0f,
+                   "file keys: the " << name << " icon fits its grid (" << r.toString() << ")");
+        }
+        // the Discord mark is 24 wide and about 18 tall (a little more with its curves' control points);
+        // read wrongly (".0741.0741" as one number) its shape falls apart
+        const auto d = Skin::keyIcon ("discord").path.getBounds();
+        CHECK (Skin::keyIcon ("discord").filled && d.getWidth() > 23.5f && d.getWidth() < 25.0f && d.getHeight() > 17.5f && d.getHeight() < 19.0f,
+               "file keys: the Discord mark is whole and filled (" << d.toString() << ")");
+        CHECK (! Skin::keyIcon ("save").filled && Skin::keyIcon ("nope").path.isEmpty(), "file keys: the others are lines, and an unknown name draws nothing");
+    }
+    {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
+        juce::Image board (juce::Image::ARGB, 1024, 1024, true);
+        {
+            juce::Image::BitmapData d (board, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < 1024; ++y)
+                for (int x = 0; x < 1024; ++x) d.setPixelColour (x, y, (x + y) % 2 ? juce::Colours::white : juce::Colours::black);
+        }
+        for (int size : { 50, 64, 75, 100 })
+        {
+            const auto small = Brand::shrink (board, size, size);
+            int lo = 255, hi = 0, alpha = 255;
+            for (int y = 0; y < small.getHeight(); ++y)
+                for (int x = 0; x < small.getWidth(); ++x)
+                {
+                    const auto c = small.getPixelAt (x, y);
+                    lo = juce::jmin (lo, (int) c.getRed()); hi = juce::jmax (hi, (int) c.getRed()); alpha = juce::jmin (alpha, (int) c.getAlpha());
+                }
+            CHECK (small.getWidth() == size && small.getHeight() == size && lo >= 122 && hi <= 133 && alpha == 255,
+                   "icon: a fine pattern at " << size << " px becomes an even grey (" << lo << " to " << hi << ")");
+        }
+        const auto mark = Brand::projectMark().bold.getBounds().getUnion (Brand::projectMark().light.getBounds());
+        CHECK (mark.getX() >= 0 && mark.getY() >= 0 && mark.getRight() <= 220 && mark.getRight() > 215 && mark.getBottom() <= 34, "header: the project lettering fits above the transport keys");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()

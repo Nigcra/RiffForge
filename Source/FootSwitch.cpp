@@ -45,6 +45,8 @@ juce::String FootSwitch::actionName (Action a)
         case Action::armNext:   return "Arm the next layer";
         case Action::metronome: return "Metronome on / off";
         case Action::loopMute:  return "Mute / hear loop takes";
+        case Action::undo:      return "Undo";
+        case Action::redo:      return "Redo";
         case Action::count:     break;
     }
     return {};

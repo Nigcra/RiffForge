@@ -162,10 +162,10 @@ void RigPart::paint (juce::Graphics& g)
             g.setColour (juce::Colours::black.withAlpha (over ? 0.35f : 0.22f)); g.fillRoundedRectangle (b.reduced (1.5f), 10);
             g.setColour (juce::Colour (over ? 0xffe4dccd : 0xffb3a993)); g.fillPath (p);
         }
-        g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+        g.setFont (Skin::font (22.0f, true));
         g.drawText ("+", b.withHeight (b.getHeight() * 0.6f), juce::Justification::centredBottom);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.1f));
-        g.drawText ("PEDAL", b.withTrimmedTop (b.getHeight() * 0.6f).withHeight (18), juce::Justification::centred);
+        g.setFont (Skin::caption (11.0f, 0.1f));
+        g.drawText (Theme::label ("PEDAL"), b.withTrimmedTop (b.getHeight() * 0.6f).withHeight (18), juce::Justification::centred);
         return;
     }
     if (kind == Kind::stomp)
@@ -182,7 +182,7 @@ void RigPart::paint (juce::Graphics& g)
             auto plate = juce::Rectangle<float> (14, 98, b.getWidth() - 28, 20);
             g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (plate, 4);
             g.setColour (juce::Colours::white);
-            g.setFont (juce::FontOptions (12.0f, juce::Font::bold).withKerningFactor (0.06f));
+            g.setFont (Skin::caption (12.0f, 0.06f));
             g.drawText (title.toUpperCase(), plate, juce::Justification::centred);
         }
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (8, 6, 30, 12));
@@ -208,10 +208,10 @@ void RigPart::paint (juce::Graphics& g)
         g.setColour (Theme::line2.withAlpha (0.8f)); g.drawRoundedRectangle (panel.reduced (0.5f), 8, 1);
         auto left = panel.withWidth (200).reduced (14, 0);
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (18.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.setFont (Skin::font (10.5f, true));
         g.drawFittedText (sub, left.withY (panel.getY() + 70).withHeight (30).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (left.getRight() - 36, panel.getY() + 14, 34, 14));
         if (! on) { g.setColour (Theme::bg.withAlpha (0.45f)); g.fillRoundedRectangle (panel, 8); }
@@ -230,10 +230,10 @@ void RigPart::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawRoundedRectangle (panel.reduced (0.5f), 8, 1);
         auto left = panel.withWidth (200).reduced (14, 0);
         g.setColour (juce::Colour (0xfffff4e8));
-        g.setFont (juce::FontOptions (18.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (18.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), left.withY (panel.getY() + 10).withHeight (24), juce::Justification::centredLeft, true);
         g.setColour (juce::Colour (0xffffd9cf));
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.setFont (Skin::font (10.5f, true));
         g.drawFittedText (sub, left.withY (panel.getY() + 70).withHeight (30).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
         if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> (left.getRight() - 36, panel.getY() + 14, 34, 14));
         if (! on) { g.setColour (juce::Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (panel, 8); }
@@ -256,8 +256,8 @@ void RigPart::paint (juce::Graphics& g)
             g.setColour (juce::Colour (0xff3a3030)); g.drawRoundedRectangle (b.reduced (0.5f), 12, 1);
         }
         g.setColour (Theme::text);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText (title.toUpperCase(), juce::Rectangle<float> (14, 8, b.getWidth() - 60, 22), juce::Justification::centredLeft, true);
+        g.setFont (Skin::caption (13.0f, 0.12f));
+        g.drawText (Theme::label (title.toUpperCase()), juce::Rectangle<float> (14, 8, b.getWidth() - 60, 22), juce::Justification::centredLeft, true);
         led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
         auto front = juce::Rectangle<float> (12, 34, b.getWidth() - 24, b.getHeight() - 76);
         if (flat()) flatWeave (g, front, 6); else weave (g, front, juce::Colour (0xff2e2b29));
@@ -285,14 +285,58 @@ void RigPart::paint (juce::Graphics& g)
         screwAt (g, 6, 7); screwAt (g, 6, b.getBottom() - 7);
     }
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold).withKerningFactor (0.12f));
-    g.drawText (title.toUpperCase(), juce::Rectangle<float> (16, 8, 200, 20), juce::Justification::centredLeft);
+    g.setFont (Skin::caption (13.0f, 0.12f));
+    g.drawText (Theme::label (title.toUpperCase()), juce::Rectangle<float> (16, 8, 200, 20), juce::Justification::centredLeft);
     if (! on) { g.setColour ((flat() ? Theme::bg : juce::Colours::black).withAlpha (0.4f)); g.fillRoundedRectangle (b, flat() ? 8.0f : 6.0f); }
     led (g, switchArea().getCentre(), 5.0f, on, Theme::ok);
 }
 
-int RigView::layout (int width)
+int RigView::layout (int width, int height)
 {
+    scale = 1.0f;
+    auto fits = [&] (float t, Arrangement a)
+    {
+        const int need = place ((int) std::floor ((float) width / t), a);
+        return need > 0 && (float) need * t <= (float) height;
+    };
+    // The arrangement that can be drawn biggest, from kMinScale up to kMaxScale (in steps of 2%).
+    // beta 3: it may also be drawn bigger than full size, so the rig fills the tab instead of leaving a
+    // wide gap under it; and the biggest wins, not the first that fits.
+    auto biggest = [&] (float from, float to, float& s, Arrangement& best)
+    {
+        bool found = false;
+        for (auto a : { Arrangement::rows, Arrangement::fxBeside, Arrangement::inLine })
+            for (float t = from; t > to - 0.001f; t -= 0.02f)
+                if (fits (t, a))
+                {
+                    if (! found || t > s + 0.001f) { s = t; best = a; found = true; }
+                    break;
+                }
+        return found;
+    };
+    int h = place (width, Arrangement::rows);
+    float s = 1.0f;
+    Arrangement best = Arrangement::rows;
+    if (height > 0 && h > height)
+    {
+        // too tall: a more compact arrangement, drawn smaller if need be. Below kMinScale it stays at that and scrolls.
+        s = kMinScale;
+        if (! biggest (1.0f, kMinScale, s, best))   // nothing fits: the smallest size, in the most compact arrangement there's room for
+            for (auto a : { Arrangement::inLine, Arrangement::fxBeside, Arrangement::rows })
+                if (place ((int) std::floor ((float) width / kMinScale), a) > 0) { best = a; break; }
+    }
+    if (height > 0 && s >= 1.0f)
+        biggest (kMaxScale, 1.0f, s, best);   // room to spare: as big as fits
+    scale = s;
+    h = place ((int) std::floor ((float) width / s), best);
+    for (auto* p : parts) p->setTransform (scale != 1.0f ? juce::AffineTransform::scale (scale) : juce::AffineTransform());
+    repaint();
+    return (int) std::ceil ((float) h * scale);
+}
+
+int RigView::place (int width, Arrangement arrangement)
+{
+    const bool fxBeside = arrangement == Arrangement::fxBeside, inLine = arrangement == Arrangement::inLine;
     labels.clear();
     std::vector<RigPart*> stomps, fx;
     RigPart* amp = nullptr; RigPart* cab = nullptr;
@@ -304,18 +348,43 @@ int RigView::layout (int width)
         else fx.push_back (p);
     }
     int y = 0;
+    // the effects beside the board: two rows of units, as wide as the widest needs
+    int fxColW = 0;
+    if (fxBeside && ! fx.empty())
+    {
+        int widest = 0;
+        for (auto* p : fx) widest = juce::jmax (widest, p->preferredWidth());
+        const int cols = ((int) fx.size() + 1) / 2;
+        int stompsW = 22;
+        for (auto* p : stomps) stompsW += p->preferredWidth() + 18;
+        fxColW = cols * widest + (cols - 1) * 12;
+        if (stompsW + 16 + fxColW > width) return 0;   // no room
+    }
+    // in line: the board just as wide as its pedals, then the amp and the cab
+    const int cabW = cab != nullptr ? cab->preferredWidth() : 0;
+    int lineBoardW = 0;
+    if (inLine)
+    {
+        lineBoardW = 22;
+        for (auto* p : stomps) lineBoardW += p->preferredWidth() + 18;
+        lineBoardW += 4;
+        const int ampW = width - lineBoardW - 16 - cabW - 16;
+        if (amp == nullptr || ampW < amp->preferredWidth()) return 0;   // no room
+    }
+    const int boardW = inLine ? lineBoardW : fxColW > 0 ? width - fxColW - 16 : width;
     // PEDALBOARD: one row of stompboxes (a second if they don't fit)
-    labels.push_back ({ { 0, y, width, kLabelH - 4 }, "PEDALBOARD" });
+    labels.push_back ({ { 0, y, boardW, kLabelH - 4 }, "PEDALBOARD" });
+    if (fxColW > 0) labels.push_back ({ { width - fxColW, y, fxColW, kLabelH - 4 }, "EFFECTS RACK" });
     y += kLabelH;
-    const int perRow = juce::jmax (1, (width - 30) / (kStompW + 18));
+    const int perRow = inLine ? juce::jmax (1, (int) stomps.size()) : juce::jmax (1, (boardW - 30) / (kStompW + 18));
     const int boardRows = juce::jmax (1, ((int) stomps.size() + perRow - 1) / perRow);
-    board = { 0, y, width, kBoardH * boardRows - 10 * (boardRows - 1) };
+    board = { 0, y, boardW, kBoardH * boardRows - 10 * (boardRows - 1) };
     // the tag on to the amp, at the end of the board when there's room after the last stompbox
     {
         const int inLastRow = stomps.empty() ? 0 : ((int) stomps.size() - 1) % perRow + 1;
         int w = 22;
         for (int i = (int) stomps.size() - inLastRow; i < (int) stomps.size(); ++i) w += stomps[(size_t) i]->preferredWidth() + 18;
-        showTag = boardRows == 1 && w + 140 <= width;
+        showTag = ! inLine && boardRows == 1 && w + 140 <= boardW;
     }
     int x = 22, row = 0;
     for (size_t i = 0; i < stomps.size(); ++i)
@@ -323,17 +392,44 @@ int RigView::layout (int width)
         if ((int) i > 0 && (int) i % perRow == 0) { ++row; x = 22; }
         auto* p = stomps[i];
         p->setBounds (x, y + 10 + row * (kBoardH - 10), p->preferredWidth(), kStompH);
+        for (auto* c : p->getChildren())   // (their knobs sit on a dark plate in every theme)
+            if (auto* k = dynamic_cast<Knob*> (c)) k->setOnDark (true);
         x += p->preferredWidth() + 18;
     }
-    y = board.getBottom() + kRowGap;
-    // AMP & CAB
-    labels.push_back ({ { 0, y, width, kLabelH - 4 }, "AMP & CAB" });
-    y += kLabelH;
-    ampRow = { 0, y, width, kAmpH };
-    const int cabW = cab != nullptr ? cab->preferredWidth() : 0;
-    if (amp != nullptr) amp->setBounds (0, y, juce::jmax (amp->preferredWidth(), width - cabW - 16), kAmpH);
-    if (cab != nullptr) cab->setBounds (width - cabW, y, cabW, kAmpH);
-    y += kAmpH + kRowGap;
+    if (fxColW > 0)
+    {
+        // two rows of units, top and bottom of the board's height, filling the column
+        const int cols = ((int) fx.size() + 1) / 2, cw = (fxColW - (cols - 1) * 12) / cols;
+        const int rowGap = juce::jmax (8, board.getHeight() - 2 * kFxH);
+        for (size_t i = 0; i < fx.size(); ++i)
+        {
+            const int c = (int) i / 2, r = (int) i % 2;
+            fx[i]->setBounds (width - fxColW + c * (cw + 12), y + r * (kFxH + rowGap), cw, kFxH);
+        }
+        fxRow = { width - fxColW, y, fxColW, board.getHeight() };
+    }
+    if (inLine)
+    {
+        // AMP & CAB on the board's row, after it
+        const int ax = boardW + 16;
+        labels.push_back ({ { ax, 0, width - ax, kLabelH - 4 }, "AMP & CAB" });
+        ampRow = { ax, y, width - ax, kAmpH };
+        if (amp != nullptr) amp->setBounds (ax, y, width - ax - cabW - 16, kAmpH);
+        if (cab != nullptr) cab->setBounds (width - cabW, y, cabW, kAmpH);
+        y = juce::jmax (board.getBottom(), y + kAmpH) + kRowGap;
+    }
+    else
+    {
+        y = board.getBottom() + kRowGap;
+        // AMP & CAB
+        labels.push_back ({ { 0, y, width, kLabelH - 4 }, "AMP & CAB" });
+        y += kLabelH;
+        ampRow = { 0, y, width, kAmpH };
+        if (amp != nullptr) amp->setBounds (0, y, juce::jmax (amp->preferredWidth(), width - cabW - 16), kAmpH);
+        if (cab != nullptr) cab->setBounds (width - cabW, y, cabW, kAmpH);
+        y += kAmpH + kRowGap;
+    }
+    if (fxColW > 0) return y - kRowGap + 4;
     // EFFECTS RACK: the units side by side, each as wide as it needs plus a share of the rest
     labels.push_back ({ { 0, y, width, kLabelH - 4 }, "EFFECTS RACK" });
     y += kLabelH;
@@ -350,18 +446,18 @@ int RigView::layout (int width)
         x += w + 12;
     }
     y += kFxH;
-    repaint();
     return y + 4;
 }
 
 void RigView::paint (juce::Graphics& g)
 {
+    if (scale != 1.0f) g.addTransform (juce::AffineTransform::scale (scale));   // (layout() is in full-size coordinates)
     for (auto& [r, t] : labels)
     {
         g.setColour (Theme::accent);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.18f));
-        g.drawText (t, r, juce::Justification::centredLeft);
-        const int tw = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.18f), t) + 12;
+        g.setFont (Skin::caption (11.0f, 0.18f));
+        g.drawText (Theme::label (t), r, juce::Justification::centredLeft);
+        const int tw = juce::GlyphArrangement::getStringWidthInt (Skin::caption (11.0f, 0.18f), Theme::label (t)) + 12;
         g.setColour (Theme::text.withAlpha (0.12f));
         g.fillRect (r.getX() + tw, r.getCentreY(), juce::jmax (0, r.getWidth() - tw), 1);
     }
@@ -395,6 +491,6 @@ void RigView::paint (juce::Graphics& g)
     g.setColour (Theme::modern() ? Theme::bg : juce::Colour (0xff15171f)); g.fillRoundedRectangle (tag, 6);
     g.setColour (Theme::line2); g.drawRoundedRectangle (tag, 6, 1);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.1f));
-    g.drawText (juce::String (juce::CharPointer_UTF8 ("TO THE AMP \xe2\x96\xb8")), tag, juce::Justification::centred);
+    g.setFont (Skin::caption (11.0f, 0.1f));
+    g.drawText (Theme::label (juce::String (juce::CharPointer_UTF8 ("TO THE AMP \xe2\x96\xb8"))), tag, juce::Justification::centred);
 }
