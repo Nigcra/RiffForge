@@ -29,7 +29,7 @@ RiffForge is a love letter to the classic riff-based recording workflow of RiffW
 | ![Amp Rack](docs/screenshots/effects.png) | ![Modern Dark theme](docs/screenshots/modern-dark-layers.png) |
 
 ### Themes
-Pick a look from the **THEME** menu under the logo. The layout stays the same and only the colours change. Your choice is remembered.
+Click **LOOK** under the logo to pick a theme. The layout stays the same and only the colours change. Your choice is remembered. The same window sets the panels, corners and riff bank: see [LOOK](#look).
 
 | Theme | Look |
 |---|---|
@@ -52,10 +52,10 @@ Pick a look from the **THEME** menu under the logo. The layout stays the same an
 | **Light** | Clean white panels with blue accents |
 | **Bloom in the Window** | A soft light theme: light greys in steps instead of white, waveforms and meters made of fine bars, and a blue accent. It has its own button shapes and lettering too |
 
-![Eight of the themes](docs/screenshots/themes.png)
+![The nine still themes](docs/screenshots/themes.png)
 
 ### Animated themes and glass panels
-Nine themes animate the window background: **Snow**, **Fire**, **Garden of Words** (rain), **God of Thunder!** (lightning), **5cm per Second** (cherry petals), **Wake me Up When September Ends** (autumn leaves), **I really want to stay at your house** (the Earth from the Moon), **The Edgerunner** (a neon city) and **Starry Night** (stars and meteors). The **PANELS** button next to the theme menu sets how the panels look:
+Nine themes animate the window background: **Snow**, **Fire**, **Garden of Words** (rain), **God of Thunder!** (lightning), **5cm per Second** (cherry petals), **Wake me Up When September Ends** (autumn leaves), **I really want to stay at your house** (the Earth from the Moon), **The Edgerunner** (a neon city) and **Starry Night** (stars and meteors). **Panels** in the LOOK window sets how the panels look:
 - **Solid:** the classic look.
 - **Glass:** see-through panels.
 - **Frosted:** see-through with a soft blur (Gaussian-style), like frosted glass.
@@ -68,8 +68,23 @@ The animation pauses while RiffForge is minimised. It runs in the screen-drawing
 ![Garden of Words, God of Thunder!, 5cm per Second and Wake me Up When September Ends](docs/screenshots/animated-themes-2.png)
 ![I really want to stay at your house, The Edgerunner and Starry Night](docs/screenshots/animated-themes-3.png)
 
+### LOOK
+The **LOOK** button under the logo opens one window for how RiffForge looks:
+- **Theme** and **Panels** (solid, glass or frosted).
+- **Corners** on buttons, riffs and panels: **Squared**, **Soft**, **Rounded** or **Pill**.
+- **Riff slots shown:** 6, 8, 12 or 18. Fewer slots means bigger riff buttons in the same space. The riff bank never runs out: when it fills, a new page opens.
+- **Riff colour** (stripe, outline or full fill) and **riff label** (the name, name + bars, or name + time).
+- **Riff scrolling:** the dial (smooth scroll) or arrows (page by page).
+
+<img src="docs/screenshots/look.png" width="420" alt="The LOOK window">
+
 ### Glow
-The **GLOW** switch next to the theme menu adds a soft light to the riff bank, the VU meters, the input and output LED meters, the input key and the monitor button. The meters glow brighter as the signal gets louder. The box beside the switch sets the intensity from **1** (faint) to **10** (brightest): drag it, scroll it or click its arrows. Glow works with every theme and is remembered. **Bloom in the Window** remembers its own setting and starts with glow off.
+**GLOW** has an **ON/OFF** button, and under it one button that shows the scene and intensity (like "THEME · 5"). That button opens **Stage scenes**:
+- **Scene:** **Theme** (the theme's own colours, the glow RiffForge always had), **Tube Amp**, **Neon Club**, **Arena** or **Midnight**.
+- **What glows:** the riff bank, the VU meters, the input, the monitor button and the levels. The meters glow brighter as the signal gets louder.
+- **Intensity** from **1** (faint) to **10** (brightest).
+
+Glow works with every theme and is remembered. **Bloom in the Window** remembers its own setting and starts with glow off.
 
 ![Glow in Modern Dark](docs/screenshots/glow.png)
 
@@ -84,7 +99,16 @@ Click **RECENTS** (between NEW and OPEN) any time for the **Recent Projects** wi
 <img src="docs/screenshots/recents-window.png" width="420" alt="Recent Projects window">
 
 ## Community
-Come hang out on the **[RiffForge Discord](https://discord.gg/MGCbetZPn8)**. Share your riffs and songs, get help with setup, report bugs and suggest features. You can also get there from inside the app: the **?** key at the end of the file keys, or **SETTINGS → Community → JOIN THE DISCORD**.
+Come hang out on the **[RiffForge Discord](https://discord.gg/MGCbetZPn8)**. Share your riffs and songs, get help with setup, report bugs and suggest features. You can also get there from inside the app: the **?** key at the end of the file keys, or **DISCORD** on the **APP & HELP** card in SETTINGS.
+
+## System requirements
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| **System** | Windows 10 or 11, 64-bit | macOS 11 Big Sur or newer | Ubuntu 24.04 or newer, or another distribution from 2024 on (Debian 13, Fedora 40, Linux Mint 22...), 64-bit x86_64 |
+| **Processor** | Any 64-bit Intel or AMD | Apple Silicon or Intel (one Universal app, native on both) | Any 64-bit Intel or AMD |
+| **Audio** | ASIO (with your interface's ASIO driver) or Windows Audio | Core Audio | ALSA (works with PipeWire and PulseAudio) |
+
+For all three: 4 GB of memory (8 GB or more for long songs with many layers), about 1 GB of free disk space plus room for downloaded drum kits and basses (about 100 MB to over 1 GB each), an audio interface for your guitar, and headphones. NAM captures and plugins use the most processing power; on an older computer, a classic amp or a bigger buffer keeps recording smooth. If the AppImage won't start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04) or run it with `--appimage-extract-and-run`.
 
 ## Download
 Grab the latest build for your system from the **[Releases](../../releases)** page. On Linux, the **AppImage** is the easiest option: download it, make it executable (`chmod +x RiffForge-*.AppImage`, or right-click → Properties → *Allow executing*), and double-click it. The builds are unsigned, so on macOS right-click the app and choose **Open** the first time. On Windows, click **More info → Run anyway** if SmartScreen warns you.
@@ -94,9 +118,10 @@ Grab the latest build for your system from the **[Releases](../../releases)** pa
 ### Updates
 From version 1.4.0 on, RiffForge updates itself. When it starts, it checks GitHub for a newer release, and the button in the top corner of the welcome window shows the answer: **UP TO DATE**, or **UPDATE AVAILABLE** with the new version number. Click **UPDATE AVAILABLE** to see what's new and choose **Install Update**, **Later** or **Skip This Version**, so you can update before you start working. (If you open a song directly and the welcome window doesn't appear, a newer version is mentioned in a short message at the bottom of the window instead.) Installing downloads the right file for your system and checks it against the SHA-256 checksum GitHub lists. RiffForge then closes (asking you to save first), swaps in the new version and opens again.
 
-Turn the launch check on or off under **SETTINGS → App updates**, or in the update window itself. **CHECK NOW** checks at any time.
+Turn the launch check on or off on the **APP & HELP** card in SETTINGS, or in the update window itself. **CHECK NOW** checks at any time.
 
 <img src="docs/screenshots/update.png" width="420" alt="Software Update window">
+
 
 RiffForge has to be able to write to the folder it's installed in. On macOS, keep RiffForge.app in your Applications folder; when it runs from Downloads or a disk image, macOS gives it a read-only copy. If RiffForge can't replace itself, the update window says why and offers the download page instead. On Linux, updates work for the AppImage and the zip build, and use `curl` or `wget`.
 
@@ -107,7 +132,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Foot switch:** record, play and switch riffs hands-free with a MIDI foot switch or controller (or a keyboard's sustain pedal). Page-turner pedals that act like a keyboard work too. See [Foot switch](#foot-switch).
 - **Song timeline:** drag riffs from the riff bank onto the timeline, reorder blocks, set repeats, and play from any block.
 - **Your plugins:** hosts VST3 (and Audio Units on macOS) after the built-in rack. Plugin settings are saved inside the project.
-- **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (4 types), compressor, up to **4 pedals** before the amp (**8**, anywhere in the chain, in **AMP FORGE**) (built-in boost, overdrive, distortion and fuzz, or NAM pedal captures), chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 11 factory presets, your own presets, A/B tone slots and **Undo** for every tone edit. **AMP FORGE** lets you arrange the chain yourself: drag blocks into any order, pedals after the amp, a second amp and cab. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000) and [AMP FORGE](#amp-forge).
+- **Amp Rack:** play through **NAM and NAM2 captures** (Neural Amp Modeler, A1 and A2) and **cab impulse responses**, your own or downloaded from [TONE3000](https://www.tone3000.com) inside RiffForge, or the 4 classic amp models (4x oversampled) and 3 classic cabs. Plus a gate (5 types, including a keyed **Metal** gate), compressor, up to **4 pedals** before the amp (**8**, anywhere in the chain, in **AMP FORGE**) (built-in boost, overdrive, distortion and fuzz, or NAM pedal captures), chorus (5 types: chorus, ensemble, stereo, vibrato, flanger), tempo-synced delay (digital, ping-pong, tape, doubler) and reverb (room, plate, hall, chamber, spring, Cloud), 11 factory presets, your own presets, A/B tone slots and **Undo** for every tone edit. **AMP FORGE** lets you arrange the chain yourself: drag blocks into any order, pedals after the amp, a second amp and cab. See [Amp Rack: NAM captures, IRs and TONE3000](#amp-rack-nam-captures-irs-and-tone3000) and [AMP FORGE](#amp-forge).
 - **Virtual Drummer:** two real, sampled acoustic kits (**Black Pearl** and **Red Zeppelin**, from Glen MacArthur's AVL Drumkits) with five velocity layers per drum, plus the original synthesized **Classic** kit. Five bigger kits are free optional downloads: the **Muldjord Kit**, the **Salamander Drumkit**, the **DRS Kit**, and two metal kits, the **Black Freitag Kit** and the **Crocell Kit** (see [Downloadable drum kits](#downloadable-drum-kits)). Includes **over 250 drum patterns sorted by genre** (44 of them Metal) (Rock, Metal, Punk, Blues, Jazz, Country, Funk, Pop, Soul & R&B, Hip-Hop, Reggae, Latin, World and Dance), from real drummers' grooves and RiffForge's own, plus **your own MIDI drum patterns**, and an **AI Drummer** that listens to your riff and writes a part that follows it (see [AI Drummer](#ai-drummer)). Also a **ROOM** to play in (from a tight booth or a ringing garage to a studio live room, a club or an arena), an **INTENSITY** knob for how hard the drummer plays, a step editor with ghost notes and 1, 2 or 4-bar patterns (or the whole riff), swing, crash on beat one, a fill on the last bar, and a metronome. See [Drum patterns](#drum-patterns). Hits vary slightly the way a real drummer's do, and the closed hi-hat cuts off a ringing open one.
 - **Virtual Bassist:** a bass player who listens to your riff and plays along. It hears the riff's notes and chords (single notes, power chords and open chords, clean or distorted) and writes a bass line in a style: **Follow the riff**, **Root eighths**, **Lock to the kick**, **Long notes** or **Groove**. It has its own lane under the drums, a note roll you can edit, and MIDI export. It plays a real sampled bass: Growlybass Lite is built in, and two bigger basses are free downloads, including a 5-string for drop-tuned metal (see [Virtual Bassist](#virtual-bassist)).
 - **Low latency:** ASIO (built into the Windows download), WASAPI exclusive mode, CoreAudio and ALSA. Takes are automatically shifted to make up for driver, amp and plugin latency.
@@ -117,8 +142,10 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
 - **Built-in updater:** checks for new versions at launch (you can turn this off), verifies the download, and installs it with one click.
-- **Status lights** on the LAYERS, VIRTUAL DRUMMER, AMP RACK, PLUGINS, TUNER and SETTINGS tabs show at a glance which ones are in use.
-- **Chromatic tuner**, analog-style VU meters, eighteen themes (nine of them animated), glass and frosted panels, and an adjustable glow, all drawn in code.
+- **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER and MASTER FX tabs and the SETTINGS cog show at a glance which ones are in use.
+- **Chromatic tuner**, analog-style VU meters, eighteen themes (nine of them animated), glass and frosted panels, corner styles, a riff bank of 6 to 18 slots, and Stage scene glow, all drawn in code.
+- **Mix like RiffWorks:** seven effects on every layer, the same seven on the whole riff (RIFF FX) and on the whole song (MASTER FX). Layer faders show their level in dB, and pan shows L, C or R.
+- **Wrong-speed warning:** RiffForge checks that your audio device really runs at the sample rate its driver reports, and warns you (with how to fix it) before anything gets recorded out of tune.
 
 ## Getting a build
 
@@ -261,19 +288,22 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
-### FX, RIFF FX and MASTER FX
+### FX: each layer, RIFF FX and MASTER FX
 Add effects to what you've recorded, for mixing. There are **FX strips** in three places, and they all work the same way:
-- **FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
-- **RIFF FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it has anything on, it's cyan, and so is a lamp on every layer's FX button.
-- **MASTER FX:** at the top, after **TUNER**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX button has an orange ring.
+- **A layer's FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
+- **RIFF FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it's on, the button lights **cyan** and every layer's FX button in that riff shows a cyan bar and dot.
+- **MASTER FX:** the tab after TUNER. On every riff in the song, on top of each riff's RIFF FX, just before the master limiter. Switches choose whether the Virtual Drummer and Virtual Bassist go through it. While it's on, every FX button glows **orange** around its edge.
+
+(In 2.4.4, RIFF FX was called LAYER FX and MASTER FX was called FX4ALL. Before that, MASTER FX was the SONG FX button.)
+
+![A layer's FX strip](docs/screenshots/fx-layer.png)
 
 Each strip has seven effects in a fixed order: **Filter** (low-, high- or band-pass) → **Drive** (soft, hard clip, fuzz, bit crush) → **EQ** (low shelf, a movable mid, high shelf) → **Compressor** → **Modulation** (chorus, flanger, tremolo, vibrato) → **Delay** (free, or in time with the riff: 1/4, 1/8, dotted 1/8, 1/16, 1/4 triplet; ping-pong) → **Reverb**. Click an effect's name to switch it on; turning a knob on one that's off switches it on too. An FX button lights up when its strip has anything on, and its tooltip says what.
 
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
-- **COPY TO ALL LAYERS** in a layer's FX gives them to every other layer in the riff. (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
-- **ALL OFF** switches a strip's effects off and keeps their settings. In RIFF FX it switches off each layer's own FX in the riff too.
-- **MIX DOWN** includes all of them. **Stems** include FX and RIFF FX, but not MASTER FX.
+- **COPY TO ALL LAYERS** in a layer's strip gives its FX to the other layers in this riff. **ALL OFF** in RIFF FX switches off everything in the riff: RIFF FX and every layer's own FX (the settings are kept). (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
+- **MIX DOWN** includes all of them. **Stems** include each layer's FX and RIFF FX, but not MASTER FX.
 - They're saved with the song. Older versions of RiffForge ignore them.
 
 ### Importing audio and REX loops
@@ -354,9 +384,10 @@ Each riff's **AMP RACK** can have up to **four pedals** between COMP and the AMP
 **AMP RACK** shows every block at once, in a fixed order: gate, compressor, pedals, amp, cab, chorus, delay, reverb. For more control, click **AMP FORGE** (top right of the tab) and build the chain yourself. Both views edit the same tone, so a preset or a riff's tone made in one shows up in the other.
 - The riff's chain runs left to right between an **IN** and an **OUT** meter, each block drawn as what it is: a stompbox, an amp, a cab or a rack unit. **Click** a block to show its knobs underneath.
 - **Drag** a block left or right to move it: a pedal after the amp (an effects loop), the compressor after the drive, delay before chorus. **Drag it down** (or click **×**) to take it out, and its power button switches it on and off.
-- **+** adds a block: a pedal (up to **eight**), the gate, compressor, amp, cab, chorus, delay or reverb if you took one out, or a **second amp** and **second cab** (two amps in a row, or two cabs for a bigger sound). Right-click a block to add one before or after it.
+- **+** adds a block, from the built-in gear and your own (your TONE3000 downloads and the captures and IRs you added): a pedal (up to **eight**), the gate, compressor, amp, cab, chorus, delay or reverb if you took one out, or a **second amp** and **second cab** (two amps in a row, or two cabs for a bigger sound). Right-click a block to add one before or after it.
 - Chorus, delay and reverb make your guitar stereo, so they stay at the end of the chain (in any order among themselves). A dotted **STEREO** line shows where that starts.
 - Each riff keeps its own chain, and songs switch between them as they play, like any tone. Recording latency follows the chain: a second amp adds its own small delay, which is taken off your takes too.
+- **Swap for** (right-click a pedal, amp or cab) puts another one in its place, keeping its spot in the chain, its switch and its knobs.
 - **Duplicate** (right-click a block, or Ctrl/Cmd+D) copies a pedal with its settings right after it, or the amp or cab as the second amp or cab.
 - **Keys**, once you've clicked a block: **Left / Right** move it, **Space** switches it on or off, **Delete** takes it out.
 - **Undo** every edit, here and in AMP RACK: the **UNDO** and **REDO** buttons are the song's own (see [Undo and redo](#undo-and-redo)), next to the tone. Turning one knob is one step, and moving, adding or taking out a block shows what it did with an Undo button.
@@ -378,7 +409,7 @@ The gate, chorus, delay and reverb on **AMP RACK** each have a **TYPE** list. Th
 
 | Effect | Types |
 |---|---|
-| Gate | **Classic**; **Soft** (fades out gently); **Tight** (snaps shut between notes, for fast metal riffs); **Tone** (the highs fade before the lows, like a real amp dying away) |
+| Gate | **Classic**; **Soft** (fades out gently); **Tight** (snaps shut between notes, for fast metal riffs); **Tone** (the highs fade before the lows, like a real amp dying away); **Metal** (a keyed gate for tight high-gain metal: it listens to your clean guitar before the distortion, snaps shut between chugs, and cleans up the amp's hiss after it too) |
 | Chorus | **Classic**; **Ensemble** (several voices: rich and wide); **Stereo** (lush and smooth); **Vibrato** (the pitch wobbles, Uni-Vibe style); **Flanger** (the jet-plane swoosh) |
 | Delay | **Digital**; **Ping-Pong** (echoes bounce left and right); **Tape** (warm, wobbly repeats that wear away); **Doubler** (two slightly detuned echoes, left and right) |
 | Reverb | **Room**; **Plate** (bright studio plate); **Hall** (made for guitar); **Chamber** (warm echo chamber); **Spring** (the amp spring, for surf and clean tones); **Cloud** (huge, shimmering ambience for swells and pads) |
@@ -559,7 +590,7 @@ Source/Lanes.*            Layer lanes, waveforms, playhead
 Source/LayerIcons.*       The instrument on each layer: the drawings, the guess from its name, the picker
 Source/Comp*.*            Take comping: building a take from pieces of others, and the COMP TAKES window
 Source/FootSwitch.*       MIDI foot switches: learning pedals and firing actions
-Source/Diagnostics.*      The diagnostic log (SETTINGS > Troubleshooting)
+Source/Diagnostics.*      The diagnostic log (SETTINGS > APP & HELP)
 Source/SongViews.*        Song timeline (drag & drop), riff bank grid, riff tape, chrome transport buttons
 Source/Engine.*           Audio device callback, plugin graph, transport, recorder, offline renderer
 Source/AmpRack.*          The Amp Rack processor (classic amps, NAM captures, IR cabs, effects) and presets
