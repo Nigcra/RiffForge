@@ -2661,6 +2661,8 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
         juce::CallOutBox::launchAsynchronously (std::move (box), footSetup.getScreenBounds(), nullptr);
     };
     discord.onClick = [] { juce::URL ("https://discord.gg/MGCbetZPn8").launchInDefaultBrowser(); };
+    feedbackBtn.setTooltip ("Report a bug or suggest an idea to the RiffForge team (sends your RiffForge version, system and audio settings with it)");
+    feedbackBtn.onClick = [this] { if (onSendFeedback) onSendFeedback(); };
     styleHeading (folderHead, "Folders");
     projName.setText ("Projects", juce::dontSendNotification);
     expName.setText ("Exports", juce::dontSendNotification);
@@ -2697,7 +2699,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     expDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::exportsKey, {}); Diagnostics::log ("Exports folder: back to the default"); updateFolders(); };
     updateFolders();
     for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &calibrate, &forgetCal, &help,
-                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
+                                                             &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &feedbackBtn, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow,
                                                              &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault,
                                                              &recName, &recPath, &recChoose, &recDefault, &recNote })
@@ -2935,7 +2937,7 @@ void SetupPanel::resized()
     cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
     c3.removeFromTop (gap);
     cards.push_back ({ c2, "LATENCY", "latency compensation round trip offset delay late early memory", blue });
-    cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help", orange });
+    cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help feedback bug report idea", orange });
     auto inner = [] (juce::Rectangle<int> box) { return box.reduced (12, 8).withTrimmedTop (26); };
 
     // AUDIO DEVICE: JUCE's device selector
@@ -3002,9 +3004,12 @@ void SetupPanel::resized()
         diagInfo.setBounds (a.removeFromTop (30));
         a.removeFromTop (4);
         auto brow = a.removeFromTop (28);
-        footSetup.setBounds (brow.removeFromLeft ((brow.getWidth() - 8) / 2));
-        brow.removeFromLeft (8);
-        discord.setBounds (brow);
+        const int third = (brow.getWidth() - 12) / 3;
+        footSetup.setBounds (brow.removeFromLeft (third));
+        brow.removeFromLeft (6);
+        discord.setBounds (brow.removeFromLeft (third));
+        brow.removeFromLeft (6);
+        feedbackBtn.setBounds (brow);
         footStatus.setVisible (false);
         communityText.setVisible (false);
     }
