@@ -14,6 +14,24 @@ juce::String newId()
     return juce::String::toHexString (rng.nextInt64()).substring (0, 10);
 }
 
+bool Project::switchVersion (int i)
+{
+    if (i < 0 || i >= (int) versions.size()) return false;
+    std::swap (versions[(size_t) i].song, song);
+    std::swap (versions[(size_t) i].name, versionName);
+    return true;
+}
+
+void Project::removeFromSongs (const juce::String& riffId)
+{
+    auto drop = [&] (std::vector<SongBlock>& blocks)
+    {
+        blocks.erase (std::remove_if (blocks.begin(), blocks.end(), [&] (auto& b) { return b.riffId == riffId; }), blocks.end());
+    };
+    drop (song);
+    for (auto& v : versions) drop (v.song);
+}
+
 std::set<juce::String> Project::takesUsed (const juce::StringArray* only) const
 {
     std::set<juce::String> used;
@@ -499,6 +517,25 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         song.add (bo);
     }
     o->setProperty ("song", song);
+    if (! p.versions.empty() || p.versionName != "Main")
+    {   // 2.4.5: the other arrangements (older versions just play `song`)
+        o->setProperty ("versionName", p.versionName);
+        juce::Array<juce::var> vs;
+        for (auto& v : p.versions)
+        {
+            juce::Array<juce::var> blocks;
+            for (auto& b : v.song)
+            {
+                if (only && ! only->contains (b.riffId)) continue;
+                blocks.add (juce::Array<juce::var> { b.riffId, b.repeats });
+            }
+            auto* vo = new juce::DynamicObject();
+            vo->setProperty ("name", v.name);
+            vo->setProperty ("song", blocks);
+            vs.add (vo);
+        }
+        if (! vs.isEmpty()) o->setProperty ("versions", vs);
+    }
     if (first != nullptr) o->setProperty ("rack", first->rack.toVar());
     juce::Array<juce::var> plugins;
     for (auto& s : p.plugins)
@@ -648,6 +685,19 @@ static void projectFromVar (Project& p, const juce::var& v)
         }
     if (auto* a = v["song"].getArray())
         for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)) });
+    p.versionName = v.getProperty ("versionName", "Main").toString();
+    p.versions.clear();
+    if (auto* a = v["versions"].getArray())
+        for (auto& vv : *a)
+        {
+            SongVersion sv;
+            sv.name = vv.getProperty ("name", "Version").toString();
+            if (auto* blocks = vv["song"].getArray())
+                for (auto& b : *blocks)
+                    if (auto* pair = b.getArray(); pair != nullptr && pair->size() == 2)
+                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]) });
+            p.versions.push_back (sv);
+        }
     if (auto* a = v["plugins"].getArray())
         for (auto& sv : *a)
             p.plugins.push_back ({ sv["description"].toString(), sv["name"].toString(), sv["state"].toString(), (bool) sv["bypassed"] });

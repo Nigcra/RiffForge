@@ -6,6 +6,7 @@
 #include "AudioImport.h"
 #include "Folders.h"
 #include "Lanes.h"
+#include "MidiLearn.h"
 #include "LayerIcons.h"
 #include "CompEditor.h"
 #include "Drums.h"
@@ -140,6 +141,7 @@ struct DrumRow : RowBase
         vol.setDoubleClickReturnValue (true, 0.8);
         vol.setTooltip ("Drum volume in this riff");
         vol.onValueChange = [this] { st.riff().drumVolume = (float) vol.getValue(); st.changed (0); };
+        MidiLearn::get().add (vol, "drums.vol", "Drum volume");
         styleLbl.setText (st.riff().drums.style, juce::dontSendNotification);   // (the lane is only there while the drummer is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
         styleLbl.setFont (juce::FontOptions (12.0f));
@@ -221,6 +223,7 @@ struct BassRow : RowBase
         vol.setDoubleClickReturnValue (true, 0.8);
         vol.setTooltip ("Bass volume in this riff");
         vol.onValueChange = [this] { st.riff().bassVolume = (float) vol.getValue(); st.changed (0); };
+        MidiLearn::get().add (vol, "bass.vol", "Bass volume");
         const auto& b = st.riff().bass;
         styleLbl.setText (b.style.isNotEmpty() ? b.style : juce::String ("on"), juce::dontSendNotification);   // (only there while the bassist is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
@@ -328,6 +331,9 @@ struct TrackRow : RowBase
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
+        // 2.4.5: MIDI learn, by the layer's number (so it follows the layer in every riff)
+        MidiLearn::get().add (vol, "layer" + juce::String (index + 1) + ".vol", "Volume of layer " + juce::String (index + 1));
+        MidiLearn::get().add (pan, "layer" + juce::String (index + 1) + ".pan", "Pan of layer " + juce::String (index + 1));
         miniButton (del, "X", "Delete this layer (or select it and press Delete)");
         del.getProperties().set ("flat", true);   // (Bloom in the Window: a plain cross)
         // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)

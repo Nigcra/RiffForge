@@ -1370,10 +1370,21 @@ public:
     }
 };
 
+// 2.4.5: a slider that a right-click doesn't move (the right-click is for its menu: MIDI learn)
+class MenuSafeSlider : public juce::Slider
+{
+public:
+    void mouseDown (const juce::MouseEvent& e) override { rightClick = e.mods.isPopupMenu(); if (! rightClick) juce::Slider::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! rightClick) juce::Slider::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (! rightClick) juce::Slider::mouseUp (e); rightClick = false; }
+private:
+    bool rightClick = false;
+};
+
 // ---------------------------------------------------------------- knob with label + value
 // 2.4.4: a lane's volume or pan slider that shows its value under the track ("-1.9 dB", "L 30", "C"),
 // so layers can be balanced by number. Give it the whole row's height: the track stays in the middle.
-class ValueSlider : public juce::Slider
+class ValueSlider : public MenuSafeSlider
 {
 public:
     enum Shows { volume, pan };
@@ -1434,6 +1445,7 @@ public:
         updateText();
     }
     void setValue (double v) { slider.setValue (v, juce::dontSendNotification); updateText(); }
+    juce::Slider& getSlider() { return slider; }   // (MIDI learn)
     double getValue() const { return slider.getValue(); }
     void lookAndFeelChanged() override
     {
@@ -1465,7 +1477,7 @@ public:
         value.setBounds (r.removeFromTop (12));
     }
     std::function<void (double)> onChange;
-    juce::Slider slider;
+    MenuSafeSlider slider;
 private:
     void updateText() { value.setText (formatter ? formatter (slider.getValue()) : juce::String (slider.getValue(), 1), juce::dontSendNotification); }
     std::function<juce::String (double)> formatter;

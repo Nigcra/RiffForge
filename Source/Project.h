@@ -143,6 +143,15 @@ struct SongBlock
     bool operator== (const SongBlock&) const = default;
 };
 
+// 2.4.5: SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version, a long intro...).
+// The one playing is always Project::song; the others wait here, each with its own name and blocks.
+struct SongVersion
+{
+    juce::String name;
+    std::vector<SongBlock> song;
+    bool operator== (const SongVersion&) const = default;
+};
+
 struct Take
 {
     std::shared_ptr<const juce::AudioBuffer<float>> audio;   // stereo
@@ -201,6 +210,12 @@ struct Project
     juce::String referenceFile;         // 2.4.5: REFERENCE TRACK: a mix to compare the song with (the file's full path; not undone)
     std::vector<Riff> riffs;
     std::vector<SongBlock> song;
+    juce::String versionName = "Main";     // 2.4.5: the name of the arrangement in `song`
+    std::vector<SongVersion> versions;     // and the song's other arrangements (SongVersion)
+    // Switches to versions[i] (the one playing now takes its place in the list). False if there's no such version.
+    bool switchVersion (int i);
+    // A riff that's deleted leaves every arrangement
+    void removeFromSongs (const juce::String& riffId);
     std::vector<PluginSlotState> plugins; // the PLUGINS chain is the same for the whole song
     // When drumKit is Kits::pluginKit, the Virtual Drummer plays this instrument plugin over MIDI,
     // with these note numbers (General MIDI drums by default).

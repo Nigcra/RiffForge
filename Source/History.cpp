@@ -11,7 +11,7 @@ bool History::State::sameAs (const State& o) const
     if (riffs.size() != o.riffs.size()) return false;
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
-    return song == o.song && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
+    return song == o.song && versionName == o.versionName && versions == o.versions && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
         && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
@@ -23,6 +23,7 @@ void History::State::applyTo (Project& p) const
     for (auto& r : riffs) rs.push_back (*r);
     p.riffs = std::move (rs);
     p.song = song;
+    p.versionName = versionName; p.versions = versions;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
     p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
@@ -44,6 +45,7 @@ History::State History::capture (AppState& st) const
         s.riffs.push_back (was != nullptr && *was == r ? was : std::make_shared<const Riff> (r));
     }
     s.song = p.song;
+    s.versionName = p.versionName; s.versions = p.versions;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
     s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
@@ -306,6 +308,14 @@ History::What History::describe (const State& a, const State& b)
     if (edited.size() == 1) return describeRiff (*edited[0].first, *edited[0].second);
     if (edited.size() > 1) return { "Edit " + juce::String (edited.size()) + " riffs", {} };
 
+    // ---- song versions (2.4.5)
+    if (a.versionName != b.versionName || ! (a.versions == b.versions))
+    {
+        if (b.versions.size() > a.versions.size()) return { "New version " + b.versionName, {} };
+        if (b.versions.size() < a.versions.size()) return { "Delete version " + a.versionName, {} };
+        if (a.song == b.song) return { "Rename version " + b.versionName, {} };
+        return { "Switch to version " + b.versionName, {} };
+    }
     // ---- the song
     if (! (a.song == b.song))
     {
