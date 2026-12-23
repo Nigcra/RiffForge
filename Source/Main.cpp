@@ -8,6 +8,7 @@
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
+#include "LookPanels.h"
 #include "PluginScanner.h"
 #include "SampleKit.h"
 #include "MicAccess.h"
@@ -440,6 +441,19 @@ public:
                 o.flush();
             };
             save (up, "update.png");
+            {   // the LOOK window with each LEVELS meter style, its preview after three seconds of the test riff
+                const auto style = Theme::meterStyle;
+                for (int i = 0; i < 6; ++i)
+                {
+                    Theme::meterStyle = (Theme::MeterStyle) i;
+                    LookPanels::LookPanel lp;
+                    lp.setLookAndFeel (&window->main->getLookAndFeel());
+                    lp.playForTesting (90);
+                    save (lp, ("look_meter" + juce::String (i) + ".png").toRawUTF8());
+                    lp.setLookAndFeel (nullptr);
+                }
+                Theme::meterStyle = style;
+            }
             {
                 auto pp = MainComponent::panelPickerForTesting();
                 pp->setLookAndFeel (&window->main->getLookAndFeel());

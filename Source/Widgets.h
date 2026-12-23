@@ -103,6 +103,14 @@ namespace Theme
     enum class RiffLabel { name = 0, bars = 1, time = 2 };
     inline RiffLabel riffLabel = RiffLabel::name;
     inline bool riffArrows = false;                             // page arrows instead of the SCROLL dial
+    // The LEVELS meter (LOOK window): how its LEDs are laid out, and how fast the level and the held peak fall.
+    // Classic is the meter as it always was (18 LEDs, falls at 63 dB/s, no peak mark), so the speeds don't touch it.
+    // Bloom in the Window keeps its own fine bars.
+    enum class MeterStyle { classic = 0, fine = 1, desk = 2, thin = 3, peakRms = 4, smooth = 5 };
+    inline MeterStyle meterStyle = MeterStyle::classic;
+    inline float meterFall = 20.0f;       // dB per second the level falls
+    inline float meterHold = 1.5f;        // seconds the peak mark stays up (0 = no peak mark)
+    inline float meterPeakFall = 15.0f;   // dB per second the peak mark falls after that
     // For the diagnostic log: the theme, panels and glow, e.g. "Modern Dark, frosted panels (55% see-through), glow 5"
     inline juce::String nameOf (Style s);
     inline juce::String describe()
@@ -1404,18 +1412,28 @@ public:
     explicit LedMeter (int channels = 1, int segs = 20) : nch (channels), segments (segs)
     {
         levels.resize ((size_t) channels, 0.0f); holds.resize ((size_t) channels, 0.0f); holdFor.resize ((size_t) channels, 0);
+        meanSquares.resize ((size_t) channels, 0.0f);
     }
     juce::String title;   // Bloom in the Window: a name and the last peak in dB to the left of the bars ("" = just the bars)
-    void push (float peak, int ch = 0)
+    bool followsLook = false;   // drawn and moving as the LOOK window's LEVELS METER settings say (the LEVELS meter)
+    // Once per frame (30 a second). meanSquare: the signal's mean square since the last frame, for the
+    // Peak + RMS style (-1: not known, then it follows the peaks).
+    void push (float peak, int ch = 0, float meanSquare = -1.0f)
     {
         const float db = 20.0f * std::log10 (juce::jmax (peak, 1.0e-5f));
         const float v = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
         const auto i = (size_t) juce::jlimit (0, nch - 1, ch);
         auto& l = levels[i];
-        l = juce::jmax (v, l - 0.035f);
-        // the last peak stays up for 1.5 seconds, then falls back (Bloom in the Window shows it)
-        if (v >= holds[i]) { holds[i] = v; holdFor[i] = 45; }
-        else if (--holdFor[i] < 0) holds[i] = juce::jmax (l, holds[i] - 0.02f);
+        const bool styled = styledNow();
+        constexpr float frames = 30.0f, range = 60.0f;   // (levels are 0..1 for -60..0 dB)
+        l = juce::jmax (v, l - (styled ? Theme::meterFall / range / frames : 0.035f));
+        // the last peak stays up for 1.5 seconds, then falls back (Bloom in the Window shows it; the styled LEVELS
+        // meter as long and as fast as the LOOK window says)
+        if (v >= holds[i]) { holds[i] = v; holdFor[i] = styled ? juce::roundToInt (Theme::meterHold * frames) : 45; }
+        else if (--holdFor[i] < 0) holds[i] = juce::jmax (l, holds[i] - (styled ? Theme::meterPeakFall / range / frames : 0.02f));
+        // loudness: the mean square, averaged over about 300 ms
+        const float ms = meanSquare >= 0.0f ? meanSquare : peak * peak * 0.2f;
+        meanSquares[i] += (1.0f - std::exp (-1.0f / (0.3f * frames))) * (ms - meanSquares[i]);
         limitFor = peak > 0.89f ? 45 * nch : juce::jmax (0, limitFor - 1);   // at the master limiter's ceiling, like the VU meters' lamp
         repaint();
     }
@@ -1429,6 +1447,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         if (Theme::soft()) { paintBars (g); return; }
+        if (styledNow()) { paintStyled (g); return; }
         auto r = getLocalBounds().toFloat();
         g.setColour (Theme::modern() ? Theme::meterBg : juce::Colour (0xff0a0b0d)); g.fillRoundedRectangle (r, 3);
         g.setColour (juce::Colour (0xff3a3a3e)); g.drawRoundedRectangle (r.reduced (0.5f), 3, 1);
@@ -1450,6 +1469,81 @@ public:
     float level() const { float m = 0; for (auto l : levels) m = juce::jmax (m, l); return m; }   // 0..1
     juce::Colour levelColour() const { const float l = level(); return l > 0.92f ? Theme::rec : l > 0.75f ? juce::Colour (0xfff5c518) : Theme::ok; }
 private:
+    bool styledNow() const { return followsLook && ! Theme::soft() && Theme::meterStyle != Theme::MeterStyle::classic; }
+    // Where a level sits along the meter, 0..1: straight in dB, or on the IEC 60268-18 scale of mixing desks,
+    // which gives the top 20 dB half of the meter
+    static float scalePos (float db, bool iec)
+    {
+        if (! iec) return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+        const float d = db < -60.0f ? 0.0f : db < -50.0f ? (db + 60.0f) * 0.5f + 2.5f : db < -40.0f ? (db + 50.0f) * 0.75f + 7.5f
+                      : db < -30.0f ? (db + 40.0f) * 1.5f + 15.0f : db < -20.0f ? (db + 30.0f) * 2.0f + 30.0f : db < 0.0f ? (db + 20.0f) * 2.5f + 50.0f : 100.0f;
+        return juce::jlimit (0.0f, 1.0f, (d - 2.5f) / 97.5f);
+    }
+    static float dbAt (float pos, bool iec)   // (the other way round)
+    {
+        float lo = -60.0f, hi = 0.0f;
+        for (int k = 0; k < 24; ++k) { const float m = (lo + hi) * 0.5f; (scalePos (m, iec) < pos ? lo : hi) = m; }
+        return (lo + hi) * 0.5f;
+    }
+    // The LEVELS meter in the style the LOOK window picked:
+    //   Fine        36 LEDs of 1.7 dB
+    //   Desk        48 LEDs on the mixing-desk scale (the top 20 dB in 0.8 dB steps), the peak in dB and a limit lamp
+    //   Thin        thin LEDs of about half a dB, as many as fit
+    //   Peak + RMS  bright up to the loudness (RMS over 300 ms), dimmed from there up to the peak; desk scale, peak in dB
+    //   Smooth      24 LEDs, the top one lit only as far as the level reaches
+    // and in all of them the peak held as one lit LED (unless the hold time is 0).
+    void paintStyled (juce::Graphics& g)
+    {
+        using S = Theme::MeterStyle;
+        const auto style = Theme::meterStyle;
+        const bool iec = style == S::desk || style == S::peakRms;
+        auto r = getLocalBounds().toFloat();
+        if (iec && r.getWidth() > 240.0f) paintReadout (g, r.removeFromRight (66.0f));
+        g.setColour (Theme::modern() ? Theme::meterBg : juce::Colour (0xff0a0b0d)); g.fillRoundedRectangle (r, 3);
+        g.setColour (juce::Colour (0xff3a3a3e)); g.drawRoundedRectangle (r.reduced (0.5f), 3, 1);
+        const auto in = r.reduced (3);
+        const int n = style == S::fine ? 36 : style == S::smooth ? 24 : style == S::thin ? juce::jlimit (48, 160, (int) (in.getWidth() / 8.0f)) : 48;
+        const float segW = in.getWidth() / (float) n, rowH = in.getHeight() / (float) nch, gap = style == S::thin ? 2.4f : 1.6f;
+        std::vector<juce::Colour> cols ((size_t) n);
+        for (int s = 0; s < n; ++s)
+        {
+            const float top = dbAt (((float) s + 1.0f) / (float) n, iec);   // (the same colours as Classic: yellow from -15 dB, red from -4.8 dB)
+            cols[(size_t) s] = top > -4.8f ? Theme::rec : top > -15.0f ? juce::Colour (0xfff5c518) : Theme::ok;
+        }
+        for (int c = 0; c < nch; ++c)
+        {
+            const float now = levels[(size_t) c] > 0.0f ? scalePos (levels[(size_t) c] * 60.0f - 60.0f, iec) : 0.0f;
+            const float rms = scalePos (10.0f * std::log10 (juce::jmax (meanSquares[(size_t) c], 1.0e-10f)), iec);
+            const float hold = holds[(size_t) c];
+            const int holdAt = Theme::meterHold > 0.0f && hold > 0.0f ? juce::jlimit (0, n - 1, (int) std::ceil (scalePos (hold * 60.0f - 60.0f, iec) * (float) n) - 1) : -1;
+            for (int s = 0; s < n; ++s)
+            {
+                const float mid = ((float) s + 0.5f) / (float) n;
+                float f = style == S::smooth  ? juce::jlimit (0.0f, 1.0f, now * (float) n - (float) s)
+                        : style == S::peakRms ? (rms >= mid ? 1.0f : now >= mid ? 0.55f : 0.0f)
+                                              : (now >= mid ? 1.0f : 0.0f);
+                if (s == holdAt) f = 1.0f;
+                const auto col = cols[(size_t) s], off = col.darker (0.9f).withSaturation (0.35f);
+                juce::Rectangle<float> seg (in.getX() + (float) s * segW + gap * 0.5f, in.getY() + (float) c * rowH + 0.8f, segW - gap, rowH - 1.6f);
+                if (f > 0.99f && Theme::glow() > 0) { g.setColour (col.withAlpha (0.28f * Theme::glow())); g.fillRoundedRectangle (seg.expanded (1.2f), 2.0f); }
+                g.setColour (f <= 0.01f ? off : off.interpolatedWith (col, f));
+                g.fillRoundedRectangle (seg, 1.0f);
+            }
+        }
+    }
+    // Right of the Desk and Peak + RMS meters: the limit lamp and the highest held peak in dB
+    void paintReadout (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        r.removeFromLeft (9.0f);
+        float top = 0;
+        for (auto h : holds) top = juce::jmax (top, h);
+        const bool lit = limitFor > 0;
+        const auto lamp = juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ r.getX() + 4.0f, r.getCentreY() });
+        if (lit && Theme::glow() > 0) { g.setColour (Theme::rec.withAlpha (0.35f)); g.fillEllipse (lamp.expanded (2.5f)); }
+        g.setColour (lit ? Theme::rec : Theme::rec.darker (0.9f).withSaturation (0.35f)); g.fillEllipse (lamp);
+        g.setColour (Theme::text); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText (top > 0.0f ? juce::String (top * 60.0f - 60.0f, 1) : juce::String ("-inf"), r.withTrimmedLeft (13.0f), juce::Justification::centredLeft, false);
+    }
     // Bloom in the Window: fine bars like the layers' waveforms, with the last peak held and a dB scale underneath.
     void paintBars (juce::Graphics& g)
     {
@@ -1507,7 +1601,7 @@ private:
         }
     }
     int nch, segments, limitFor = 0;
-    std::vector<float> levels, holds;
+    std::vector<float> levels, holds, meanSquares;
     std::vector<int> holdFor;
 };
 

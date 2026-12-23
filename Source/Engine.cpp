@@ -1323,8 +1323,9 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
 
     limiter.process (L, R, n);   // peaks over -1 dB only (see PeakLimiter.h)
 
-    float pl = 0, pr = 0;
-    for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); }
+    float pl = 0, pr = 0, sl = 0, sr = 0;
+    for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); sl += L[i] * L[i]; sr += R[i] * R[i]; }
+    outSquaresL.store (outSquaresL.load() + sl); outSquaresR.store (outSquaresR.load() + sr); outSquaresN.store (outSquaresN.load() + n);
     if (pl > outPeakL.load()) outPeakL.store (pl);
     if (pr > outPeakR.load()) outPeakR.store (pr);
     const float opk = juce::jmax (pl, pr);

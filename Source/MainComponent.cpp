@@ -711,6 +711,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     inGainKnob->setValue (engine.getInputGain());
     clickKnob->beside = inGainKnob->beside = true;
     levels.title = "Levels";
+    levels.followsLook = true;   // (its style and speeds come from the LOOK window)
     inGainKnob->onChange = [this] (double v) { engine.setInputGain ((float) v); st.props.getUserSettings()->setValue ("inputGain", v); setupPanel->rebuild(); };
     themeSel.getProperties().set ("lcd", true);
     for (auto s : Theme::allStyles()) themeSel.addItem (Theme::nameOf (s), (int) s);
@@ -741,6 +742,10 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::riffFill = (Theme::RiffFill) juce::jlimit (0, 2, us->getIntValue ("riffFill", 0));
         Theme::riffLabel = (Theme::RiffLabel) juce::jlimit (0, 2, us->getIntValue ("riffLabel", 0));
         Theme::riffArrows = us->getBoolValue ("riffArrows", false);
+        Theme::meterStyle = (Theme::MeterStyle) juce::jlimit (0, 5, us->getIntValue ("meterStyle", 0));
+        Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
+        Theme::meterHold = (float) juce::jlimit (0.0, 4.0, us->getDoubleValue ("meterHold", 1.5));
+        Theme::meterPeakFall = (float) juce::jlimit (3.0, 60.0, us->getDoubleValue ("meterPeakFall", 15.0));
         setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
     styleEditors();
@@ -1546,7 +1551,8 @@ void MainComponent::timerCallback()
     st.meterOut = juce::jmax (l, r);
     engine.takeOutputPeak();
     vuL.push (l); vuR.push (r);
-    levels.push (l, 0); levels.push (r, 1);
+    const auto loud = engine.takeOutputMeanSquare();
+    levels.push (l, 0, loud.first); levels.push (r, 1, loud.second);
     watchLoad();
     historyTick();
     autosaveTick();
@@ -2175,6 +2181,15 @@ void MainComponent::showLookPanel()
     panel->onTheme = [this] (Theme::Style s) { applyTheme (s); };
     panel->onPanels = [this] (Theme::PanelStyle p) { setPanelStyle (p, Theme::seeThrough); };
     panel->onChange = [this] { lookChanged(); };
+    panel->onMeter = [this]
+    {
+        auto* us = st.props.getUserSettings();
+        us->setValue ("meterStyle", (int) Theme::meterStyle);
+        us->setValue ("meterFall", (double) Theme::meterFall);
+        us->setValue ("meterHold", (double) Theme::meterHold);
+        us->setValue ("meterPeakFall", (double) Theme::meterPeakFall);
+        levels.repaint();
+    };
     juce::CallOutBox::launchAsynchronously (std::move (panel), bLook.getScreenBounds(), nullptr);
 }
 
@@ -2188,6 +2203,10 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("riffFill", (int) Theme::riffFill);
         us->setValue ("riffLabel", (int) Theme::riffLabel);
         us->setValue ("riffArrows", Theme::riffArrows);
+        us->setValue ("meterStyle", (int) Theme::meterStyle);
+        us->setValue ("meterFall", (double) Theme::meterFall);
+        us->setValue ("meterHold", (double) Theme::meterHold);
+        us->setValue ("meterPeakFall", (double) Theme::meterPeakFall);
         st.props.saveIfNeeded();
     }
     grid.setRowOffset (grid.getRowOffset());   // (fewer or more rows now)
