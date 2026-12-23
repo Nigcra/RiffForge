@@ -89,6 +89,8 @@ public:
     void showRecentsWindow();                       // the RECENTS button
     static juce::String loopMessage (int takes, const juce::String& layer, const juce::String& riff, bool canComp);
     void showLoopToastForTesting (int layer, int takes);
+    // which: 0 a note, 1 a note with UNDO, 2 an error, 3 the busy note with a bar, 4 the busy note without, else none of them
+    void showMessageForTesting (int which);
     void flushRefreshForTesting() { handleUpdateNowIfNeeded(); }
     RecentsScreen* recentsScreen() const;
     void launchedNormally();                       // after startup: post-update message + automatic update check
@@ -342,6 +344,8 @@ private:
     void deviceLost (const juce::String& why);
     BusyNote busyNote;   // beta 4: opening a big song
     bool pluginNote = false;   // ...and it's showing that the lanes' plugins are loading (AudioEngine::onLayerPluginLoad)
+    // while a question is up (an alert window), what's behind it is dimmed
+    struct QuestionDim : juce::Component { void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black.withAlpha (0.45f)); } } questionDim;
     std::map<juce::String, KitLibrary::State> kitStates;
     void installUpdate (const juce::File& script, const juce::String& version);
     // Launch-time update check: its result is shown on the start window's update button

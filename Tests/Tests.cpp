@@ -5935,6 +5935,36 @@ int main (int argc, char** argv)
                "file keys: the Discord mark is whole and filled (" << d.toString() << ")");
         CHECK (! Skin::keyIcon ("save").filled && Skin::keyIcon ("nope").path.isEmpty(), "file keys: the others are lines, and an unknown name draws nothing");
     }
+    {   // messages: one look for all of them (Skin::Message); what a note is comes from its words, and an error stays until it is answered
+        CHECK (Toast::kindOf ("Couldn't save: the disk is full") == Skin::Message::error && Toast::kindOf ("RiffForge couldn't reopen your audio device") == Skin::Message::error
+               && Toast::kindOf ("Added Guitar Rig 5") == Skin::Message::done && Toast::kindOf ("Deleted layer Lead") == Skin::Message::done,
+               "messages: a note that something couldn't be done is an error, the others aren't");
+        bool icons = true;
+        for (auto m : { Skin::Message::done, Skin::Message::working, Skin::Message::ask, Skin::Message::error, Skin::Message::info })
+        {
+            const auto b = Skin::messageIcon (m).getBounds();
+            icons = icons && ! Skin::messageIcon (m).isEmpty() && b.getX() >= 0 && b.getY() >= 0 && b.getRight() <= 24.5f && b.getBottom() <= 24.5f && b.getHeight() >= 9.0f;
+        }
+        CHECK (icons, "messages: every kind has its badge icon, inside its grid");
+        CHECK (! Brand::wave().isEmpty() && Brand::pick().getBounds().contains (Brand::wave().getBounds()) && Brand::wave().getLength() > 400.0f,
+               "messages: the busy note's badge is the pick with its wave inside");
+        juce::Component window;
+        window.setSize (1200, 800);
+        Toast toast;
+        window.addChildComponent (toast);
+        toast.show ("Couldn't save: the disk is full");
+        const bool errorStays = toast.kind() == Skin::Message::error && toast.staysUntilAnswered();
+        toast.show ("Added Guitar Rig 5");
+        CHECK (errorStays && toast.kind() == Skin::Message::done && toast.isVisible() && ! toast.staysUntilAnswered(), "messages: an error stays until it is answered, a note goes by itself");
+        CHECK (RFLook::takesAway ("Delete") && RFLook::takesAway ("Don't save") && RFLook::takesAway ("Replace") && ! RFLook::takesAway ("Save") && ! RFLook::takesAway ("OK"),
+               "messages: a key that takes something away is red in a question, the others aren't");
+        BusyNote note;
+        note.show (window, "Loading plugins", "Guitar Rig 5", 0.25f, "3 of 23");
+        const auto withBar = note.card();
+        note.show (window, "Opening My Song...");
+        CHECK (note.isVisible() && note.getBounds() == window.getLocalBounds() && withBar.getHeight() > note.card().getHeight() && note.card().getBottom() < 800.0f && note.card().getCentreX() == 600.0f,
+               "messages: the busy note is a card at the foot of the window, taller when it has a bar");
+    }
     {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
         juce::Image board (juce::Image::ARGB, 1024, 1024, true);
         {

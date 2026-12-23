@@ -545,9 +545,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         const auto load = engine.layerPluginLoad();
         if (load.total == 0) { if (std::exchange (pluginNote, false)) busyNote.setVisible (false); return; }
         pluginNote = true;
-        busyNote.show (*this, load.total == 1 ? "Loading " + load.name + "..."
-                                              : "Loading plugins: " + juce::String (load.done + 1) + " of " + juce::String (load.total),
-                       (load.total == 1 ? juce::String() : load.name + ". ") + "Plugins take a moment to load. RiffForge isn't frozen.");
+        // (the message card: one plugin just says so, several show how far it is)
+        if (load.total == 1) busyNote.show (*this, "Loading " + load.name + "...", "Plugins take a moment to load. RiffForge isn't frozen.");
+        else busyNote.show (*this, "Loading plugins", load.name, (float) load.done / (float) load.total, juce::String (load.done + 1) + " of " + juce::String (load.total));
     };
     engine.onLayerPluginGone = [this] (juce::AudioPluginInstance* p) { pluginPanel->closeEditorFor (p); };
     engine.parkedPlugin = [this] (const juce::String& uid) { return st.history.parked (uid); };
@@ -749,6 +749,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     inGainKnob->setValue (engine.getInputGain());
     clickKnob->beside = inGainKnob->beside = true;
     levels.title = "Levels";
+    levels.followsLook = true;   // (its style and speeds come from the LOOK window)
     inGainKnob->onChange = [this] (double v) { engine.setInputGain ((float) v); st.props.getUserSettings()->setValue ("inputGain", v); setupPanel->rebuild(); };
     themeSel.getProperties().set ("lcd", true);
     for (auto s : Theme::allStyles()) themeSel.addItem (Theme::nameOf (s), (int) s);
@@ -779,6 +780,10 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::riffFill = (Theme::RiffFill) juce::jlimit (0, 2, us->getIntValue ("riffFill", 0));
         Theme::riffLabel = (Theme::RiffLabel) juce::jlimit (0, 2, us->getIntValue ("riffLabel", 0));
         Theme::riffArrows = us->getBoolValue ("riffArrows", false);
+        Theme::meterStyle = (Theme::MeterStyle) juce::jlimit (0, 5, us->getIntValue ("meterStyle", 0));
+        Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
+        Theme::meterHold = (float) juce::jlimit (0.0, 4.0, us->getDoubleValue ("meterHold", 1.5));
+        Theme::meterPeakFall = (float) juce::jlimit (3.0, 60.0, us->getDoubleValue ("meterPeakFall", 15.0));
         setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
     styleEditors();
@@ -793,6 +798,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         c->setBufferedToImage (true);
     refreshAmbient();
     addChildComponent (toast);
+    addChildComponent (questionDim);
+    questionDim.setInterceptsMouseClicks (false, false);
     setWantsKeyboardFocus (true);
     applyRefresh (R_ALL);
     setSize (1440, 900);
@@ -1233,6 +1240,7 @@ void MainComponent::resized()
         levels.setBounds (lv.withSizeKeepingCentre (lv.getWidth(), 26));
     }
     if (toast.isVisible()) toast.setCentrePosition (getWidth() / 2, getHeight() - 110);
+    questionDim.setBounds (getLocalBounds());
 }
 
 void MainComponent::paint (juce::Graphics& g)
@@ -1567,6 +1575,11 @@ void MainComponent::offerRecovery (std::function<void (bool recovered)> then)
 void MainComponent::timerCallback()
 {
     Diagnostics::uiBeat();
+    if (const bool asking = dynamic_cast<juce::AlertWindow*> (juce::Component::getCurrentlyModalComponent()) != nullptr; asking != questionDim.isVisible())
+    {   // a question came up, or was answered
+        questionDim.setVisible (asking);
+        if (asking) questionDim.toFront (false);
+    }
     Diagnostics::uiDoing ("updating the meters and animation");
     if (const bool front = juce::Process::isForegroundProcess(); front != wasInFront)
     {
@@ -1590,7 +1603,8 @@ void MainComponent::timerCallback()
     st.meterOut = juce::jmax (l, r);
     engine.takeOutputPeak();
     vuL.push (l); vuR.push (r);
-    levels.push (l, 0); levels.push (r, 1);
+    const auto loud = engine.takeOutputMeanSquare();
+    levels.push (l, 0, loud.first); levels.push (r, 1, loud.second);
     watchLoad();
     historyTick();
     autosaveTick();
@@ -1824,6 +1838,17 @@ juce::String MainComponent::loopMessage (int takes, const juce::String& layer, c
     return takes == 1 ? "Recorded " + layer + " on " + riff
          : canComp ? juce::String (takes) + " takes of " + layer + " on " + riff + ": COMP builds one take from the best bars"
                    : "Recorded " + juce::String (takes) + " takes on " + riff + ": take 1 on " + layer + ", the others on new layers";
+}
+
+void MainComponent::showMessageForTesting (int which)
+{
+    toast.hide();
+    busyNote.setVisible (false);
+    if (which == 0) toast.show ("Added Guitar Rig 5");
+    else if (which == 1) toast.show ("Deleted layer Lead", "Undo", [] {});
+    else if (which == 2) toast.show ("Couldn't save: the disk is full");
+    else if (which == 3) busyNote.show (*this, "Loading plugins", "Guitar Rig 5", 3.0f / 23.0f, "3 of 23");
+    else if (which == 4) busyNote.show (*this, "Opening My Song (240 MB)...", "Big songs take a little longer to open. RiffForge isn't frozen.");
 }
 
 void MainComponent::showLoopToastForTesting (int layer, int takes)
@@ -2219,6 +2244,15 @@ void MainComponent::showLookPanel()
     panel->onTheme = [this] (Theme::Style s) { applyTheme (s); };
     panel->onPanels = [this] (Theme::PanelStyle p) { setPanelStyle (p, Theme::seeThrough); };
     panel->onChange = [this] { lookChanged(); };
+    panel->onMeter = [this]
+    {
+        auto* us = st.props.getUserSettings();
+        us->setValue ("meterStyle", (int) Theme::meterStyle);
+        us->setValue ("meterFall", (double) Theme::meterFall);
+        us->setValue ("meterHold", (double) Theme::meterHold);
+        us->setValue ("meterPeakFall", (double) Theme::meterPeakFall);
+        levels.repaint();
+    };
     juce::CallOutBox::launchAsynchronously (std::move (panel), bLook.getScreenBounds(), nullptr);
 }
 
@@ -2232,6 +2266,10 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("riffFill", (int) Theme::riffFill);
         us->setValue ("riffLabel", (int) Theme::riffLabel);
         us->setValue ("riffArrows", Theme::riffArrows);
+        us->setValue ("meterStyle", (int) Theme::meterStyle);
+        us->setValue ("meterFall", (double) Theme::meterFall);
+        us->setValue ("meterHold", (double) Theme::meterHold);
+        us->setValue ("meterPeakFall", (double) Theme::meterPeakFall);
         st.props.saveIfNeeded();
     }
     grid.setRowOffset (grid.getRowOffset());   // (fewer or more rows now)
