@@ -3344,6 +3344,27 @@ int main (int argc, char** argv)
             Take none;
             CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
         }
+        // 2.4.5: song versions: other arrangements of the same riffs; switching, deleting a riff, saving, undo's names
+        {
+            Project vp = Project::createDemo();
+            const auto a = vp.riffs[0].id, b = vp.riffs[1].id;
+            vp.song = { { a, 2 }, { b, 1 } };
+            vp.versions = { { "Radio edit", { { b, 1 } } }, { "Live", { { a, 4 }, { b, 2 }, { a, 1 } } } };
+            CHECK (vp.versionName == "Main" && vp.switchVersion (1) && vp.versionName == "Live" && vp.song.size() == 3 && vp.versions[1].name == "Main"
+                   && vp.versions[1].song.size() == 2 && ! vp.switchVersion (5), "song versions: switching puts the one playing in the list");
+            vp.removeFromSongs (b);
+            CHECK (vp.song.size() == 2 && vp.versions[0].song.empty() && vp.versions[1].song.size() == 1, "song versions: a deleted riff leaves every version");
+            vp.versions[0].song = { { a, 3 } };
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_versions_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (vp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.versionName == "Live" && back.song == vp.song && back.versions == vp.versions, "song versions: saved and opened " + err);
+            Project plain = Project::createDemo(); Project plainBack;
+            const bool ok2 = saveProjectFile (plain, file, err) && loadProjectFile (plainBack, file, err);
+            file.deleteFile();
+            CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
+        }
         // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
         {
             const double csr = 48000;
@@ -5549,7 +5570,7 @@ int main (int argc, char** argv)
         auto go = [&] (bool redo) { auto s = h.step (st, redo); if (s) { s->state.applyTo (p); h.restored (st); } return s; };
         auto same = [] (const Project& a, const Project& b)
         {
-            return a.riffs == b.riffs && a.song == b.song && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
+            return a.riffs == b.riffs && a.song == b.song && a.versionName == b.versionName && a.versions == b.versions && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
                 && a.drumRoomLevel == b.drumRoomLevel && a.drumNotes == b.drumNotes && a.drumMidiChannel == b.drumMidiChannel;
         };
 
@@ -5568,6 +5589,7 @@ int main (int argc, char** argv)
             { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
             { "RIFF GAIN of Verse",        [&] { p.riffs[0].gain = 0.5f; } },
+            { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
