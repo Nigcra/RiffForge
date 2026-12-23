@@ -194,6 +194,7 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     {   // RIFF GAIN, after the riff's FX: on what went through them, and on the drums and bass still to come.
         // It glides across the block when it changes (a new riff, or the knob), so there's no click.
         const float g = fr != nullptr ? fr->gain : 1.0f;
+        if (lastRiffGain < 0.0f) lastRiffGain = g;   // (the very first block: nothing to glide from)
         if (g != 1.0f || lastRiffGain != 1.0f)
         {
             auto ramp = [&] (std::vector<float>& v)

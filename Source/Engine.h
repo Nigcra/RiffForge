@@ -152,7 +152,7 @@ private:
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
     std::unique_ptr<FxProcessor> riffFx, songFx;
-    float lastRiffGain = 1.0f;   // RIFF GAIN on the last block (it glides to the new one)
+    float lastRiffGain = -1.0f;   // RIFF GAIN on the last block (it glides to the new one; -1: none yet)
     juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
     double fxSr = 0;
     bool useBus = false;

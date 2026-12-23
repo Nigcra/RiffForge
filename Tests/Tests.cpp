@@ -4736,7 +4736,7 @@ int main (int argc, char** argv)
         {
             RwSong s;
             const int len = (int) std::llround (1 * 4 * 60.0 / 120.0 * sr);
-            s.data["riffs/riffG/g0.psi"] = int16Stereo ([] (int i, int) { return 0.2f * std::sin (i * 0.02f); }, len);
+            s.data["riffs/riffG/g0.psi"] = int16Stereo ([] (int i, int) { return 0.9f * std::sin (i * 0.02f); }, len);
             s.text["riffs/riffG/riffG.rif"] = riffText ("riffG", 120, 1, 4, "@recorder.layer0.fullpath\":\"riffs/riffG/g0.psi\"\r\n@layer0.gain.gain\":0.800000\r\n")
                                                   .replace ("riffgain\":1.000000", "riffgain\":0.500000");
             s.text["song.sng"] = "\".app.currentsongname\":\"Gain\"\r\n\".app.lb.rs.edit0.riff\":\"riffG\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"

@@ -1412,14 +1412,15 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             if (std::abs (g - 1.0f) < 1.0e-4f) continue;
             if (g < 1.0f)   // (the lanes get louder: they mustn't go past their tops)
             {
-                float need = r->drumVolume / Riff::maxDrumVolume;
-                need = juce::jmax (need, r->bassVolume / 1.2f);
+                float need = r->drums.enabled ? r->drumVolume / Riff::maxDrumVolume : 0.0f;   // (a lane that's off stays as it is)
+                if (r->bass.enabled) need = juce::jmax (need, r->bassVolume / 1.2f);
                 for (auto& m : r->mix) need = juce::jmax (need, m.volume / 1.2f);
                 g = juce::jmax (g, juce::jmin (1.0f, need));
             }
             if (std::abs (g - 1.0f) < 1.0e-4f) continue;
             r->gain = g;
-            r->drumVolume /= g; r->bassVolume /= g;
+            if (r->drums.enabled) r->drumVolume /= g;
+            if (r->bass.enabled) r->bassVolume /= g;
             for (auto& m : r->mix) m.volume /= g;
             log ("RIFF GAIN in " + r->name + ": " + juce::String (juce::Decibels::gainToDecibels (g), 1) + " dB (RiffWorks' riff gain " + juce::String (riffs[rwId].riffGain, 3) + ")");
         }
