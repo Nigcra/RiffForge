@@ -93,8 +93,9 @@ HeadSlots headSlots (int height)
     o.arm = left (48, 28); r.removeFromLeft (10);
     o.icon = left (32, 32); r.removeFromLeft (8);
     o.more = right (18, 24); r.removeFromRight (4);
-    o.pan = right (26, 26); r.removeFromRight (6);
-    o.vol = right (48, 22); r.removeFromRight (8);
+    // (volume and pan take the row's height: their values show under them, as ValueSlider draws them)
+    o.pan = right (34, height - 6); r.removeFromRight (2);
+    o.vol = right (52, height - 6); r.removeFromRight (6);
     o.plugins = right (38, 32); r.removeFromRight (2);
     o.fx = right (38, 32); r.removeFromRight (6);
     o.s = right (24, 24); r.removeFromRight (4);
@@ -102,6 +103,24 @@ HeadSlots headSlots (int height)
     o.name = r.withSizeKeepingCentre (r.getWidth(), 24);
     return o;
 }
+
+// A layer's pan: a knob, with its value under it in ValueSlider's words ("L 30", "C", "R 45")
+struct PanKnob : juce::Slider
+{
+    void paint (juce::Graphics& g) override
+    {
+        const bool value = getHeight() >= 36;   // (room under the knob)
+        const auto knob = juce::Rectangle<int> (26, 26).withCentre ({ getWidth() / 2, getHeight() / 2 - (value ? 5 : 0) });
+        const auto angles = getRotaryParameters();
+        getLookAndFeel().drawRotarySlider (g, knob.getX(), knob.getY(), knob.getWidth(), knob.getHeight(), (float) valueToProportionOfLength (getValue()),
+                                           angles.startAngleRadians, angles.endAngleRadians, *this);
+        if (! value) return;
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.setColour (Theme::muted.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.drawText (ValueSlider::panText (getValue()), getLocalBounds().removeFromBottom (11), juce::Justification::centred, false);
+    }
+    void valueChanged() override { juce::Slider::valueChanged(); repaint(); }
+};
 
 struct RowBase : juce::Component, juce::SettableTooltipClient
 {
@@ -404,7 +423,7 @@ struct DrumRow : RowBase
         else if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL DRUMMER");
     }
     LanesComponent& owner;
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol; MoreKey more;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol; MoreKey more;
     IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
 };
 
@@ -488,7 +507,7 @@ struct BassRow : RowBase
         else if (e.x > LanesComponent::headW && st.showTab) st.showTab ("VIRTUAL BASSIST");
     }
     LanesComponent& owner;
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; juce::Slider vol; MoreKey more;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol; MoreKey more;
     IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
 };
 
@@ -553,8 +572,8 @@ struct TrackRow : RowBase
         vol.setSliderStyle (juce::Slider::LinearHorizontal);
         pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         pan.getProperties().set ("knob", "black");
-        for (auto* sl : { &vol, &pan }) sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff");
+        for (auto* sl : std::initializer_list<juce::Slider*> { &vol, &pan }) sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff (double-click for the default)");
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
@@ -743,7 +762,7 @@ struct TrackRow : RowBase
     juce::TextButton m, so, clear, comp;
     IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
     MoreKey more;
-    juce::TextEditor name; juce::Slider vol, pan;
+    juce::TextEditor name; ValueSlider vol; PanKnob pan;
 };
 
 // RIFF FX as a lane of its own, after the layers and built like theirs: ON where they have REC, a sum sign for

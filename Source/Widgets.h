@@ -1287,6 +1287,38 @@ public:
 };
 
 // ---------------------------------------------------------------- knob with label + value
+// 2.4.4: a lane's volume or pan slider that shows its value under the track ("-1.9 dB", "L 30", "C"),
+// so layers can be balanced by number. Give it the whole row's height: the track stays in the middle.
+class ValueSlider : public juce::Slider
+{
+public:
+    enum Shows { volume, pan };
+    explicit ValueSlider (Shows s = volume) : shows (s) {}
+    static juce::String volumeText (double gain)
+    {
+        if (gain <= 0.0005) return "-inf dB";
+        const double db = 20.0 * std::log10 (gain);
+        return (db > 0.05 ? "+" : "") + juce::String (db, 1) + " dB";
+    }
+    static juce::String panText (double p)
+    {
+        const int pc = juce::roundToInt (std::abs (p) * 100.0);
+        return pc == 0 ? juce::String ("C") : juce::String (p < 0 ? "L " : "R ") + juce::String (pc);
+    }
+    juce::String valueText() const { return shows == volume ? volumeText (getValue()) : panText (getValue()); }
+    void paint (juce::Graphics& g) override
+    {
+        juce::Slider::paint (g);
+        if (getHeight() < 36) return;   // (no room under the track)
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.setColour (Theme::muted.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.drawText (valueText(), getLocalBounds().removeFromBottom (11), juce::Justification::centred, false);
+    }
+    void valueChanged() override { juce::Slider::valueChanged(); repaint(); }
+private:
+    Shows shows;
+};
+
 class Knob : public juce::Component
 {
 public:
