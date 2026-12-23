@@ -35,6 +35,7 @@
 #include "DrumTranscriber.h"
 #include "MidiLearn.h"
 #include "LayerEdit.h"
+#include "CloudShare.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -6285,6 +6286,51 @@ int main (int argc, char** argv)
         }
         const auto mark = Brand::projectMark().bold.getBounds().getUnion (Brand::projectMark().light.getBounds());
         CHECK (mark.getX() >= 0 && mark.getY() >= 0 && mark.getRight() <= 220 && mark.getRight() > 215 && mark.getBottom() <= 34, "header: the project lettering fits above the transport keys");
+    }
+
+    // 2.4.5: Share to CloudForge (hidden for now): the waveform file, the song details, the account
+    {
+        const double sr = 1000;
+        juce::AudioBuffer<float> b (2, 2000);
+        b.clear();
+        b.setSample (0, 10, 0.5f);       // first slice
+        b.setSample (1, 1999, -0.8f);    // last slice, right channel, negative
+        b.setSample (0, 1000, 1.7f);     // over full scale: shown as 1
+        const auto j = juce::JSON::parse (CloudShare::peaksJson (b, sr, 4));
+        const auto* peaks = j.getProperty ("peaks", {}).getArray();
+        CHECK ((int) j.getProperty ("version", 0) == 1 && std::abs ((double) j.getProperty ("duration", 0) - 2.0) < 1e-6,
+               "cloudforge: the waveform file has its version and the song's length");
+        CHECK (peaks != nullptr && peaks->size() == 4 && std::abs ((double) (*peaks)[0] - 0.5) < 1e-3 && (double) (*peaks)[1] == 0.0
+                   && std::abs ((double) (*peaks)[2] - 1.0) < 1e-3 && std::abs ((double) (*peaks)[3] - 0.8) < 1e-3,
+               "cloudforge: each peak is the loudest sample of its slice, either channel, 0 to 1");
+        const auto big = juce::JSON::parse (CloudShare::peaksJson (juce::AudioBuffer<float> (2, 44100 * 600), 44100.0));
+        CHECK (big.getProperty ("peaks", {}).size() == CloudShare::peakCount
+                   && juce::JSON::toString (big, true).getNumBytesAsUTF8() < (size_t) CloudShare::maxPeaksBytes,
+               "cloudforge: a 10-minute song's waveform fits the site's limit");
+
+        CloudShare::Song song;
+        song.title = "  My Song  ";
+        song.genre = "Metal";
+        song.tempoBpm = 120.456;
+        song.durationSec = 184.23;
+        const auto withProject = juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 9000));
+        const auto without = juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 0));
+        CHECK (withProject.getProperty ("title", {}).toString() == "My Song" && withProject.getProperty ("genre", {}).toString() == "Metal"
+                   && std::abs ((double) withProject.getProperty ("tempo_bpm", 0) - 120.46) < 1e-9
+                   && ! withProject.hasProperty ("description") && ! withProject.hasProperty ("musical_key"),
+               "cloudforge: the song details are trimmed and empty ones left out");
+        CHECK ((int) withProject.getProperty ("files", {}).getProperty ("project", 0) == 9000 && (int) without.getProperty ("files", {}).getProperty ("ogg", 0) == 4000
+                   && ! without.getProperty ("files", {}).hasProperty ("project"),
+               "cloudforge: the project is only declared when it's shared");
+
+        juce::PropertySet settings;
+        CHECK (! CloudShare::loadAccount (settings).connected(), "cloudforge: not connected to start with");
+        CloudShare::saveAccount (settings, { "rfk_abc", "marcus", "Marcus" });
+        const auto acc = CloudShare::loadAccount (settings);
+        CHECK (acc.connected() && acc.username == "marcus" && acc.shownName() == "Marcus (@marcus)", "cloudforge: the connection is remembered");
+        CloudShare::saveAccount (settings, {});
+        CHECK (! CloudShare::loadAccount (settings).connected() && ! settings.containsKey ("cloudForgeUser"), "cloudforge: disconnecting forgets the key");
+        CHECK (! CloudShare::enabled() && CloudShare::siteUrl() == "https://thecloudforge.io", "cloudforge: hidden unless switched on, and points at the live site");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()
