@@ -69,7 +69,10 @@ juce::String describe (const Items& items)
     juce::String r;
     for (auto& i : items)
     {
-        const auto v = i.value.isBool() ? juce::String ((bool) i.value ? "yes" : "no") : i.value.toString();
+        juce::String v;
+        if (i.value.isBool()) v = (bool) i.value ? "yes" : "no";
+        else if (i.value.isDouble() && std::abs ((double) i.value - std::round ((double) i.value)) < 1.0e-9) v = juce::String ((juce::int64) std::llround ((double) i.value));
+        else v = i.value.toString();
         r << i.label << ": " << v << "\n";
     }
     return r.trimEnd();
