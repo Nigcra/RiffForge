@@ -494,6 +494,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     riffGain.setTooltip ("RIFF GAIN: the whole riff louder or softer, after its LAYER FX, without changing its mix (drag or scroll, Shift for 0.1 dB, double-click to type)");
     riffGain.onChange = [this] (double v) { st.riff().gain = juce::Decibels::decibelsToGain ((float) v); st.changed (0); };
     for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
+    sigUnit.setTooltip ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes");
+    sigUnit.onChange = [this] (double v) { setUnit (4 << juce::jlimit (0, 2, (int) v)); };
     leadIn.addItem ("NONE", 1);
     for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
     leadIn.setTooltip ("Clicks to count you in before recording starts");
@@ -692,7 +694,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bHistory.onClick = [this] { showHistory(); };
     bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
-    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &riffGain, &leadIn, &armSel, &takesSel,
+    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &riffGain, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
                                                              &bUndo, &bRedo, &bHistory })
         addAndMakeVisible (c);
@@ -839,6 +841,7 @@ void MainComponent::applyRefresh (int f)
         tMetro.setToggleState (p.metronome, juce::dontSendNotification);
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
+        sigUnit.setValue (st.riff().beatUnit == 16 ? 2 : st.riff().beatUnit == 8 ? 1 : 0);
         riffGain.setValue (std::round (juce::Decibels::gainToDecibels (st.riff().gain, Riff::minGainDb) * 10.0f) / 10.0f);
         leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
         takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
@@ -1056,6 +1059,7 @@ void MainComponent::resized()
             {
                 auto row = pa.removeFromTop (26);
                 engraving (row.removeFromLeft (108), label, 12.0f, true);
+                if (lc == &signature) sigUnit.setBounds (row.removeFromRight (row.getWidth() / 2).reduced (0, 2).withTrimmedLeft (3));
                 lc->setBounds (row.reduced (0, 2));
                 pa.removeFromTop (2);
             }
@@ -1721,7 +1725,7 @@ void MainComponent::toggleRecord()
     const bool punching = st.punch.activeFor (st.selRiff) && st.riff().takes[(size_t) st.armed].isNotEmpty();
     if (punching)
     {
-        const double beat = engine.getSampleRate() * 60.0 / st.riff().bpm;
+        const double beat = engine.getSampleRate() * 60.0 / st.riff().beatBpm();
         punchFrom = (juce::int64) std::llround (st.punch.fromBeat * beat);
         punchTo = (juce::int64) std::llround (st.punch.toBeat * beat);
     }
@@ -1986,7 +1990,7 @@ void MainComponent::createRiff()
     auto r = st.project.makeRiff ("Riff " + juce::String (st.project.riffs.size() + 1), st.project.findRiff (st.selRiff));
     if (auto* cur = st.project.findRiff (st.selRiff))
     {
-        r.bpm = cur->bpm; r.beatsPerBar = cur->beatsPerBar; r.bars = cur->bars;
+        r.bpm = cur->bpm; r.beatsPerBar = cur->beatsPerBar; r.beatUnit = cur->beatUnit; r.bars = cur->bars;
         r.drums = defaultDrums (r.beatsPerBar);
     }
     st.project.riffs.push_back (r);
@@ -2037,6 +2041,16 @@ void MainComponent::setBpm (double v)
     st.changed (R_TRANSPORT | R_EDITOR | R_SONG | R_DRUMS | R_RIFFS);
     // Only this riff changes; warn only if it already has recordings that won't follow.
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + "'s recorded takes don't stretch to the new tempo");
+}
+
+void MainComponent::setUnit (int unit)
+{
+    auto& r = st.riff();
+    unit = Riff::validUnit (unit);
+    if (unit == r.beatUnit) return;
+    r.beatUnit = unit;   // (the drums and bass keep their beats: they're just shorter or longer notes now)
+    st.changed (R_EDITOR | R_SONG | R_DRUMS | R_TRANSPORT | R_RIFFS);
+    if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
 
 void MainComponent::setMeter (int n)
@@ -3800,7 +3814,7 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     st.history.name ("Punch in " + r->layerName (track));
     st.changed (R_EDITOR | R_RIFFS);
     const auto& rf = *r;
-    const double beat = comped.sampleRate * 60.0 / rf.bpm;
+    const double beat = comped.sampleRate * 60.0 / rf.beatBpm();
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
     sayWithUndo ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat));
 }

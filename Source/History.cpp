@@ -226,7 +226,7 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
 
     // ---- the riff itself (a new length or time signature also changes the drum pattern)
     if (a.name != b.name) return what ("Rename " + a.name);
-    if (a.beatsPerBar != b.beatsPerBar) return what ("Time signature of " + b.name, true);
+    if (a.beatsPerBar != b.beatsPerBar || a.beatUnit != b.beatUnit) return what ("Time signature of " + b.name, true);
     if (a.bars != b.bars) return what ("Length of " + b.name, true);
     if (a.bpm != b.bpm) return what ("Tempo of " + b.name, true);
     if (a.gain != b.gain) return what ("RIFF GAIN of " + b.name, true);

@@ -74,7 +74,14 @@ struct Riff
     juce::String id, name;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
-    int beatsPerBar = 4;   // and time signature
+    int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit
+    // 2.4.5: real x/8 and x/16 time signatures. The tempo still counts quarter notes (like RiffWorks and every
+    // DAW); a beat is the bottom number's note, so 7/8 at 120 is seven eighths at 240 eighths a minute. The
+    // drums, bass and metronome play beats of that note (as 7/8 imports did before, as 7/4 at double tempo).
+    int beatUnit = 4;      // 4, 8 or 16
+    double beatBpm() const { return bpm * beatUnit / 4.0; }   // beats of the bottom number a minute
+    juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
+    static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
     // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
     // LAYER FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
     float gain = 1.0f;
@@ -194,7 +201,7 @@ struct Project
 
     Riff* findRiff (const juce::String& id);
     const Riff* findRiff (const juce::String& id) const;
-    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
+    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.beatBpm(); }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
     // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it
