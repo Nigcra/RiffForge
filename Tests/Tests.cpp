@@ -34,6 +34,7 @@
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
 #include "MidiLearn.h"
+#include "LayerEdit.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -648,6 +649,39 @@ int main (int argc, char** argv)
         eng.play (PlayMode::song, proj.riffs[0].id);
         eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
         CHECK (eng.getPosition().segIndex == 0 && eng.getPosition().samples == 256, "pause: playing from the start still starts at the start");
+        eng.stop();
+    }
+
+    // ---- 2.4.5: the reference track: A/B plays it instead of the song, from the same place, at its gain
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        for (auto& r : proj.riffs) { r.bars = 1; r.drums.enabled = false; }
+        proj.song = { { proj.riffs[0].id, 1 }, { proj.riffs[1].id, 1 } };
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.setMasterGain (1.0f);
+        // a ramp at 24 kHz (half the device's rate): sample k is k / 1e6
+        auto ref = std::make_shared<juce::AudioBuffer<float>> (2, 240000);
+        for (int k = 0; k < 240000; ++k) { ref->setSample (0, k, k / 1.0e6f); ref->setSample (1, k, -k / 1.0e6f); }
+        eng.setReference (ref, 24000);
+        eng.setReferenceOn (true);
+        eng.setReferenceGain (0.5f);
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        inBuf.clear();
+        const int seg1 = (int) std::llround (proj.riffSeconds (proj.riffs[0]) * 48000);
+        eng.play (PlayMode::song, proj.riffs[0].id, 1);   // from the second riff: the reference from there too
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        const float expect = (seg1 / 2 + 100 / 2.0f) / 1.0e6f * 0.5f;   // sample 100 of the block, at half rate, at half gain
+        CHECK (std::abs (outBuf.getSample (0, 100) - expect) < 2e-6f && std::abs (outBuf.getSample (1, 100) + expect) < 2e-6f,
+               "reference: plays from where the song is, at its own rate, at its gain (" + juce::String (outBuf.getSample (0, 100), 6) + " / " + juce::String (expect, 6) + ")");
+        eng.setReferenceOn (false);
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        CHECK (std::abs (outBuf.getSample (0, 100) - (seg1 / 2 + (256 + 100) / 2.0f) / 1.0e6f * 0.5f) > 1e-5f, "reference: off, the song plays again");
+        eng.setReference (nullptr, 0);
+        CHECK (! eng.hasReference() && ! eng.referenceOn(), "reference: removed, and A/B is off");
         eng.stop();
     }
 
@@ -2159,6 +2193,57 @@ int main (int argc, char** argv)
         eng.shutdown();
     }
 
+    // ---- 2.4.5: editing part of a layer: cut/copy/paste, silence, volume, fades; crossfades; dry guitar along
+    {
+        const double sr = 48000;
+        auto make = [&] (int n, float level, bool withDry)
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) a->setSample (ch, i, level);
+            t.audio = a;
+            if (withDry) { auto d = std::make_shared<juce::AudioBuffer<float>> (1, n); for (int i = 0; i < n; ++i) d->setSample (0, i, level * 0.5f); t.dry = d; }
+            return t;
+        };
+        const auto base = make (48000, 0.5f, true);
+        const int edge = LayerEdit::edgeSamples (sr);
+        {
+            const auto c = LayerEdit::copy (base, 1000, 3000);
+            CHECK (c.audio->getNumSamples() == 2000 && c.dry != nullptr && c.dry->getNumSamples() == 2000 && c.sampleRate == sr, "layer edit: copy takes the part, dry guitar too");
+            const auto s = LayerEdit::silence (base, 10000, 20000);
+            CHECK (s.audio->getSample (0, 15000) == 0.0f && s.dry->getSample (0, 15000) == 0.0f && s.audio->getSample (1, 9999) == 0.5f && s.audio->getSample (0, 20000) == 0.5f
+                   && s.audio->getSample (0, 10000 + edge / 2) > 0.1f && s.audio->getSample (0, 10000 + edge / 2) < 0.4f,
+                   "layer edit: silence is silent inside, untouched outside, and ramps at its edges (no clicks)");
+            CHECK (base.audio->getSample (0, 15000) == 0.5f, "layer edit: the original take is left as it was (for undo)");
+            const auto g = LayerEdit::gain (base, 10000, 20000, 6.0f);
+            CHECK (std::abs (g.audio->getSample (0, 15000) - 0.5f * juce::Decibels::decibelsToGain (6.0f)) < 1e-5 && g.audio->getSample (0, 5000) == 0.5f,
+                   "layer edit: +6 dB on the part only");
+            const auto fi = LayerEdit::fade (base, 0, 10000, true), fo = LayerEdit::fade (base, 0, 10000, false);
+            CHECK (fi.audio->getSample (0, 0) == 0.0f && std::abs (fi.audio->getSample (0, 9999) - 0.5f) < 1e-4 && fo.audio->getSample (0, 9999) < 1e-4
+                   && std::abs (fo.audio->getSample (0, 0) - 0.5f) < 1e-6 && fi.audio->getSample (0, 20000) == 0.5f, "layer edit: fade in and fade out");
+        }
+        {
+            const auto clip = make (4800, -0.25f, true);
+            Take out; juce::String err;
+            const int xf = 480;
+            CHECK (LayerEdit::paste (base, clip, 24000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000
+                   && out.audio->getSample (0, 24000 + 2400) == -0.25f && out.audio->getSample (0, 23999) == 0.5f && out.audio->getSample (0, 24000 + 4800) == 0.5f
+                   && out.dry != nullptr && out.dry->getSample (0, 26400) == -0.125f, "layer edit: paste lays the part over the take, dry guitar too");
+            // equal power: in the middle of the crossfade both are at cos/sin(45 degrees)
+            const float mid = out.audio->getSample (0, 24000 + xf / 2), want = (0.5f - 0.25f) * std::sqrt (0.5f);
+            CHECK (std::abs (mid - want) < 0.01f && std::abs (out.audio->getSample (0, 24000 + 4800 - xf / 2) - want) < 0.01f, "layer edit: equal-power crossfades at both ends of a paste");
+            CHECK (LayerEdit::paste (base, clip, 46000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000 && out.audio->getSample (0, 47999) == -0.25f,
+                   "layer edit: a paste past the end of the riff is cut off there");
+            const auto shortTake = make (10000, 0.5f, false);
+            CHECK (LayerEdit::paste (shortTake, clip, 20000, xf, 48000, out, err) && out.audio->getNumSamples() == 24800 && out.audio->getSample (0, 15000) == 0.0f
+                   && out.audio->getSample (0, 20000) == -0.25f && out.dry == nullptr, "layer edit: pasting past a short take's end makes it longer (no dry: the take had none)");
+            CHECK (LayerEdit::paste (Take(), clip, 4800, xf, 48000, out, err) && out.audio->getNumSamples() == 9600 && out.audio->getSample (0, 4800) == -0.25f,
+                   "layer edit: pasting into an empty layer");
+            auto other = clip; other.sampleRate = 44100;
+            CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
+        }
+    }
+
     // ---- 2.4.5: MIDI learn: a controller's CC moves a knob or fader; learned, saved, one control per CC; the foot switch passes CCs on
     {
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-midilearn-test");
@@ -3426,6 +3511,18 @@ int main (int argc, char** argv)
                 buf[i] = 0.3f * (float) (std::sin (2 * juce::MathConstants<double>::pi * f0 * i / sr) + 0.5 * std::sin (4 * juce::MathConstants<double>::pi * f0 * i / sr));
             const float got = Tuner::detect (buf.data(), (int) buf.size(), sr, lowest);
             CHECK (lowest < 41.0 && std::abs (got - f0) < 0.5, "tuner: hears a bass's low E (" + juce::String (got, 2) + " Hz)");
+        }
+        // 2.4.5: the reference track is saved with the song (its path), and a song without one is as before
+        {
+            Project rp = Project::createDemo();
+            rp.referenceFile = "/home/someone/Music/A finished song.flac";
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_reference_test.riffforge");
+            juce::String err; Project back, back2;
+            const bool ok = saveProjectFile (rp, file, err) && loadProjectFile (back, file, err);
+            rp.referenceFile.clear();
+            const bool ok2 = saveProjectFile (rp, file, err) && loadProjectFile (back2, file, err) && ! file.loadFileAsString().contains ("\"reference\"");
+            file.deleteFile();
+            CHECK (ok && ok2 && back.referenceFile == "/home/someone/Music/A finished song.flac" && back2.referenceFile.isEmpty(), "reference track: saved with the song " + err);
         }
         // 2.4.5: song versions: other arrangements of the same riffs; switching, deleting a riff, saving, undo's names
         {
@@ -5708,9 +5805,9 @@ int main (int argc, char** argv)
 
         // ---- what isn't the song's music isn't a step
         fresh();
-        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; });
+        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; p.referenceFile = "/music/ref.wav"; });
         edit ([&] { p.riffs[0].name = "Verse"; });   // (the name field says changed() whenever it's left)
-        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES and latency aren't steps, nor is no change");
+        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES, latency and the reference track aren't steps, nor is no change");
 
         // ---- a deleted riff comes back with its blocks in the song, and is the riff to show
         fresh();

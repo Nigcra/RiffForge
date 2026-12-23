@@ -207,6 +207,7 @@ struct Project
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
     bool loopMuteTakes = true;   // LOOP mutes the extra take layers; LOOP (NO MUTE) leaves them playing
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
+    juce::String referenceFile;         // 2.4.5: REFERENCE TRACK: a mix to compare the song with (the file's full path; not undone)
     std::vector<Riff> riffs;
     std::vector<SongBlock> song;
     juce::String versionName = "Main";     // 2.4.5: the name of the arrangement in `song`

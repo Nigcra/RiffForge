@@ -60,7 +60,7 @@ History::State History::capture (AppState& st) const
 juce::String History::settingsOf (const Project& p)
 {
     return juce::StringArray { juce::String ((int) p.metronome), juce::String (p.countInBars), juce::String ((int) p.loopTakes),
-                               juce::String ((int) p.loopMuteTakes), juce::String (p.latencyOffsetMs) }.joinIntoString (" ");
+                               juce::String ((int) p.loopMuteTakes), juce::String (p.latencyOffsetMs), p.referenceFile }.joinIntoString (" ");
 }
 
 // ---------------------------------------------------------------- steps

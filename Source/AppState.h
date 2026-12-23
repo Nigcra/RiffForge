@@ -41,6 +41,7 @@ struct AppState
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
+    Take editClip; juce::String editClipLabel;   // 2.4.5: part of a layer, cut or copied (LayerEdit.h)
 
     // wired up by MainComponent
     std::function<void()> onDirty;
