@@ -30,6 +30,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void resized() override;
     // The playhead, moved by clicking or dragging along the time ruler or by dragging the marker
     // (2.4.5): song seconds; done = the mouse was let go (playback jumps there then)
     std::function<void (double seconds, bool done)> onSeek;
@@ -46,6 +47,9 @@ private:
     int blockAt (juce::Point<float>) const;
     int insertIndexFor (float x) const;
     void showBlockMenu (int idx);
+    void showVersionMenu();     // 2.4.5: SONG VERSIONS
+    void askVersionName (const juce::String& title, const juce::String& start, std::function<void (juce::String)> then);
+    juce::TextButton versionBtn;
 
     bool onSeekHandle (juce::Point<float>) const;   // the ruler, or the playhead's marker
     double secondsAt (float x) const;
