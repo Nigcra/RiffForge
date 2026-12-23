@@ -5713,8 +5713,10 @@ int main (int argc, char** argv)
     }
     {   // messages: one look for all of them (Skin::Message); what a note is comes from its words, and an error stays until it is answered
         CHECK (Toast::kindOf ("Couldn't save: the disk is full") == Skin::Message::error && Toast::kindOf ("RiffForge couldn't reopen your audio device") == Skin::Message::error
+               && Toast::kindOf ("Export failed: check the folder is writable") == Skin::Message::error
+               && Toast::kindOf ("Microphone access is off, so RiffForge can't hear your guitar") == Skin::Message::error
                && Toast::kindOf ("Added Guitar Rig 5") == Skin::Message::done && Toast::kindOf ("Deleted layer Lead") == Skin::Message::done,
-               "messages: a note that something couldn't be done is an error, the others aren't");
+               "messages: a note that something couldn't be done or failed is an error, the others aren't");
         bool icons = true;
         for (auto m : { Skin::Message::done, Skin::Message::working, Skin::Message::ask, Skin::Message::error, Skin::Message::info })
         {
