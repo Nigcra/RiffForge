@@ -214,6 +214,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
   - Songs from before 2.4.0 had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.
 - **Every layer has an icon,** like RiffWorks: the instrument on it. It goes by the layer's name at first ("Bass", "Vox", "Acoustic L"...). Click it to pick another of the 17, for this layer or for every layer with that name in the song.
 - **Every riff has its own tempo, length and time signature** (1 to 16 beats a bar, over 4, 8 or 16 since 2.4.5; the tempo always counts quarter notes), so a song can go from a 4/4 verse at 120 BPM into a 3/4 bridge at 150. The drums, metronome and count-in follow each riff. A new riff starts with the tempo, time signature, length and tone of the riff you had selected.
+- **Recordings follow the tempo** (2.4.5): change a riff's tempo and its recorded layers are time-stretched to it a moment later, without changing pitch (with their clean guitar, for re-amping). Undo keeps them as they were. Each stretch starts from the original recording, which is saved with the song, and back at the recorded tempo the layer plays the original. Best within about 25% faster or slower. Uses [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT).
 - **Every riff has its own mix and tone, too.** Each layer's volume, pan, mute and solo, the drum lane's volume, mute and solo, the Virtual Drummer's pattern and the **AMP RACK** tone all belong to the riff you're looking at. So a guitar can sit on the left in the verse and on the right in the chorus. **MIX TO ALL RIFFS** (beside the layers) gives every riff's layers the mix of this riff's layer with the same name, and **COPY TO ALL RIFFS** (on AMP RACK) copies this riff's tone to every riff, when you do want them the same. While a song plays, your guitar goes through the tone of the riff that's playing. The drum kit and the PLUGINS chain are the same for the whole song. Recorded takes don't stretch, so if you change the tempo or time signature of a riff that already has takes, RiffForge reminds you.
 - **LEAD IN:** no count-in, or 1 to 4 bars of clicks before recording starts.
 - **ARM:** which layer records next. Click an armed layer's **R** button again (or press its number again) to disarm it, or pick **NONE**.
@@ -607,7 +608,7 @@ Source/AiDrummer*.*       The AI Drummer: hearing a riff's rhythm, the Drumify m
 Source/VirtualBassist.*   The Virtual Bassist: hearing a riff's notes and chords, writing bass lines
 Source/Bass*.*            The bass sounds (built in and downloaded) and the VIRTUAL BASSIST tab
 Tools/basses/             Makes the built-in Growlybass Lite from Growlybass
-ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT), WavPack decoding (BSD), VelociLoops REX reader (Unlicense)
+ThirdParty/               Airwindows effects and the Cloud Seed reverb (MIT), WavPack decoding (BSD), VelociLoops REX reader (Unlicense), Signalsmith Stretch and Linear (MIT)
 Source/NamAmp.*           Plays NAM captures (A1 and A2), resampling when the device isn't at the capture's rate
 Source/ToneLibrary.*      Your NAM captures and IRs, with where they came from
 Source/Tone3000.*         TONE3000 sign-in (OAuth with PKCE), browsing and downloads
@@ -645,6 +646,8 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 
 **Effects:** the Amp Rack's Airwindows effects (SoftGate, DigitalBlack, Gatelope, ChorusEnsemble, StereoChorus, Vibrato, TapeDelay2, Doublelay, kPlateA, kGuitarHall2, Chamber2) are by Chris Johnson ([airwindows.com](https://www.airwindows.com), MIT), in the [airwin2rack](https://github.com/baconpaul/airwin2rack) form by Paul Walker and contributors (MIT). The Cloud reverb is the [Cloud Seed core](https://github.com/GhostNoteAudio/CloudSeedCore) by Ghost Note Audio (MIT); RiffForge isn't made by Ghost Note Audio. Both are in [ThirdParty](ThirdParty) with their licences.
 
+**Time-stretching:** [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) by Geraint Luff / Signalsmith Audio Ltd (MIT), in [ThirdParty](ThirdParty) with their licences.
+
 **Lettering:** "THE RIFFFORGE PROJECT" above the transport keys uses letter outlines from the [Syncopate](https://fonts.google.com/specimen/Syncopate) typeface by Brian J. Bonislawsky, Astigmatic (Apache License 2.0), converted to vector paths; see [ThirdParty/syncopate](ThirdParty/syncopate) for its licence and the changes. No font file is included.
 
 **REX loops:** `.rx2`, `.rex` and `.rcy` files are read with [VelociLoops](https://github.com/kunitoki/VelociLoops) by kunitoki (the Unlicense: public domain), a clean-room implementation of the format; it isn't made or endorsed by Reason Studios. It includes Takuya Ooura's FFT package (free for any use). It's in [ThirdParty/velociloops](ThirdParty/velociloops) with its licence and the one change RiffForge makes (a lower length limit, so a damaged file can't use gigabytes of memory). REX, REX2 and ReCycle are trademarks of their owner.
@@ -675,5 +678,4 @@ Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBU
 ## Limitations and ideas for next steps
 - VST2 plugins aren't supported (Steinberg no longer distributes the VST2 SDK). Most current plugins ship as VST3.
 - The PLUGINS chain is for audio effects, and is the same for the whole song. Instrument plugins can play the Virtual Drummer's drums (see [Drum plugins](#drum-plugins)).
-- Takes don't time-stretch when you change tempo.
-- Possible additions: per-layer plugin inserts, importing audio files onto a layer, time-stretching takes.
+- Possible additions: per-layer plugin inserts.

@@ -27,6 +27,7 @@ std::set<juce::String> Project::takesUsed (const juce::StringArray* only) const
         if (! used.insert (id).second) continue;
         if (auto c = comps.find (id); c != comps.end())
             for (auto& pc : c->second) todo.push_back (pc.take);
+        if (auto x = stretches.find (id); x != stretches.end()) todo.push_back (x->second.from);
     }
     return used;
 }
@@ -391,6 +392,11 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         }
         if (comps->getProperties().size() > 0) o->setProperty ("comps", juce::var (comps));
         else delete comps;
+        auto* str = new juce::DynamicObject();
+        for (auto& [id, x] : p.stretches)
+            if (used.count (id)) str->setProperty (id, juce::Array<juce::var> { x.from, x.ratio });
+        if (str->getProperties().size() > 0) o->setProperty ("stretches", juce::var (str));
+        else delete str;
     }
     o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("loopMuteTakes", p.loopMuteTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
     // Mix, drum lane and tone are kept per riff. The song-level copies (from the first riff) are
@@ -554,6 +560,11 @@ static void projectFromVar (Project& p, const juce::var& v)
                         pieces.push_back ({ (*a)[0].toString(), (juce::int64) (*a)[1], (juce::int64) (*a)[2] });
                 p.comps[prop.name.toString()] = pieces;
             }
+    p.stretches.clear();
+    if (auto* str = v["stretches"].getDynamicObject())
+        for (auto& prop : str->getProperties())
+            if (auto* a = prop.value.getArray(); a != nullptr && a->size() == 2 && (double) (*a)[1] > 0)
+                p.stretches[prop.name.toString()] = { (*a)[0].toString(), (double) (*a)[1] };
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
     // Before 2.4.0 the layers were the song's ("tracks"), and each riff had a take and a mix for each
     std::vector<juce::String> songNames;

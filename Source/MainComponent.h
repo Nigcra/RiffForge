@@ -364,6 +364,13 @@ private:
     int pendingFlags = 0;
 
     bool exporting = false;
+    // 2.4.5: takes follow a riff's tempo (TakeStretch.h). A tempo change waits a moment (the tempo is often
+    // dragged or nudged several times), then the riff's takes are stretched in the background.
+    std::map<juce::String, double> stretchFrom;   // by riff: the tempo its takes are at, while a stretch is waiting
+    int stretchGen = 0;
+    std::set<juce::String> stretching;            // riffs being stretched now (a newer change waits for it)
+    void scheduleStretch (const juce::String& riffId, double oldBpm);
+    void runStretch (const juce::String& riffId);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

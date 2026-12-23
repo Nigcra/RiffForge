@@ -33,6 +33,8 @@
 #include "FootSwitch.h"
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
+#include "TimeStretch.h"
+#include "TakeStretch.h"
 #include "Loudness.h"
 #include "RecentList.h"
 #include "Recovery.h"
@@ -3204,6 +3206,77 @@ int main (int argc, char** argv)
                    "fx presets: saved, in name order; the same name again replaces it");
             FxPresets::remove (ps, "Echo");
             CHECK (FxPresets::mine (ps).size() == 1 && FxPresets::mine (ps)[0].name == "verb", "fx presets: deleted");
+        }
+        // 2.4.5: time-stretching takes: the same pitch, the new length; a riff's takes follow its tempo, always from the original
+        {
+            const double ssr = 48000;
+            auto tone = [&] (int len)
+            {
+                auto b = std::make_shared<juce::AudioBuffer<float>> (2, len);
+                for (int i = 0; i < len; ++i) b->setSample (0, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * i / ssr));
+                b->copyFrom (1, 0, *b, 0, 0, len);
+                return b;
+            };
+            // frequency from the zero crossings over the middle half
+            auto freq = [&] (const juce::AudioBuffer<float>& b)
+            {
+                const int n = b.getNumSamples(), a = n / 4, z = 3 * n / 4;
+                int cross = 0;
+                for (int i = a + 1; i < z; ++i) cross += (b.getSample (0, i - 1) < 0) != (b.getSample (0, i) < 0);
+                return cross / 2.0 / ((z - a) / ssr);
+            };
+            auto src = tone (96000);
+            std::vector<const float*> ch { src->getReadPointer (0), src->getReadPointer (1) };
+            auto out = TimeStretch::stretch (ch, 96000, 120000, ssr, true);
+            juce::AudioBuffer<float> ob (2, 120000);
+            if (out.size() == 2) for (int c = 0; c < 2; ++c) ob.copyFrom (c, 0, out[(size_t) c].data(), 120000);
+            const double f = freq (ob);
+            const float rmsIn = src->getRMSLevel (0, 0, 96000), rmsOut = ob.getRMSLevel (0, 24000, 72000);
+            CHECK (out.size() == 2 && std::abs (f - 440.0) < 4.0 && std::abs (juce::Decibels::gainToDecibels (rmsOut / rmsIn)) < 1.5f,
+                   "time-stretch: 25% longer, still 440 Hz, as loud (" + juce::String (f, 1) + " Hz)");
+
+            Project sp;
+            Riff r = sp.makeRiff ("Stretch test");
+            r.bpm = 120; r.bars = 2; r.beatsPerBar = 4; r.beatUnit = 4;
+            while (r.numLayers() < 2) Project::addLayer (r);
+            const int len = (int) std::llround (sp.riffSeconds (r) * ssr);   // 4 s
+            Take t; t.audio = tone (len); t.sampleRate = ssr;
+            auto dry = std::make_shared<juce::AudioBuffer<float>> (1, len); dry->copyFrom (0, 0, *t.audio, 0, 0, len); t.dry = dry;
+            sp.takes["orig"] = t;
+            r.takes[0] = "orig";
+            sp.riffs = { r }; sp.song = { { r.id, 1 } };
+            auto stretchTo = [&] (double to)
+            {
+                auto& rr = sp.riffs[0];
+                auto plan = TakeStretch::plan (sp, rr.id, rr.bpm, to);
+                juce::String err;
+                rr.bpm = to;
+                return TakeStretch::render (plan, err) ? TakeStretch::apply (sp, plan) : -1;
+            };
+            const int n1 = stretchTo (100);
+            const auto id1 = sp.riffs[0].takes[0];
+            const auto& t1 = sp.takes[id1];
+            CHECK (n1 == 1 && id1 != "orig" && t1.audio->getNumSamples() == (int) std::llround (len * 1.2) && t1.dry != nullptr && t1.dry->getNumSamples() == t1.audio->getNumSamples()
+                   && sp.stretches[id1].from == "orig" && std::abs (sp.stretches[id1].ratio - 1.2) < 1e-9 && sp.riffs[0].takes[1].isEmpty(),
+                   "time-stretch: 120 to 100 BPM makes the take (and its dry guitar) 20% longer; the original is kept");
+            stretchTo (150);
+            const auto id2 = sp.riffs[0].takes[0];
+            CHECK (sp.stretches[id2].from == "orig" && std::abs (sp.stretches[id2].ratio - 0.8) < 1e-9 && sp.takes[id2].audio->getNumSamples() == (int) std::llround (len * 0.8),
+                   "time-stretch: stretching again starts from the original recording");
+            {   // saved and opened: the stretched take, where it came from, and the original
+                const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_stretch_test.riffforge");
+                juce::String err; Project back;
+                const bool ok = saveProjectFile (sp, file, err) && loadProjectFile (back, file, err);
+                file.deleteFile();
+                CHECK (ok && back.stretches.count (id2) && back.stretches[id2].from == "orig" && back.takes.count ("orig") && back.takes.count (id2),
+                       "time-stretch: saved with the song, original included " + err);
+            }
+            CHECK (stretchTo (120) == 1 && sp.riffs[0].takes[0] == "orig", "time-stretch: back at the tempo it was recorded at, it plays the original again");
+            auto stale = TakeStretch::plan (sp, sp.riffs[0].id, 120, 90);
+            juce::String err;
+            TakeStretch::render (stale, err);
+            sp.riffs[0].bpm = 95;   // (the tempo moved on meanwhile)
+            CHECK (TakeStretch::apply (sp, stale) == 0 && sp.riffs[0].takes[0] == "orig", "time-stretch: a stretch for a tempo that's since changed isn't used");
         }
         // 2.4.5: loudness (EBU R128 / BS.1770): the EBU's own test (a 1 kHz sine at -23 dBFS is -23 LUFS), and normalising
         {

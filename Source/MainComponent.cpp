@@ -28,6 +28,7 @@
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
 #include "LookPanels.h"
+#include "TakeStretch.h"
 #include <BinaryData.h>
 
 static juce::String currentAppVersion();
@@ -2037,11 +2038,61 @@ void MainComponent::setBpm (double v)
     v = Project::clampBpm (v);
     auto& r = st.riff();
     if (v == r.bpm) return;
+    const double old = r.bpm;
     r.bpm = v;
     st.project.bpm = v;   // new riffs start from the last tempo used
     st.changed (R_TRANSPORT | R_EDITOR | R_SONG | R_DRUMS | R_RIFFS);
-    // Only this riff changes; warn only if it already has recordings that won't follow.
-    if (r.numTakes() > 0) st.say ("Heads up: " + r.name + "'s recorded takes don't stretch to the new tempo");
+    // Only this riff changes. 2.4.5: its recordings follow (stretched without changing pitch; Undo puts them back).
+    if (r.numTakes() > 0) scheduleStretch (r.id, old);
+}
+
+void MainComponent::scheduleStretch (const juce::String& riffId, double oldBpm)
+{
+    stretchFrom.emplace (riffId, oldBpm);   // (the first: where its takes still are)
+    const int gen = ++stretchGen;
+    juce::Timer::callAfterDelay (700, [sp = juce::Component::SafePointer<MainComponent> (this), riffId, gen]
+    {
+        if (sp != nullptr && sp->stretchGen == gen) sp->runStretch (riffId);
+    });
+}
+
+void MainComponent::runStretch (const juce::String& riffId)
+{
+    auto from = stretchFrom.find (riffId);
+    if (from == stretchFrom.end() || stretching.count (riffId)) return;   // (busy: it's run again when that one's done)
+    const double fromBpm = from->second;
+    stretchFrom.erase (from);
+    for (auto& [other, bpm] : std::map<juce::String, double> (stretchFrom)) runStretch (other);   // (others waiting too)
+    const auto* r = st.project.findRiff (riffId);
+    if (r == nullptr) return;
+    auto plan = std::make_shared<TakeStretch::Plan> (TakeStretch::plan (st.project, riffId, fromBpm, r->bpm));
+    if (plan->empty()) return;
+    stretching.insert (riffId);
+    const auto riffName = r->name;
+    const auto bpmText = Project::bpmText (r->bpm);
+    toast.show ("Stretching " + riffName + "'s recordings to " + bpmText + " BPM...");
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), plan, riffName, bpmText]
+    {
+        juce::String err;
+        const bool ok = TakeStretch::render (*plan, err);
+        juce::MessageManager::callAsync ([sp, plan, ok, err, riffName, bpmText]
+        {
+            if (sp == nullptr) return;
+            sp->stretching.erase (plan->riffId);
+            const int n = ok ? TakeStretch::apply (sp->st.project, *plan) : 0;
+            if (auto w = sp->stretchFrom.find (plan->riffId); w != sp->stretchFrom.end())
+            {   // the tempo changed again meanwhile: from where the takes are now
+                if (n == 0) w->second = plan->fromBpm;
+                sp->runStretch (plan->riffId);
+            }
+            if (! ok) { sp->st.say ("Couldn't stretch " + riffName + "'s recordings: " + err); return; }
+            if (n == 0) return;
+            const auto what = "Stretched " + riffName + "'s recordings to " + bpmText + " BPM";
+            sp->st.history.name (what);
+            sp->st.changed (R_EDITOR | R_RIFFS);
+            sp->sayWithUndo (what + " (Undo keeps them as they were)");
+        });
+    });
 }
 
 void MainComponent::setUnit (int unit)
@@ -3567,6 +3618,8 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
                 for (auto& pc : pieces) pc.take = bring (pc.take);
                 st.project.comps[nid] = pieces;
             }
+            if (auto x = src->stretches.find (old); x != src->stretches.end())
+                st.project.stretches[nid] = { bring (x->second.from), x->second.ratio };
             return nid;
         };
         for (int i = 0; i < list->boxes.size(); ++i)
