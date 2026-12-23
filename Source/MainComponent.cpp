@@ -343,6 +343,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
+    st.transport = [this] (AppState::Transport t)
+    {
+        if (engine.isRecording()) return;
+        const int b = currentBlock(), n = (int) st.project.song.size();
+        switch (t)
+        {
+            case AppState::songPlayPause: if (n > 0) toggleSongPause(); else st.say ("The song is empty - add riffs to it first"); break;
+            case AppState::songBack:      songPaused = {}; if (n > 0) playSong (juce::jmax (0, b - 1)); break;
+            case AppState::songNext:      songPaused = {}; if (b + 1 < n) playSong (b + 1); break;
+            case AppState::riffPlayStop:  rPlay.onClick(); break;
+        }
+    };
     timeline.onSeek = [this] (double s, bool done) { seekSong (s, done); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
     st.switchOn = [this] (const juce::String& what)   // + DRUMMER / + BASSIST under the lanes
@@ -853,6 +865,7 @@ void MainComponent::applyRefresh (int f)
         bSongPlay.setToggleState (song, juce::dontSendNotification);
         bSongPlay.setIcon (song ? RoundButton::pause : RoundButton::play);   // a play/pause toggle
         bSongStop.setToggleState (! playing, juce::dontSendNotification);
+        if (layerEditor != nullptr) layerEditor->setTransport (song, loop);   // 2.4.5 Beta 2
         rPlay.setToggleState (loop, juce::dontSendNotification);
         rStop.setToggleState (! playing, juce::dontSendNotification);
         rRec.setToggleState (rec, juce::dontSendNotification);
@@ -942,6 +955,7 @@ void MainComponent::openLayerEditor (int layer)
     layerEditor->toFront (false);
     layerEditor->refresh (R_EDITOR | R_RIFFS);
     layerEditor->showLayer (layer);
+    refresh (R_TRANSPORT);   // its play keys show what's playing
 }
 
 void MainComponent::closeLayerEditor()
