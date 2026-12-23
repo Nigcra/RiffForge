@@ -36,6 +36,7 @@
 #include "MidiLearn.h"
 #include "LayerEdit.h"
 #include "CloudShare.h"
+#include "Feedback.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -6373,6 +6374,42 @@ int main (int argc, char** argv)
         CloudShare::saveAccount (settings, {});
         CHECK (! CloudShare::loadAccount (settings).connected() && ! settings.containsKey ("cloudForgeUser"), "cloudforge: disconnecting forgets the key");
         CHECK (! CloudShare::enabled() && CloudShare::siteUrl() == "https://thecloudforge.io", "cloudforge: hidden unless switched on, and points at the live site");
+    }
+
+    // 2.4.5: Send feedback: what's sent, the email check, the log's end
+    {
+        Feedback::Items items { { "audio_driver", "Audio driver", "ASIO" }, { "sample_rate", "Sample rate (Hz)", 48000.0 },
+                                { "latency_calibrated", "Latency calibrated", true } };
+        const auto j = juce::JSON::parse (Feedback::requestJson (Feedback::Kind::idea, "  More amps please  ", "", "2.4.5-beta.2", "Windows 11 (64-bit)", items, {}));
+        CHECK (j.getProperty ("kind", {}).toString() == "idea" && j.getProperty ("message", {}).toString() == "More amps please"
+                   && j.getProperty ("app_version", {}).toString() == "2.4.5-beta.2" && j.getProperty ("os", {}).toString() == "Windows 11 (64-bit)",
+               "feedback: the kind, message, version and system are sent");
+        const auto d = j.getProperty ("diagnostics", {});
+        CHECK (d.getProperty ("audio_driver", {}).toString() == "ASIO" && (double) d.getProperty ("sample_rate", 0) == 48000.0
+                   && (bool) d.getProperty ("latency_calibrated", false) && ! j.hasProperty ("email") && ! j.hasProperty ("log"),
+               "feedback: audio settings go along; no email or log unless given");
+        const auto withMail = juce::JSON::parse (Feedback::requestJson (Feedback::Kind::bug, "x", " me@example.com ", "2.4.5", "Linux", {}, "line"));
+        CHECK (withMail.getProperty ("email", {}).toString() == "me@example.com" && withMail.getProperty ("log", {}).toString() == "line"
+                   && withMail.getProperty ("kind", {}).toString() == "bug",
+               "feedback: an email address and the log go when given");
+        CHECK (Feedback::describe (items) == "Audio driver: ASIO\nSample rate (Hz): 48000\nLatency calibrated: yes", "feedback: the window lists what's sent in plain words");
+        CHECK (Feedback::validEmail ("a@b.co") && ! Feedback::validEmail ("nope") && ! Feedback::validEmail ("a b@c.com")
+                   && ! Feedback::validEmail ("a@b") && ! Feedback::validEmail ("a@@b.com"),
+               "feedback: email addresses are checked before sending");
+
+        juce::TemporaryFile tmp (".txt");
+        juce::String log;
+        for (int i = 0; i < 3000; ++i) log << "line " << i << " of the diagnostic log\n";
+        tmp.getFile().replaceWithText (log);
+        const auto tail = Feedback::logTail (tmp.getFile(), 1000);
+        CHECK (tail.length() <= 1000 && tail.startsWith ("line ") && tail.trimEnd().endsWith ("line 2999 of the diagnostic log"),
+               "feedback: the log's end is sent, starting at a whole line");
+        CHECK (Feedback::logTail (juce::File()).isEmpty(), "feedback: no log file, nothing added");
+        juce::AudioDeviceManager dm;
+        const auto none = Feedback::collect (dm, 12, false);
+        CHECK (! none.empty() && none.front().key == "audio_driver"
+                   && std::any_of (none.begin(), none.end(), [] (auto& i) { return i.key == "latency_offset_ms" && (int) i.value == 12; }),
+               "feedback: settings are collected even with no device open");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()

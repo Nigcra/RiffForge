@@ -502,6 +502,8 @@ public:
                 // 2.4.5: the Share to CloudForge window (hidden in releases for now)
                 auto share = window->main->shareCloudForgeForTesting();
                 save (*share, "share_cloudforge.png");
+                auto feedback = window->main->sendFeedbackForTesting();
+                save (*feedback, "send_feedback.png");
             }
             if (auto summary = window->main->importSummaryForTesting())
                 save (*summary, "import_summary.png");   // after --import-rws
