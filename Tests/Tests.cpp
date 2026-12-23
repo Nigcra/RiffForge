@@ -500,6 +500,15 @@ int main (int argc, char** argv)
     CHECK (peakOf (drums) > 0.1f, "drum stem has audio (" + juce::String (peakOf (drums), 3) + ")");
     CHECK (std::abs (peakOf (t1) - 0.3f * 0.8f) < 0.02f, "track 1 stem at its volume (" + juce::String (peakOf (t1), 3) + ")");
     CHECK (peakOf (t2) == 0.0f, "empty track stem is silent");
+    // 2.4.4: lane volume and pan sliders show their value
+    CHECK (ValueSlider::volumeText (0.8) == "-1.9 dB" && ValueSlider::volumeText (1.0) == "0.0 dB" && ValueSlider::volumeText (1.2) == "+1.6 dB"
+           && ValueSlider::volumeText (0.0) == "-inf dB" && ValueSlider::panText (0.0) == "C" && ValueSlider::panText (-0.3) == "L 30"
+           && ValueSlider::panText (1.0) == "R 100",
+           "lanes: volume shows in dB and pan as L/C/R (" + ValueSlider::volumeText (0.8) + ", " + ValueSlider::panText (-0.3) + ")");
+    // beta 4: the device clock check only counts a clear match with another standard rate
+    CHECK (AudioEngine::nearestStandardRate (44090.0) == 44100.0 && AudioEngine::nearestStandardRate (48000.0) == 48000.0
+           && AudioEngine::nearestStandardRate (46000.0) == 0.0 && AudioEngine::nearestStandardRate (30000.0) == 0.0,
+           "device clock: a measured speed is matched to 44100/48000/... only when it's within 1.5%");
 
     {
         const RackSettings d;
@@ -538,6 +547,14 @@ int main (int argc, char** argv)
         renderOffline (q, { q.riffs[0].id, q.riffs[1].id }, -1, 48000, b2);
         CHECK (b2.getMagnitude (0, 1000, seg - 2000) < 1e-4f && b2.getMagnitude (1, seg + 1000, seg - 2000) > 0.1f, "riffs: solo only applies inside its own riff");
         q.riffs[0].mix[1].solo = false;
+        // the drum and bass lanes' solo only counts while they're on: switched off, their lanes aren't shown
+        q.riffs[0].drumSolo = true; q.riffs[0].bassSolo = true;   // (drums and bass are off here)
+        juce::AudioBuffer<float> b2b;
+        renderOffline (q, { q.riffs[0].id }, -1, 48000, b2b);
+        CHECK (b2b.getMagnitude (0, 1000, seg - 2000) > 0.1f && ! q.riffs[0].anySolo(), "riffs: a soloed drum or bass lane that's off doesn't silence the layers");
+        q.riffs[0].drums.enabled = true;
+        CHECK (q.riffs[0].anySolo(), "riffs: ...and counts again once the drummer is on");
+        q.riffs[0].drums.enabled = false; q.riffs[0].drumSolo = false; q.riffs[0].bassSolo = false;
         // drum lane per riff
         for (auto& r : q.riffs) { r.drums.enabled = true; r.mix[0].mute = true; }
         q.riffs[0].drumVolume = 0.0f;
@@ -3402,6 +3419,43 @@ int main (int argc, char** argv)
         }
         // every path through the amp has the same latency, so recordings line up whatever the tone
         {
+            {   // beta 4: the Metal gate. A high-gain amp with a chug, then the guitar stops (only faint hiss left):
+                // with the gate the hiss is gone soon after (hold 12 ms, release 18 ms); without it the amp keeps it going. The chug isn't cut.
+                auto chug = [] (const juce::String& gateType, double& during, double& after)
+                {
+                    AmpRackProcessor r; r.prepareToPlay (48000, 256);
+                    RackSettings s; s.amp.on = true; s.amp.gain = 9; s.cab.on = true;
+                    s.gate.on = gateType.isNotEmpty(); s.gate.type = gateType.isEmpty() ? "classic" : gateType; s.gate.threshold = -50;
+                    r.setSettings (s); r.useTones ({ s }); r.waitForTones (30000);
+                    juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; juce::Random rng (7);
+                    double sumD = 0, sumA = 0; int nD = 0, nA = 0;
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
+                    {
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i;
+                            const float hiss = (rng.nextFloat() * 2 - 1) * 0.0006f;   // about -67 dB
+                            const float note = t < 48000 ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 82.4 * (double) t / 48000) : 0.0f;
+                            b.setSample (0, i, note + hiss);
+                        }
+                        b.copyFrom (1, 0, b, 0, 0, 256);
+                        r.processBlock (b, midi);
+                        for (int i = 0; i < 256; ++i)
+                        {
+                            const juce::int64 t = (juce::int64) blk * 256 + i; const double v = b.getSample (0, i);
+                            if (t > 24000 && t < 48000) { sumD += v * v; ++nD; }
+                            if (t > 48000 + 9600) { sumA += v * v; ++nA; }   // from 200 ms after the guitar stops
+                        }
+                    }
+                    during = std::sqrt (sumD / juce::jmax (1, nD)); after = std::sqrt (sumA / juce::jmax (1, nA));
+                };
+                double dOff, aOff, dMetal, aMetal;
+                chug ({}, dOff, aOff); chug ("metal", dMetal, aMetal);
+                const auto db = [] (double v) { return juce::String (juce::Decibels::gainToDecibels (v, -200.0), 1) + " dB"; };
+                CHECK (std::abs (dMetal / dOff - 1.0) < 0.02 && aOff > 1.0e-4 && aMetal < aOff * 0.01,
+                       "Metal gate: the chug comes through untouched (" + db (dOff) + " / " + db (dMetal) + "); the amp's hiss after it stops is gone ("
+                       + db (aOff) + " -> " + db (aMetal) + ")");
+            }
             auto impulseDelay = [&] (const RackSettings& s)
             {
                 AmpRackProcessor r; r.prepareToPlay (44100, 128);
@@ -3550,7 +3604,7 @@ int main (int argc, char** argv)
                     r.setSettings (rs); r.useTones ({ rs }); r.waitForTones (30000);
                     juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
                     std::vector<float> out;
-                    for (int blk = 0; blk < 120; ++blk)
+                    for (int blk = 0; blk < 300; ++blk)   // 1.6 s: 1 s of chug, then 0.6 s of hiss
                     {
                         sine (b.getWritePointer (0), 256, (juce::int64) blk * 256, 48000);
                         b.copyFrom (1, 0, b, 0, 0, 256);
@@ -4162,7 +4216,7 @@ int main (int argc, char** argv)
             rack.setSettings (s);
             juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
             double sum = 0; int cnt = 0; peak = 0; bool finite = true;
-            static juce::int64 t = 0;
+            juce::int64 t = 0;   // (each run starts on a pluck, so adding a type doesn't shift the others)
             for (int k = 0; k < blocks; ++k)
             {
                 for (int i = 0; i < 256; ++i, ++t)
@@ -5642,6 +5696,20 @@ int main (int argc, char** argv)
         CHECK (Theme::label ("Modern Dark") == "Modern Dark" && Theme::label ("M") == "M" && Theme::label ("4 / 4") == "4 / 4", "bloom theme: anything else is left alone");
         CHECK (Theme::soft() && Theme::modern() && Theme::isLight && ! Theme::animated(), "bloom theme: a flat, light, still theme");
         Theme::apply (before);
+    }
+    {   // the file keys' icons: each one parses whole and fills most of its 24-unit grid without leaving it
+        for (auto* name : { "new", "recents", "open", "save", "saveAs", "mixDown", "help", "guide", "discord" })
+        {
+            const auto r = Skin::keyIcon (name).path.getBounds();
+            CHECK (r.getX() >= -0.5f && r.getY() >= -0.5f && r.getRight() <= 24.5f && r.getBottom() <= 24.5f && r.getWidth() >= 6.0f && r.getHeight() >= 10.0f,
+                   "file keys: the " << name << " icon fits its grid (" << r.toString() << ")");
+        }
+        // the Discord mark is 24 wide and about 18 tall (a little more with its curves' control points);
+        // read wrongly (".0741.0741" as one number) its shape falls apart
+        const auto d = Skin::keyIcon ("discord").path.getBounds();
+        CHECK (Skin::keyIcon ("discord").filled && d.getWidth() > 23.5f && d.getWidth() < 25.0f && d.getHeight() > 17.5f && d.getHeight() < 19.0f,
+               "file keys: the Discord mark is whole and filled (" << d.toString() << ")");
+        CHECK (! Skin::keyIcon ("save").filled && Skin::keyIcon ("nope").path.isEmpty(), "file keys: the others are lines, and an unknown name draws nothing");
     }
     {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
         juce::Image board (juce::Image::ARGB, 1024, 1024, true);

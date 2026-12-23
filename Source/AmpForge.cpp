@@ -6,6 +6,83 @@
 #include "Widgets.h"
 #include "ToneLibrary.h"
 
+// ---------------------------------------------------------------- gear menus (beta 4)
+// The built-in models and the user's own tones (TONE3000 downloads and files they added) for a pedal,
+// an amp or a cab: used by + Add (a new block) and by right-click > Swap for (the block, in its place).
+namespace
+{
+using Actions = std::vector<std::function<void()>>;
+int addAction (Actions& a, std::function<void()> f) { a.push_back (std::move (f)); return (int) a.size(); }   // (menu ids start at 1)
+
+void pedalGear (juce::PopupMenu& m, Actions& a, std::function<void (const std::function<void (PedalSettings&)>&)> use, const PedalSettings* now = nullptr)
+{
+    m.addSectionHeader ("Built-in pedals");
+    for (auto& t : pedalTypes())
+    {
+        const juce::String type = t.id;
+        m.addItem (addAction (a, [use, type] { use ([type] (PedalSettings& p) { p.source = "classic"; p.type = type; p.nam = {}; p.namName = {}; }); }),
+                   t.label, true, now != nullptr && ! now->isNam() && now->type == type);
+    }
+    const auto caps = ToneLibrary::get().list ("nam");
+    for (int pass = 0; pass < 2; ++pass)   // pedal captures first (TONE3000 says what gear a capture is), then the rest
+    {
+        bool heading = false;
+        for (auto& t : caps)
+        {
+            if ((t.gear == "pedal") != (pass == 0)) continue;
+            if (! heading) { m.addSectionHeader (pass == 0 ? "Your pedal captures" : "Your other captures"); heading = true; }
+            const auto id = t.id, name = t.name;
+            m.addItem (addAction (a, [use, id, name] { use ([id, name] (PedalSettings& p) { p.source = "nam"; p.nam = id; p.namName = name; p.on = true; }); }),
+                       name + (t.arch == "A2" ? "  [NAM2]" : ""), true, now != nullptr && now->isNam() && now->nam == id);
+        }
+    }
+}
+
+void ampGear (juce::PopupMenu& m, Actions& a, std::function<void (const std::function<void (AmpBlock&)>&)> use, const AmpBlock* now = nullptr)
+{
+    m.addSectionHeader ("Built-in amps");
+    for (auto& t : ampModels())
+    {
+        const juce::String model = t.id;
+        m.addItem (addAction (a, [use, model] { use ([model] (AmpBlock& b) { b.source = "classic"; b.model = model; }); }),
+                   t.label, true, now != nullptr && now->source == "classic" && now->model == model);
+    }
+    const auto caps = ToneLibrary::get().list ("nam");
+    for (int pass = 0; pass < 2; ++pass)   // amp captures first, then pedal captures
+    {
+        bool heading = false;
+        for (auto& t : caps)
+        {
+            if ((t.gear != "pedal") != (pass == 0)) continue;
+            if (! heading) { m.addSectionHeader (pass == 0 ? "Your amp captures" : "Your pedal captures"); heading = true; }
+            const auto id = t.id, name = t.name;
+            m.addItem (addAction (a, [use, id, name] { use ([id, name] (AmpBlock& b) { b.source = "nam"; b.nam = id; b.namName = name; b.on = true; }); }),
+                       name + (t.arch == "A2" ? "  [NAM2]" : ""), true, now != nullptr && now->source == "nam" && now->nam == id);
+        }
+    }
+}
+
+void cabGear (juce::PopupMenu& m, Actions& a, std::function<void (const std::function<void (CabBlock&)>&)> use, const CabBlock* now = nullptr)
+{
+    m.addSectionHeader ("Built-in cabs");
+    for (auto& t : cabTypes())
+    {
+        const juce::String type = t.id;
+        m.addItem (addAction (a, [use, type] { use ([type] (CabBlock& c) { c.source = "classic"; c.type = type; }); }),
+                   t.label, true, now != nullptr && now->source == "classic" && now->type == type);
+    }
+    bool heading = false;
+    for (auto& t : ToneLibrary::get().list ("ir"))
+    {
+        if (! heading) { m.addSectionHeader ("Your cabs (impulse responses)"); heading = true; }
+        const auto id = t.id, name = t.name;
+        m.addItem (addAction (a, [use, id, name] { use ([id, name] (CabBlock& c) { c.source = "ir"; c.ir = id; c.irName = name; c.on = true; }); }),
+                   name, true, now != nullptr && now->source == "ir" && now->ir == id);
+    }
+}
+}
+
+
 namespace
 {
 constexpr float kCardMin = 64, kCardMax = 132, kGap = 10, kMeterW = 14;
@@ -438,23 +515,20 @@ void ForgeChain::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         juce::PopupMenu m;
+        auto acts = std::make_shared<Actions>();
+        auto sp = juce::Component::SafePointer<ForgeChain> (this);
+        const auto where = e.getScreenPosition();
+        addSwapMenu (m, id, acts);   // beta 4: pedals, amps and cabs, built-in or your own
+        if (m.getNumItems() > 0) m.addSeparator();
         const bool on = rack().isOn (id);
-        m.addItem (1, on ? "Switch off" : "Switch on");
-        m.addItem (2, "Take it out");
-        m.addItem (5, "Duplicate", rack().canDuplicate (id));
+        m.addItem (addAction (*acts, [sp, id] { if (sp) sp->toggle (id); }), on ? "Switch off" : "Switch on");
+        m.addItem (addAction (*acts, [sp, id] { if (sp == nullptr) return; const auto n = sp->nameOf (id); sp->rack().removeBlock (id); sp->edited ({}, "Took out " + n); }), "Take it out");
+        m.addItem (addAction (*acts, [sp, id] { if (sp) sp->duplicate (id); }), "Duplicate", rack().canDuplicate (id));
         m.addSeparator();
-        m.addItem (3, "Add a block before it...");
-        m.addItem (4, "Add a block after it...");
+        m.addItem (addAction (*acts, [sp, i, where] { if (sp) sp->showAddMenu (i, where); }), "Add a block before it...");
+        m.addItem (addAction (*acts, [sp, i, where] { if (sp) sp->showAddMenu (i + 1, where); }), "Add a block after it...");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ e.getScreenX(), e.getScreenY(), 1, 1 }),
-                         [sp = juce::Component::SafePointer<ForgeChain> (this), id, i, where = e.getScreenPosition()] (int r)
-                         {
-                             if (sp == nullptr) return;
-                             auto& R = sp->rack();
-                             if (r == 1) sp->toggle (id);
-                             else if (r == 2) { const auto n = sp->nameOf (id); R.removeBlock (id); sp->edited ({}, "Took out " + n); }
-                             else if (r == 5) sp->duplicate (id);
-                             else if (r == 3 || r == 4) sp->showAddMenu (i + (r == 4 ? 1 : 0), where);
-                         });
+                         [acts] (int r) { if (r >= 1 && r <= (int) acts->size()) (*acts)[(size_t) r - 1](); });
         return;
     }
     grabKeyboardFocus();
@@ -508,30 +582,98 @@ void ForgeChain::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheel
 
 void ForgeChain::showAddMenu (int atIndex, juce::Point<int> where)
 {
+    // beta 4: pedals, amps and cabs list the user's TONE3000 downloads and own tones too, not only the built-in ones
     const auto can = rack().addable();
-    juce::PopupMenu m, pedals;
-    for (int i = 0; i < (int) pedalTypes().size(); ++i) pedals.addItem (100 + i, pedalTypes()[(size_t) i].label);
+    auto acts = std::make_shared<Actions>();
+    auto sp = juce::Component::SafePointer<ForgeChain> (this);
+    juce::PopupMenu m;
     m.addSectionHeader ("Add to the chain");
-    m.addSubMenu ("Pedal", pedals, can.contains ("pedal"));
+    {
+        juce::PopupMenu sub;
+        pedalGear (sub, *acts, [sp, atIndex] (const std::function<void (PedalSettings&)>& set)
+        {
+            if (sp == nullptr) return;
+            PedalSettings p; set (p);
+            const auto id = sp->rack().addBlock ("pedal", atIndex, p);
+            if (id.isNotEmpty()) sp->edited (id, "Added " + sp->nameOf (id));
+        });
+        m.addSubMenu ("Pedal", sub, can.contains ("pedal"));
+    }
     m.addSeparator();
     const juce::StringArray kinds { "gate", "comp", "amp", "amp2", "cab", "cab2", "chorus", "delay", "reverb" };
-    for (int i = 0; i < kinds.size(); ++i) m.addItem (200 + i, kindLabel (kinds[i]), can.contains (kinds[i]));
+    for (auto& kind : kinds)
+    {
+        const bool amp = kind == "amp" || kind == "amp2", cab = kind == "cab" || kind == "cab2";
+        if (amp || cab)
+        {
+            juce::PopupMenu sub;
+            auto add = [sp, atIndex, kind] (auto set)
+            {
+                if (sp == nullptr) return;
+                auto& R = sp->rack();
+                if (kind == "amp2") { R.amp2 = AmpBlock(); R.amp2.model = "clean"; }   // (a fresh amp; its knobs show below)
+                if (kind == "cab2") R.cab2 = CabBlock();
+                const auto id = R.addBlock (kind, atIndex);
+                if (id.isEmpty()) return;
+                set (id);
+                sp->edited (id, "Added " + sp->nameOf (id));
+            };
+            if (amp)
+                ampGear (sub, *acts, [add, sp] (const std::function<void (AmpBlock&)>& set)
+                         { add ([sp, set] (const juce::String& id) { if (sp) set (id == "amp2" ? sp->rack().amp2 : sp->rack().amp); }); });
+            else
+                cabGear (sub, *acts, [add, sp] (const std::function<void (CabBlock&)>& set)
+                         { add ([sp, set] (const juce::String& id) { if (sp) set (id == "cab2" ? sp->rack().cab2 : sp->rack().cab); }); });
+            m.addSubMenu (kindLabel (kind), sub, can.contains (kind));
+            continue;
+        }
+        m.addItem (addAction (*acts, [sp, atIndex, kind]
+                   {
+                       if (sp == nullptr) return;
+                       const auto id = sp->rack().addBlock (kind, atIndex);
+                       if (id.isNotEmpty()) sp->edited (id, "Added " + sp->nameOf (id));
+                   }), kindLabel (kind), can.contains (kind));
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ where.x, where.y, 1, 1 }),
-                     [sp = juce::Component::SafePointer<ForgeChain> (this), atIndex, kinds] (int r)
-                     {
-                         if (sp == nullptr || r == 0) return;
-                         auto& R = sp->rack();
-                         juce::String id;
-                         if (r >= 100 && r < 100 + (int) pedalTypes().size()) { PedalSettings p; p.type = pedalTypes()[(size_t) r - 100].id; id = R.addBlock ("pedal", atIndex, p); }
-                         else if (r >= 200 && r < 200 + kinds.size())
-                         {
-                             const auto kind = kinds[r - 200];
-                             if (kind == "amp2") { R.amp2 = AmpBlock(); R.amp2.model = "clean"; }   // (a fresh amp; its knobs show below)
-                             if (kind == "cab2") R.cab2 = CabBlock();
-                             id = R.addBlock (kind, atIndex);
-                         }
-                         if (id.isNotEmpty()) sp->edited (id, "Added " + sp->nameOf (id));
-                     });
+                     [acts] (int r) { if (r >= 1 && r <= (int) acts->size()) (*acts)[(size_t) r - 1](); });
+}
+
+// beta 4: right-click > Swap for: another pedal, amp or cab in the block's place (its knobs and switch are kept)
+void ForgeChain::addSwapMenu (juce::PopupMenu& m, const juce::String& id, std::shared_ptr<std::vector<std::function<void()>>> acts)
+{
+    auto sp = juce::Component::SafePointer<ForgeChain> (this);
+    juce::PopupMenu sub;
+    auto done = [sp] (const juce::String& blockId)
+    {
+        if (sp == nullptr) return;
+        sp->edited (blockId, "Swapped in " + sp->nameOf (blockId));
+        if (sp->onSound) sp->onSound();
+    };
+    auto& R = rack();
+    if (RackSettings::isPedal (id))
+    {
+        const int pi = id.substring (1).getIntValue();
+        if (pi < 0 || pi >= (int) R.pedals.size()) return;
+        pedalGear (sub, *acts, [sp, pi, id, done] (const std::function<void (PedalSettings&)>& set)
+        {
+            if (sp == nullptr || pi >= (int) sp->rack().pedals.size()) return;
+            set (sp->rack().pedals[(size_t) pi]); done (id);
+        }, &R.pedals[(size_t) pi]);
+    }
+    else if (id == "amp" || id == "amp2")
+        ampGear (sub, *acts, [sp, id, done] (const std::function<void (AmpBlock&)>& set)
+        {
+            if (sp == nullptr) return;
+            set (id == "amp2" ? sp->rack().amp2 : sp->rack().amp); done (id);
+        }, id == "amp2" ? &R.amp2 : &R.amp);
+    else if (id == "cab" || id == "cab2")
+        cabGear (sub, *acts, [sp, id, done] (const std::function<void (CabBlock&)>& set)
+        {
+            if (sp == nullptr) return;
+            set (id == "cab2" ? sp->rack().cab2 : sp->rack().cab); done (id);
+        }, id == "cab2" ? &R.cab2 : &R.cab);
+    else return;
+    m.addSubMenu ("Swap for", sub);
 }
 
 juce::String ForgeChain::nameOf (const juce::String& id)

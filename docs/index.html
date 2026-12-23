@@ -162,9 +162,10 @@
       <a href="#drummer">Drummer</a>
       <a href="#bassist">Bassist</a>
       <a href="#tone">Tone</a>
+      <a href="#fx">FX</a>
       <a href="#songs">Songs</a>
       <a href="#riffworks">RiffWorks</a>
-      <a href="#themes">Themes</a>
+      <a href="#themes">Look</a>
       <a href="#settings">Settings</a>
       <a href="#help">Help</a>
     </nav>
@@ -203,9 +204,10 @@
     <div class="card"><h3><span class="ic">&#8635;</span>Re-amping</h3><p>Every take keeps your clean guitar, so you can change its amp, capture or effects after you've recorded it.</p></div>
     <div class="card"><h3><span class="ic">&#9835;</span>Virtual Drummer</h3><p>Real sampled kits, over 250 patterns sorted by genre, rooms to play in, your own MIDI grooves, and an AI Drummer that follows your riff.</p></div>
     <div class="card"><h3><span class="ic">&#119074;</span>Virtual Bassist</h3><p>Listens to your riff, hears its notes and chords, and writes a bass line in the style you pick, played on a real sampled bass.</p></div>
-    <div class="card"><h3><span class="ic">&#9889;</span>Amp Rack</h3><p>NAM and NAM2 amp captures, cab IRs, four classic amps, and effects. Browse and download tones from TONE3000 without leaving the app.</p></div>
+    <div class="card"><h3><span class="ic">&#9889;</span>Amp Rack</h3><p>NAM and NAM2 amp captures, cab IRs, four classic amps, pedals, a Metal noise gate and effects. Browse and download tones from TONE3000 without leaving the app.</p></div>
+    <div class="card"><h3><span class="ic">&#9881;</span>Mix like RiffWorks</h3><p>Seven effects on every layer, the same seven on the whole riff with LAYER FX, and FX4ALL across the song. Faders show dB, and pan shows L, C or R.</p></div>
     <div class="card"><h3><span class="ic">&#9776;</span>Song timeline</h3><p>Drag riffs onto the timeline, set repeats, and export to WAV, FLAC, MP3, Opus, OGG or AAC, with full-length stems by layer name if you want them.</p></div>
-    <div class="card"><h3><span class="ic">&#10024;</span>Make it yours</h3><p>Eighteen themes (nine animated), glass and frosted panels, an adjustable glow, VST3 and AU plugins, a built-in tuner, and foot switch control.</p></div>
+    <div class="card"><h3><span class="ic">&#10024;</span>Make it yours</h3><p>Eighteen themes (nine animated), glass and frosted panels, corner styles, a bigger or smaller riff bank, Stage scene glow, VST3 and AU plugins, a built-in tuner, and foot switch control.</p></div>
   </div>
 </section>
 
@@ -219,13 +221,23 @@
     <div class="card"><h3>Linux</h3><p>The <strong>AppImage</strong> is easiest. Make it executable (<code>chmod +x RiffForge-*.AppImage</code>, or right-click &rarr; Properties &rarr; <em>Allow executing</em>) and double-click it.</p><p>It uses ALSA, which also works on systems running PipeWire or PulseAudio.</p></div>
   </div>
 
+  <h3 id="requirements">System requirements</h3>
+  <table>
+    <tr><th></th><th>Windows</th><th>macOS</th><th>Linux</th></tr>
+    <tr><td>System</td><td>Windows 10 or 11, 64-bit</td><td>macOS 11 Big Sur or newer</td><td>Ubuntu 24.04 or newer, or another distribution from 2024 on (Debian 13, Fedora 40, Linux Mint 22&hellip;), 64-bit (x86_64)</td></tr>
+    <tr><td>Processor</td><td>Any 64-bit Intel or AMD processor</td><td>Apple Silicon (M1 and newer) or Intel: one Universal app runs natively on both</td><td>Any 64-bit Intel or AMD processor</td></tr>
+    <tr><td>Audio</td><td>ASIO (with your interface&rsquo;s ASIO driver) or Windows Audio</td><td>Core Audio: any interface macOS sees</td><td>ALSA (works alongside PipeWire and PulseAudio)</td></tr>
+  </table>
+  <p>For all three: 4 GB of memory (8 GB or more for long songs with many layers), and about 1 GB of free disk space, plus room for any drum kits and basses you download (from about 100 MB to over 1 GB each). A guitar audio interface (or any input) and headphones. NAM captures and amp plugins use the most processing power: on an older computer, a classic amp or a bigger buffer keeps recording smooth.</p>
+  <div class="note"><strong>Older macOS?</strong> RiffForge needs macOS 11 or newer. A Mac that can&rsquo;t update can still run it from a newer macOS on a second partition. <strong>AppImage won&rsquo;t start on Linux?</strong> Install FUSE 2 (<code>sudo apt install libfuse2t64</code> on Ubuntu 24.04), or run it with <code>--appimage-extract-and-run</code>.</div>
+
   <h3 id="asio">ASIO on Windows</h3>
   <p>The Windows download includes ASIO, the low-latency audio standard most interfaces use on Windows. In <strong>SETTINGS</strong>, set the driver type to <strong>ASIO</strong>, then pick your interface&rsquo;s ASIO driver. <strong>Control Panel</strong> opens the driver&rsquo;s own settings, such as its buffer size.</p>
   <div class="note"><strong>Your interface has to support ASIO, and you need its maker&rsquo;s ASIO driver.</strong> Windows doesn&rsquo;t come with ASIO drivers, so an interface won&rsquo;t show up under ASIO until its driver is installed, even if it already works in Windows. Some interfaces need a separate ASIO driver: the <strong>IK Multimedia iRig HD 2</strong>, for example, only appears once IK Multimedia&rsquo;s iRig ASIO driver is installed. Get the driver from your interface maker&rsquo;s support page (Focusrite, Steinberg/Yamaha, PreSonus, Behringer, IK Multimedia, Boss&hellip;), then restart RiffForge.<br><br><strong>No ASIO driver for your interface?</strong> Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong> instead. They work with any interface and usually get close. Generic ASIO wrappers such as ASIO4ALL or FlexASIO sit on top of Windows&rsquo; own audio and are rarely better than Exclusive Mode.</div>
 
   <h3>Your first riff in six steps</h3>
   <ol class="steps">
-    <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong>, pick your audio interface (on Windows, <a href="#asio">ASIO</a> if your interface has an ASIO driver) and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
+    <li><span class="t">Connect your guitar</span>Open <strong>SETTINGS</strong> (the cog at the right end of the tabs), pick your audio interface (on Windows, <a href="#asio">ASIO</a> if your interface has an ASIO driver) and a buffer of 64&ndash;256 samples, then turn <strong>INPUT</strong> on at the bottom left. Use headphones, so the speakers don't feed back into the mic.</li>
     <li><span class="t">Dial in a tone</span>On <strong>AMP RACK</strong>, choose a classic amp, the example NAM capture, or captures from TONE3000. Or add your own amp plugins on <strong>PLUGINS</strong>.</li>
     <li><span class="t">Pick a beat</span>On <strong>VIRTUAL DRUMMER</strong>, open <strong>SESSION</strong> and choose a genre and a groove. Set the tempo and length on the left.</li>
     <li><span class="t">Record</span>Choose a layer with <strong>ARM</strong> (or press <kbd>1</kbd>&ndash;<kbd>9</kbd>) and press the red record button (or <kbd>R</kbd>). RiffForge counts you in, then records one pass of the riff.</li>
@@ -242,20 +254,21 @@
     <div>
       <h4>SONG (top)</h4>
       <ul>
-        <li>The transport (back to start, stop, play song, next block) and the file keys: <strong>NEW</strong>, <strong>RECENTS</strong> (the Recent Projects window), <strong>OPEN</strong>, <strong>SAVE</strong>, <strong>SAVE AS&hellip;</strong> and <strong>MIX DOWN</strong>.</li>
+        <li>The transport (back to start, stop, play song, next block) and the file keys: <strong>NEW</strong>, <strong>RECENTS</strong> (the Recent Projects window), <strong>OPEN</strong>, <strong>SAVE</strong>, <strong>SAVE AS&hellip;</strong> and <strong>MIX DOWN</strong>, each with its icon. The <strong>?</strong> key at the end of the row opens a menu with this guide and the <a href="https://discord.gg/MGCbetZPn8">RiffForge Discord</a>.</li>
         <li>The <strong>song timeline</strong>: your arrangement as a row of riff blocks.</li>
         <li><strong>GAIN</strong> is the master volume, with VU meters.</li>
+        <li><strong>LOOK</strong> (theme, panels, corners and the riff bank) and <strong>GLOW</strong> (on or off, and the Stage scene) under the logo. See <a href="#themes">Look and glow</a>.</li>
       </ul>
       <h4>RIFFS (middle)</h4>
       <ul>
-        <li>The <strong>riff bank</strong>: every riff in the song as a coloured tile. Click one to work on it, and double-click an empty slot to create one.</li>
+        <li>The <strong>riff bank</strong>: every riff in the song as a coloured tile. Click one to work on it, <strong>double-click</strong> it to play it straight away (double-click another while it plays to switch), and double-click an empty slot to create one. When the bank is full, a new page opens: turn the dial (or the page arrows, if you chose them in LOOK) to reach it.</li>
         <li><strong>IMPORT</strong>, <strong>CREATE</strong>, <strong>DELETE</strong>, <strong>EXPORT</strong> (share one riff as a file) and <strong>DUPLICATE</strong>.</li>
       </ul>
       <h4>RIFF RECORDER (main area)</h4>
       <ul>
         <li>Stop, loop and record, the riff's name, and its <strong>TEMPO</strong>, <strong>LENGTH</strong> and <strong>SIGNATURE</strong>. Drag a readout, scroll it, or double-click it to type.</li>
         <li>The recording options (<strong>LEAD IN</strong>, <strong>ARM</strong>, <strong>TAKES</strong>), the metronome, tap tempo, and a notes pad for each riff.</li>
-        <li>The tabs: <strong>LAYERS</strong>, <strong>VIRTUAL DRUMMER</strong>, <strong>VIRTUAL BASSIST</strong>, <strong>AMP RACK</strong>, <strong>PLUGINS</strong>, <strong>TUNER</strong> and <strong>SETTINGS</strong>. Each tab has a light that's lit when that part is in use.</li>
+        <li>The tabs: <strong>LAYERS</strong>, <strong>VIRTUAL DRUMMER</strong>, <strong>VIRTUAL BASSIST</strong>, <strong>AMP RACK</strong>, <strong>PLUGINS</strong>, <strong>TUNER</strong> and <strong>FX4ALL</strong> (FX on the whole song), then the <strong>SETTINGS</strong> cog at the right. Each has a light that's lit when that part is in use.</li>
       </ul>
       <h4>INPUT (bottom)</h4>
       <ul>
@@ -264,7 +277,7 @@
       </ul>
     </div>
     <div class="media">
-      <figure><img src="screenshots/layers.png" alt="The LAYERS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>LAYERS: each layer has mute, solo, volume and pan, and its own lane. The drums and the bass have lanes too.</figcaption></figure>
+      <figure><img src="screenshots/layers.png" alt="The LAYERS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>LAYERS: each layer has mute, solo, FX, volume (shown in dB) and pan (L, C or R), and its own lane. The drums and the bass get lanes while they are on in the riff: <strong>+ DRUMMER</strong> and <strong>+ BASSIST</strong> under the lanes bring them in.</figcaption></figure>
     </div>
   </div>
   <div class="note"><strong>Each riff is self-contained, like in RiffWorks.</strong> Every riff has its own layers (up to 99), tempo, length, time signature, mix, drum pattern, bass line and amp tone. A layer you add or record in the chorus exists only in the chorus, and a new song or riff starts with no layers: press record and your first take makes one (or <strong>+ ADD LAYER</strong> to name it first). <strong>DUPLICATE</strong> copies a riff with its layers and takes. So a song can go from a 4/4 verse at 120 BPM to a 3/4 bridge at 150, with the guitar panned left in one and right in the other. <strong>MIX TO ALL RIFFS</strong> gives every riff's layers the mix of this riff's layer with the same name, and <strong>COPY TO ALL RIFFS</strong> copies its tone, when you want them the same.<br><br><strong>Songs from before 2.4.0</strong> had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.</div>
@@ -360,8 +373,6 @@
   <p>In the spirit of RiffWorks&rsquo; InstantDrummer, each pattern is a <strong>SESSION</strong> (a drummer playing a style) and <strong>PART</strong> picks the part of the song: a sparse <strong>Intro</strong>, the <strong>Verse</strong> groove (where every session starts), a bigger <strong>Chorus</strong> on the ride with a crash, a half-time <strong>Bridge</strong>, a heavy half-time <strong>Breakdown</strong> with crashes, a one-bar <strong>Fill</strong>, or an <strong>Ending</strong>. They&rsquo;re all made from the session&rsquo;s groove, so they go together.</p>
   <p><strong>VARIATION</strong> makes each pass of the riff a little different, like a real drummer: an extra kick, ghost notes, an open hat, now and then a little fill. The first pass plays as written, and exports and MIDI match what you hear. <strong>FEEL</strong> (16th swing or 8th shuffle) sits under the crash and fill switches and shapes <strong>SWING</strong>.</p>
 
-  <h3>FX: layer, riff and song</h3>
-  <p>Effects for mixing what you've recorded: the <strong>FX</strong> button on each layer, <strong>RIFF FX</strong> for the whole riff (with its drums and bass, unless you untick that), and <strong>SONG FX</strong> for everything, before the master limiter. Each has seven effects in order: filter, drive, EQ, compressor, modulation, delay (free or in time with the riff) and reverb. Click an effect's name to switch it on. They're live and undoable, the mixdown includes them, and stems include the layer and riff FX.</p>
   <h3>Importing audio and REX loops</h3>
   <p>Right-click a layer and choose <strong>Import audio&hellip;</strong>, or drop a file on RiffForge. WAV, AIFF, FLAC, OGG and MP3 come in as they are. <strong>REX loops</strong> (<code>.rx2</code>, <code>.rex</code>, <code>.rcy</code>) play at the riff&rsquo;s tempo and repeat to fill it: each slice starts in its new place, so nothing is stretched. Drums from audio reads REX loops too, at their own tempo.</p>
   <h3>Drums from audio</h3>
@@ -408,7 +419,7 @@
       <ul>
         <li><strong>OCTAVE</strong> moves the line down (to a 5-string's low B) or up. <strong>VARIATION</strong> makes it plainer or busier.</li>
         <li>Edit the line in the note roll: click to add or remove a note, and right-click to change a note's length. <strong>EXPORT MIDI&hellip;</strong> saves it for your DAW.</li>
-        <li>The bass has its own lane in LAYERS, with mute, solo and volume.</li>
+        <li>The bass has its own lane in LAYERS, with mute, solo and volume, while the bassist is on in that riff. <strong>+ BASSIST</strong> under the lanes switches it on.</li>
         <li><strong>Growlybass Lite</strong> is built in. The full Growlybass and <strong>Black And Blue Basses</strong> (with a 5-string for drop tunings) are free downloads under <strong>MORE BASSES</strong>.</li>
       </ul>
     </div>
@@ -428,12 +439,14 @@
         <li><strong>Amp:</strong> one of four classic amps (Clean, Crunch, Lead, Hi-Gain), or a <strong>NAM capture</strong> (Neural Amp Modeler, both NAM and NAM2), a trained model of a real amp, pedal or rig.</li>
         <li><strong>Pedals:</strong> up to four before the amp, in any order: a built-in <strong>Boost</strong>, <strong>Overdrive</strong>, <strong>Distortion</strong> or <strong>Fuzz</strong>, or a NAM capture of a pedal. Each has DRIVE, TONE and LEVEL and a footswitch; <strong>&#9664; &#9654;</strong> move it along the chain and <strong>&times;</strong> takes it out.</li>
         <li><strong>Cab:</strong> one of three classic cabs, or a <strong>cab impulse response</strong> (a <code>.wav</code> IR).</li>
-        <li><strong>Effects:</strong> a gate, a compressor, a chorus (chorus, ensemble, stereo, vibrato or flanger), a tempo-synced delay (digital, ping-pong, tape or doubler) and a reverb (room, plate, hall, chamber, spring or Cloud).</li>
+        <li><strong>Effects:</strong> a gate (Classic, Soft, Tight, Tone, or <strong>Metal</strong>: see below), a compressor, a chorus (chorus, ensemble, stereo, vibrato or flanger), a tempo-synced delay (digital, ping-pong, tape or doubler) and a reverb (room, plate, hall, chamber, spring or Cloud).</li>
         <li>Eleven factory presets (Pushed Crunch and Fuzz Lead use pedals, Loop Boost and Amp Stack use AMP FORGE), your own presets, <strong>A/B</strong> slots to compare two tones, and <strong>UNDO</strong> / <strong>REDO</strong> for every edit (Ctrl/Cmd+Z).</li>
         <li>It's drawn as a rig, the way your guitar goes through it: a <strong>pedalboard</strong> of stompboxes (click a footswitch to switch one), the <strong>amp head and cab</strong>, and an <strong>effects rack</strong>.</li>
       </ul>
+      <h4>The Metal gate</h4>
+      <p>For tight, high-gain metal, set the gate type to <strong>Metal</strong>. It listens to your clean guitar, before the distortion, so it opens and shuts exactly with your picking and snaps shut between chugs and stops. It cleans up after the amp too, so the amp&rsquo;s own hiss stops when you do. Set <strong>THRESHOLD</strong> just above your noise.</p>
       <h4 id="amp-forge">AMP FORGE: build your own chain</h4>
-      <p>Click <strong>AMP FORGE</strong> at the top right of the tab to see the riff's tone as a chain of blocks, between an <strong>IN</strong> and an <strong>OUT</strong> meter. Click a block for its knobs, <strong>drag</strong> it to move it, <strong>drag it down</strong> to take it out, and click <strong>+</strong> to add one: up to eight pedals, a pedal after the amp, a <strong>second amp</strong> or <strong>second cab</strong>. Chorus, delay and reverb make your guitar stereo, so they stay at the end. Right-click a block to <strong>Duplicate</strong> it; once one's clicked, <strong>Left / Right</strong> move it, <strong>Space</strong> switches it and <strong>Delete</strong> takes it out. Both views edit the same tone; AMP RACK shows the standard order and offers to open AMP FORGE for anything else.</p>
+      <p>Click <strong>AMP FORGE</strong> at the top right of the tab to see the riff's tone as a chain of blocks, between an <strong>IN</strong> and an <strong>OUT</strong> meter. Click a block for its knobs, <strong>drag</strong> it to move it, <strong>drag it down</strong> to take it out, and click <strong>+</strong> to add one: up to eight pedals, a pedal after the amp, a <strong>second amp</strong> or <strong>second cab</strong>. Chorus, delay and reverb make your guitar stereo, so they stay at the end. <strong>+</strong> lists your own gear as well as the built-in pedals, amps and cabs: your TONE3000 downloads and the captures and IRs you added. Right-click a block and choose <strong>Swap for</strong> to put another pedal, amp or cab in its place, keeping its spot, its switch and its knobs, or <strong>Duplicate</strong> it; once one's clicked, <strong>Left / Right</strong> move it, <strong>Space</strong> switches it and <strong>Delete</strong> takes it out. Both views edit the same tone; AMP RACK shows the standard order and offers to open AMP FORGE for anything else.</p>
       <h4>TONE3000</h4>
       <p><a href="https://www.tone3000.com">TONE3000</a> is a free community library of NAM captures and IRs. <strong>BROWSE TONE3000</strong> lets you sign in with a free account, browse trending and new tones and the most downloaded <strong>Pedals</strong>, and search, and download a tone and use it in one click (<strong>GET AND USE AS AMP</strong>, <strong>AS CAB</strong> or <strong>AS PEDAL</strong>, or <strong>GET ONLY</strong>). <strong>GET STARTER TONES</strong> grabs a handful in one click. Every tone keeps its creator's name and licence.</p>
       <p>The Tones window is a list on the left with the picked tone's details on the right: what it is, who made it, its licence, and which riffs of your song use it. <strong>LIST</strong> and <strong>GRID</strong> switch between rows and picture cards, the search box filters your tones as you type (press Enter to search TONE3000), and <strong>In this riff</strong> shows only the tones the current riff plays.</p>
@@ -451,6 +464,29 @@
       <figure><img src="screenshots/effects.png" alt="The AMP RACK tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>AMP RACK with the Fuzz Lead preset: the pedalboard, the amp and cab, and the RE-AMP strip along the bottom.</figcaption></figure>
       <figure style="margin-top:16px"><img src="screenshots/amp-forge.png" alt="The AMP FORGE view" width="1440" height="900" decoding="async" loading="lazy"><figcaption>AMP FORGE: a boost and an overdrive into the amp, a fuzz after it, two cabs, then delay and reverb.</figcaption></figure>
       <figure style="margin-top:16px"><img src="screenshots/tones.png" alt="The Tones window" width="980" height="720" decoding="async" loading="lazy"><figcaption>The Tones window: a list of tones, and the picked one's details.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="fx">
+  <p class="eyebrow">Mixing</p>
+  <h2>FX: each layer, the whole riff, the whole song</h2>
+  <p class="intro">Like RiffWorks, RiffForge lets you play now and mix later. Every strip of effects has the same seven, in order: <strong>filter</strong>, <strong>drive</strong>, <strong>EQ</strong>, <strong>compressor</strong>, <strong>modulation</strong>, <strong>delay</strong> (free, or in time with the riff) and <strong>reverb</strong>. Click an effect&rsquo;s name to switch it on. They&rsquo;re live and undoable, and the mixdown includes them.</p>
+  <div class="split">
+    <div>
+      <h4>FX on a layer</h4>
+      <p>Each layer&rsquo;s <strong>FX</strong> button opens its own strip, on that layer&rsquo;s recorded sound, before its volume and pan. It goes with the layer, so every take on it in this riff uses it. <strong>COPY TO ALL LAYERS</strong> gives the same settings to the other layers in this riff, and <strong>ALL OFF</strong> switches them off (their settings are kept).</p>
+      <h4>LAYER FX: the whole riff</h4>
+      <p><strong>LAYER FX</strong>, under the lanes, puts one strip on the riff&rsquo;s whole mix, with its drums and bass too unless you untick that. When it&rsquo;s on, the button lights <strong>cyan</strong> and every layer&rsquo;s FX button in the riff shows a cyan bar. Its <strong>ALL OFF</strong> switches off everything in the riff: LAYER FX and each layer&rsquo;s own FX.</p>
+      <h4>FX4ALL: the whole song</h4>
+      <p>The <strong>FX4ALL</strong> tab puts a strip on every riff in the song, on top of each riff&rsquo;s LAYER FX, before the master limiter. Switches choose whether the <strong>Virtual Drummer</strong> and <strong>Virtual Bassist</strong> go through it. While it&rsquo;s on, every FX button glows <strong>orange</strong> around its edge, so you can always tell song-wide FX are working.</p>
+      <p>Stems include each layer&rsquo;s FX and LAYER FX, but not FX4ALL, so they mix cleanly in another DAW.</p>
+      <div class="note"><strong>Coming from 2.4.3?</strong> SONG FX is now the FX4ALL tab, and the RIFF FX button is now LAYER FX. Help is the round <strong>?</strong> key at the end of the file keys, with this guide and the Discord.</div>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/fx-layer.png" alt="A layer's FX strip" width="1004" height="388" decoding="async" loading="lazy"><figcaption>A layer&rsquo;s FX: EQ, compressor, delay and reverb on.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/fx-lanes.png" alt="Lanes with LAYER FX and FX4ALL on" width="1044" height="290" decoding="async" loading="lazy"><figcaption>LAYER FX lit cyan and FX4ALL lit orange: each layer&rsquo;s FX button shows both. Volume reads in dB and pan as L, C or R.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/fx-song.png" alt="The FX4ALL strip" width="1004" height="388" decoding="async" loading="lazy"><figcaption>FX4ALL: the same seven effects, on the whole song.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -562,10 +598,29 @@
 
 <section id="themes">
   <p class="eyebrow">Themes</p>
-  <h2>Eighteen looks, one layout</h2>
-  <p class="intro">Pick a look from the <strong>THEME</strong> menu under the logo. Nine themes are animated: Snow, Fire, Garden of Words, God of Thunder!, 5cm per Second, Wake me Up When September Ends, I really want to stay at your house, The Edgerunner and Starry Night. <strong>PANELS</strong> switches between solid, glass and frosted panels, and <strong>GLOW</strong> adds a soft light to the meters and the riff bank (1 to 10).</p>
+  <h2>Look and glow</h2>
+  <p class="intro">Eighteen themes, one layout. Nine are animated: Snow, Fire, Garden of Words, God of Thunder!, 5cm per Second, Wake me Up When September Ends, I really want to stay at your house, The Edgerunner and Starry Night.</p>
+  <div class="split">
+    <div>
+      <h4>LOOK</h4>
+      <p>The <strong>LOOK</strong> button under the logo opens one window for how RiffForge looks:</p>
+      <ul>
+        <li><strong>Theme</strong>, and <strong>panels</strong>: solid, glass or frosted (for the flat themes).</li>
+        <li><strong>Corners</strong> on buttons, riffs and panels: Squared, Soft, Rounded or Pill.</li>
+        <li><strong>Riff slots shown</strong>: 6, 8, 12 or 18. Fewer slots means bigger riff buttons in the same space. The bank never runs out: when it fills, a new page opens.</li>
+        <li><strong>Riff colour</strong> (stripe, outline or full fill) and <strong>riff label</strong> (the name, with the bars, or with the time).</li>
+        <li><strong>Riff scrolling</strong>: the dial scrolls smoothly, or arrows turn a page at a time.</li>
+      </ul>
+      <h4>GLOW: Stage scenes</h4>
+      <p><strong>ON</strong> / <strong>OFF</strong> switches the glow. The button under it shows the scene and how bright it is (like &ldquo;THEME &middot; 5&rdquo;), and opens <strong>Stage scenes</strong>: <strong>Theme</strong> (the theme&rsquo;s own colours, as before), <strong>Tube Amp</strong>, <strong>Neon Club</strong>, <strong>Arena</strong> or <strong>Midnight</strong>; what glows (the riff bank, VU meters, input, monitor and levels); and the intensity, 1 to 10.</p>
+    </div>
+    <div class="media">
+      <figure><img src="screenshots/look.png" alt="The LOOK window" style="max-width:520px" width="620" height="470" decoding="async" loading="lazy"><figcaption>The LOOK window.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/glow-scenes.png" alt="The Stage scenes window" style="max-width:520px" width="560" height="250" decoding="async" loading="lazy"><figcaption>GLOW: Stage scenes.</figcaption></figure>
+    </div>
+  </div>
   <div class="gallery">
-    <figure><img src="screenshots/themes.png" alt="Eight of the still themes" width="1440" height="1800" decoding="async" loading="lazy"><figcaption>THE OG THEME, Modern Dark, Dracula, Neon Tide, Neon Arcade, Night, Cherry Blossom and Light.</figcaption></figure>
+    <figure><img src="screenshots/themes.png" alt="The nine still themes" width="1440" height="900" decoding="async" loading="lazy"><figcaption>THE OG THEME, Modern Dark, Dracula, Neon Tide, Neon Arcade, Night, Light, Cherry Blossom and Bloom in the Window.</figcaption></figure>
     <figure><img src="screenshots/animated-themes.png" alt="Snow and Fire with glass and frosted panels" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Snow and Fire, with glass and frosted panels.</figcaption></figure>
     <figure><img src="screenshots/animated-themes-2.png" alt="Four animated themes" width="1440" height="900" decoding="async" loading="lazy"><figcaption>Garden of Words, God of Thunder!, 5cm per Second and Wake me Up When September Ends.</figcaption></figure>
     <figure><img src="screenshots/animated-themes-3.png" alt="Three animated themes" width="1440" height="900" decoding="async" loading="lazy"><figcaption>I really want to stay at your house, The Edgerunner and Starry Night.</figcaption></figure>
@@ -578,26 +633,29 @@
   <h2>Settings, tuner and updates</h2>
   <div class="split">
     <div>
+      <p>SETTINGS (the cog at the right end of the tabs) lays everything out on cards: <strong>AUDIO DEVICE</strong>, <strong>GUITAR INPUT</strong> (with a live level meter), <strong>LATENCY</strong>, <strong>FOLDERS</strong>, and <strong>APP &amp; HELP</strong> (updates, the diagnostic log, the foot switch and the Discord). It all fits at the default window size, and scrolls if you make the window smaller.</p>
       <h4>Audio device</h4>
       <p>Choose your interface's output and input, then which inputs are active, the sample rate and the buffer size. A buffer of 64&ndash;256 samples keeps the delay you hear low. On Windows, choose <strong>ASIO</strong> and your interface&rsquo;s ASIO driver for the lowest latency; <strong>Control Panel</strong> opens the driver&rsquo;s own settings.</p>
       <p><strong>ASIO needs your interface&rsquo;s ASIO driver.</strong> An interface only shows up under ASIO once its maker&rsquo;s driver is installed (the iRig HD 2, for example, needs IK Multimedia&rsquo;s iRig ASIO driver). No ASIO driver? Choose <strong>Windows Audio (Exclusive Mode)</strong> or <strong>Windows Audio (Low Latency Mode)</strong>. See <a href="#asio">ASIO on Windows</a>.</p>
-      <p>Under the audio device, RiffForge shows the round-trip latency and how much memory the song&rsquo;s audio is using.</p>
+      <p>The LATENCY card shows the round-trip latency and how much memory the song&rsquo;s audio is using. Switching the driver type can take a moment: &ldquo;Changing device type&hellip;&rdquo; shows while it does. If Windows takes the device away while RiffForge runs (turning on Spatial sound, say), RiffForge tells you and reopens it.</p>
+      <h4>Wrong-speed warning</h4>
+      <p>Some drivers report one sample rate while the device really runs at another, and recordings made that way play out of tune everywhere else. RiffForge measures the real speed a few seconds after the device opens. If it doesn&rsquo;t match, a warning says so and how to fix it, and stays until you choose <strong>Open Settings</strong> or <strong>I understand</strong>. On Windows, the usual cause is the device&rsquo;s <em>Format</em> in Sound settings (Control Panel &rarr; Sound &rarr; your device &rarr; Properties &rarr; Advanced) not matching the rate in RiffForge or the ASIO panel: set them the same. RiffForge never changes your songs because of it.</p>
       <h4>Guitar input</h4>
       <p>Pick the input your guitar is plugged into (or a mix of the first two), set the input gain, and choose whether to monitor through the amp.</p>
       <h4>Foot switch</h4>
       <p>Record and play hands-free. Under <strong>Foot switch</strong>, <strong>SET UP&hellip;</strong> opens a window where you choose your MIDI pedal or controller. Press <strong>LEARN</strong> next to an action, then press the pedal. The actions are record, play/stop, stop, next and previous riff, arm the next layer, metronome, mute/hear loop takes, undo and redo. A keyboard's sustain pedal records and its soft pedal plays straight away. Pedals that act like a computer keyboard (page turners) need no setup.</p>
       <h4>Folders</h4>
-      <p>Under <strong>Folders</strong>, <strong>CHOOSE</strong> where your <strong>Projects</strong> start (save, open, share a riff, import riffs and RiffWorks imports; the default is <code>Documents/RiffForge</code>) and where <strong>Exports</strong> start (audio, stems and MIDI; the default is the projects folder), and where <strong>Crash recovery</strong> keeps its copy of unsaved work. Keep that one on an internal drive: on a USB or network drive that isn&rsquo;t connected when RiffForge closes unexpectedly, there&rsquo;s no copy to bring back. <strong>RESET</strong> goes back to the default. If a chosen folder can&rsquo;t be found (an unplugged drive, say), RiffForge uses the default until it&rsquo;s back. SETTINGS scrolls if your window is too short to show it all.</p>
+      <p>Under <strong>Folders</strong>, <strong>CHOOSE</strong> where your <strong>Projects</strong> start (save, open, share a riff, import riffs and RiffWorks imports; the default is <code>Documents/RiffForge</code>) and where <strong>Exports</strong> start (audio, stems and MIDI; the default is the projects folder), and where <strong>Crash recovery</strong> keeps its copy of unsaved work. Keep that one on an internal drive: on a USB or network drive that isn&rsquo;t connected when RiffForge closes unexpectedly, there&rsquo;s no copy to bring back. <strong>RESET</strong> goes back to the default. If a chosen folder can&rsquo;t be found (an unplugged drive, say), RiffForge uses the default until it&rsquo;s back.</p>
       <h4>Updates</h4>
       <p>RiffForge checks for a new version when it starts (you can switch this off). <strong>CHECK NOW</strong> checks any time. Updates are checked against GitHub's checksum before they're installed.</p>
       <h4>Diagnostic log</h4>
-      <p>If you're reporting a problem with your audio device or setup, switch on <strong>Diagnostic log</strong> under Troubleshooting. RiffForge shows you exactly what it collects before it starts. It then writes <code>RiffForge diagnostic log.txt</code> to your Desktop, with your OS and hardware, your audio devices and settings, where any latency comes from (driver, buffer, amp rack, each plugin and the extra offset, with likely causes flagged), your theme settings, and when recording starts and stops. If the settings don't all fit on your screen, scroll the panel to reach it. It never records audio, songs or anything you type, and nothing is sent anywhere. Attach the file to your report on Discord, then switch it off.</p>
+      <p>If you're reporting a problem with your audio device or setup, switch on <strong>Diagnostic log</strong> on the APP &amp; HELP card, under <strong>Check for updates</strong>. RiffForge shows you exactly what it collects before it starts. It then writes <code>RiffForge diagnostic log.txt</code> to your Desktop, with your OS and hardware, your audio devices and settings, where any latency comes from (driver, buffer, amp rack, each plugin and the extra offset, with likely causes flagged), your theme settings, and when recording starts and stops. It never records audio, songs or anything you type, and nothing is sent anywhere. Attach the file to your report on Discord, then switch it off.</p>
       <h4>Tuner</h4>
       <p>The <strong>TUNER</strong> tab is a chromatic tuner. Tick <strong>Mute output while tuning</strong> to tune silently.</p>
     </div>
     <div class="media">
-      <figure><img src="screenshots/settings.png" alt="The SETTINGS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>SETTINGS: audio device, guitar input, latency, updates, foot switch, troubleshooting and folders.</figcaption></figure>
-      <figure style="margin-top:16px"><img src="screenshots/foot-switch.png" alt="The foot switch window" style="max-width:520px" width="520" height="476" decoding="async" loading="lazy"><figcaption>The foot switch window: teach RiffForge your pedals.</figcaption></figure>
+      <figure><img src="screenshots/settings.png" alt="The SETTINGS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>SETTINGS: the audio device, guitar input, latency, folders, and app and help cards.</figcaption></figure>
+      <figure style="margin-top:16px"><img src="screenshots/foot-switch.png" alt="The foot switch window" style="max-width:520px" width="520" height="540" decoding="async" loading="lazy"><figcaption>The foot switch window: teach RiffForge your pedals.</figcaption></figure>
     </div>
   </div>
 
@@ -632,6 +690,12 @@
       <li>On macOS, RiffForge needs microphone access: <em>System Settings &rarr; Privacy &amp; Security &rarr; Microphone</em>.</li>
       <li>Check that monitoring is on (the guitar button) and the input meter moves when you play.</li>
     </ul>
+  </details>
+  <details><summary>RiffForge says my device runs at a different speed</summary>
+    <p>Your driver says one sample rate, but the device is really running at another, so anything you record would play out of tune elsewhere. On Windows, open Control Panel &rarr; Sound, pick your interface (on both the Playback and Recording tabs), click <strong>Properties</strong> &rarr; <strong>Advanced</strong>, and set <em>Default Format</em> to the same rate as RiffForge (48000 Hz, say). Set your ASIO control panel to the same rate, then restart RiffForge. See <a href="#settings">Wrong-speed warning</a>.</p>
+  </details>
+  <details><summary>Where did SONG FX and RIFF FX go?</summary>
+    <p>In 2.4.4, SONG FX became the <strong>FX4ALL</strong> tab and RIFF FX became <strong>LAYER FX</strong>, under the lanes. Your settings carry over. See <a href="#fx">FX</a>.</p>
   </details>
   <details><summary>My takes sound late or early against the drums</summary>
     <p>RiffForge already corrects for the latency your driver reports. If takes are still off, adjust <strong>Extra offset</strong> in SETTINGS: raise it if takes are late, lower it if they're early. A smaller buffer also lowers the delay you hear while playing.</p>

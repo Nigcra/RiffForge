@@ -94,6 +94,14 @@ struct Riff
     FxStrip fx;                        // 2.4.4: Riff FX, on the riff's mix
     bool fxDrumsBass = true;           // ...with the drums and bass in it too (else just the layers)
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
+    // Is anything in this riff soloed? The drum and bass lanes' solo counts only while the Virtual Drummer or
+    // Bassist is on: switched off, its lane isn't shown, so nothing would tell why the layers went quiet.
+    bool anySolo() const
+    {
+        bool any = (drumSolo && drums.enabled) || (bassSolo && bass.enabled);
+        for (auto& m : mix) any |= m.solo;
+        return any;
+    }
     bool operator== (const Riff&) const = default;
 };
 
@@ -170,7 +178,8 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
-    FxStrip songFx;                       // 2.4.4: Song FX, on everything that plays, before the master limiter
+    FxStrip songFx;                       // 2.4.4: Song FX (FX4ALL), on everything that plays, before the master limiter
+    bool songFxDrums = true, songFxBass = true;   // FX4ALL on the Virtual Drummer / Virtual Bassist too
     std::map<juce::String, Take> takes;
     int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their

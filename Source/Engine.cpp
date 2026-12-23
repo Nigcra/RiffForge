@@ -29,7 +29,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
 {
     auto s = std::make_shared<Snapshot>();
     s->sr = sr; s->metronome = p.metronome;
-    if (only == -1) s->songFx = p.songFx;   // (stems are without the song's FX)
+    if (only == -1) { s->songFx = p.songFx; s->songFxDrums = p.songFxDrums; s->songFxBass = p.songFxBass; }   // (stems are without the song's FX)
     s->roomLevel = p.drumRoom == "dry" || DrumRoom::find (p.drumRoom) == nullptr ? 0.0f : juce::jlimit (0.0f, 1.0f, p.drumRoomLevel);
     s->drumKit = Kits::get (p.drumKit);
     if (p.drumKit == Kits::pluginKit)
@@ -58,8 +58,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             if (r.mix[(size_t) i].fx.active()) { rs.layerFx[(size_t) i] = r.mix[(size_t) i].fx; s->fxLayers = juce::jmax (s->fxLayers, i + 1); }
         // this riff's mix: solo only counts within the riff
-        bool anySolo = r.drumSolo || r.bassSolo;
-        for (auto& m : r.mix) anySolo |= m.solo;
+        const bool anySolo = r.anySolo();   // (a drummer or bassist that's off doesn't count)
         rs.gainL.assign ((size_t) nt, 0.0f); rs.gainR.assign ((size_t) nt, 0.0f);
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
         {
@@ -175,19 +174,25 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     auto addInto = [n] (std::vector<float>& to, const std::vector<float>& from) { juce::FloatVectorOperations::add (to.data(), from.data(), n); };
     const RiffSnap* fr = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? &s.riffs[(size_t) blockRiff] : nullptr;
     const double bpm = fr != nullptr ? fr->bpm : 120.0;
+    // The drums and the bass join the layers' bus when an FX stage wants them; whatever no stage took
+    // is added after the last one.
+    bool drumsIn = false, bassIn = false;
+    auto addDrums = [&] { if (! drumsIn) { addInto (layL, busL); addInto (layR, busR); drumsIn = true; } };
+    auto addBass = [&] { if (! bassIn) { addInto (layL, basL); addInto (layR, basR); bassIn = true; } };
     if (fr != nullptr && fr->fx.active() && riffFx != nullptr)
     {
-        if (fr->fxDrumsBass) { addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR); }
+        if (fr->fxDrumsBass) { addDrums(); addBass(); }
         riffFx->process (fr->fx, layL.data(), layR.data(), n, bpm);
-        if (! fr->fxDrumsBass) { addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR); }
     }
-    else
+    else if (riffFx != nullptr) riffFx->idle();
+    if (s.songFx.active() && songFx != nullptr)
     {
-        if (riffFx != nullptr) riffFx->idle();
-        addInto (layL, busL); addInto (layR, busR); addInto (layL, basL); addInto (layR, basR);
+        if (s.songFxDrums) addDrums();
+        if (s.songFxBass) addBass();
+        songFx->process (s.songFx, layL.data(), layR.data(), n, bpm);
     }
-    if (s.songFx.active() && songFx != nullptr) songFx->process (s.songFx, layL.data(), layR.data(), n, bpm);
     else if (songFx != nullptr) songFx->idle();
+    addDrums(); addBass();
     juce::FloatVectorOperations::add (L, layL.data(), n);
     juce::FloatVectorOperations::add (R, layR.data(), n);
     idle (n);
@@ -983,8 +988,33 @@ AudioEngine::Position AudioEngine::getPosition()
     return p;
 }
 
+double AudioEngine::nearestStandardRate (double measured)
+{
+    for (double r : { 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+        if (std::abs (measured / r - 1.0) < 0.015) return r;
+    return 0.0;
+}
+
 void AudioEngine::timerCallback()
 {
+    // beta 4: after the device has run for 7 seconds (measured over the last 5), compare how fast it really goes with what its driver says.
+    // Only a clear match with another standard rate counts (44100 for a "48000" device), so a hiccup or a
+    // stall can't set it off.
+    if (! clockChecked && deviceRunning.load())
+        if (const double first = clockFirstMs.load(); first > 0.0)
+        {
+            // (the first 2 seconds are left out: drivers often stall or catch up while starting)
+            const double now = juce::Time::getMillisecondCounterHiRes(), secs = (now - first) / 1000.0;
+            if (secs >= 2.0 && clockFromMs == 0.0) { clockFromMs = now; clockFromSamples = clockSamples.load(); }
+            else if (clockFromMs > 0.0 && (now - clockFromMs) >= 5000.0)
+            {
+                clockChecked = true;
+                const double reported = sampleRate.load(),
+                             measured = (double) (clockSamples.load() - clockFromSamples) / ((now - clockFromMs) / 1000.0);
+                const double real = nearestStandardRate (measured);
+                if (real > 0.0 && std::abs (real - reported) > 0.5 && onClockMismatch) onClockMismatch (reported, measured);
+            }
+        }
     rackProc->collectGarbage();
     rackLatencyNow.store (processingLatency());
     if (recLoop && recActive.load()) harvestLoop (false);
@@ -1045,11 +1075,19 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     deviceRunning.store (true);
     const bool changed = std::abs (sampleRate.load() - sr) > 0.5;
     sampleRate.store (sr);
+    clockSamples.store (0); clockFirstMs.store (0.0);
+    juce::MessageManager::callAsync ([this] { clockChecked = false; clockFromMs = 0.0; clockFromSamples = 0; });
     if (changed)
         juce::MessageManager::callAsync ([this] { projectChanged(); });
 }
 
 void AudioEngine::audioDeviceStopped() { deviceRunning.store (false); }
+
+void AudioEngine::audioDeviceError (const juce::String& e)
+{
+    deviceRunning.store (false);
+    juce::MessageManager::callAsync ([this, e] { if (onDeviceError) onDeviceError (e); });
+}
 
 int AudioEngine::roundTripLatency() const
 {
@@ -1136,6 +1174,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
                                                     const juce::AudioIODeviceCallbackContext&)
 {
     raiseAudioThread();   // (Windows, once per thread: Pro Audio priority, no power throttling; see PowerThrottling.h)
+    // the device's real speed: count samples from its first callback on (checked in timerCallback)
+    if (clockFirstMs.load (std::memory_order_relaxed) == 0.0) clockFirstMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+    else clockSamples.fetch_add (n, std::memory_order_relaxed);
     for (int off = 0; off < n; off += maxBlock)
         processChunk (in, numIn, out, numOut, off, juce::jmin (maxBlock, n - off));
 }
