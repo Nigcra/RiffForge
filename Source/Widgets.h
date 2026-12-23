@@ -2075,12 +2075,14 @@ private:
 // ---------------------------------------------------------------- tuner pitch detection (YIN-style)
 namespace Tuner
 {
-    inline float detect (const float* buf, int n, double sr)
+    // lowestHz: the lowest pitch looked for (60 for guitar; 2.4.5: lower for a bass or a 7-string tuning, which needs
+    // a longer buffer, about four of its periods)
+    inline float detect (const float* buf, int n, double sr, double lowestHz = 60.0)
     {
         double rms = 0;
         for (int i = 0; i < n; ++i) rms += buf[i] * buf[i];
         if (std::sqrt (rms / n) < 0.008) return 0;
-        const int minLag = (int) (sr / 1400), maxLag = (int) (sr / 60), W = n - maxLag;
+        const int minLag = (int) (sr / 1400), maxLag = (int) (sr / juce::jmax (20.0, lowestHz)), W = n - maxLag;
         if (W <= 0) return 0;
         std::vector<float> cm ((size_t) maxLag + 2, 1.0f);
         double running = 0;
@@ -2105,11 +2107,59 @@ namespace Tuner
         return (float) (sr / (tau + shift));
     }
     struct Note { juce::String name; int octave; int cents; };
-    inline Note noteFor (float f)
+    inline juce::String noteName (int midi)
     {
         static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        const double midi = 69 + 12 * std::log2 (f / 440.0);
+        return names[((midi % 12) + 12) % 12];
+    }
+    // a4: the pitch A4 is tuned to (2.4.5: 430 to 450 Hz; 440 is standard)
+    inline double midiOf (double f, double a4 = 440.0) { return 69 + 12 * std::log2 (f / a4); }
+    inline Note noteFor (float f, double a4 = 440.0)
+    {
+        const double midi = midiOf (f, a4);
         const int nearest = (int) std::lround (midi);
-        return { names[((nearest % 12) + 12) % 12], nearest / 12 - 1, (int) std::lround ((midi - nearest) * 100) };
+        return { noteName (nearest), nearest / 12 - 1, (int) std::lround ((midi - nearest) * 100) };
+    }
+
+    // 2.4.5: tunings. Each string's note (MIDI numbers, lowest string first); Chromatic has none: any note.
+    struct Tuning { const char* name; std::vector<int> strings; };
+    inline const std::vector<Tuning>& tunings()
+    {
+        static const std::vector<Tuning> t {
+            { "Chromatic", {} },
+            { "Standard (E A D G B E)",             { 40, 45, 50, 55, 59, 64 } },
+            { "Drop D (D A D G B E)",               { 38, 45, 50, 55, 59, 64 } },
+            { "Half step down (Eb Ab Db Gb Bb Eb)", { 39, 44, 49, 54, 58, 63 } },
+            { "Whole step down (D G C F A D)",      { 38, 43, 48, 53, 57, 62 } },
+            { "Drop C# (C# G# C# F# A# D#)",        { 37, 44, 49, 54, 58, 63 } },
+            { "Drop C (C G C F A D)",               { 36, 43, 48, 53, 57, 62 } },
+            { "Drop B (B F# B E G# C#)",            { 35, 42, 47, 52, 56, 61 } },
+            { "DADGAD",                             { 38, 45, 50, 55, 57, 62 } },
+            { "Open D (D A D F# A D)",              { 38, 45, 50, 54, 57, 62 } },
+            { "Open G (D G D G B D)",               { 38, 43, 50, 55, 59, 62 } },
+            { "Open E (E B E G# B E)",              { 40, 47, 52, 56, 59, 64 } },
+            { "7-string (B E A D G B E)",           { 35, 40, 45, 50, 55, 59, 64 } },
+            { "Bass (E A D G)",                     { 28, 33, 38, 43 } },
+            { "5-string bass (B E A D G)",          { 23, 28, 33, 38, 43 } },
+        };
+        return t;
+    }
+    // Which string of the tuning a pitch is for (the nearest, by pitch), and how far off it is in cents. -1: Chromatic.
+    struct StringMatch { int string = -1; int target = 0; double cents = 0; };
+    inline StringMatch matchString (const Tuning& t, double f, double a4 = 440.0)
+    {
+        StringMatch m;
+        if (t.strings.empty() || f <= 0) return m;
+        const double midi = midiOf (f, a4);
+        for (int i = 0; i < (int) t.strings.size(); ++i)
+            if (m.string < 0 || std::abs (midi - t.strings[(size_t) i]) < std::abs (midi - m.target)) { m.string = i; m.target = t.strings[(size_t) i]; }
+        m.cents = (midi - m.target) * 100.0;
+        return m;
+    }
+    inline double lowestHz (const Tuning& t, double a4 = 440.0)
+    {
+        if (t.strings.empty()) return 60.0;
+        const double f = a4 * std::pow (2.0, (t.strings.front() - 69) / 12.0);
+        return juce::jmin (60.0, f * 0.85);
     }
 }

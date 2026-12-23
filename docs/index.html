@@ -665,6 +665,14 @@
       <p>If you're reporting a problem with your audio device or setup, switch on <strong>Diagnostic log</strong> on the APP &amp; HELP card, under <strong>Check for updates</strong>. RiffForge shows you exactly what it collects before it starts. It then writes <code>RiffForge diagnostic log.txt</code> to your Desktop, with your OS and hardware, your audio devices and settings, where any latency comes from (driver, buffer, amp rack, each plugin and the extra offset, with likely causes flagged), your theme settings, and when recording starts and stops. It never records audio, songs or anything you type, and nothing is sent anywhere. Attach the file to your report on Discord, then switch it off.</p>
       <h4>Tuner</h4>
       <p>The <strong>TUNER</strong> tab is a chromatic tuner. Tick <strong>Mute output while tuning</strong> to tune silently.</p>
+      <p>New in 2.4.5:</p>
+      <ul>
+        <li><strong>Tunings:</strong> pick Standard, Drop D, Half step down, Whole step down, Drop C#, Drop C, Drop B, DADGAD, Open D, Open G, Open E, 7-string, Bass or 5-string bass, and the tuner shows the strings (lowest on the left). It lights the one you&rsquo;re playing and measures against that string&rsquo;s note, so a low D in Drop D reads in tune and the same D in Standard reads 200 cents flat on the E string. <strong>Chromatic</strong> takes any note.</li>
+        <li><strong>A4 =</strong> sets the pitch the tuner is tuned to, from 430 to 450 Hz. 440 Hz is standard; change it to match a piano or a recording that&rsquo;s a little sharp or flat.</li>
+        <li><strong>STROBE</strong> swaps the needle for strobe bands, which drift left when you&rsquo;re flat and right when you&rsquo;re sharp, and stand still when you&rsquo;re in tune. The three rows move at different speeds, so the finest one shows the last cent.</li>
+        <li><strong>Bass and 7-string:</strong> those tunings hear notes down to a 5-string bass&rsquo;s low B.</li>
+      </ul>
+      <p>The tuner remembers your tuning, A4 and STROBE.</p>
     </div>
     <div class="media">
       <figure><img src="screenshots/settings.png" alt="The SETTINGS tab" width="1440" height="900" decoding="async" loading="lazy"><figcaption>SETTINGS: the audio device, guitar input, latency, folders, and app and help cards.</figcaption></figure>

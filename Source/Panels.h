@@ -183,9 +183,18 @@ private:
     void timerCallback() override;
     AppState& st;
     juce::ToggleButton muteOut { "Mute output while tuning" };
-    std::vector<float> hist = std::vector<float> (4096, 0.0f), tmp = std::vector<float> (16384);
+    // 2.4.5: tunings, A4 calibration and a strobe (saved in the app's settings)
+    juce::ComboBox tuning;
+    juce::Slider a4;                  // 430..450 Hz
+    juce::Label a4Label;
+    juce::TextButton strobeBtn { "STROBE" };
+    const Tuner::Tuning& currentTuning() const;
+    std::vector<float> hist = std::vector<float> (16384, 0.0f), tmp = std::vector<float> (16384);
     juce::String note = "-", detail = "play a string";
     int octave = 0; float cents = 0; bool has = false;
+    int stringIdx = -1;               // which string of the tuning is playing (-1: none, or Chromatic)
+    double strobePhase = 0;           // the strobe bands' position (moves at a speed set by how far off it is)
+    double lastTick = 0;
 };
 
 // ---------------------------------------------------------------- audio setup

@@ -3488,6 +3488,30 @@ int main (int argc, char** argv)
             Take none;
             CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
         }
+        // 2.4.5: tuner extras: tunings (which string, how far off), A4 calibration, low notes for bass and 7-string
+        {
+            auto hz = [] (int midi, double a4 = 440.0) { return a4 * std::pow (2.0, (midi - 69) / 12.0); };
+            const auto& all = Tuner::tunings();
+            auto find = [&] (const char* start) -> const Tuner::Tuning& { for (auto& t : all) if (juce::String (t.name).startsWith (start)) return t; return all[0]; };
+            const auto& dropD = find ("Drop D");
+            const auto m1 = Tuner::matchString (dropD, hz (38) * std::pow (2.0, 10 / 1200.0));   // low D, 10 cents sharp
+            const auto m2 = Tuner::matchString (find ("Standard"), hz (38));                      // low D in standard: the E string, 200 cents flat
+            CHECK (m1.string == 0 && m1.target == 38 && std::abs (m1.cents - 10.0) < 0.01 && m2.string == 0 && std::abs (m2.cents + 200.0) < 0.01,
+                   "tuner: a tuning says which string a note is for and how far off it is");
+            CHECK (Tuner::matchString (all[0], 440.0).string == -1 && Tuner::noteFor (442.0f, 442.0).cents == 0 && Tuner::noteFor (442.0f).cents == 8
+                   && Tuner::noteFor (442.0f, 442.0).name == "A", "tuner: chromatic is any note; A4 = 442 Hz makes 442 Hz in tune");
+            bool namesOk = true;
+            for (auto& t : all) for (size_t k = 1; k < t.strings.size(); ++k) namesOk = namesOk && t.strings[k] > t.strings[k - 1];
+            CHECK (all.size() >= 12 && namesOk && find ("Bass").strings.size() == 4 && find ("7-string").strings.size() == 7, "tuner: the tunings, low string first");
+            // a bass's low E (41.2 Hz), read at half of 48 kHz as the tuner does for low tunings
+            const double f0 = hz (28), sr = 24000;
+            const double lowest = Tuner::lowestHz (find ("Bass"));
+            std::vector<float> buf ((size_t) juce::jmax (4096, (int) (48000 / lowest * 5)) / 2);
+            for (size_t i = 0; i < buf.size(); ++i)
+                buf[i] = 0.3f * (float) (std::sin (2 * juce::MathConstants<double>::pi * f0 * i / sr) + 0.5 * std::sin (4 * juce::MathConstants<double>::pi * f0 * i / sr));
+            const float got = Tuner::detect (buf.data(), (int) buf.size(), sr, lowest);
+            CHECK (lowest < 41.0 && std::abs (got - f0) < 0.5, "tuner: hears a bass's low E (" + juce::String (got, 2) + " Hz)");
+        }
         // 2.4.5: the reference track is saved with the song (its path), and a song without one is as before
         {
             Project rp = Project::createDemo();
