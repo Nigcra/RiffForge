@@ -8,6 +8,7 @@
 #include "CompEditor.h"
 #include "PowerThrottling.h"
 #include "Loudness.h"
+#include "MidiLearn.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -295,6 +296,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     Recovery::setChosenFolder (Folders::chosen (st.props.getUserSettings(), Folders::recoveryKey));   // (before the launch looks for a copy)
     footSwitch = std::make_unique<FootSwitch> (engine.deviceManager, props.getUserSettings());
     footSwitch->onAction = [this] (FootSwitch::Action a) { footAction (a); };
+    // 2.4.5: MIDI learn (on the foot switch's MIDI input)
+    MidiLearn::get().setSettings (props.getUserSettings());
+    footSwitch->onControl = [] (const juce::MidiMessage& m) { return MidiLearn::get().handle (m); };
+    MidiLearn::get().onMessage = [this] (const juce::String& msg) { toast.show (msg); };
+    MidiLearn::get().hasInput = [this] { return footSwitch != nullptr && footSwitch->input().isNotEmpty(); };
     st.footSwitch = footSwitch.get();
     {
         const int saved = props.getUserSettings()->getIntValue ("theme", (int) Theme::Style::og);
@@ -433,6 +439,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
+    MidiLearn::get().add (masterKnob->getSlider(), "master", "MASTER gain");
     for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bHelp,
                                                              &timeline, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
@@ -713,6 +720,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     clickKnob = std::make_unique<Knob> ("Click", 0.0, 1.0, 0.01, 0.5, [] (double v) { return juce::String ((int) std::lround (v * 100)) + "%"; });
     clickKnob->setValue (engine.getClickLevel());
     clickKnob->onChange = [this] (double v) { engine.setClickLevel ((float) v); st.props.getUserSettings()->setValue ("clickLevel", v); };
+    MidiLearn::get().add (clickKnob->getSlider(), "click", "Metronome CLICK");
     inGainKnob = std::make_unique<Knob> ("Gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     inGainKnob->setValue (engine.getInputGain());
     clickKnob->beside = inGainKnob->beside = true;
