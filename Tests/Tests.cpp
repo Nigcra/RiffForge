@@ -33,6 +33,7 @@
 #include "FootSwitch.h"
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
+#include "MidiLearn.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -2156,6 +2157,64 @@ int main (int argc, char** argv)
         CHECK (heard.getMagnitude (0, 0, 96000) < 0.001f, "punch-in: without one, the armed layer is silent while recording");
         eng.audioDeviceStopped();
         eng.shutdown();
+    }
+
+    // ---- 2.4.5: MIDI learn: a controller's CC moves a knob or fader; learned, saved, one control per CC; the foot switch passes CCs on
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-midilearn-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        juce::PropertiesFile::Options po; po.applicationName = "rf-ml"; po.folderName = dir.getFullPathName(); po.filenameSuffix = ".xml";
+        juce::PropertiesFile props (dir.getChildFile ("settings.xml"), po);
+        auto& ml = MidiLearn::get();
+        ml.setSettings (&props);
+        juce::String said;
+        ml.onMessage = [&] (const juce::String& m) { said = m; };
+        juce::Slider master, fader;
+        master.setRange (0.0, 1.6, 0.001);
+        fader.setRange (0.0, 1.2, 0.01);
+        double heard = -1;
+        fader.onValueChange = [&] { heard = fader.getValue(); };
+        ml.add (master, "master", "MASTER gain");
+        ml.add (fader, "layer1.vol", "Volume of layer 1");
+        auto cc = [] (int ch, int n, int v) { return juce::MidiMessage::controllerEvent (ch, n, v); };
+        CHECK (! ml.handle (cc (1, 7, 100)) && master.getValue() == 0.0, "midi learn: a CC nothing learned does nothing");
+        ml.learn ("layer1.vol");
+        CHECK (ml.handle (cc (2, 11, 0)) && ml.bindingFor ("layer1.vol").cc == 11 && ml.bindingFor ("layer1.vol").channel == 2 && ml.learningKey().isEmpty()
+               && said.contains ("learned CC 11"), "midi learn: the next CC is learned, and it says so");
+        CHECK (ml.handle (cc (2, 11, 127)) && std::abs (fader.getValue() - 1.2) < 1e-9 && std::abs (heard - 1.2) < 1e-9
+               && ml.handle (cc (2, 11, 0)) && fader.getValue() == 0.0, "midi learn: the CC moves the fader end to end, as if it were dragged");
+        CHECK (! ml.handle (cc (3, 11, 64)) && fader.getValue() == 0.0, "midi learn: the same CC on another channel isn't it");
+        ml.learn ("master");
+        ml.handle (cc (2, 11, 5));
+        CHECK (ml.bindingFor ("master").cc == 11 && ml.bindingFor ("layer1.vol").cc == -1, "midi learn: a CC moves one control; learning it again moves it over");
+        {   // saved: another start of the app has it
+            ml.setSettings (&props);
+            CHECK (ml.bindingFor ("master").cc == 11 && ml.bindingFor ("master").channel == 2, "midi learn: saved in the app's settings");
+        }
+        {   // a newer fader for the same key (the lanes are made again for each riff) is the one that moves
+            juce::Slider newer; newer.setRange (0.0, 1.6, 0.001);
+            ml.add (newer, "master", "MASTER gain");
+            ml.handle (cc (2, 11, 127));
+            CHECK (std::abs (newer.getValue() - 1.6) < 1e-9, "midi learn: the newest control for a name is the one that moves");
+            ml.add (master, "master", "MASTER gain");
+        }
+        {   // through the foot switch: a learned CC isn't a pedal press; others still are
+            juce::AudioDeviceManager dm;
+            FootSwitch fs (dm, &props);
+            int presses = 0;
+            fs.onAction = [&] (FootSwitch::Action) { ++presses; };
+            fs.onControl = [&] (const juce::MidiMessage& m) { return ml.handle (m); };
+            fs.setBinding (FootSwitch::Action::stop, { FootSwitch::Binding::cc, 11 });
+            fs.handle (cc (2, 11, 0)); fs.handle (cc (2, 11, 127));
+            const bool learnedWins = presses == 0 && std::abs (master.getValue() - 1.6) < 1e-9;
+            fs.handle (cc (1, 64, 0)); fs.handle (cc (1, 64, 127));   // the sustain pedal: record
+            CHECK (learnedWins && presses == 1, "midi learn: the foot switch hands it learned CCs; its own pedals still work");
+        }
+        ml.forget ("master");
+        CHECK (ml.bindingFor ("master").cc == -1 && ! ml.handle (cc (2, 11, 3)), "midi learn: forgotten");
+        ml.onMessage = nullptr;
+        ml.setSettings (nullptr);
+        dir.deleteRecursively();
     }
 
     // ---- foot switch (MIDI pedals)
