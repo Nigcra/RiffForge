@@ -32,6 +32,7 @@
 #include "LookPanels.h"
 #include "TakeStretch.h"
 #include "ShareCloudForge.h"
+#include "SendFeedback.h"
 #include <BinaryData.h>
 
 static juce::String currentAppVersion();
@@ -147,7 +148,7 @@ static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/Riff
 static constexpr const char* kDiscord = "https://discord.gg/MGCbetZPn8";
 
 // The ? key (HELP / SUPPORT) opens a menu: the user guide, or the Discord. Each item shows its icon in the menu's text colour.
-static void showHelpMenu (juce::Component& key)
+static void showHelpMenu (juce::Component& key, std::function<void()> sendFeedback)
 {
     const auto c = key.getLookAndFeel().findColour (juce::PopupMenu::textColourId);
     auto icon = [c] (const char* name)
@@ -168,8 +169,12 @@ static void showHelpMenu (juce::Component& key)
     juce::PopupMenu::Item guide (Theme::label ("User guide")), discord (Theme::label ("RiffForge Discord"));
     guide.setImage (icon ("guide")).setAction ([] { juce::URL (kUserGuide).launchInDefaultBrowser(); });
     discord.setImage (icon ("discord")).setAction ([] { juce::URL (kDiscord).launchInDefaultBrowser(); });
+    juce::PopupMenu::Item feedback (Theme::label ("Send feedback..."));
+    feedback.setImage (icon ("guide")).setAction (std::move (sendFeedback));
     m.addItem (std::move (guide));
     m.addItem (std::move (discord));
+    m.addSeparator();
+    m.addItem (std::move (feedback));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&key));
 }
 
@@ -343,6 +348,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
+    st.transport = [this] (AppState::Transport t)
+    {
+        if (engine.isRecording()) return;
+        const int b = currentBlock(), n = (int) st.project.song.size();
+        switch (t)
+        {
+            case AppState::songPlayPause: if (n > 0) toggleSongPause(); else st.say ("The song is empty - add riffs to it first"); break;
+            case AppState::songBack:      songPaused = {}; if (n > 0) playSong (juce::jmax (0, b - 1)); break;
+            case AppState::songNext:      songPaused = {}; if (b + 1 < n) playSong (b + 1); break;
+            case AppState::riffPlayStop:  rPlay.onClick(); break;
+        }
+    };
     timeline.onSeek = [this] (double s, bool done) { seekSong (s, done); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
     st.switchOn = [this] (const juce::String& what)   // + DRUMMER / + BASSIST under the lanes
@@ -418,7 +435,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
-    bHelp.onClick = [this] { showHelpMenu (bHelp); };
+    bHelp.onClick = [this] { showHelpMenu (bHelp, [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showSendFeedback(); }); };
     bRef.onClick = [this] { if (bRef.popup) showReferenceMenu(); else toggleReference(); };
     bRef.setTooltip ("REFERENCE TRACK: a finished song to compare yours with. Click to load one; then click to switch between your song and it "
                      "(it plays from the same place, as loud as your mix). Right-click for more");
@@ -631,6 +648,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     tunerPanel = std::make_unique<TunerPanel> (st);
     setupPanel = std::make_unique<SetupPanel> (st);
     setupPanel->onCheckForUpdates = [this] { checkForUpdates (true); };
+    setupPanel->onSendFeedback = [this] { showSendFeedback(); };
     bassPanel = std::make_unique<BassPanel> (st);
     bassPanel->onDeleteBass = [this] (const juce::String& id) { engine.releaseBass (id); };
     tabPanels = { &lanesView, drumPanel.get(), bassPanel.get(), ampPanel.get(), pluginPanel.get(), tunerPanel.get(), setupPanel.get() };
@@ -853,6 +871,7 @@ void MainComponent::applyRefresh (int f)
         bSongPlay.setToggleState (song, juce::dontSendNotification);
         bSongPlay.setIcon (song ? RoundButton::pause : RoundButton::play);   // a play/pause toggle
         bSongStop.setToggleState (! playing, juce::dontSendNotification);
+        if (layerEditor != nullptr) layerEditor->setTransport (song, loop);   // 2.4.5 Beta 2
         rPlay.setToggleState (loop, juce::dontSendNotification);
         rStop.setToggleState (! playing, juce::dontSendNotification);
         rRec.setToggleState (rec, juce::dontSendNotification);
@@ -942,6 +961,7 @@ void MainComponent::openLayerEditor (int layer)
     layerEditor->toFront (false);
     layerEditor->refresh (R_EDITOR | R_RIFFS);
     layerEditor->showLayer (layer);
+    refresh (R_TRANSPORT);   // its play keys show what's playing
 }
 
 void MainComponent::closeLayerEditor()
@@ -3932,6 +3952,31 @@ void MainComponent::showShareCloudForge()
     o.componentToCentreAround = this;
     shareWindow = o.launchAsync();
     if (auto* w = shareWindow.getComponent()) w->setIcon (appIcon());
+}
+
+void MainComponent::showSendFeedback()
+{
+    if (feedbackWindow != nullptr) { feedbackWindow->toFront (true); return; }
+    auto* screen = new SendFeedback (st, engine);
+    screen->onClose = [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp) if (auto* w = sp->feedbackWindow.getComponent()) w->exitModalState (0);
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (screen);
+    o.dialogTitle = "Send feedback";
+    o.dialogBackgroundColour = Theme::bg;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    feedbackWindow = o.launchAsync();
+    if (auto* w = feedbackWindow.getComponent()) w->setIcon (appIcon());
+}
+
+std::unique_ptr<juce::Component> MainComponent::sendFeedbackForTesting()
+{
+    return std::make_unique<SendFeedback> (st, engine);
 }
 
 std::unique_ptr<juce::Component> MainComponent::shareCloudForgeForTesting()

@@ -36,6 +36,7 @@
 #include "MidiLearn.h"
 #include "LayerEdit.h"
 #include "CloudShare.h"
+#include "Feedback.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -5950,6 +5951,48 @@ int main (int argc, char** argv)
             CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
         }
 
+        // ---- moving a riff in the bank: to any slot, free or not; the colours go with the riffs, the song stays,
+        // one undo step, saved
+        fresh();
+        {
+            while (p.riffs.size() < 4) p.riffs.push_back (p.makeRiff ("Riff " + juce::String ((int) p.riffs.size() + 1)));
+            h.reset (st);
+            const auto ids = [&] { juce::StringArray a; for (auto& r : p.riffs) a.add (r.id); return a; };
+            const auto before = ids();
+            std::map<juce::String, juce::uint32> colour;
+            for (auto& r : p.riffs) colour[r.id] = st.riffColour (r.id).getARGB();
+            const auto song = p.song;
+            CHECK (p.riffSlots() == std::vector<int> ({ 0, 1, 2, 3 }) && p.riffAtSlot (4) == -1 && p.lastRiffSlot() == 3, "move riff: a song from before has its riffs in a row");
+            // onto a taken slot: it goes there, that riff and the ones right after it move along, its old slot is free
+            h.name ("Move riff " + p.riffs[3].name);
+            bool moved = false;
+            edit ([&] { moved = p.moveRiff (3, 1); });   // (AppState::moveRiff does the same, then tells the engine)
+            CHECK (moved && ids()[0] == before[0] && ids()[1] == before[3] && ids()[2] == before[1] && ids()[3] == before[2] && p.riffSlots() == std::vector<int> ({ 0, 1, 2, 3 }) && p.song == song,
+                   "move riff: onto a taken slot, the riffs after it move along, the song stays");
+            bool kept = true;
+            for (auto& r : p.riffs) kept = kept && st.riffColour (r.id).getARGB() == colour[r.id];
+            CHECK (kept, "move riff: every riff keeps its colour");
+            CHECK (h.undoLabel() == "Move riff " + st.project.findRiff (before[3])->name, "move riff: one undo step (" + h.undoLabel() + ")");
+            go (false);
+            CHECK (ids() == before, "move riff: undo puts it back");
+            // onto a free slot: it goes there, and the slot it left stays free
+            CHECK (p.moveRiff (0, 7) && p.riffAtSlot (0) == -1 && p.riffAtSlot (7) == 3 && ids()[3] == before[0] && p.lastRiffSlot() == 7,
+                   "move riff: onto a free slot, leaving its old one free");
+            CHECK (p.moveRiff (3, 5) && p.riffAtSlot (7) == -1 && p.riffAtSlot (5) == 3, "move riff: from one free slot to another");
+            // onto a taken slot with a free one after the run: only the run moves along
+            CHECK (p.moveRiff (3, 1) && p.riffSlots() == std::vector<int> ({ 1, 2, 3, 4 }) && ids()[0] == before[0], "move riff: only the riffs up to the next free slot move along");
+            CHECK (! p.moveRiff (0, 1) && ! p.moveRiff (-1, 0) && ! p.moveRiff (99, 0) && ! p.moveRiff (0, -1), "move riff: nowhere to go, nothing happens");
+            auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_moveriff.riffforge");
+            juce::String err; saveProjectFile (p, f, err);
+            Project q; loadProjectFile (q, f, err);
+            bool same = q.riffs.size() == p.riffs.size() && q.riffSlots() == p.riffSlots();
+            for (size_t i = 0; same && i < q.riffs.size(); ++i) same = q.riffs[i].id == p.riffs[i].id && q.riffs[i].colour == p.riffs[i].colour && q.riffs[i].colour >= 0;
+            CHECK (same, "move riff: the slots, the order and the colours are saved with the song");
+            auto copy = p.duplicateRiff (p.riffs[0], "copy");
+            CHECK (copy.colour == -1 && copy.slot == -1, "move riff: a duplicate takes the slot after its riff and that slot's colour, as before");
+            f.deleteFile();
+        }
+
         // ---- the AMP RACK's and AMP FORGE's edits are steps like any other
         fresh();
         {
@@ -6331,6 +6374,42 @@ int main (int argc, char** argv)
         CloudShare::saveAccount (settings, {});
         CHECK (! CloudShare::loadAccount (settings).connected() && ! settings.containsKey ("cloudForgeUser"), "cloudforge: disconnecting forgets the key");
         CHECK (! CloudShare::enabled() && CloudShare::siteUrl() == "https://thecloudforge.io", "cloudforge: hidden unless switched on, and points at the live site");
+    }
+
+    // 2.4.5: Send feedback: what's sent, the email check, the log's end
+    {
+        Feedback::Items items { { "audio_driver", "Audio driver", "ASIO" }, { "sample_rate", "Sample rate (Hz)", 48000.0 },
+                                { "latency_calibrated", "Latency calibrated", true } };
+        const auto j = juce::JSON::parse (Feedback::requestJson (Feedback::Kind::idea, "  More amps please  ", "", "2.4.5-beta.2", "Windows 11 (64-bit)", items, {}));
+        CHECK (j.getProperty ("kind", {}).toString() == "idea" && j.getProperty ("message", {}).toString() == "More amps please"
+                   && j.getProperty ("app_version", {}).toString() == "2.4.5-beta.2" && j.getProperty ("os", {}).toString() == "Windows 11 (64-bit)",
+               "feedback: the kind, message, version and system are sent");
+        const auto d = j.getProperty ("diagnostics", {});
+        CHECK (d.getProperty ("audio_driver", {}).toString() == "ASIO" && (double) d.getProperty ("sample_rate", 0) == 48000.0
+                   && (bool) d.getProperty ("latency_calibrated", false) && ! j.hasProperty ("email") && ! j.hasProperty ("log"),
+               "feedback: audio settings go along; no email or log unless given");
+        const auto withMail = juce::JSON::parse (Feedback::requestJson (Feedback::Kind::bug, "x", " me@example.com ", "2.4.5", "Linux", {}, "line"));
+        CHECK (withMail.getProperty ("email", {}).toString() == "me@example.com" && withMail.getProperty ("log", {}).toString() == "line"
+                   && withMail.getProperty ("kind", {}).toString() == "bug",
+               "feedback: an email address and the log go when given");
+        CHECK (Feedback::describe (items) == "Audio driver: ASIO\nSample rate (Hz): 48000\nLatency calibrated: yes", "feedback: the window lists what's sent in plain words");
+        CHECK (Feedback::validEmail ("a@b.co") && ! Feedback::validEmail ("nope") && ! Feedback::validEmail ("a b@c.com")
+                   && ! Feedback::validEmail ("a@b") && ! Feedback::validEmail ("a@@b.com"),
+               "feedback: email addresses are checked before sending");
+
+        juce::TemporaryFile tmp (".txt");
+        juce::String log;
+        for (int i = 0; i < 3000; ++i) log << "line " << i << " of the diagnostic log\n";
+        tmp.getFile().replaceWithText (log);
+        const auto tail = Feedback::logTail (tmp.getFile(), 1000);
+        CHECK (tail.length() <= 1000 && tail.startsWith ("line ") && tail.trimEnd().endsWith ("line 2999 of the diagnostic log"),
+               "feedback: the log's end is sent, starting at a whole line");
+        CHECK (Feedback::logTail (juce::File()).isEmpty(), "feedback: no log file, nothing added");
+        juce::AudioDeviceManager dm;
+        const auto none = Feedback::collect (dm, 12, false);
+        CHECK (! none.empty() && none.front().key == "audio_driver"
+                   && std::any_of (none.begin(), none.end(), [] (auto& i) { return i.key == "latency_offset_ms" && (int) i.value == 12; }),
+               "feedback: settings are collected even with no device open");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()

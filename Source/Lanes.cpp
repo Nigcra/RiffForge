@@ -454,11 +454,13 @@ struct TrackRow : RowBase
         if (e.mods.isPopupMenu())
         {
             const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
-            if (onBody && owner.hasSelection() && owner.sel.layer == index && b >= owner.sel.from - 1.0e-9 && b <= owner.sel.to + 1.0e-9) showEditMenu();
-            else showLayerMenu (onBody ? b : -1.0);
+            if (onBody && owner.editor && owner.hasSelection() && owner.sel.layer == index && b >= owner.sel.from - 1.0e-9 && b <= owner.sel.to + 1.0e-9) showEditMenu();
+            else showLayerMenu (onBody && owner.editor ? b : -1.0);
             return;
         }
-        if (onBody)
+        // 2.4.5 Beta 2 (Marcus): parts of layers are only edited in the LAYER EDITOR, so a stray click on the
+        // main screen never changes a take. There, right-click a layer: Edit in the layer editor...
+        if (onBody && owner.editor)
         {   // 2.4.5: drag across the lane to select part of the layer (snapped to 16ths of a beat; Shift: anywhere).
             // The lane takes the keyboard (out of the name box, say), so Ctrl+C, Ctrl+X, Ctrl+V and Delete reach the editing.
             grabKeyboardFocus();
@@ -497,7 +499,7 @@ struct TrackRow : RowBase
     {
         if (! onEnvelope (e))
         {   // 2.4.5: double-click the lane: select that bar
-            if (e.eventComponent != this || ! realBody().contains (e.getPosition())) return;
+            if (! owner.editor || e.eventComponent != this || ! realBody().contains (e.getPosition())) return;
             const int bpb = juce::jmax (1, st.riff().beatsPerBar);
             const double bar = std::floor (beatAt ((float) e.x, false) / bpb) * bpb;
             owner.select (index, bar, juce::jmin (totalBeats(), bar + bpb));
@@ -604,11 +606,19 @@ struct TrackRow : RowBase
             toRiff.addItem (200 + (int) k, rf.name + note, has);
         }
         m.addSectionHeader ("Layer " + juce::String (index + 1) + ": " + tracks[(size_t) index]);
-        // 2.4.5: part of a layer (LayerEdit.h)
-        const bool canPasteAudio = beat >= 0 && st.editClip.audio != nullptr && st.editClip.audio->getNumSamples() > 0;
-        if (canPasteAudio) m.addItem (11, "Paste " + st.editClipLabel + " at " + LanesComponent::beatText (st.riff(), beat));
-        m.addItem (12, "Select all of it (to edit)", has);
-        if (! owner.editor) m.addItem (13, "Open the layer editor...");
+        if (owner.editor)
+        {   // 2.4.5: part of a layer (LayerEdit.h), in the LAYER EDITOR only
+            const bool canPasteAudio = beat >= 0 && st.editClip.audio != nullptr && st.editClip.audio->getNumSamples() > 0;
+            if (canPasteAudio) m.addItem (11, "Paste " + st.editClipLabel + " at " + LanesComponent::beatText (st.riff(), beat));
+            m.addItem (12, "Select all of it (to edit)", has);
+        }
+        else
+        {
+            juce::PopupMenu::Item open ("Edit in the layer editor...");
+            open.itemID = 13;
+            open.setColour (Theme::accent);
+            m.addItem (std::move (open));
+        }
         m.addSeparator();
         m.addItem (1, "Copy layer", has);
         m.addItem (2, canPaste ? "Paste layer here  (" + st.layerClipboardLabel + ")" : juce::String ("Paste layer here"), canPaste);
@@ -625,7 +635,7 @@ struct TrackRow : RowBase
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (8, "Icon...", true);
-        m.addItem (9, "Volume envelope", has, envOpen());
+        if (owner.editor) m.addItem (9, "Volume envelope", has, envOpen());
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has, beat] (int r)
         {

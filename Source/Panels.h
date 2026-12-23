@@ -261,7 +261,7 @@ private:
     juce::ToggleButton autoUpdate { "Check for updates when RiffForge starts" };
     juce::TextButton checkNow { "CHECK NOW" };
     juce::Label communityHead, communityText;
-    juce::TextButton discord { "DISCORD" };
+    juce::TextButton discord { "DISCORD" }, feedbackBtn { "FEEDBACK..." };
     // foot switch (MIDI pedals)
     juce::Label footHead, footStatus;
     juce::TextButton footSetup { "FOOT SWITCH" };
@@ -274,4 +274,5 @@ private:
     void chooseFolder (const char* key);
 public:
     std::function<void()> onCheckForUpdates;
+    std::function<void()> onSendFeedback;
 };

@@ -12,7 +12,8 @@
 // down its left side (the same pads, two wide), the selected riff's layers fill the middle, taller and zoomable,
 // with the editing buttons above them: cut, copy, paste, silence, volume, fades, crossfade, snap, undo and zoom.
 // RIFF FX, MASTER FX and each layer's FX and VOL (volume envelope) are there too. Below: the song, to jump between
-// riffs. Edits go into the song as they're made, with undo, like everything else.
+// riffs, with play keys for the song (back a block, play/pause, on a block) and, above the layers, one that plays
+// and stops the riff being edited (Beta 2). Edits go into the song as they're made, with undo, like everything else.
 class LayerEditor : public juce::Component, private juce::ScrollBar::Listener
 {
 public:
@@ -24,6 +25,7 @@ public:
 
     void refresh (int flags);                   // after st.changed / refresh (R_EDITOR, R_RIFFS, R_SONG)
     void setPlayhead (double progress, bool recording) { lanes.setPlayhead (progress, recording); }
+    void setTransport (bool songPlaying, bool riffPlaying);   // the play keys' play/pause icons
     void showLayer (int layer);                 // scrolled so that layer shows
     void zoomBy (double factor, double aroundBeat = -1);
     void paint (juce::Graphics&) override;
@@ -52,6 +54,9 @@ private:
                      fadeIn { "FADE IN" }, fadeOut { "FADE OUT" }, xfade, snap, undo { "UNDO" }, fit { "FIT RIFF" },
                      zoomOut { "-" }, zoomIn { "+" }, create { "CREATE" }, prev, next;
     FxButton layerFx { "RIFF FX" }, fx4all { "MASTER FX" };
+    // 2.4.5 Beta 2: play keys. The song's (back a block, play/pause, on a block) by the song strip;
+    // the riff's (play/stop the riff being edited, looping) above the layers
+    RoundButton songBack { RoundButton::rewind }, songPlay { RoundButton::play }, songNext { RoundButton::forward }, riffPlay { RoundButton::play };
     juce::Slider zoom;
     juce::Label title, zoomLabel, fxLabel, saveNote, riffsLabel, songLabel, status, layersLabel;
     juce::Viewport view;
