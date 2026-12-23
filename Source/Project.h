@@ -217,6 +217,11 @@ struct Project
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
     // takes are saved with the song even when no layer plays them.
     std::map<juce::String, std::vector<CompPiece>> comps;
+    // 2.4.5: time-stretched takes (TakeStretch.h): by the stretched take's id, the take it was stretched from and how
+    // much longer it is (new length / original length). The originals are saved with the song, so stretching again
+    // always starts from them (no loss from stretching a stretch).
+    struct Stretched { juce::String from; double ratio = 1.0; bool operator== (const Stretched&) const = default; };
+    std::map<juce::String, Stretched> stretches;
     // The takes a song (or just the riffs in `only`) needs: what its layers play, and what their comps are made of.
     std::set<juce::String> takesUsed (const juce::StringArray* only = nullptr) const;
 
