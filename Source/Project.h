@@ -58,6 +58,26 @@ struct BassPart
     bool operator== (const BassPart&) const = default;
 };
 
+// 2.4.5: a point on a layer's volume envelope: where (in the riff's beats, from its start) and how loud
+// (0 = silent, 1 = as the take is). Between points the level glides in a straight line; before the first
+// and after the last it holds. No points: no envelope.
+struct EnvPoint
+{
+    double beat = 0;
+    float gain = 1.0f;
+    bool operator== (const EnvPoint&) const = default;
+};
+struct Envelope
+{
+    std::vector<EnvPoint> points;   // sorted by beat
+    bool active() const { return ! points.empty(); }
+    float at (double beat) const;   // the level at that beat
+    void add (double beat, float gain);   // a point (replacing one on the same beat); returns nothing, keeps them sorted
+    // A section silent, with short fades either side so it doesn't click (fade in beats)
+    void silence (double from, double to, double fade);
+    bool operator== (const Envelope&) const = default;
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 struct LayerMix
@@ -66,6 +86,7 @@ struct LayerMix
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
+    Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
     bool operator== (const LayerMix&) const = default;
 };
 

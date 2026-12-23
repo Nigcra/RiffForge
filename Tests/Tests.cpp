@@ -3187,6 +3187,55 @@ int main (int argc, char** argv)
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
         }
+        // 2.4.5: volume envelopes: straight lines between points, before the layer's FX, saved, not copied by MIX TO ALL RIFFS
+        {
+            Envelope e;
+            CHECK (! e.active() && e.at (3.0) == 1.0f, "envelope: none is full level");
+            e.add (2.0, 0.0f); e.add (0.0, 1.0f); e.add (2.0, 0.5f);
+            CHECK (e.points.size() == 2 && e.points[0].beat == 0.0 && std::abs (e.at (1.0) - 0.75f) < 1e-6f && e.at (9.0) == 0.5f,
+                   "envelope: points stay in order, one per beat, straight lines between them, the last level holds");
+            Envelope q; q.silence (4.0, 8.0, 0.25);
+            CHECK (q.at (3.0) == 1.0f && q.at (4.0) == 0.0f && q.at (6.0) == 0.0f && q.at (8.0) == 0.0f && q.at (8.5) == 1.0f && q.at (3.875) > 0.0f,
+                   "envelope: Silence makes a section silent with short fades, and the rest stays as it was");
+
+            Project g = song; g.songFx = {};
+            auto& gr = g.riffs[0];
+            gr.fx = {}; gr.mix[0].fx = {};
+            {   // a steady take: a line from full to silent over the riff's four beats is half way at beat 2
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, (int) sr * 2);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < a->getNumSamples(); ++i) a->setSample (c, i, 0.5f);
+                g.takes["steady"].sampleRate = sr; g.takes["steady"].audio = a;
+                gr.takes[0] = "steady";
+                gr.mix[0].env.add (0.0, 1.0f); gr.mix[0].env.add (4.0, 0.0f);
+                juce::AudioBuffer<float> out;
+                renderOffline (g, g.songSegments(), -1, sr, out);
+                const float mid = out.getSample (0, (int) sr), start = out.getSample (0, 100), end = out.getSample (0, (int) (sr * 2) - 10);
+                CHECK (std::abs (mid - 0.5f * start) < 0.01f * start && start > 0.1f && std::abs (end) < 0.01f * start,
+                       "envelope: the take follows the line (" + juce::String (start, 3) + ", " + juce::String (mid, 3) + ", " + juce::String (end, 4) + ")");
+                juce::AudioBuffer<float> stem;
+                renderOffline (g, g.songSegments(), 0, sr, stem);
+                CHECK (std::abs (stem.getSample (0, (int) sr) - mid) < 0.01f * start, "envelope: stems follow it too");
+            }
+            {   // before the layer's FX: a click, then silence from half a beat on; its echo still rings
+                gr.takes[0] = "click";
+                gr.mix[0].env = {}; gr.mix[0].env.silence (0.5, 4.0, 0.05);
+                gr.mix[0].fx.delay = { true, 250, "off", 0, 50, false };
+                juce::AudioBuffer<float> out;
+                renderOffline (g, g.songSegments(), -1, sr, out);
+                CHECK (out.getMagnitude (0, 11000, 300) > 0.05f, "envelope: it comes before the layer's FX, so an echo rings on after it closes");
+            }
+            // saved and read back; undone with its own name; MIX TO ALL RIFFS leaves each riff's own
+            Project q2 = g;
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_env_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q2, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs[0].mix[0].env == q2.riffs[0].mix[0].env && loaded.riffs[0].mix[0].env.points.size() == q2.riffs[0].mix[0].env.points.size(),
+                   "envelope: saved with the song " + err);
+            Riff other = q2.makeRiff ("Chorus"); other.names = { "Gtr" }; other.takes = { "" }; other.mix.assign (1, LayerMix());
+            Project::copyMixByName (q2.riffs[0], other);
+            CHECK (! other.mix[0].env.active(), "envelope: MIX TO ALL RIFFS doesn't copy it");
+        }
         // 2.4.5: RIFF GAIN: the whole riff, after its LAYER FX (riff FX), drums and bass too; saved with the song
         {
             Project g = song; g.songFx = {};
@@ -5331,6 +5380,7 @@ int main (int argc, char** argv)
             { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
             { "RIFF GAIN of Verse",        [&] { p.riffs[0].gain = 0.5f; } },
+            { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },

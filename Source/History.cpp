@@ -259,6 +259,8 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
         if (changed == 1) return what (fxStep ("FX " + b.names[(size_t) at], a.mix[(size_t) at].fx, b.mix[(size_t) at].fx), true);
         if (changed > 1) return what ("Layer FX" + in);
     }
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.5
+        if (! (a.mix[i].env == b.mix[i].env)) return what ("Volume envelope of " + b.names[i], true);
 
     // ---- the mix
     struct Moved { juce::String label; bool run; };

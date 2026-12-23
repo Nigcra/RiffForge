@@ -361,6 +361,13 @@ struct TrackRow : RowBase
         panL.setText ("L", juce::dontSendNotification); panR.setText ("R", juce::dontSendNotification);
         for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
         addChildComponent (clear);
+        // 2.4.5: VOL opens the layer's volume envelope on its lane
+        miniButton (envBtn, "VOL", "Volume envelope: click the lane to add points, drag them, double-click one to delete it, right-click for Silence, fades and Reset");
+        envBtn.setClickingTogglesState (true);
+        envBtn.setToggleState (envOpen(), juce::dontSendNotification);
+        envBtn.onClick = [this] { if (envBtn.getToggleState()) owner.envShown.insert (index); else owner.envShown.erase (index); repaint(); };
+        addChildComponent (envBtn);
+        envBtn.setVisible (takeId.isNotEmpty() && (envOpen() || mx.env.active()));
         dim = mx.mute || (st.riff().anySolo() && ! mx.solo);   // (as the engine hears it)
     }
     void resized() override
@@ -378,10 +385,57 @@ struct TrackRow : RowBase
         panR.setBounds (r.removeFromRight (10));
         pan.setBounds (r.expanded (4, 0).withY (3).withBottom (getHeight() - 3));
         clear.setBounds (getWidth() - 70, 6, 60, 22);
+        envBtn.setBounds (LanesComponent::headW + 6, 6, 40, 20);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
-    void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); }
-    void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) showLayerMenu(); }
+    void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); envBtn.setVisible (takeId.isNotEmpty()); }
+    void paint (juce::Graphics& g) override { RowBase::paint (g); if (hasClip()) paintEnvelope (g); }
+    bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && bodyArea().contains (e.getPosition()); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (onEnvelope (e))
+        {
+            if (e.mods.isPopupMenu()) { showEnvMenu (e); return; }
+            dragging = pointNear (e.position);
+            if (dragging < 0)
+            {   // a new point on the line where you clicked (or where you clicked, if the line's elsewhere)
+                const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+                env().add (b, gainAt ((float) e.y));
+                const auto& pts = env().points;
+                for (int i = 0; i < (int) pts.size(); ++i) if (std::abs (pts[(size_t) i].beat - b) < 1.0e-6) dragging = i;
+            }
+            repaint();
+            return;
+        }
+        if (e.mods.isPopupMenu()) showLayerMenu();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging < 0 || e.eventComponent != this) return;
+        auto& pts = env().points;
+        if (dragging >= (int) pts.size()) { dragging = -1; return; }
+        const double lo = dragging > 0 ? pts[(size_t) dragging - 1].beat : 0.0, hi = dragging + 1 < (int) pts.size() ? pts[(size_t) dragging + 1].beat : totalBeats();
+        pts[(size_t) dragging].beat = juce::jlimit (lo, hi, beatAt ((float) e.x, ! e.mods.isShiftDown()));
+        pts[(size_t) dragging].gain = gainAt ((float) e.y);
+        setTooltip (juce::String (juce::roundToInt (pts[(size_t) dragging].gain * 100.0f)) + "%");
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (dragging < 0 || e.eventComponent != this) return;
+        dragging = -1;
+        setTooltip ("Right-click a layer to copy, paste or copy it to another layer or riff");
+        envChanged ("Volume envelope of");
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (! onEnvelope (e)) return;
+        const int i = pointNear (e.position);
+        if (i < 0) return;
+        env().points.erase (env().points.begin() + i);
+        dragging = -1;
+        envChanged ("Volume envelope of");
+    }
 
     // Put `take` into riff/track. what: what that was, for the message and for undo.
     void placeTake (const juce::String& riffId, int track, const juce::String& take, const juce::String& what)
@@ -429,6 +483,7 @@ struct TrackRow : RowBase
         m.addItem (3, "Clear recording", has);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (8, "Icon...", true);
+        m.addItem (9, "Volume envelope (VOL)", has, envOpen());
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
         {
@@ -446,6 +501,7 @@ struct TrackRow : RowBase
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 7) owner.chooseAudioFor (index);
             else if (r == 8) owner.pickIcon (index);
+            else if (r == 9) { envBtn.setToggleState (! envOpen(), juce::dontSendNotification); envBtn.setVisible (true); envBtn.onClick(); }
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
             else if (r >= 100 && r < 100 + (int) tracks.size())
@@ -524,7 +580,96 @@ struct TrackRow : RowBase
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     LayerIconButton icon;
-    juce::TextButton arm, m, so, clear, del, comp; FxButton fx; juce::TextEditor name; ValueSlider vol, pan { ValueSlider::pan }; juce::Label panL, panR;
+    juce::TextButton arm, m, so, clear, del, comp, envBtn; FxButton fx; juce::TextEditor name; ValueSlider vol, pan { ValueSlider::pan }; juce::Label panL, panR;
+
+    // ---- 2.4.5: the volume envelope (VOL): a line over the take, points to add, drag and delete
+    int dragging = -1;   // the point being dragged
+    bool envOpen() const { return owner.envShown.count (index) > 0; }
+    Envelope& env() { return st.riff().mix[(size_t) index].env; }
+    double totalBeats() const { return juce::jmax (1, st.riff().bars * st.riff().beatsPerBar); }
+    juce::Rectangle<float> envArea() const { return bodyArea().toFloat().reduced (0.0f, 6.0f).withTrimmedRight (2.0f); }
+    float xOf (double beat) const { const auto a = envArea(); return a.getX() + (float) (beat / totalBeats()) * a.getWidth(); }
+    float yOf (float gain) const { const auto a = envArea(); return a.getBottom() - gain * a.getHeight(); }
+    double beatAt (float x, bool snap) const
+    {
+        const auto a = envArea();
+        const double b = juce::jlimit (0.0, totalBeats(), (double) (x - a.getX()) / a.getWidth() * totalBeats());
+        return snap ? std::round (b * 4.0) / 4.0 : b;   // (to a 16th of a beat; Shift: anywhere)
+    }
+    float gainAt (float y) const { const auto a = envArea(); return juce::jlimit (0.0f, 1.0f, (a.getBottom() - y) / a.getHeight()); }
+    int pointNear (juce::Point<float> p) const
+    {
+        const auto& pts = st.riff().mix[(size_t) index].env.points;
+        for (int i = 0; i < (int) pts.size(); ++i)
+            if (p.getDistanceFrom ({ xOf (pts[(size_t) i].beat), yOf (pts[(size_t) i].gain) }) < 7.0f) return i;
+        return -1;
+    }
+    void paintEnvelope (juce::Graphics& g)
+    {
+        const auto& e = st.riff().mix[(size_t) index].env;
+        if (! e.active() && ! envOpen()) return;
+        const auto a = envArea();
+        const bool open = envOpen();
+        const auto col = open ? Theme::accent : Theme::mix (Theme::accent, Theme::muted, 0.5f).withAlpha (0.8f);
+        juce::Path line;
+        if (! e.active()) { line.startNewSubPath (a.getX(), yOf (1.0f)); line.lineTo (a.getRight(), yOf (1.0f)); }
+        else
+        {
+            line.startNewSubPath (a.getX(), yOf (e.points.front().gain));
+            for (auto& pt : e.points) line.lineTo (xOf (pt.beat), yOf (pt.gain));
+            line.lineTo (a.getRight(), yOf (e.points.back().gain));
+        }
+        if (open)
+        {   // under the line: a light wash, so the quiet parts read at a glance
+            juce::Path wash (line);
+            wash.lineTo (a.getRight(), a.getBottom()); wash.lineTo (a.getX(), a.getBottom()); wash.closeSubPath();
+            g.setColour (col.withAlpha (0.10f)); g.fillPath (wash);
+        }
+        g.setColour (col); g.strokePath (line, juce::PathStrokeType (open ? 2.0f : 1.5f));
+        if (open)
+            for (int i = 0; i < (int) e.points.size(); ++i)
+            {
+                const juce::Point<float> c { xOf (e.points[(size_t) i].beat), yOf (e.points[(size_t) i].gain) };
+                g.setColour (i == dragging ? Theme::text : col); g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c));
+                g.setColour (Theme::panel); g.drawEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c), 1.0f);
+            }
+    }
+    void envChanged (const juce::String& what)
+    {
+        st.history.name (what + " " + st.riff().layerName (index));
+        st.changed (0);
+        repaint();
+    }
+    void showEnvMenu (const juce::MouseEvent& e)
+    {
+        const double beat = beatAt ((float) e.x, false);
+        const int bpb = st.riff().beatsPerBar;
+        const double beatStart = std::floor (beat), barStart = std::floor (beat / bpb) * bpb;
+        juce::PopupMenu m;
+        m.addSectionHeader ("Volume envelope: " + st.riff().layerName (index));
+        m.addItem (1, "Silence this beat");
+        m.addItem (2, "Silence this bar");
+        m.addItem (3, "Fade in over this bar");
+        m.addItem (4, "Fade out over this bar");
+        m.addSeparator();
+        m.addItem (5, "Delete this point", pointNear (e.position) >= 0);
+        m.addItem (6, "Reset envelope", env().active());
+        m.addItem (7, "Hide envelope");
+        const int nearPt = pointNear (e.position);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, beatStart, barStart, bpb, nearPt] (int r)
+        {
+            if (index >= st.riff().numLayers()) return;
+            const double total = totalBeats(), fade = 1.0 / 16.0;   // (a 64th of a bar in 4/4: short enough to keep the edge, long enough not to click)
+            auto& en = env();
+            if (r == 1) { en.silence (beatStart, juce::jmin (total, beatStart + 1), fade); envChanged ("Silence in"); }
+            else if (r == 2) { en.silence (barStart, juce::jmin (total, barStart + bpb), fade); envChanged ("Silence in"); }
+            else if (r == 3) { const float to = en.at (barStart + bpb); en.add (barStart, 0.0f); en.add (barStart + bpb, to); envChanged ("Fade in"); }
+            else if (r == 4) { const float from = en.at (barStart); en.add (barStart, from); en.add (barStart + bpb, 0.0f); envChanged ("Fade out"); }
+            else if (r == 5 && nearPt >= 0 && nearPt < (int) en.points.size()) { en.points.erase (en.points.begin() + nearPt); envChanged ("Volume envelope of"); }
+            else if (r == 6) { en.points.clear(); envChanged ("Reset the volume envelope of"); }
+            else if (r == 7) { owner.envShown.erase (index); envBtn.setToggleState (false, juce::dontSendNotification); repaint(); }
+        });
+    }
 };
 }
 
