@@ -34,6 +34,7 @@
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
 #include "MidiLearn.h"
+#include "LayerEdit.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
 #include "Loudness.h"
@@ -2190,6 +2191,57 @@ int main (int argc, char** argv)
         CHECK (heard.getMagnitude (0, 0, 96000) < 0.001f, "punch-in: without one, the armed layer is silent while recording");
         eng.audioDeviceStopped();
         eng.shutdown();
+    }
+
+    // ---- 2.4.5: editing part of a layer: cut/copy/paste, silence, volume, fades; crossfades; dry guitar along
+    {
+        const double sr = 48000;
+        auto make = [&] (int n, float level, bool withDry)
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) a->setSample (ch, i, level);
+            t.audio = a;
+            if (withDry) { auto d = std::make_shared<juce::AudioBuffer<float>> (1, n); for (int i = 0; i < n; ++i) d->setSample (0, i, level * 0.5f); t.dry = d; }
+            return t;
+        };
+        const auto base = make (48000, 0.5f, true);
+        const int edge = LayerEdit::edgeSamples (sr);
+        {
+            const auto c = LayerEdit::copy (base, 1000, 3000);
+            CHECK (c.audio->getNumSamples() == 2000 && c.dry != nullptr && c.dry->getNumSamples() == 2000 && c.sampleRate == sr, "layer edit: copy takes the part, dry guitar too");
+            const auto s = LayerEdit::silence (base, 10000, 20000);
+            CHECK (s.audio->getSample (0, 15000) == 0.0f && s.dry->getSample (0, 15000) == 0.0f && s.audio->getSample (1, 9999) == 0.5f && s.audio->getSample (0, 20000) == 0.5f
+                   && s.audio->getSample (0, 10000 + edge / 2) > 0.1f && s.audio->getSample (0, 10000 + edge / 2) < 0.4f,
+                   "layer edit: silence is silent inside, untouched outside, and ramps at its edges (no clicks)");
+            CHECK (base.audio->getSample (0, 15000) == 0.5f, "layer edit: the original take is left as it was (for undo)");
+            const auto g = LayerEdit::gain (base, 10000, 20000, 6.0f);
+            CHECK (std::abs (g.audio->getSample (0, 15000) - 0.5f * juce::Decibels::decibelsToGain (6.0f)) < 1e-5 && g.audio->getSample (0, 5000) == 0.5f,
+                   "layer edit: +6 dB on the part only");
+            const auto fi = LayerEdit::fade (base, 0, 10000, true), fo = LayerEdit::fade (base, 0, 10000, false);
+            CHECK (fi.audio->getSample (0, 0) == 0.0f && std::abs (fi.audio->getSample (0, 9999) - 0.5f) < 1e-4 && fo.audio->getSample (0, 9999) < 1e-4
+                   && std::abs (fo.audio->getSample (0, 0) - 0.5f) < 1e-6 && fi.audio->getSample (0, 20000) == 0.5f, "layer edit: fade in and fade out");
+        }
+        {
+            const auto clip = make (4800, -0.25f, true);
+            Take out; juce::String err;
+            const int xf = 480;
+            CHECK (LayerEdit::paste (base, clip, 24000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000
+                   && out.audio->getSample (0, 24000 + 2400) == -0.25f && out.audio->getSample (0, 23999) == 0.5f && out.audio->getSample (0, 24000 + 4800) == 0.5f
+                   && out.dry != nullptr && out.dry->getSample (0, 26400) == -0.125f, "layer edit: paste lays the part over the take, dry guitar too");
+            // equal power: in the middle of the crossfade both are at cos/sin(45 degrees)
+            const float mid = out.audio->getSample (0, 24000 + xf / 2), want = (0.5f - 0.25f) * std::sqrt (0.5f);
+            CHECK (std::abs (mid - want) < 0.01f && std::abs (out.audio->getSample (0, 24000 + 4800 - xf / 2) - want) < 0.01f, "layer edit: equal-power crossfades at both ends of a paste");
+            CHECK (LayerEdit::paste (base, clip, 46000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000 && out.audio->getSample (0, 47999) == -0.25f,
+                   "layer edit: a paste past the end of the riff is cut off there");
+            const auto shortTake = make (10000, 0.5f, false);
+            CHECK (LayerEdit::paste (shortTake, clip, 20000, xf, 48000, out, err) && out.audio->getNumSamples() == 24800 && out.audio->getSample (0, 15000) == 0.0f
+                   && out.audio->getSample (0, 20000) == -0.25f && out.dry == nullptr, "layer edit: pasting past a short take's end makes it longer (no dry: the take had none)");
+            CHECK (LayerEdit::paste (Take(), clip, 4800, xf, 48000, out, err) && out.audio->getNumSamples() == 9600 && out.audio->getSample (0, 4800) == -0.25f,
+                   "layer edit: pasting into an empty layer");
+            auto other = clip; other.sampleRate = 44100;
+            CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
+        }
     }
 
     // ---- 2.4.5: MIDI learn: a controller's CC moves a knob or fader; learned, saved, one control per CC; the foot switch passes CCs on

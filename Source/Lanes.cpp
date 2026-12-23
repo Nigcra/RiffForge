@@ -7,6 +7,7 @@
 #include "Folders.h"
 #include "Lanes.h"
 #include "MidiLearn.h"
+#include "LayerEdit.h"
 #include "LayerIcons.h"
 #include "CompEditor.h"
 #include "Drums.h"
@@ -310,7 +311,7 @@ struct TrackRow : RowBase
         name.setIndents (4, 0);
         name.setPopupMenuEnabled (false);          // right-click on the name opens the layer menu instead
         name.addMouseListener (this, false);
-        setTooltip ("Right-click a layer to copy, paste or copy it to another layer or riff");
+        setTooltip (rowTip());
         name.onFocusLost = name.onReturnKey = [this] { auto& r = st.riff(); if (index < r.numLayers()) r.names[(size_t) index] = name.getText(); st.changed (0, false); };
         miniButton (m, "M", "Mute"); miniButton (so, "S", "Solo");
         m.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
@@ -395,7 +396,7 @@ struct TrackRow : RowBase
         comp.setBounds (getWidth() - 140, 6, 62, 22);
     }
     void mouseEnter (const juce::MouseEvent&) override { clear.setVisible (takeId.isNotEmpty()); envBtn.setVisible (takeId.isNotEmpty()); }
-    void paint (juce::Graphics& g) override { RowBase::paint (g); if (hasClip()) paintEnvelope (g); }
+    void paint (juce::Graphics& g) override { RowBase::paint (g); paintSelection (g); if (hasClip()) paintEnvelope (g); }
     bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && bodyArea().contains (e.getPosition()); }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -413,10 +414,30 @@ struct TrackRow : RowBase
             repaint();
             return;
         }
-        if (e.mods.isPopupMenu()) showLayerMenu();
+        const bool onBody = e.eventComponent == this && bodyArea().contains (e.getPosition());
+        if (e.mods.isPopupMenu())
+        {
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            if (onBody && owner.hasSelection() && owner.sel.layer == index && b >= owner.sel.from - 1.0e-9 && b <= owner.sel.to + 1.0e-9) showEditMenu();
+            else showLayerMenu (onBody ? b : -1.0);
+            return;
+        }
+        if (onBody)
+        {   // 2.4.5: drag across the lane to select part of the layer (snapped to 16ths of a beat; Shift: anywhere)
+            selecting = true;
+            selAnchor = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            owner.select (index, selAnchor, selAnchor);
+        }
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (selecting && e.eventComponent == this)
+        {
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            owner.select (index, selAnchor, b);
+            setTooltip (LanesComponent::beatText (st.riff(), owner.sel.from) + " to " + LanesComponent::beatText (st.riff(), owner.sel.to));
+            return;
+        }
         if (dragging < 0 || e.eventComponent != this) return;
         auto& pts = env().points;
         if (dragging >= (int) pts.size()) { dragging = -1; return; }
@@ -428,14 +449,22 @@ struct TrackRow : RowBase
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (selecting) { selecting = false; setTooltip (rowTip()); return; }
         if (dragging < 0 || e.eventComponent != this) return;
         dragging = -1;
-        setTooltip ("Right-click a layer to copy, paste or copy it to another layer or riff");
+        setTooltip (rowTip());
         envChanged ("Volume envelope of");
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (! onEnvelope (e)) return;
+        if (! onEnvelope (e))
+        {   // 2.4.5: double-click the lane: select that bar
+            if (e.eventComponent != this || ! bodyArea().contains (e.getPosition())) return;
+            const int bpb = juce::jmax (1, st.riff().beatsPerBar);
+            const double bar = std::floor (beatAt ((float) e.x, false) / bpb) * bpb;
+            owner.select (index, bar, juce::jmin (totalBeats(), bar + bpb));
+            return;
+        }
         const int i = pointNear (e.position);
         if (i < 0) return;
         env().points.erase (env().points.begin() + i);
@@ -454,7 +483,69 @@ struct TrackRow : RowBase
         st.sayWithUndo (what);
     }
 
-    void showLayerMenu()
+    static juce::String rowTip() { return "Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu"; }
+
+    // 2.4.5: the selected part of this layer (or where a paste goes)
+    void paintSelection (juce::Graphics& g)
+    {
+        const auto& s = owner.sel;
+        if (s.riffId != st.selRiff || s.layer != index) return;
+        const auto a = envArea();
+        const float x1 = xOf (s.from), x2 = xOf (s.to);
+        if (s.range())
+        {
+            const auto r = juce::Rectangle<float> (x1, (float) bodyArea().getY(), juce::jmax (1.0f, x2 - x1), (float) bodyArea().getHeight());
+            g.setColour (Theme::text.withAlpha (0.16f)); g.fillRect (r);
+            g.setColour (Theme::text.withAlpha (0.75f));
+            g.fillRect (r.withWidth (1.5f)); g.fillRect (r.withX (r.getRight() - 1.5f).withWidth (1.5f));
+        }
+        else
+        {
+            g.setColour (Theme::text.withAlpha (0.8f));
+            g.fillRect (juce::Rectangle<float> (x1 - 0.75f, a.getY() - 4.0f, 1.5f, a.getHeight() + 8.0f));
+        }
+    }
+
+    void showEditMenu()
+    {
+        using E = LanesComponent::Edit;
+        const auto& s = owner.sel;
+        const bool has = hasClip();
+        const bool canPaste = st.editClip.audio != nullptr && st.editClip.audio->getNumSamples() > 0;
+        juce::PopupMenu m, vol, xf;
+        m.addSectionHeader (st.riff().layerName (index) + ": " + LanesComponent::beatText (st.riff(), s.from) + " to " + LanesComponent::beatText (st.riff(), s.to));
+        m.addItem (1, "Cut  (Ctrl+X)", has);
+        m.addItem (2, "Copy  (Ctrl+C)", has);
+        m.addItem (3, canPaste ? "Paste here  (Ctrl+V: " + st.editClipLabel + ")" : juce::String ("Paste here  (Ctrl+V)"), canPaste);
+        m.addItem (4, "Silence  (Delete)", has);
+        m.addSeparator();
+        const float steps[] { 6, 3, 1, -1, -3, -6, -12 };
+        for (int i = 0; i < 7; ++i) vol.addItem (10 + i, (steps[i] > 0 ? "Louder: +" : "Softer: ") + juce::String (steps[i], 0) + " dB");
+        m.addSubMenu ("Volume of this part", vol, has);
+        m.addItem (20, "Fade in", has);
+        m.addItem (21, "Fade out", has);
+        const int ms = st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
+        for (int c : LayerEdit::crossfadeChoices()) xf.addItem (30 + c, juce::String (c) + " ms", true, c == ms);
+        m.addSubMenu ("Crossfade when pasting", xf);
+        m.addSeparator();
+        m.addItem (40, "Select none  (Esc)");
+        m.addItem (41, "Layer menu...");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, steps] (int r)
+        {
+            if (r == 1) owner.edit (E::cut);
+            else if (r == 2) owner.edit (E::copy);
+            else if (r == 3) owner.edit (E::paste);
+            else if (r == 4) owner.edit (E::silence);
+            else if (r >= 10 && r < 17) owner.edit (E::gain, steps[r - 10]);
+            else if (r == 20) owner.edit (E::fadeIn);
+            else if (r == 21) owner.edit (E::fadeOut);
+            else if (r >= 30 && r < 1000) st.props.getUserSettings()->setValue ("editCrossfadeMs", r - 30);
+            else if (r == 40) owner.edit (E::selectNone);
+            else if (r == 41) showLayerMenu();
+        });
+    }
+
+    void showLayerMenu (double beat = -1.0)
     {
         const bool has = takeId.isNotEmpty() && st.project.takes.count (takeId) > 0;
         const bool canPaste = st.layerClipboard.isNotEmpty() && st.project.takes.count (st.layerClipboard) > 0;
@@ -475,6 +566,11 @@ struct TrackRow : RowBase
             toRiff.addItem (200 + (int) k, rf.name + note, has);
         }
         m.addSectionHeader ("Layer " + juce::String (index + 1) + ": " + tracks[(size_t) index]);
+        // 2.4.5: part of a layer (LayerEdit.h)
+        const bool canPasteAudio = beat >= 0 && st.editClip.audio != nullptr && st.editClip.audio->getNumSamples() > 0;
+        if (canPasteAudio) m.addItem (11, "Paste " + st.editClipLabel + " at " + LanesComponent::beatText (st.riff(), beat));
+        m.addItem (12, "Select all of it (to edit)", has);
+        m.addSeparator();
         m.addItem (1, "Copy layer", has);
         m.addItem (2, canPaste ? "Paste layer here  (" + st.layerClipboardLabel + ")" : juce::String ("Paste layer here"), canPaste);
         m.addSeparator();
@@ -492,8 +588,10 @@ struct TrackRow : RowBase
         m.addItem (8, "Icon...", true);
         m.addItem (9, "Volume envelope (VOL)", has, envOpen());
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has] (int r)
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has, beat] (int r)
         {
+            if (r == 11) { owner.select (index, beat, beat); owner.edit (LanesComponent::Edit::paste); return; }
+            if (r == 12) { owner.select (index, 0.0, totalBeats()); return; }
             const auto riffId = st.selRiff;
             const auto tracks = st.riff().names;
             if (index >= (int) tracks.size()) return;
@@ -592,6 +690,7 @@ struct TrackRow : RowBase
 
     // ---- 2.4.5: the volume envelope (VOL): a line over the take, points to add, drag and delete
     int dragging = -1;   // the point being dragged
+    bool selecting = false; double selAnchor = 0;   // 2.4.5: dragging out a selection
     bool envOpen() const { return owner.envShown.count (index) > 0; }
     Envelope& env() { return st.riff().mix[(size_t) index].env; }
     double totalBeats() const { return juce::jmax (1, st.riff().bars * st.riff().beatsPerBar); }
@@ -695,6 +794,89 @@ void LanesComponent::pickIcon (int layer)
         if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
     };
     juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH() - 16)), nullptr);
+}
+
+// ---- 2.4.5: editing part of a layer (LayerEdit.h)
+bool LanesComponent::hasSelection() const
+{
+    return sel.riffId == st.selRiff && sel.layer >= 0 && sel.layer < st.riff().numLayers() && sel.range();
+}
+
+void LanesComponent::select (int layer, double from, double to)
+{
+    sel = { st.selRiff, layer, juce::jmin (from, to), juce::jmax (from, to) };
+    for (auto* r : rows) r->repaint();
+}
+
+juce::String LanesComponent::beatText (const Riff& r, double beat)
+{
+    const int bpb = juce::jmax (1, r.beatsPerBar);
+    const int bar = (int) std::floor (beat / bpb + 1.0e-9);
+    const double inBar = beat - bar * bpb;
+    const bool whole = std::abs (inBar - std::round (inBar)) < 1.0e-6;
+    return "bar " + juce::String (bar + 1) + ", beat " + (whole ? juce::String ((int) std::round (inBar) + 1) : juce::String (inBar + 1.0, 2));
+}
+
+bool LanesComponent::edit (Edit what, float db)
+{
+    if (what == Edit::selectNone) { select (-1, 0, 0); return true; }
+    auto& r = st.riff();
+    if (sel.riffId != st.selRiff || sel.layer < 0 || sel.layer >= r.numLayers()) return false;
+    if (what != Edit::paste && ! sel.range()) return false;
+    const int layer = sel.layer;
+    const auto takeId = r.takes[(size_t) layer];
+    const auto it = st.project.takes.find (takeId);
+    const bool has = takeId.isNotEmpty() && it != st.project.takes.end() && it->second.audio != nullptr;
+    const Take none;
+    const Take& take = has ? it->second : none;
+    const double sr = has ? take.sampleRate : (st.editClip.audio != nullptr ? st.editClip.sampleRate : 48000.0);
+    const double perBeat = st.project.riffSeconds (r) * sr / juce::jmax (1, r.bars * r.beatsPerBar);
+    const auto from = (juce::int64) std::llround (sel.from * perBeat), to = (juce::int64) std::llround (sel.to * perBeat);
+    const auto riffLen = (juce::int64) std::llround (st.project.riffSeconds (r) * sr);
+    const auto name = r.layerName (layer);
+    const auto where = beatText (r, sel.from) + (sel.range() ? " to " + beatText (r, sel.to) : juce::String());
+    if (what == Edit::copy || what == Edit::cut)
+    {
+        if (! has) { st.say (name + " has nothing recorded to " + (what == Edit::cut ? "cut" : "copy")); return true; }
+        st.editClip = LayerEdit::copy (take, from, to);
+        st.editClipLabel = name + ", " + where;
+        if (what == Edit::copy) { st.toast ("Copied " + st.editClipLabel + " - click where it goes and press Ctrl+V (or right-click: Paste)", {}, {}); return true; }
+    }
+    if (what == Edit::paste && (st.editClip.audio == nullptr || st.editClip.audio->getNumSamples() == 0))
+    {
+        st.say ("Nothing to paste: select part of a layer and copy or cut it first");
+        return true;
+    }
+    if (! has && what != Edit::paste) { st.say (name + " has nothing recorded yet"); return true; }
+    Take out;
+    juce::String did;
+    switch (what)
+    {
+        case Edit::cut:     out = LayerEdit::silence (take, from, to); did = "Cut " + where + " of " + name; break;
+        case Edit::silence: out = LayerEdit::silence (take, from, to); did = "Silenced " + where + " of " + name; break;
+        case Edit::gain:    out = LayerEdit::gain (take, from, to, db); did = (db > 0 ? "+" : "") + juce::String (db, 0) + " dB on " + where + " of " + name; break;
+        case Edit::fadeIn:  out = LayerEdit::fade (take, from, to, true); did = "Faded in " + name + ", " + where; break;
+        case Edit::fadeOut: out = LayerEdit::fade (take, from, to, false); did = "Faded out " + name + ", " + where; break;
+        case Edit::paste:
+        {
+            const int ms = (int) st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
+            juce::String err;
+            if (! LayerEdit::paste (take, st.editClip, from, (int) std::lround (sr * ms / 1000.0), riffLen, out, err)) { st.say ("Couldn't paste: " + err); return true; }
+            did = "Pasted " + st.editClipLabel + " into " + name + " at " + beatText (r, sel.from);
+            // (the pasted part is the selection now, so it can be moved on or changed straight away)
+            const double clipBeats = (double) st.editClip.audio->getNumSamples() / perBeat;
+            sel.to = juce::jmin ((double) (r.bars * r.beatsPerBar), sel.from + clipBeats);
+            break;
+        }
+        case Edit::copy: case Edit::selectNone: break;
+    }
+    const auto id = newId();
+    st.project.takes[id] = out;
+    r.takes[(size_t) layer] = id;
+    st.history.name (did);
+    st.changed (R_EDITOR | R_RIFFS);
+    st.sayWithUndo (did);
+    return true;
 }
 
 void LanesComponent::setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff)
@@ -925,6 +1107,7 @@ void LanesComponent::rebuild()
         it = st.project.takes.count (it->first) ? std::next (it) : peakCache.erase (it);
     rows.clear();
     const auto& r = st.riff();
+    if (sel.riffId != st.selRiff || sel.layer >= r.numLayers()) sel = {};   // (another riff, or the layer's gone)
     if (r.drums.enabled) addAndMakeVisible (rows.add (new DrumRow (st)));
     if (r.bass.enabled) addAndMakeVisible (rows.add (new BassRow (st)));
     virtualRows = rows.size();

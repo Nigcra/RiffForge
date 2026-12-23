@@ -34,6 +34,16 @@ public:
     // and mutes them, with undo (bounceLayers in Engine.h)
     void bounce (int layer);
     std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
+    // 2.4.5: the part of a layer selected for editing (drag across a lane), in beats of the riff. from == to: just a
+    // place to paste at. It's the selected riff's; it goes when another riff is chosen.
+    struct EditSel { juce::String riffId; int layer = -1; double from = 0, to = 0; bool range() const { return to > from; } };
+    EditSel sel;
+    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone };
+    // Does it to the selection (paste: at its start), with undo. False if there's no selection it can use.
+    bool edit (Edit, float db = 0.0f);
+    bool hasSelection() const;   // a range on a layer of the selected riff
+    void select (int layer, double from, double to);   // (repaints)
+    static juce::String beatText (const Riff&, double beat);   // "bar 2, beat 3"
 
 private:
     struct Overlay : juce::Component
