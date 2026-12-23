@@ -197,6 +197,9 @@ private:
     // the song's play/pause: where it paused (segment, samples into it) and the song it was then
     struct SongPause { int seg = -1; juce::int64 samples = 0; std::vector<juce::String> segs; } songPaused;
     double pausedAt = 0;   // song seconds, for the playhead
+    // The playhead to a point in the song (2.4.5): playing, the song plays on from there once the mouse
+    // is let go; stopped, the song's PLAY starts there
+    void seekSong (double seconds, bool done);
     void toggleSongPause();
     void writeAiParts (bool drums, bool bass, std::function<void()> then = {});   // AI Drummer / Virtual Bassist for every riff
     void showLayer (int layer);   // scroll LAYERS to show it
