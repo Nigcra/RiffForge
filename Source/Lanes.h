@@ -5,22 +5,34 @@
 #pragma once
 #include "AppState.h"
 #include "FxEditor.h"
+#include <set>
 
 // Track lanes for the selected riff: the Virtual Drummer's and Bassist's lanes (only while they're on in
 // this riff), then the recorded layers, with a playhead overlay.
 class LanesComponent : public juce::Component
 {
 public:
-    static constexpr int headW = 452;   // (2.4.4: room for the FX button)
+    static constexpr int mainHeadW = 452;   // (2.4.4: room for the FX button)
     static int rowH() { return Theme::soft() ? 60 : 50; }   // (Bloom in the Window's waveforms are a little taller)
-    explicit LanesComponent (AppState&);
+    // 2.4.5: editor = the LAYER EDITOR's lanes: layers only, a narrow head (name, M, S, FX, VOL), taller lanes, zoom
+    explicit LanesComponent (AppState&, bool editor = false);
+    const bool editor;
+    const int headW;      // the lane heads' width
+    int laneH() const { return editor ? 96 : rowH(); }
+    // 2.4.5: zoom (the editor): the beats shown, from viewFrom; viewBeats 0 = the whole riff
+    double viewFrom = 0, viewBeats = 0;
+    double totalBeats() const;
+    juce::Rectangle<int> virtualBody (juce::Rectangle<int> shown) const;   // the whole riff's width, placed so the view shows
+    void repaintLanes();
+    int snapDiv = 4;      // where a selection snaps: 4 = 16ths of a beat, 2 = 8ths, 1 = beats, 0 = anywhere
+    std::function<void()> onSelection;   // the selection changed
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it
     void resized() override;
     void paint (juce::Graphics&) override;   // (a riff with no layers yet says how to start)
     int getNumLayers() const { return juce::jmax (0, rows.size() - virtualRows); }   // rows = drums, bass (when on), then one per layer
     int firstLayerRow() const { return virtualRows; }   // how many lanes come before the first layer's (0 to 2)
-    int preferredHeight() const { return rowH() * (st.riff().numLayers() + virtualRows) + 46; }
+    int preferredHeight() const { return editor ? juce::jmax (laneH(), laneH() * st.riff().numLayers()) : rowH() * (st.riff().numLayers() + virtualRows) + 46; }
     double playProgress() const { return overlay.progress; }   // 0..1 through the riff, < 0 while it isn't playing
     const std::vector<std::pair<float, float>>& peaksFor (const juce::String& takeId);
     void openComp (int layer);   // COMP TAKES next to that layer's lane
@@ -29,10 +41,26 @@ public:
     // layer of the selected riff (-1: its first empty layer, or a new one), with undo.
     void chooseAudioFor (int layer);
     void importAudio (const juce::File&, int layer);
+    // 2.4.5: BOUNCE: mixes the chosen layers of the selected riff (starting with `layer` ticked) into a new layer,
+    // and mutes them, with undo (bounceLayers in Engine.h)
+    void bounce (int layer);
+    std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
+    // 2.4.5: the part of a layer selected for editing (drag across a lane), in beats of the riff. from == to: just a
+    // place to paste at. It's the selected riff's; it goes when another riff is chosen.
+    struct EditSel { juce::String riffId; int layer = -1; double from = 0, to = 0; bool range() const { return to > from; } };
+    EditSel sel;
+    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone };
+    // Does it to the selection (paste: at its start), with undo. False if there's no selection it can use.
+    bool edit (Edit, float db = 0.0f);
+    bool hasSelection() const;   // a range on a layer of the selected riff
+    void select (int layer, double from, double to);   // (repaints)
+    static juce::String beatText (const Riff&, double beat);   // "bar 2, beat 3"
 
 private:
     struct Overlay : juce::Component
     {
+        explicit Overlay (LanesComponent& o) : owner (o) {}
+        LanesComponent& owner;
         double progress = -1; bool rec = false;
         void paint (juce::Graphics&) override;
     };
@@ -42,8 +70,9 @@ private:
     FxButton riffFxBtn;   // 2.4.4: LAYER FX (this riff's layers)
     juce::TextButton addDrumsBtn { "+ DRUMMER" }, addBassBtn { "+ BASSIST" };   // shown while that one is off in this riff
     int virtualRows = 0;   // the drum and bass lanes shown (they come first)
-    Overlay overlay;
+    Overlay overlay { *this };
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::Component> bounceList;   // the BOUNCE window's list, while it's open
     void setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff);
 };

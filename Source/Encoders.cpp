@@ -55,7 +55,7 @@ static inline int16_t toS16 (float v)
 }
 
 // ---------------------------------------------------------------- JUCE-native formats
-static bool writeJuce (const juce::AudioBuffer<float>& b, double sr, const juce::File& f, Format fmt, juce::String& err)
+static bool writeJuce (const juce::AudioBuffer<float>& b, double sr, const juce::File& f, Format fmt, juce::String& err, int oggKbps = 0)
 {
     std::unique_ptr<juce::AudioFormat> format;
     if (fmt == Format::flac) format = std::make_unique<juce::FlacAudioFormat>();
@@ -67,7 +67,15 @@ static bool writeJuce (const juce::AudioBuffer<float>& b, double sr, const juce:
     auto opts = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2)
                                                 .withBitsPerSample (fmt == Format::wav16 || fmt == Format::ogg ? 16 : fmt == Format::wav32 ? 32 : 24);
     if (fmt == Format::wav32) opts = opts.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
-    if (fmt == Format::ogg) opts = opts.withQualityOptionIndex (juce::jmax (0, format->getQualityOptions().size() - 3));
+    if (fmt == Format::ogg)
+    {
+        const auto q = format->getQualityOptions();
+        int index = juce::jmax (0, q.size() - 3);
+        if (oggKbps > 0)   // the option nearest that bit rate ("160 kbps")
+            for (int i = 0; i < q.size(); ++i)
+                if (std::abs (q[i].getIntValue() - oggKbps) < std::abs (q[index].getIntValue() - oggKbps)) index = i;
+        opts = opts.withQualityOptionIndex (index);
+    }
     auto w = format->createWriterFor (os, opts);
     if (! w) { err = "Couldn't create the " + format->getFormatName() + " writer"; return false; }
     return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
@@ -163,6 +171,11 @@ bool write (const juce::AudioBuffer<float>& b, double sr, const juce::File& f, F
         case Format::wav24: case Format::wav16: case Format::wav32: case Format::flac: case Format::ogg:
         default: return writeJuce (b, sr, f, fmt, err);
     }
+}
+
+bool writeOgg (const juce::AudioBuffer<float>& b, double sr, const juce::File& f, int kbps, juce::String& err)
+{
+    return writeJuce (b, sr, f, Format::ogg, err, kbps);
 }
 }
 

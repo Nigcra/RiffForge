@@ -2295,30 +2295,91 @@ TunerPanel::TunerPanel (AppState& s) : st (s)
 {
     addAndMakeVisible (muteOut);
     muteOut.onClick = [this] { st.engine.setMasterMute (muteOut.getToggleState() && isShowing()); };
+    // 2.4.5: tunings, A4 and the strobe
+    auto* us = st.props.getUserSettings();
+    int id = 1;
+    for (auto& t : Tuner::tunings()) tuning.addItem (t.name, id++);
+    tuning.setSelectedItemIndex (juce::jlimit (0, (int) Tuner::tunings().size() - 1, us->getIntValue ("tunerTuning", 1)), juce::dontSendNotification);
+    tuning.setTooltip ("The strings to tune to: each note shows which string it's for. Chromatic: any note");
+    tuning.onChange = [this] { st.props.getUserSettings()->setValue ("tunerTuning", tuning.getSelectedItemIndex()); has = false; repaint(); };
+    a4.setSliderStyle (juce::Slider::IncDecButtons);
+    a4.setRange (430, 450, 1);
+    a4.setValue (us->getIntValue ("tunerA4", 440), juce::dontSendNotification);
+    a4.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 56, 24);
+    a4.setTextValueSuffix (" Hz");
+    a4.setTooltip ("The pitch A is tuned to: 440 Hz is standard. Match a piano or a recording that's a little sharp or flat");
+    a4.onValueChange = [this] { st.props.getUserSettings()->setValue ("tunerA4", (int) a4.getValue()); };
+    a4Label.setText ("A4 =", juce::dontSendNotification);
+    a4Label.setJustificationType (juce::Justification::centredRight);
+    a4Label.setColour (juce::Label::textColourId, Theme::text);
+    strobeBtn.setClickingTogglesState (true);
+    strobeBtn.setToggleState (us->getBoolValue ("tunerStrobe", false), juce::dontSendNotification);
+    strobeBtn.setTooltip ("STROBE: bands that drift left when flat and right when sharp, and stand still in tune. Finer than the needle");
+    strobeBtn.onClick = [this] { st.props.getUserSettings()->setValue ("tunerStrobe", strobeBtn.getToggleState()); repaint(); };
+    for (auto* c : std::initializer_list<juce::Component*> { &tuning, &a4, &a4Label, &strobeBtn }) addAndMakeVisible (c);
 }
 TunerPanel::~TunerPanel() { st.engine.setMasterMute (false); }
 
+const Tuner::Tuning& TunerPanel::currentTuning() const
+{
+    const auto& all = Tuner::tunings();
+    return all[(size_t) juce::jlimit (0, (int) all.size() - 1, tuning.getSelectedItemIndex())];
+}
+
 void TunerPanel::visibilityChanged()
 {
-    if (isShowing()) startTimerHz (20); else stopTimer();
+    if (isShowing()) startTimerHz (30); else stopTimer();
     st.engine.setMasterMute (muteOut.getToggleState() && isShowing());
 }
 
 void TunerPanel::timerCallback()
 {
     if (! isShowing()) { stopTimer(); st.engine.setMasterMute (false); return; }
+    // the strobe moves between readings too
+    const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    const double dt = lastTick > 0 ? juce::jlimit (0.0, 0.2, now - lastTick) : 0.0;
+    lastTick = now;
+    if (strobeBtn.getToggleState() && has) { strobePhase += cents / 50.0 * 1.5 * dt; repaint(); }
     const int n = st.engine.readTuner (tmp.data(), (int) tmp.size());
     if (n <= 0) return;
     const int keep = (int) hist.size();
     if (n >= keep) std::copy (tmp.begin() + (n - keep), tmp.begin() + n, hist.begin());
     else { std::move (hist.begin() + n, hist.end(), hist.begin()); std::copy (tmp.begin(), tmp.begin() + n, hist.end() - n); }
     if (! st.engine.isInputEnabled()) { has = false; detail = "turn on the input to tune"; repaint(); return; }
-    const float f = Tuner::detect (hist.data(), (int) hist.size(), st.engine.getSampleRate());
+    const auto& t = currentTuning();
+    const double ref = a4.getValue();
+    const double lowest = Tuner::lowestHz (t, ref);
+    double sr = st.engine.getSampleRate();
+    // about four periods of the lowest note; low tunings (bass, 7-string) are read at half the rate, which is plenty for them
+    const bool halve = lowest < 55.0;
+    std::vector<float> work;
+    const float* buf = nullptr; int len = 0;
+    if (halve)
+    {
+        const int want = juce::jmin (keep, juce::jmax (4096, (int) (sr / lowest * 5)));
+        work.resize ((size_t) want / 2);
+        const float* src = hist.data() + (keep - want);
+        for (size_t k = 0; k < work.size(); ++k) work[k] = 0.5f * (src[2 * k] + src[2 * k + 1]);
+        buf = work.data(); len = (int) work.size(); sr /= 2;
+    }
+    else { len = 4096; buf = hist.data() + (keep - len); }
+    const float f = Tuner::detect (buf, len, sr, lowest);
     if (f > 0)
     {
-        auto nn = Tuner::noteFor (f);
-        note = nn.name; octave = nn.octave; cents = (float) nn.cents; has = true;
-        detail = (nn.cents > 0 ? "+" : "") + juce::String (nn.cents) + " cents   " + juce::String (f, 1) + " Hz";
+        const auto m = Tuner::matchString (t, f, ref);
+        if (m.string >= 0)
+        {   // a tuning: how far off the string it's for
+            note = Tuner::noteName (m.target); octave = m.target / 12 - 1; cents = (float) m.cents; stringIdx = m.string;
+        }
+        else
+        {
+            auto nn = Tuner::noteFor (f, ref);
+            note = nn.name; octave = nn.octave; cents = (float) nn.cents; stringIdx = -1;
+        }
+        has = true;
+        const int c = (int) std::lround (cents);
+        detail = (c > 0 ? "+" : "") + juce::String (c) + " cents   " + juce::String (f, 1) + " Hz"
+               + (stringIdx >= 0 ? "   string " + juce::String ((int) t.strings.size() - stringIdx) : juce::String());
         repaint();
     }
 }
@@ -2326,6 +2387,7 @@ void TunerPanel::timerCallback()
 void TunerPanel::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().reduced (20);
+    r.removeFromTop (36);   // (the tuning, A4 and STROBE)
     const bool inTune = has && std::abs (cents) <= 4;
     g.setColour (inTune ? Theme::ok : (has ? Theme::text : Theme::muted));
     g.setFont (Skin::font (64.0f, true));
@@ -2334,24 +2396,71 @@ void TunerPanel::paint (juce::Graphics& g)
     auto scale = r.removeFromTop (44).withSizeKeepingCentre (460, 40).toFloat();
     g.setColour (Theme::modern() ? Theme::screen : juce::Colour (0xff0b0b0c)); g.fillRoundedRectangle (scale, 8);
     g.setColour (Theme::line); g.drawRoundedRectangle (scale, 8, 1);
-    for (int c = -50; c <= 50; c += 10)
-    {
-        const float x = scale.getCentreX() + c / 50.0f * (scale.getWidth() / 2 - 8);
-        g.setColour (c == 0 ? Theme::ok.withAlpha (0.6f) : Theme::line2);
-        g.fillRect (x - (c == 0 ? 1.0f : 0.5f), scale.getY() + 4, c == 0 ? 2.0f : 1.0f, scale.getHeight() - 8);
+    if (strobeBtn.getToggleState())
+    {   // STROBE: bands that drift with the error (still when in tune); three rows, each twice as fine
+        g.saveState();
+        g.reduceClipRegion (scale.reduced (2).toNearestInt());
+        const auto col = ! has ? Theme::muted.withAlpha (0.35f) : inTune ? Theme::ok : Theme::accent;
+        const float rowH = (scale.getHeight() - 8) / 3.0f;
+        for (int row = 0; row < 3; ++row)
+        {
+            const float band = 40.0f / (float) (1 << row);
+            const float off = (float) std::fmod (strobePhase * (1 << row) * band * 2, band * 2);
+            g.setColour (col.withAlpha (row == 0 ? 0.9f : row == 1 ? 0.7f : 0.5f));
+            for (float x = scale.getX() - band * 2 + off; x < scale.getRight(); x += band * 2)
+                g.fillRect (x, scale.getY() + 4 + row * rowH, band, rowH - 1);
+        }
+        g.restoreState();
     }
-    if (has)
+    else
     {
-        const float x = scale.getCentreX() + juce::jlimit (-50.0f, 50.0f, cents) / 50.0f * (scale.getWidth() / 2 - 8);
-        g.setColour (inTune ? Theme::ok : Theme::accent);
-        g.fillRoundedRectangle (x - 2, scale.getY() + 4, 4, scale.getHeight() - 8, 2);
+        for (int c = -50; c <= 50; c += 10)
+        {
+            const float x = scale.getCentreX() + c / 50.0f * (scale.getWidth() / 2 - 8);
+            g.setColour (c == 0 ? Theme::ok.withAlpha (0.6f) : Theme::line2);
+            g.fillRect (x - (c == 0 ? 1.0f : 0.5f), scale.getY() + 4, c == 0 ? 2.0f : 1.0f, scale.getHeight() - 8);
+        }
+        if (has)
+        {
+            const float x = scale.getCentreX() + juce::jlimit (-50.0f, 50.0f, cents) / 50.0f * (scale.getWidth() / 2 - 8);
+            g.setColour (inTune ? Theme::ok : Theme::accent);
+            g.fillRoundedRectangle (x - 2, scale.getY() + 4, 4, scale.getHeight() - 8, 2);
+        }
     }
     g.setColour (Theme::muted);
     g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain));
     g.drawText (detail, r.removeFromTop (28), juce::Justification::centred);
+    // the tuning's strings, lowest on the left; the one playing is lit
+    const auto& t = currentTuning();
+    if (! t.strings.empty())
+    {
+        const int ns = (int) t.strings.size();
+        auto row = r.removeFromTop (40).withSizeKeepingCentre (ns * 54, 34);
+        for (int i = 0; i < ns; ++i)
+        {
+            auto cell = row.removeFromLeft (54).reduced (4, 0).toFloat();
+            const bool on = has && i == stringIdx;
+            g.setColour (on ? (inTune ? Theme::ok : Theme::accent) : Theme::line);
+            g.drawRoundedRectangle (cell, 6, on ? 2.0f : 1.0f);
+            g.setColour (on ? Theme::text : Theme::muted);
+            g.setFont (Skin::font (15.0f, on));
+            g.drawText (Tuner::noteName (t.strings[(size_t) i]), cell, juce::Justification::centred);
+        }
+    }
 }
 
-void TunerPanel::resized() { muteOut.setBounds (getLocalBounds().removeFromBottom (40).withSizeKeepingCentre (230, 24)); }
+void TunerPanel::resized()
+{
+    auto r = getLocalBounds();
+    muteOut.setBounds (r.removeFromBottom (40).withSizeKeepingCentre (230, 24));
+    auto top = r.reduced (20, 0).withTrimmedTop (16).removeFromTop (26).withSizeKeepingCentre (620, 26);
+    tuning.setBounds (top.removeFromLeft (300));
+    top.removeFromLeft (16);
+    a4Label.setBounds (top.removeFromLeft (46));
+    a4.setBounds (top.removeFromLeft (140));
+    top.removeFromLeft (16);
+    strobeBtn.setBounds (top.removeFromLeft (100));
+}
 
 // ================================================================ SetupPanel
 
@@ -2490,8 +2599,27 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     offset.setRange (-50, 200, 1);
     offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
     offset.setTextValueSuffix (" ms");
-    offset.onValueChange = [this] { st.project.latencyOffsetMs = (int) offset.getValue(); st.changed (0, false); };
-    offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.project.latencyOffsetMs)); };
+    offset.onValueChange = [this]
+    {   // a calibrated device keeps its own (in the settings, for every song); otherwise it's the song's
+        auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+        if (dev != nullptr && st.engine.hasDeviceOffset())
+        {
+            st.engine.deviceOffsetMs.store ((int) offset.getValue());
+            st.props.getUserSettings()->setValue (AudioEngine::calibrationKey (*dev), (int) offset.getValue());
+            return;
+        }
+        st.project.latencyOffsetMs = (int) offset.getValue(); st.changed (0, false);
+    };
+    calibrate.setTooltip ("Measure the real delay: RiffForge plays clicks and listens for them on the guitar input, then sets the extra offset for this audio device");
+    calibrate.onClick = [this] { startCalibration(); };
+    forgetCal.setTooltip ("Forget this device's calibration: the song's own extra offset is used again");
+    forgetCal.onClick = [this]
+    {
+        if (auto* dev = st.engine.deviceManager.getCurrentAudioDevice()) st.props.getUserSettings()->removeValue (AudioEngine::calibrationKey (*dev));
+        loadDeviceOffset();
+        rebuild();
+    };
+    offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.engine.effectiveOffsetMs (st.project.latencyOffsetMs))); };
     offsetLabel.setText ("Extra offset", juce::dontSendNotification);
     latInfo.setColour (juce::Label::textColourId, Theme::text);
     latInfo.setJustificationType (juce::Justification::topLeft);
@@ -2571,7 +2699,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     projDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::projectsKey, {}); Diagnostics::log ("Projects folder: back to the default"); updateFolders(); };
     expDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::exportsKey, {}); Diagnostics::log ("Exports folder: back to the default"); updateFolders(); };
     updateFolders();
-    for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
+    for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &calibrate, &forgetCal, &help,
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow,
                                                              &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault,
@@ -2675,12 +2803,69 @@ void SetupPanel::logDeviceSoon (const juce::String& why)
     {
         if (safe == nullptr || ! Diagnostics::isOn()) return;
         Diagnostics::log (why + "\n" + Diagnostics::audioReport (safe->st.engine.deviceManager)
-                          + safe->st.engine.latencyReport (safe->st.project.latencyOffsetMs)
+                          + safe->st.engine.latencyReport (safe->st.engine.effectiveOffsetMs (safe->st.project.latencyOffsetMs))
                           + "SETTINGS page:\n" + Diagnostics::settingsPageReport (*safe->selector)
                           + "  RiffForge input channel: " + safe->channel.getText()
                           + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)"
                           + "\nLook: " + Theme::describe() + lookOfWindow (*safe));
     });
+}
+
+void SetupPanel::loadDeviceOffset()
+{
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    auto* s = st.props.getUserSettings();
+    const auto key = dev != nullptr ? AudioEngine::calibrationKey (*dev) : juce::String();
+    st.engine.deviceOffsetMs.store (dev != nullptr && s->containsKey (key) ? s->getIntValue (key) : std::numeric_limits<int>::min());
+}
+
+void SetupPanel::startCalibration()
+{
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || ! dev->isOpen()) { st.say ("Open an audio device first"); return; }
+    auto* aw = new juce::AlertWindow ("Calibrate latency",
+        "RiffForge will play " + juce::String (AudioEngine::calClicks) + " short clicks and listen for them on the guitar input, to measure the real delay "
+        "of " + dev->getName() + ".\n\n"
+        "Connect a cable from an output of your interface to the guitar input (best), or hold the tip of your guitar cable against "
+        "a headphone earpiece with the headphones turned up a little.\n\nIt takes about 4 seconds; nothing else plays meanwhile.",
+        juce::MessageBoxIconType::NoIcon);
+    aw->addButton ("START", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this)] (int r)
+    {
+        if (safe == nullptr || r != 1) return;
+        if (! safe->st.engine.startCalibration()) { safe->st.say ("Couldn't start: no audio device is open"); return; }
+        safe->calWaiting = true;
+        safe->calibrate.setEnabled (false);
+        safe->calibrate.setButtonText ("LISTENING...");
+        if (! safe->isTimerRunning()) safe->startTimerHz (25);
+        safe->st.refresh (R_TRANSPORT);   // (playback stopped)
+    }), true);
+}
+
+void SetupPanel::finishCalibration()
+{
+    calWaiting = false;
+    calibrate.setEnabled (true);
+    calibrate.setButtonText ("CALIBRATE...");
+    const auto c = st.engine.finishCalibration();
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    const double sr = st.engine.getSampleRate();
+    Diagnostics::log ("Latency calibration: " + juce::String (c.ok ? "ok" : "failed") + ", measured " + juce::String (c.measured) + " samples, driver says "
+                      + juce::String (c.reported) + ", " + juce::String (c.heard) + " of " + juce::String (c.sent) + " clicks agree" + (c.ok ? juce::String() : ": " + c.why));
+    if (! c.ok || dev == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Latency calibration", c.why.isNotEmpty() ? c.why : juce::String ("The audio device closed."));
+        return;
+    }
+    const int ms = juce::jlimit ((int) offset.getMinimum(), (int) offset.getMaximum(), c.offsetMs);
+    st.props.getUserSettings()->setValue (AudioEngine::calibrationKey (*dev), ms);
+    loadDeviceOffset();
+    rebuild();
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Latency calibration",
+        "The clicks took " + juce::String (c.measured * 1000.0 / sr, 1) + " ms to come back; the driver says " + juce::String (c.reported * 1000.0 / sr, 1) + " ms.\n\n"
+        "Extra offset for " + dev->getName() + ": " + (ms >= 0 ? "+" : "") + juce::String (ms) + " ms (" + juce::String (c.heard) + " of " + juce::String (c.sent)
+        + " clicks agreed). RiffForge remembers it for this device, in every song.");
 }
 
 void SetupPanel::rebuild()
@@ -2702,7 +2887,11 @@ void SetupPanel::rebuild()
                          : juce::String ("No audio device open"))
                      + "\nSong audio in memory: " + juce::String (juce::roundToInt ((double) st.project.audioBytes() / (1024.0 * 1024.0))) + " MB",
                      juce::dontSendNotification);
-    offset.setValue (st.project.latencyOffsetMs, juce::dontSendNotification);
+    loadDeviceOffset();
+    offset.setValue (st.engine.effectiveOffsetMs (st.project.latencyOffsetMs), juce::dontSendNotification);
+    forgetCal.setVisible (st.engine.hasDeviceOffset());
+    offsetLabel.setText (st.engine.hasDeviceOffset() ? "Calibrated" : "Extra offset", juce::dontSendNotification);
+    offsetLabel.setTooltip (st.engine.hasDeviceOffset() && dev != nullptr ? "Measured for " + dev->getName() + ": used for every song on this device" : juce::String ("Added to the driver's latency, for this song"));
     gain->setValue (st.engine.getInputGain());
     monitor.setToggleState (st.engine.getMonitor(), juce::dontSendNotification);
     autoUpdate.setToggleState (st.props.getUserSettings()->getBoolValue ("autoCheckUpdates", true), juce::dontSendNotification);
@@ -2779,6 +2968,11 @@ void SetupPanel::resized()
         auto orow = a.removeFromTop (28);
         offsetLabel.setBounds (orow.removeFromLeft (86));
         offset.setBounds (orow);
+        a.removeFromTop (4);
+        auto crow = a.removeFromTop (26);
+        calibrate.setBounds (crow.removeFromLeft (120));
+        crow.removeFromLeft (6);
+        if (forgetCal.isVisible()) forgetCal.setBounds (crow.removeFromLeft (76));
         a.removeFromTop (4);
         help.setBounds (a);
     }

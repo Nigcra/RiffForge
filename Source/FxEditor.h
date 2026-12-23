@@ -33,7 +33,9 @@ private:
     juce::String riffId;
     int layer;
     juce::OwnedArray<Card> cards;
-    juce::TextButton copyAll, allOff;
+    juce::TextButton copyAll, allOff, presets { "PRESETS" };   // (2.4.5: FxPresets)
+    void showPresets();
+    void applyPreset (const FxPresets::Preset&);
     juce::ToggleButton drumsBass { "Drums and bass too" };
     juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // FX4ALL
     juce::String subtitle;

@@ -58,6 +58,26 @@ struct BassPart
     bool operator== (const BassPart&) const = default;
 };
 
+// 2.4.5: a point on a layer's volume envelope: where (in the riff's beats, from its start) and how loud
+// (0 = silent, 1 = as the take is). Between points the level glides in a straight line; before the first
+// and after the last it holds. No points: no envelope.
+struct EnvPoint
+{
+    double beat = 0;
+    float gain = 1.0f;
+    bool operator== (const EnvPoint&) const = default;
+};
+struct Envelope
+{
+    std::vector<EnvPoint> points;   // sorted by beat
+    bool active() const { return ! points.empty(); }
+    float at (double beat) const;   // the level at that beat
+    void add (double beat, float gain);   // a point (replacing one on the same beat); returns nothing, keeps them sorted
+    // A section silent, with short fades either side so it doesn't click (fade in beats)
+    void silence (double from, double to, double fade);
+    bool operator== (const Envelope&) const = default;
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 struct LayerMix
@@ -66,6 +86,7 @@ struct LayerMix
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
+    Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
     bool operator== (const LayerMix&) const = default;
 };
 
@@ -74,7 +95,18 @@ struct Riff
     juce::String id, name;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
-    int beatsPerBar = 4;   // and time signature
+    int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit
+    // 2.4.5: real x/8 and x/16 time signatures. The tempo still counts quarter notes (like RiffWorks and every
+    // DAW); a beat is the bottom number's note, so 7/8 at 120 is seven eighths at 240 eighths a minute. The
+    // drums, bass and metronome play beats of that note (as 7/8 imports did before, as 7/4 at double tempo).
+    int beatUnit = 4;      // 4, 8 or 16
+    double beatBpm() const { return bpm * beatUnit / 4.0; }   // beats of the bottom number a minute
+    juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
+    static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
+    // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
+    // LAYER FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
+    float gain = 1.0f;
+    static constexpr float minGainDb = -24.0f, maxGainDb = 6.0f;
     juce::String notes;
     DrumPart drums;
     // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always
@@ -109,6 +141,15 @@ struct SongBlock
 {
     juce::String riffId; int repeats = 1;
     bool operator== (const SongBlock&) const = default;
+};
+
+// 2.4.5: SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version, a long intro...).
+// The one playing is always Project::song; the others wait here, each with its own name and blocks.
+struct SongVersion
+{
+    juce::String name;
+    std::vector<SongBlock> song;
+    bool operator== (const SongVersion&) const = default;
 };
 
 struct Take
@@ -166,8 +207,15 @@ struct Project
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
     bool loopMuteTakes = true;   // LOOP mutes the extra take layers; LOOP (NO MUTE) leaves them playing
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
+    juce::String referenceFile;         // 2.4.5: REFERENCE TRACK: a mix to compare the song with (the file's full path; not undone)
     std::vector<Riff> riffs;
     std::vector<SongBlock> song;
+    juce::String versionName = "Main";     // 2.4.5: the name of the arrangement in `song`
+    std::vector<SongVersion> versions;     // and the song's other arrangements (SongVersion)
+    // Switches to versions[i] (the one playing now takes its place in the list). False if there's no such version.
+    bool switchVersion (int i);
+    // A riff that's deleted leaves every arrangement
+    void removeFromSongs (const juce::String& riffId);
     std::vector<PluginSlotState> plugins; // the PLUGINS chain is the same for the whole song
     // When drumKit is Kits::pluginKit, the Virtual Drummer plays this instrument plugin over MIDI,
     // with these note numbers (General MIDI drums by default).
@@ -185,12 +233,17 @@ struct Project
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
     // takes are saved with the song even when no layer plays them.
     std::map<juce::String, std::vector<CompPiece>> comps;
+    // 2.4.5: time-stretched takes (TakeStretch.h): by the stretched take's id, the take it was stretched from and how
+    // much longer it is (new length / original length). The originals are saved with the song, so stretching again
+    // always starts from them (no loss from stretching a stretch).
+    struct Stretched { juce::String from; double ratio = 1.0; bool operator== (const Stretched&) const = default; };
+    std::map<juce::String, Stretched> stretches;
     // The takes a song (or just the riffs in `only`) needs: what its layers play, and what their comps are made of.
     std::set<juce::String> takesUsed (const juce::StringArray* only = nullptr) const;
 
     Riff* findRiff (const juce::String& id);
     const Riff* findRiff (const juce::String& id) const;
-    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
+    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.beatBpm(); }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
     // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it

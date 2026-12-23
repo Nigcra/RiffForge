@@ -224,6 +224,9 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
         for (auto* c : cards) c->refresh();
     };
     addAndMakeVisible (allOff);
+    presets.setTooltip ("FX presets: load one, or save these FX to use on any layer, riff or song");
+    presets.onClick = [this] { showPresets(); };
+    addAndMakeVisible (presets);
     if (kind == Kind::layer)
     {
         // 2.4.4: COPY TO ALL LAYERS stays inside this riff (FX4ALL is for the whole song)
@@ -324,9 +327,68 @@ void FxStripEditor::resized()
     auto foot = r.removeFromTop (28);
     allOff.setBounds (foot.removeFromRight (90));
     foot.removeFromRight (8);
+    presets.setBounds (foot.removeFromRight (100));
+    foot.removeFromRight (8);
     if (copyAll.isVisible()) { copyAll.setBounds (foot.removeFromRight (160)); foot.removeFromRight (8); }
     if (drumsBass.isVisible()) drumsBass.setBounds (foot.removeFromLeft (200));
     if (songDrums.isVisible()) { songDrums.setBounds (foot.removeFromLeft (150)); foot.removeFromLeft (8); songBass.setBounds (foot.removeFromLeft (150)); }
+}
+
+void FxStripEditor::applyPreset (const FxPresets::Preset& p)
+{
+    auto* x = strip();
+    if (x == nullptr) return;
+    *x = p.fx;
+    st.history.name ("FX preset " + p.name + " on " + title().upToFirstOccurrenceOf (":", false, false)
+                     + (kind == Kind::song ? juce::String() : " " + title().fromFirstOccurrenceOf (": ", false, false)));
+    for (auto* c : cards) c->refresh();
+    edited (true);
+}
+
+void FxStripEditor::showPresets()
+{
+    auto* settings = st.props.getUserSettings();
+    const auto& factory = FxPresets::builtIn();
+    const auto own = FxPresets::mine (*settings);
+    juce::PopupMenu m, del;
+    m.addSectionHeader ("RiffForge presets");
+    for (int i = 0; i < (int) factory.size(); ++i) m.addItem (100 + i, factory[(size_t) i].name);
+    m.addSectionHeader ("My presets");
+    if (own.empty()) m.addItem (-1, "(none yet: save one below)", false);
+    for (int i = 0; i < (int) own.size(); ++i) { m.addItem (1000 + i, own[(size_t) i].name); del.addItem (2000 + i, own[(size_t) i].name); }
+    m.addSeparator();
+    const bool any = strip() != nullptr && strip()->active();
+    m.addItem (1, "Save these FX as a preset...", any);
+    m.addSubMenu ("Delete a preset", del, ! own.empty());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presets), [safe = juce::Component::SafePointer<FxStripEditor> (this), own] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        auto& st = safe->st;
+        auto* settings = st.props.getUserSettings();
+        const auto& factory = FxPresets::builtIn();
+        if (r >= 100 && r < 100 + (int) factory.size()) safe->applyPreset (factory[(size_t) (r - 100)]);
+        else if (r >= 1000 && r < 1000 + (int) own.size()) safe->applyPreset (own[(size_t) (r - 1000)]);
+        else if (r >= 2000 && r < 2000 + (int) own.size())
+        {
+            FxPresets::remove (*settings, own[(size_t) (r - 2000)].name);
+            st.say ("Deleted the FX preset " + own[(size_t) (r - 2000)].name);
+        }
+        else if (r == 1 && safe->strip() != nullptr)
+        {
+            auto* aw = new juce::AlertWindow ("Save FX preset", "A name for these FX (" + safe->strip()->summary() + "):", juce::MessageBoxIconType::NoIcon);
+            aw->addTextEditor ("name", "", "Name");
+            aw->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe, aw] (int ok)
+            {
+                if (safe == nullptr || ok != 1 || safe->strip() == nullptr) return;
+                const auto name = aw->getTextEditorContents ("name").trim();
+                if (name.isEmpty()) return;
+                FxPresets::save (*safe->st.props.getUserSettings(), name, *safe->strip());
+                safe->st.say ("Saved the FX preset " + name);
+            }), true);
+        }
+    });
 }
 
 void FxStripEditor::open (AppState& st, Kind kind, const juce::String& riffId, int layer, juce::Component& anchor)

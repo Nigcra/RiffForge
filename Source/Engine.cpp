@@ -51,11 +51,15 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     {
         const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
-        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.drums = r.drums;
+        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.drums = r.drums;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
-        rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass;
+        rs.fx = r.fx; rs.fxDrumsBass = r.fxDrumsBass; rs.gain = r.gain;
         rs.layerFx.resize ((size_t) nt);
+        rs.env.resize ((size_t) nt);
+        for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
+            for (auto& pt : r.mix[(size_t) i].env.points)
+                rs.env[(size_t) i].push_back ({ pt.beat * sr * 60.0 / r.beatBpm(), pt.gain });
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             if (r.mix[(size_t) i].fx.active()) { rs.layerFx[(size_t) i] = r.mix[(size_t) i].fx; s->fxLayers = juce::jmax (s->fxLayers, i + 1); }
         // this riff's mix: solo only counts within the riff
@@ -165,6 +169,12 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     {
         blockL = L; blockR = R;
         renderBlock (s, t, L, R, n, muteTrack, clicks);
+        if (blockRiff >= 0 && blockRiff < (int) s.riffs.size() && s.riffs[(size_t) blockRiff].gain != 1.0f)
+        {   // (no buses for a block this big: RIFF GAIN on all of it)
+            juce::FloatVectorOperations::multiply (L, s.riffs[(size_t) blockRiff].gain, n);
+            juce::FloatVectorOperations::multiply (R, s.riffs[(size_t) blockRiff].gain, n);
+        }
+        lastRiffGain = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? s.riffs[(size_t) blockRiff].gain : 1.0f;
         idle (n);
         return;
     }
@@ -174,7 +184,7 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     room.process (busL.data(), busR.data(), n, s.roomLevel);
     auto addInto = [n] (std::vector<float>& to, const std::vector<float>& from) { juce::FloatVectorOperations::add (to.data(), from.data(), n); };
     const RiffSnap* fr = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? &s.riffs[(size_t) blockRiff] : nullptr;
-    const double bpm = fr != nullptr ? fr->bpm : 120.0;
+    const double bpm = fr != nullptr ? fr->tempo : 120.0;   // (FX sync to quarter notes)
     // The drums and the bass join the layers' bus when an FX stage wants them; whatever no stage took
     // is added after the last one.
     bool drumsIn = false, bassIn = false;
@@ -186,6 +196,23 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         riffFx->process (fr->fx, layL.data(), layR.data(), n, bpm);
     }
     else if (riffFx != nullptr) riffFx->idle();
+    {   // RIFF GAIN, after the riff's FX: on what went through them, and on the drums and bass still to come.
+        // It glides across the block when it changes (a new riff, or the knob), so there's no click.
+        const float g = fr != nullptr ? fr->gain : 1.0f;
+        if (lastRiffGain < 0.0f) lastRiffGain = g;   // (the very first block: nothing to glide from)
+        if (g != 1.0f || lastRiffGain != 1.0f)
+        {
+            auto ramp = [&] (std::vector<float>& v)
+            {
+                const float step = (g - lastRiffGain) / (float) n;
+                for (int i = 0; i < n; ++i) v[(size_t) i] *= lastRiffGain + step * (float) (i + 1);
+            };
+            ramp (layL); ramp (layR);
+            if (! drumsIn) { ramp (busL); ramp (busR); }
+            if (! bassIn) { ramp (basL); ramp (basR); }
+        }
+        lastRiffGain = g;
+    }
     if (s.songFx.active() && songFx != nullptr)
     {
         if (s.songFxDrums) addDrums();
@@ -281,6 +308,24 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
     }
 }
 
+// 2.4.5: a layer's volume envelope over [from, from + n) into out (straight lines between its points)
+static void envelopeInto (const std::vector<std::pair<double, float>>& env, juce::int64 from, int n, float* out)
+{
+    size_t j = 0;   // the first point after where we are
+    for (int k = 0; k < n; ++k)
+    {
+        const double at = (double) (from + k);
+        while (j < env.size() && env[j].first <= at) ++j;
+        if (j == 0) out[k] = env.front().second;
+        else if (j == env.size()) out[k] = env.back().second;
+        else
+        {
+            const auto& a = env[j - 1]; const auto& b = env[j];
+            out[k] = a.second + (float) ((at - a.first) / juce::jmax (1.0e-9, b.first - a.first)) * (b.second - a.second);
+        }
+    }
+}
+
 void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const RiffSnap& r, float* L, float* R, int n, int muteTrack, bool clicks)
 {
     fxUsed.fill (false);
@@ -289,6 +334,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         const auto& take = r.takes[(size_t) i];
         if (! take) continue;
+        const auto* env = i < (int) r.env.size() && ! r.env[(size_t) i].empty() ? &r.env[(size_t) i] : nullptr;
         if (i == muteTrack)
         {
             // punch-in: the take plays on outside the punch range
@@ -299,8 +345,10 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             {
                 const juce::int64 at = t.pos + k;
                 if (at >= punchFrom && at < punchTo) continue;
-                L[k] += take->getSample (0, (int) at) * gl;
-                R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr;
+                float e = 1.0f;
+                if (env != nullptr) envelopeInto (*env, at, 1, &e);
+                L[k] += take->getSample (0, (int) at) * gl * e;
+                R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr * e;
             }
             continue;
         }
@@ -325,13 +373,32 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 if (k > 0) juce::FloatVectorOperations::copy (tmpL.data(), take->getReadPointer (0) + t.pos, k);
                 if (k > 0) juce::FloatVectorOperations::copy (tmpR.data(), take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos, k);
                 if (k < n) { juce::FloatVectorOperations::clear (tmpL.data() + k, n - k); juce::FloatVectorOperations::clear (tmpR.data() + k, n - k); }
-                fx->process (r.layerFx[(size_t) i], tmpL.data(), tmpR.data(), n, r.bpm);
+                if (env != nullptr && k > 0)
+                {   // the envelope before the FX, so echoes and reverb ring on after it closes
+                    envelopeInto (*env, t.pos, k, envBuf.data());
+                    juce::FloatVectorOperations::multiply (tmpL.data(), envBuf.data(), k);
+                    juce::FloatVectorOperations::multiply (tmpR.data(), envBuf.data(), k);
+                }
+                fx->process (r.layerFx[(size_t) i], tmpL.data(), tmpR.data(), n, r.tempo);
                 juce::FloatVectorOperations::addWithMultiply (L, tmpL.data(), gl, n);
                 juce::FloatVectorOperations::addWithMultiply (R, tmpR.data(), gr, n);
                 fxUsed[(size_t) i] = true;
                 continue;
             }
         if (m <= 0) continue;
+        if (env != nullptr)
+        {
+            const float* a = take->getReadPointer (0) + t.pos;
+            const float* b = take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos;
+            for (int k0 = 0; k0 < m; k0 += 1024)
+            {   // (in pieces: the envelope's buffer stays small even for one big block)
+                const int c = juce::jmin (1024, m - k0);
+                float e[1024];
+                envelopeInto (*env, t.pos + k0, c, e);
+                for (int k = 0; k < c; ++k) { L[k0 + k] += a[k0 + k] * gl * e[k]; R[k0 + k] += b[k0 + k] * gr * e[k]; }
+            }
+            continue;
+        }
         juce::FloatVectorOperations::addWithMultiply (L, take->getReadPointer (0) + t.pos, gl, m);
         juce::FloatVectorOperations::addWithMultiply (R, take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos, gr, m);
     }
@@ -560,6 +627,44 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
     }
     if (only == -1)
         PeakLimiter::processOffline (out, sr);   // peaks over -1 dB only (see PeakLimiter.h)
+    return true;
+}
+
+bool bounceLayers (const Project& song, const juce::String& riffId, const std::vector<int>& layers, Take& out, juce::String& error)
+{
+    const auto* src = song.findRiff (riffId);
+    if (src == nullptr) { error = "That riff isn't in the song"; return false; }
+    // A copy with only this riff, its chosen layers under one name (so they render as one stem: volume, pan,
+    // envelope and layer FX, nothing of the riff's or the song's), the rest silent.
+    Project p;
+    p.metronome = false;   // (and the built-in kit: no drums play, so none needs loading)
+    p.takes = song.takes;
+    Riff r = *src;
+    r.fx = {}; r.gain = 1.0f;
+    r.drums.enabled = false; r.bass.enabled = false;
+    const juce::String bus = "RiffForge bounce";
+    int chosen = 0;
+    for (int i = 0; i < r.numLayers(); ++i)
+    {
+        const bool in = std::find (layers.begin(), layers.end(), i) != layers.end() && r.takes[(size_t) i].isNotEmpty();
+        if (in) { r.names[(size_t) i] = bus; ++chosen; }
+        else r.takes[(size_t) i].clear();
+    }
+    if (chosen == 0) { error = "None of those layers has a recording to bounce"; return false; }
+    p.riffs = { r };
+    p.song = { { r.id, 1 } };
+    const double sr = song.nativeRate();
+    const int only = p.layerNamesInSong().indexOf (bus);
+    // twice round, keeping the second: what was still ringing at the end comes round into the start, as it does looping
+    juce::AudioBuffer<float> buf;
+    if (only < 0 || ! renderOffline (p, { r.id, r.id }, only, sr, buf)) { error = "Couldn't render the layers"; return false; }
+    const int len = (int) std::llround (p.riffSeconds (r) * sr);
+    if (len <= 0 || buf.getNumSamples() < 2 * len) { error = "Couldn't render the layers"; return false; }
+    auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+    for (int c = 0; c < 2; ++c) audio->copyFrom (c, 0, buf, c, len, len);
+    out = {};
+    out.audio = audio;
+    out.sampleRate = sr;
     return true;
 }
 
@@ -827,11 +932,27 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
         if (startAt > 0 && m == PlayMode::song && startSegment > 0 && startSegment - 1 < (int) s->song.size())
             transport.prevRiff = s->song[(size_t) (startSegment - 1)];   // (so a resumed riff doesn't crash as if it had just started)
         renderer.reset();
+        // the reference track starts where the song does (a riff loop: from its top)
+        double startSec = 0;
+        if (m == PlayMode::song)
+            for (int k = 0; k < startSegment && k < (int) s->song.size(); ++k) startSec += s->riffs[(size_t) s->song[(size_t) k]].length / s->sr;
+        refStartSec.store (startSec + juce::jmax ((juce::int64) 0, startAt) / s->sr);
+        refRestart.store (true);
         playing.store (true);
     }
     currentMode = m;
     if (onTransportChanged) onTransportChanged();
     return true;
+}
+
+void AudioEngine::setReference (std::shared_ptr<const juce::AudioBuffer<float>> audio, double rate)
+{
+    const juce::SpinLock::ScopedLockType l (refLock);
+    refRetired = refAudio;
+    refAudio = std::move (audio);
+    refRate = rate > 0 ? rate : 48000.0;
+    refRestart.store (true);   // (from where the song is: the next play() sets it; meanwhile from the top)
+    if (refAudio == nullptr) refOn.store (false);
 }
 
 void AudioEngine::stop()
@@ -925,7 +1046,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     const juce::int64 length = s->riffs[(size_t) idx].length;
     const auto& rr = s->riffs[(size_t) idx];
     const juce::int64 preroll = std::llround (s->sr * 60.0 / rr.bpm * rr.beatsPerBar * juce::jlimit (0, 4, project->countInBars));
-    const juce::int64 lat = std::max<juce::int64> (0, roundTripLatency() + (juce::int64) std::llround (project->latencyOffsetMs * s->sr / 1000.0));
+    const juce::int64 lat = std::max<juce::int64> (0, roundTripLatency() + (juce::int64) std::llround (effectiveOffsetMs (project->latencyOffsetMs) * s->sr / 1000.0));
     if (length <= 0) { error = "This riff has no length"; return false; }
     // loop: a ring holding a few passes (the message thread empties it 30 times a second)
     const juce::int64 size = loop ? 3 * length + (juce::int64) s->sr : preroll + lat + length + maxBlock + 16;
@@ -1090,6 +1211,95 @@ void AudioEngine::audioDeviceError (const juce::String& e)
     juce::MessageManager::callAsync ([this, e] { if (onDeviceError) onDeviceError (e); });
 }
 
+std::vector<float> AudioEngine::calibrationClick (double sr)
+{
+    // a short burst at 2 kHz (about 1.3 ms): sharp enough to time, and it survives a headphone and a cable
+    const int len = juce::jmax (16, (int) std::lround (sr * 0.00133));
+    std::vector<float> c ((size_t) len);
+    for (int i = 0; i < len; ++i)
+        c[(size_t) i] = 0.5f * std::sin (juce::MathConstants<float>::twoPi * 2000.0f * (float) i / (float) sr)
+                      * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (len - 1)));
+    return c;
+}
+
+bool AudioEngine::startCalibration()
+{
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || ! dev->isOpen() || sampleRate.load() <= 0) return false;
+    stop();
+    calActive.store (false); calDone.store (false);
+    const double sr = sampleRate.load();
+    calSr = sr;
+    calReported = deviceLatency.load();
+    calClick = calibrationClick (sr);
+    calAt.clear();
+    const int gap = (int) std::lround (sr * 0.4);   // (an echo from the room dies away before the next)
+    for (int k = 0; k < calClicks; ++k) calAt.push_back ((int) std::lround (sr * 0.3) + k * gap);
+    calBuf.setSize (1, calAt.back() + gap + (int) std::lround (sr * 0.3));
+    calBuf.clear();
+    calPos = 0;
+    calActive.store (true);
+    return true;
+}
+
+AudioEngine::Calibration AudioEngine::finishCalibration()
+{
+    calDone.store (false);
+    return analyseCalibration (calBuf.getReadPointer (0), calBuf.getNumSamples(), calAt, calClick, calSr, calReported);
+}
+
+AudioEngine::Calibration AudioEngine::analyseCalibration (const float* rec, int len, const std::vector<int>& clickAt, const std::vector<float>& click,
+                                                          double sr, int reported)
+{
+    Calibration c;
+    c.reported = reported;
+    c.sent = (int) clickAt.size();
+    const int maxLag = (int) std::lround (sr * 0.25), cl = (int) click.size();
+    std::vector<int> found;
+    std::vector<double> corr ((size_t) maxLag);
+    for (int k : clickAt)
+    {
+        // how well the click matches what came in, at each delay (either way up: a headphone can flip it)
+        for (int lag = 0; lag < maxLag; ++lag)
+        {
+            double s = 0;
+            const int from = k + lag;
+            if (from + cl > len) { corr[(size_t) lag] = 0; continue; }
+            for (int i = 0; i < cl; ++i) s += (double) rec[from + i] * click[(size_t) i];
+            corr[(size_t) lag] = std::abs (s);
+        }
+        const auto best = (int) (std::max_element (corr.begin(), corr.end()) - corr.begin());
+        auto sorted = corr;
+        std::nth_element (sorted.begin(), sorted.begin() + maxLag / 2, sorted.end());
+        const double floor = sorted[(size_t) maxLag / 2];
+        // a click, not noise: well above the rest of the window, and not lost in silence
+        if (corr[(size_t) best] > 1.0e-4 && corr[(size_t) best] > 8.0 * juce::jmax (floor, 1.0e-9)) found.push_back (best);
+    }
+    if (found.size() < 3)
+    {
+        c.why = found.empty() ? "No clicks came back in. Check the cable goes from an output to the guitar input, and that the input level isn't all the way down."
+                              : "Only " + juce::String ((int) found.size()) + " of " + juce::String (c.sent) + " clicks came back clearly. Turn the output up a little, or use a cable instead of a headphone.";
+        return c;
+    }
+    auto sorted = found;
+    std::sort (sorted.begin(), sorted.end());
+    const int median = sorted[sorted.size() / 2];
+    const int tol = juce::jmax (2, (int) std::lround (sr * 0.001));   // the clicks must agree to 1 ms
+    std::vector<int> agree;
+    for (int d : found) if (std::abs (d - median) <= tol) agree.push_back (d);
+    c.heard = (int) agree.size();
+    if (c.heard * 4 < c.sent * 3)
+    {
+        c.why = "The clicks came back at different times (" + juce::String (c.heard) + " of " + juce::String (c.sent) + " agreed). Keep things still and try again, or use a cable.";
+        return c;
+    }
+    std::sort (agree.begin(), agree.end());
+    c.measured = agree[agree.size() / 2];
+    c.offsetMs = (int) std::lround ((c.measured - reported) * 1000.0 / sr);
+    c.ok = true;
+    return c;
+}
+
 int AudioEngine::roundTripLatency() const
 {
     // The guitar goes through the rack and then each plugin in turn, so their delays simply add up.
@@ -1185,6 +1395,25 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 void AudioEngine::processChunk (const float* const* in, int numIn, float* const* out, int numOut, int off, int n)
 {
     juce::ScopedNoDenormals nd;
+    if (calActive.load())
+    {   // latency calibration: only the clicks go out, and the input (as it arrives, before any gain) is kept
+        const int ch = inputChannel.load();
+        const float* a = numIn > 0 ? in[juce::jlimit (0, numIn - 1, ch < 0 ? 0 : ch)] : nullptr;
+        const int len = calBuf.getNumSamples();
+        float* rec = calBuf.getWritePointer (0);
+        for (int i = 0; i < n; ++i)
+        {
+            const juce::int64 at = calPos + i;
+            float v = 0.0f;
+            for (int k : calAt)
+                if (at >= k && at < k + (juce::int64) calClick.size()) v = calClick[(size_t) (at - k)];
+            for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) out[c][off + i] = v;
+            if (at < len) rec[at] = a != nullptr ? a[off + i] : 0.0f;
+        }
+        calPos += n;
+        if (calPos >= len) { calActive.store (false); calDone.store (true); }
+        return;
+    }
     float* f0 = fx.getWritePointer (0);
     float* f1 = fx.getWritePointer (1);
 
@@ -1235,8 +1464,8 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 renderer.previewTrack = -1; renderer.dryOut = nullptr;
                 // tempo-synced effects follow the riff that's playing
                 const int cur = transport.curRiff >= 0 ? transport.curRiff : transport.prevRiff;
-                if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].bpm != rackTempo)
-                { rackTempo = s->riffs[(size_t) cur].bpm; rackProc->setTempo (rackTempo); }
+                if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].tempo != rackTempo)
+                { rackTempo = s->riffs[(size_t) cur].tempo; rackProc->setTempo (rackTempo); }
                 // ...and so does the guitar's tone (AMP RACK tones are per riff)
                 if (cur >= 0 && cur < (int) s->riffs.size() && cur != rackRiffIdx)
                 { rackRiffIdx = cur; rackProc->setSettings (s->riffs[(size_t) cur].rack); rackFollowsPlayback.store (true); }
@@ -1314,6 +1543,34 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
             addPluginOutput (*drumInst, drumScratch, drumMidi, L, R, n, renderer.pluginGain);
         }
     }
+    if (playing.load())
+    {   // 2.4.5: the reference track (A/B)
+        std::shared_ptr<const juce::AudioBuffer<float>> ra;
+        double rr = 0;
+        { const juce::SpinLock::ScopedLockType l (refLock); ra = refAudio; rr = refRate; }
+        if (ra != nullptr)
+        {
+            if (refRestart.exchange (false)) refPos = refStartSec.load() * rr;
+            const double step = rr / juce::jmax (1.0, sampleRate.load());
+            if (refOn.load() && ! recActive.load())
+            {
+                const int len = ra->getNumSamples();
+                const float g = refGain.load();
+                const float* a = ra->getReadPointer (0);
+                const float* b = ra->getReadPointer (juce::jmin (1, ra->getNumChannels() - 1));
+                for (int i = 0; i < n; ++i)
+                {
+                    const double at = refPos + i * step;
+                    const int k = (int) at;
+                    if (k + 1 >= len) { L[i] = R[i] = 0.0f; continue; }
+                    const float f = (float) (at - k);
+                    L[i] = (a[k] + (a[k + 1] - a[k]) * f) * g;
+                    R[i] = (b[k] + (b[k + 1] - b[k]) * f) * g;
+                }
+            }
+            refPos += n * step;
+        }
+    }
     if (masterMute.load()) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); }
     else
     {
@@ -1324,8 +1581,11 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
 
     limiter.process (L, R, n);   // peaks over -1 dB only (see PeakLimiter.h)
 
-    float pl = 0, pr = 0;
-    for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); }
+    float pl = 0, pr = 0, sl = 0, sr = 0;
+    for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); sl += L[i] * L[i]; sr += R[i] * R[i]; }
+    // (added, not stored: the meter takes the sums away from the message thread at any moment)
+    auto addTo = [] (std::atomic<float>& a, float v) { float was = a.load (std::memory_order_relaxed); while (! a.compare_exchange_weak (was, was + v, std::memory_order_relaxed)) {} };
+    addTo (outSquaresL, sl); addTo (outSquaresR, sr); outSquaresN.fetch_add (n, std::memory_order_relaxed);
     if (pl > outPeakL.load()) outPeakL.store (pl);
     if (pr > outPeakR.load()) outPeakR.store (pr);
     const float opk = juce::jmax (pl, pr);

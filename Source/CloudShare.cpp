@@ -1,0 +1,176 @@
+// RiffForge - a riff-based guitar recorder
+// Copyright (C) 2026 Marcus Elliott
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "CloudShare.h"
+#include "Http.h"
+
+namespace CloudShare
+{
+juce::String siteUrl()
+{
+    const auto over = juce::SystemStats::getEnvironmentVariable ("RIFFFORGE_CLOUDFORGE_URL", {}).trim();
+    return over.startsWith ("https://") ? over.trimCharactersAtEnd ("/") : juce::String ("https://thecloudforge.io");
+}
+
+bool enabled()
+{
+    return juce::SystemStats::getEnvironmentVariable ("RIFFFORGE_CLOUDFORGE", {}).trim() == "1";
+}
+
+juce::String peaksJson (const juce::AudioBuffer<float>& b, double sr, int count)
+{
+    const int n = b.getNumSamples();
+    count = juce::jmax (1, count);
+    juce::String out;
+    out << "{\"version\":1,\"duration\":" << juce::String (sr > 0 ? n / sr : 0.0, 2) << ",\"peaks\":[";
+    for (int i = 0; i < count; ++i)
+    {
+        const int from = (int) ((juce::int64) n * i / count), to = (int) ((juce::int64) n * (i + 1) / count);
+        float peak = 0;
+        for (int ch = 0; ch < b.getNumChannels() && to > from; ++ch) peak = juce::jmax (peak, b.getMagnitude (ch, from, to - from));
+        if (i) out << ",";
+        out << juce::String (juce::jlimit (0.0f, 1.0f, peak), 3);
+    }
+    out << "]}";
+    return out;
+}
+
+// ---------------------------------------------------------------- signing in
+Account loadAccount (juce::PropertySet& s)
+{
+    return { s.getValue ("cloudForgeKey"), s.getValue ("cloudForgeUser"), s.getValue ("cloudForgeName") };
+}
+
+void saveAccount (juce::PropertySet& s, const Account& a)
+{
+    if (! a.connected()) { s.removeValue ("cloudForgeKey"); s.removeValue ("cloudForgeUser"); s.removeValue ("cloudForgeName"); return; }
+    s.setValue ("cloudForgeKey", a.key);
+    s.setValue ("cloudForgeUser", a.username);
+    s.setValue ("cloudForgeName", a.displayName);
+}
+
+static juce::String str (const juce::var& v, const char* k) { return v.getProperty (k, {}).toString(); }
+
+// The site's own words when it refused, or a plain one.
+static juce::String errorOf (const Http::Response& r, const juce::String& fallback)
+{
+    if (r.status == 0) return r.error.isNotEmpty() ? r.error : "Couldn't reach CloudForge. Are you online?";
+    const auto said = str (r.json(), "error");
+    return said.isNotEmpty() ? said : fallback + " (" + juce::String (r.status) + ")";
+}
+
+static const juce::StringArray jsonHeaders { "Content-Type: application/json", "Accept: application/json" };
+
+Link startLink (const juce::String& appName)
+{
+    Link l;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("app", appName);
+    const auto r = Http::send ("POST", siteUrl() + "/api/app/link", jsonHeaders, juce::JSON::toString (juce::var (o), true), 20, 64 * 1024);
+    const auto j = r.json();
+    if (r.status != 200 || str (j, "device_code").isEmpty()) { l.error = errorOf (r, "CloudForge couldn't start signing in"); return l; }
+    l.deviceCode = str (j, "device_code");
+    l.userCode = str (j, "user_code");
+    l.url = str (j, "verification_url_complete");
+    l.intervalSec = juce::jlimit (2, 30, (int) j.getProperty ("interval", 5));
+    l.expiresSec = juce::jlimit (60, 3600, (int) j.getProperty ("expires_in", 600));
+    if (! l.url.startsWith (siteUrl())) l.url = siteUrl() + "/connect.html?code=" + juce::URL::addEscapeChars (l.userCode, true);
+    return l;
+}
+
+Poll pollLink (const Link& l, Account& account, juce::String& error)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("device_code", l.deviceCode);
+    const auto r = Http::send ("POST", siteUrl() + "/api/app/token", jsonHeaders, juce::JSON::toString (juce::var (o), true), 20, 64 * 1024);
+    const auto j = r.json();
+    if (r.status == 200 && str (j, "access_token").startsWith ("rfk_"))
+    {
+        const auto user = j.getProperty ("user", {});
+        account = { str (j, "access_token"), str (user, "username"), str (user, "display_name") };
+        return Poll::approved;
+    }
+    const auto code = str (j, "error");
+    if (code == "authorization_pending") return Poll::pending;
+    if (code == "expired_token") return Poll::expired;
+    if (r.status == 0) return Poll::pending;   // (a blip in the connection: ask again next time)
+    error = errorOf (r, "CloudForge couldn't finish signing in");
+    return Poll::failed;
+}
+
+static juce::StringArray authHeaders (const Account& a, bool json = true)
+{
+    juce::StringArray h { "Authorization: Bearer " + a.key, "Accept: application/json" };
+    if (json) h.add ("Content-Type: application/json");
+    return h;
+}
+
+Storage storage (const Account& a)
+{
+    Storage s;
+    const auto r = Http::send ("GET", siteUrl() + "/api/me", authHeaders (a, false), {}, 20, 4 * 1024 * 1024);
+    if (r.status == 401) { s.signedOut = true; s.error = errorOf (r, "Signed out"); return s; }
+    if (r.status != 200) { s.error = errorOf (r, "Couldn't read your CloudForge account"); return s; }
+    const auto j = r.json();
+    s.used = (juce::int64) j.getProperty ("profile", {}).getProperty ("storage_used", 0);
+    s.limit = (juce::int64) j.getProperty ("limits", {}).getProperty ("max_user_bytes", 0);
+    return s;
+}
+
+// ---------------------------------------------------------------- uploading
+juce::String songJson (const Song& s, juce::int64 oggBytes, juce::int64 peaksBytes, juce::int64 projectBytes)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("title", s.title.trim().substring (0, 120));
+    if (s.description.trim().isNotEmpty()) o->setProperty ("description", s.description.trim().substring (0, 2000));
+    if (s.genre.trim().isNotEmpty()) o->setProperty ("genre", s.genre.trim().substring (0, 40));
+    if (s.key.trim().isNotEmpty()) o->setProperty ("musical_key", s.key.trim().substring (0, 12));
+    if (s.tempoBpm > 0) o->setProperty ("tempo_bpm", std::round (s.tempoBpm * 100.0) / 100.0);
+    if (s.durationSec > 0) o->setProperty ("duration_seconds", std::round (s.durationSec * 10.0) / 10.0);
+    auto* f = new juce::DynamicObject();
+    f->setProperty ("ogg", oggBytes);
+    f->setProperty ("peaks", peaksBytes);
+    if (projectBytes > 0) f->setProperty ("project", projectBytes);
+    o->setProperty ("files", juce::var (f));
+    return juce::JSON::toString (juce::var (o), true);
+}
+
+Result share (const Account& a, const Song& song, const Files& files, const std::function<void (const juce::String&, double)>& step)
+{
+    Result res;
+    auto say = [&] (const juce::String& s, double p) { if (step) step (s, p); };
+    const bool withProject = files.project.existsAsFile();
+    const auto projectBytes = withProject ? files.project.getSize() : (juce::int64) 0;
+
+    say ("Starting the upload", 0.0);
+    const auto start = Http::send ("POST", siteUrl() + "/api/songs", authHeaders (a),
+                                   songJson (song, files.ogg.getSize(), files.peaks.getSize(), projectBytes), 30, 1024 * 1024);
+    if (start.status == 401) { res.signedOut = true; res.error = errorOf (start, "Signed out"); return res; }
+    const auto j = start.json();
+    const auto id = str (j, "id");
+    if (start.status != 201 || id.isEmpty()) { res.error = errorOf (start, "CloudForge didn't accept the song"); return res; }
+
+    struct Part { const char* kind; juce::File file; const char* label; };
+    std::vector<Part> parts { { "ogg", files.ogg, "Uploading the mix" }, { "peaks", files.peaks, "Uploading the waveform" } };
+    if (withProject) parts.push_back ({ "project", files.project, "Uploading the project" });
+    const auto uploads = j.getProperty ("uploads", {});
+    for (size_t i = 0; i < parts.size(); ++i)
+    {
+        say (parts[i].label, 0.05 + 0.85 * (double) i / (double) parts.size());
+        auto path = str (uploads, parts[i].kind);
+        if (! path.startsWith ("/api/")) path = "/api/songs/" + id + "/files/" + parts[i].kind;
+        const auto r = Http::sendFile ("PUT", siteUrl() + path, authHeaders (a, false), parts[i].file, 900);
+        if (r.status != 200) { res.error = errorOf (r, juce::String ("Couldn't upload the ") + parts[i].kind + " file"); return res; }
+    }
+
+    say ("Publishing", 0.92);
+    const auto pub = Http::send ("POST", siteUrl() + "/api/songs/" + id + "/publish", authHeaders (a), "{}", 60, 1024 * 1024);
+    if (pub.status != 200) { res.error = errorOf (pub, "CloudForge couldn't publish the song"); return res; }
+    const auto url = str (pub.json(), "url");
+    res.url = siteUrl() + (url.startsWith ("/") ? url : "/song.html?id=" + id);
+    res.ok = true;
+    say ("Shared", 1.0);
+    return res;
+}
+}

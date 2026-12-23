@@ -4,6 +4,7 @@
 
 #pragma once
 #include "PeakLimiter.h"
+#include <limits>
 #include "Project.h"
 #include "Drums.h"
 #include "DrumRoom.h"
@@ -17,8 +18,10 @@ struct RiffSnap
     juce::String id;
     int length = 0;   // samples
     int bars = 4;
-    double bpm = 120;
+    double bpm = 120;      // beats of the bottom number a minute (Riff::beatBpm): the grid the drums, bass and clicks play on
+    double tempo = 120;    // quarter notes a minute (the riff's TEMPO): tempo-synced FX
     int beatsPerBar = 4;
+    int beatUnit = 4;
     DrumPart drums;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one
@@ -28,8 +31,10 @@ struct RiffSnap
     float bassGain = 0.0f;
     RackSettings rack;                 // this riff's guitar tone
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
+    std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
     FxStrip fx;                        // the riff's FX...
     bool fxDrumsBass = true;           // ...on the drums and bass too
+    float gain = 1.0f;                 // 2.4.5: RIFF GAIN, after the riff's FX
 };
 
 struct Snapshot
@@ -83,7 +88,7 @@ public:
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
-        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
+        for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR, &envBuf }) v->assign ((size_t) busSize, 0.0f);
         const juce::ScopedLock sl (fxLock);
         fxSr = sr;
         if (riffFx == nullptr) { riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>(); }
@@ -151,6 +156,8 @@ private:
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
     std::unique_ptr<FxProcessor> riffFx, songFx;
+    std::vector<float> envBuf;   // a layer's envelope for this block (sized in prepare: never grows on the audio thread)
+    float lastRiffGain = -1.0f;   // RIFF GAIN on the last block (it glides to the new one; -1: none yet)
     juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
     double fxSr = 0;
     bool useBus = false;
@@ -162,6 +169,13 @@ private:
 using RenderProgress = std::function<bool (double)>;
 bool renderOffline (const Project&, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
                     juce::AudioPluginInstance* drumPlugin = nullptr, const RenderProgress& progress = {});
+
+// 2.4.5: BOUNCE: the layers of a riff mixed into one stereo take, exactly as they play in it: each with its volume,
+// pan, volume envelope and layer FX (mute and solo don't count; the layers are the ones chosen). Not the riff's
+// LAYER FX, RIFF GAIN, FX4ALL, drums or bass: the bounced layer still goes through those, so with the layers it
+// came from muted the riff sounds the same. The riff's length, as it plays looping: tails from the end (echoes,
+// reverb) come round into the start. At the rate of the song's takes.
+bool bounceLayers (const Project&, const juce::String& riffId, const std::vector<int>& layers, Take& out, juce::String& error);
 
 class AudioEngine : public juce::AudioIODeviceCallback, private juce::Timer
 {
@@ -253,7 +267,22 @@ public:
     float takeOutputPeak() { return outPeak.exchange (0.0f); }
     float takeOutputPeakL() { return outPeakL.exchange (0.0f); }
     float takeOutputPeakR() { return outPeakR.exchange (0.0f); }
+    // The output's mean square per channel since the last call (the LEVELS meter's Peak + RMS style)
+    std::pair<float, float> takeOutputMeanSquare()
+    {
+        const float l = outSquaresL.exchange (0.0f), r = outSquaresR.exchange (0.0f);
+        const int k = outSquaresN.exchange (0);
+        return k > 0 ? std::pair<float, float> { l / (float) k, r / (float) k } : std::pair<float, float> { 0.0f, 0.0f };
+    }
     void setMasterGain (float g) { masterGain.store (g); }
+    // 2.4.5: REFERENCE TRACK: a finished mix to compare the song with. While it's on (A/B), it plays instead of the
+    // song, from the same place in the song (from the top in a riff loop), at `gain` (loudness matched), through
+    // MASTER. Not while recording. audio: stereo at `rate` (any: it's read at the device's rate); null: none.
+    void setReference (std::shared_ptr<const juce::AudioBuffer<float>> audio, double rate);
+    bool hasReference() const { const juce::SpinLock::ScopedLockType l (refLock); return refAudio != nullptr; }
+    void setReferenceOn (bool on) { refOn.store (on); }
+    bool referenceOn() const { return refOn.load(); }
+    void setReferenceGain (float g) { refGain.store (g); }
     float getMasterGain() const { return masterGain.load(); }
     void setClickLevel (float g) { clickLevel.store (g); }
     float getClickLevel() const { return clickLevel.load(); }
@@ -265,6 +294,33 @@ public:
     juce::String latencyReport (int extraOffsetMs, juce::AudioIODevice* device = nullptr);   // (default: the open device)
     double getSampleRate() const { return sampleRate.load(); }
     juce::StringArray activeInputNames();
+
+    // ---- 2.4.5: latency calibration. Clicks go out and come back in (a loopback cable, or the guitar
+    // cable held to a headphone), and the time they take is measured. While it runs nothing else plays.
+    struct Calibration
+    {
+        bool ok = false;
+        int measured = 0;        // samples, out and back in (the median of the clicks that agree)
+        int reported = 0;        // what the driver says the same trip takes
+        int heard = 0, sent = 0; // clicks found, and agreeing with each other
+        int offsetMs = 0;        // what the extra offset should be: measured - reported
+        juce::String why;        // when it failed
+    };
+    static constexpr int calClicks = 8;
+    bool startCalibration();          // false: no device open
+    bool calibrationRunning() const { return calActive.load(); }
+    bool calibrationFinished() const { return calDone.load(); }
+    Calibration finishCalibration();  // after calibrationFinished()
+    void cancelCalibration() { calActive.store (false); calDone.store (false); }
+    // The analysis on its own (tests): rec is what came in, the clicks went out at clickAt
+    static Calibration analyseCalibration (const float* rec, int len, const std::vector<int>& clickAt, const std::vector<float>& click,
+                                           double sr, int reported);
+    static std::vector<float> calibrationClick (double sr);
+    // A calibrated device's own extra offset (ms) takes the place of the song's; none: INT_MIN
+    std::atomic<int> deviceOffsetMs { std::numeric_limits<int>::min() };
+    bool hasDeviceOffset() const { return deviceOffsetMs.load() != std::numeric_limits<int>::min(); }
+    int effectiveOffsetMs (int songMs) const { return hasDeviceOffset() ? deviceOffsetMs.load() : songMs; }
+    static juce::String calibrationKey (juce::AudioIODevice& d) { return "latencyCal." + d.getTypeName() + "." + d.getName(); }
 
     // ---- plugins
     int numPlugins() const { return (int) slots.size(); }
@@ -413,7 +469,24 @@ private:
     bool clockChecked = false; double clockFromMs = 0.0; juce::int64 clockFromSamples = 0;
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
+    std::atomic<bool> calActive { false }, calDone { false };
+    juce::AudioBuffer<float> calBuf;   // what came in (one channel)
+    std::vector<float> calClick;
+    std::vector<int> calAt;            // where each click starts
+    juce::int64 calPos = 0;            // (audio thread)
+    int calReported = 0;
+    double calSr = 0;
+    std::shared_ptr<const juce::AudioBuffer<float>> refAudio;   // the reference track (under refLock)
+    std::shared_ptr<const juce::AudioBuffer<float>> refRetired; // the one before (so the audio thread never frees it)
+    double refRate = 48000;
+    mutable juce::SpinLock refLock;
+    std::atomic<bool> refOn { false }, refRestart { false };
+    std::atomic<float> refGain { 1.0f };
+    std::atomic<double> refStartSec { 0.0 };
+    double refPos = 0;   // where it is in the reference, in its samples (audio thread)
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
+    std::atomic<float> outSquaresL { 0 }, outSquaresR { 0 };   // sums of squares since takeOutputMeanSquare, over outSquaresN samples
+    std::atomic<int> outSquaresN { 0 };
     juce::AudioBuffer<float> fx, mix;
     juce::MidiBuffer midi;
     PeakLimiter limiter;

@@ -84,7 +84,97 @@ void RoundButton::paintButton (juce::Graphics& g, bool over, bool down)
 // ================================================================ SongTimeline
 static constexpr float kRulerH = 18.0f;
 
-SongTimeline::SongTimeline (AppState& s) : st (s) { setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
+SongTimeline::SongTimeline (AppState& s) : st (s)
+{
+    versionBtn.setTooltip ("SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version...). Pick one to play and edit it, or make a new one");
+    versionBtn.onClick = [this] { showVersionMenu(); };
+    setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
+
+void SongTimeline::resized()
+{
+    // (the VERSION button is in the main window's toolbar, after REF)
+}
+
+void SongTimeline::askVersionName (const juce::String& title, const juce::String& start, std::function<void (juce::String)> then)
+{
+    auto* aw = new juce::AlertWindow (title, "A name for this arrangement of the song", juce::MessageBoxIconType::NoIcon, this);
+    aw->addTextEditor ("name", start, "Name");
+    aw->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([aw, then] (int r)
+    {
+        const auto name = aw->getTextEditorContents ("name").trim().substring (0, 40);
+        if (r == 1 && name.isNotEmpty()) then (name);
+    }), true);
+}
+
+void SongTimeline::showVersionMenu()
+{
+    auto& p = st.project;
+    juce::PopupMenu m;
+    m.addSectionHeader ("SONG VERSIONS");
+    auto blocksText = [] (const std::vector<SongBlock>& s) { return "  (" + juce::String ((int) s.size()) + (s.size() == 1 ? " block)" : " blocks)"); };
+    m.addItem (1000, p.versionName + blocksText (p.song), true, true);
+    for (int i = 0; i < (int) p.versions.size(); ++i) m.addItem (1001 + i, p.versions[(size_t) i].name + blocksText (p.versions[(size_t) i].song));
+    m.addSeparator();
+    m.addItem (1, "New version, a copy of this one...");
+    m.addItem (2, "New empty version...");
+    m.addItem (3, "Rename this version...");
+    m.addItem (4, "Delete this version", ! p.versions.empty());
+    auto unique = [this] (juce::String base)
+    {
+        auto taken = [this] (const juce::String& n)
+        {
+            if (n.equalsIgnoreCase (st.project.versionName)) return true;
+            for (auto& v : st.project.versions) if (n.equalsIgnoreCase (v.name)) return true;
+            return false;
+        };
+        if (! taken (base)) return base;
+        for (int k = 2;; ++k) if (! taken (base + " " + juce::String (k))) return base + " " + juce::String (k);
+    };
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&versionBtn), [this, unique] (int r)
+    {
+        auto& p = st.project;
+        if (r >= 1001 && p.switchVersion (r - 1001))
+        {
+            selected = -1;
+            st.changed (R_SONG);
+            st.sayWithUndo ("Playing the song's " + p.versionName + " version");
+        }
+        else if (r == 1 || r == 2)
+        {
+            askVersionName (r == 1 ? "New version" : "New empty version", unique (r == 1 ? p.versionName + " copy" : "Version " + juce::String ((int) p.versions.size() + 2)),
+                            [this, unique, empty = r == 2] (juce::String name)
+            {
+                auto& q = st.project;
+                name = unique (name);
+                q.versions.insert (q.versions.begin(), SongVersion { q.versionName, q.song });   // the one playing now waits in the list
+                q.versionName = name;
+                if (empty) q.song.clear();
+                selected = -1;
+                st.changed (R_SONG);
+                st.sayWithUndo ("New version " + name + (empty ? juce::String (": drag riffs here to build it") : juce::String()));
+            });
+        }
+        else if (r == 3)
+            askVersionName ("Rename version", p.versionName, [this, unique] (juce::String name)
+            {
+                if (name == st.project.versionName) return;
+                st.project.versionName = name.equalsIgnoreCase (st.project.versionName) ? name : unique (name);
+                st.changed (R_SONG);
+            });
+        else if (r == 4 && ! p.versions.empty())
+        {
+            const auto gone = p.versionName;
+            p.song = p.versions.front().song;
+            p.versionName = p.versions.front().name;
+            p.versions.erase (p.versions.begin());
+            selected = -1;
+            st.changed (R_SONG);
+            st.sayWithUndo ("Deleted version " + gone + "; playing " + p.versionName);
+        }
+    });
+}
 
 double SongTimeline::secondsAt (float x) const
 {
@@ -156,6 +246,18 @@ void SongTimeline::setPlayhead (double s) { if (std::abs (s - playSec) > 1e-3) {
 
 void SongTimeline::paint (juce::Graphics& g)
 {
+    {
+        // (a long name is cut short on the key; the menu shows it whole)
+        auto name = st.project.versionName.toUpperCase();
+        if (name.length() > 12) name = name.substring (0, 11).trimEnd() + juce::String::fromUTF8 ("\xe2\x80\xa6");
+        const auto label = name + juce::String::fromUTF8 (" \xe2\x96\xbe");
+        if (versionBtn.getButtonText() != label)
+        {
+            versionBtn.setButtonText (label);
+            if (onVersionLabel) juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<SongTimeline> (this)]
+                                                                 { if (sp != nullptr && sp->onVersionLabel) sp->onVersionLabel(); });
+        }
+    }
     auto r = getLocalBounds().toFloat();
     g.setColour (Theme::screen); g.fillRoundedRectangle (r, 4);
     // ruler
@@ -570,8 +672,7 @@ void RiffGrid::showRiffMenu (int idx)
         {
             const auto id = rf.id, name = rf.name;
             st.project.riffs.erase (st.project.riffs.begin() + idx);
-            auto& song = st.project.song;
-            song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
+            st.project.removeFromSongs (id);   // (every version of the song)
             st.changed (R_RIFFS | R_SONG);
             st.sayWithUndo ("Deleted " + name);
             if (st.selRiff == id && st.selectRiff) st.selectRiff (st.project.riffs[(size_t) juce::jmax (0, idx - 1)].id);

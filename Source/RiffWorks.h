@@ -52,7 +52,7 @@ namespace RiffWorks
         {
             juce::String riffId, name;
             double bpm = 120, rwBpm = 120;       // here, and as RiffWorks showed it (they differ for 7/8 and the like)
-            int beats = 4, bars = 4, layers = 0;
+            int beats = 4, unit = 4, bars = 4, layers = 0;   // (unit: the bottom number here, 2.4.5)
             juce::String rwMeter = "4/4";        // the time signature in RiffWorks
             double seconds = 0;
             Drums drums = Drums::off;
