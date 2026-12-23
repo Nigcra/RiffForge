@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "LayerDrawer.h"
+#include "FxEditor.h"
 
 namespace
 {
@@ -356,6 +357,10 @@ public:
                                      : "Switch every effect here off (their settings are kept)");
         allOff.onClick = [this] { switchAllOff(); };
         addAndMakeVisible (allOff);
+        // 2.4.5: FX presets, as in MASTER FX's window
+        presets.setTooltip ("FX presets: load one, or save these FX to use on any layer, riff or song");
+        presets.onClick = [this] { FxStripEditor::presetMenu (st, presets, [this] { return strip(); }, [this] (const FxPresets::Preset& p) { applyPreset (p); }); };
+        addAndMakeVisible (presets);
         if (layer >= 0)
         {
             copyAll.setButtonText ("COPY TO ALL LAYERS");
@@ -498,6 +503,7 @@ public:
             bassKey.setBounds (row);
             col.removeFromTop (8);
         }
+        presets.setBounds (col.removeFromTop (28)); col.removeFromTop (8);
         allOff.setBounds (col.removeFromTop (28));
         unit = r.withHeight (juce::jmin (r.getHeight(), 240));
         float total = 0;
@@ -521,6 +527,16 @@ public:
         st.changed (R_EDITOR);
     }
 
+    // 2.4.5: a preset is the whole strip at once (one undo step); ON stays as it is
+    void applyPreset (const FxPresets::Preset& p)
+    {
+        auto* x = strip();
+        if (x == nullptr) return;
+        *x = p.fx;
+        st.history.name ("FX preset " + p.name + " on " + (layer == riffFx ? juce::String ("RIFF FX") : laneName()));
+        st.changed (R_EDITOR);
+    }
+
     void copyToAllLayers()
     {
         auto* rf = st.project.findRiff (riffId);
@@ -538,7 +554,7 @@ public:
     int& device;
     juce::OwnedArray<DeviceKey> keys;
     juce::OwnedArray<Module> modules;
-    juce::TextButton copyAll, allOff, drumsKey { "DRUMS" }, bassKey { "BASS" };
+    juce::TextButton copyAll, allOff, presets { "PRESETS" }, drumsKey { "DRUMS" }, bassKey { "BASS" };
     LampKey onKey { "ON", juce::Colour (0xff3fe05a) };
     juce::Rectangle<int> titleArea, countArea, unit;
 };

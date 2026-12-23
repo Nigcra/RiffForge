@@ -7,6 +7,9 @@
 #include "Folders.h"
 #include "CompEditor.h"
 #include "PowerThrottling.h"
+#include "Loudness.h"
+#include "MidiLearn.h"
+#include "LayerEditor.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -27,6 +30,9 @@
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
 #include "LookPanels.h"
+#include "TakeStretch.h"
+#include "ShareCloudForge.h"
+#include "SendFeedback.h"
 #include <BinaryData.h>
 
 static juce::String currentAppVersion();
@@ -142,7 +148,7 @@ static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/Riff
 static constexpr const char* kDiscord = "https://discord.gg/MGCbetZPn8";
 
 // The ? key (HELP / SUPPORT) opens a menu: the user guide, or the Discord. Each item shows its icon in the menu's text colour.
-static void showHelpMenu (juce::Component& key)
+static void showHelpMenu (juce::Component& key, std::function<void()> sendFeedback)
 {
     const auto c = key.getLookAndFeel().findColour (juce::PopupMenu::textColourId);
     auto icon = [c] (const char* name)
@@ -163,8 +169,12 @@ static void showHelpMenu (juce::Component& key)
     juce::PopupMenu::Item guide (Theme::label ("User guide")), discord (Theme::label ("RiffForge Discord"));
     guide.setImage (icon ("guide")).setAction ([] { juce::URL (kUserGuide).launchInDefaultBrowser(); });
     discord.setImage (icon ("discord")).setAction ([] { juce::URL (kDiscord).launchInDefaultBrowser(); });
+    juce::PopupMenu::Item feedback (Theme::label ("Send feedback..."));
+    feedback.setImage (icon ("guide")).setAction (std::move (sendFeedback));
     m.addItem (std::move (guide));
     m.addItem (std::move (discord));
+    m.addSeparator();
+    m.addItem (std::move (feedback));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&key));
 }
 
@@ -293,6 +303,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     Recovery::setChosenFolder (Folders::chosen (st.props.getUserSettings(), Folders::recoveryKey));   // (before the launch looks for a copy)
     footSwitch = std::make_unique<FootSwitch> (engine.deviceManager, props.getUserSettings());
     footSwitch->onAction = [this] (FootSwitch::Action a) { footAction (a); };
+    // 2.4.5: MIDI learn (on the foot switch's MIDI input)
+    MidiLearn::get().setSettings (props.getUserSettings());
+    footSwitch->onControl = [] (const juce::MidiMessage& m) { return MidiLearn::get().handle (m); };
+    MidiLearn::get().onMessage = [this] (const juce::String& msg) { toast.show (msg); };
+    MidiLearn::get().hasInput = [this] { return footSwitch != nullptr && footSwitch->input().isNotEmpty(); };
     st.footSwitch = footSwitch.get();
     {
         const int saved = props.getUserSettings()->getIntValue ("theme", (int) Theme::Style::og);
@@ -333,6 +348,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
+    st.transport = [this] (AppState::Transport t)
+    {
+        if (engine.isRecording()) return;
+        const int b = currentBlock(), n = (int) st.project.song.size();
+        switch (t)
+        {
+            case AppState::songPlayPause: if (n > 0) toggleSongPause(); else st.say ("The song is empty - add riffs to it first"); break;
+            case AppState::songBack:      songPaused = {}; if (n > 0) playSong (juce::jmax (0, b - 1)); break;
+            case AppState::songNext:      songPaused = {}; if (b + 1 < n) playSong (b + 1); break;
+            case AppState::riffPlayStop:  rPlay.onClick(); break;
+        }
+    };
     timeline.onSeek = [this] (double s, bool done) { seekSong (s, done); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
     st.switchOn = [this] (const juce::String& what)   // + DRUMMER / + BASSIST under the lanes
@@ -346,6 +373,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         showTab ("LAYERS");
         lanes.importAudio (f, layer);
     };
+    st.openLayerEditor = [this] (int layer) { openLayerEditor (layer); };
     st.openComp = [this] (int layer)
     {
         showTab ("LAYERS");   // (the box opens next to the layer's lane, once it's on screen)
@@ -407,7 +435,10 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
-    bHelp.onClick = [this] { showHelpMenu (bHelp); };
+    bHelp.onClick = [this] { showHelpMenu (bHelp, [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showSendFeedback(); }); };
+    bRef.onClick = [this] { if (bRef.popup) showReferenceMenu(); else toggleReference(); };
+    bRef.setTooltip ("REFERENCE TRACK: a finished song to compare yours with. Click to load one; then click to switch between your song and it "
+                     "(it plays from the same place, as loud as your mix). Right-click for more");
     bHelp.setTooltip ("Help and community: the RiffForge user guide or the RiffForge Discord, in your web browser");
     bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
     bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
@@ -415,7 +446,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         // The file keys carry icons, in three bars: NEW | RECENTS | OPEN, SAVE | SAVE AS..., and MIX DOWN in the
         // accent colour. HELP / SUPPORT is a ? key with a menu arrow at the end of the row.
         const std::pair<juce::TextButton*, const char*> icons[] { { &bNew, "new" }, { &bRecents, "recents" }, { &bOpen, "open" }, { &bSave, "save" },
-                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bHelp, "help" } };
+                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bRef, "reference" }, { &bHelp, "help" } };
         for (auto& [b, icon] : icons) b->getProperties().set ("icon", icon);
         for (auto* b : { &bNew, &bRecents, &bOpen, &bSave, &bSaveAs }) b->getProperties().set ("joined", true);
         bNew.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -427,12 +458,15 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         bHelp.getProperties().set ("iconOnly", true);
         bHelp.getProperties().set ("menuArrow", true);
         bHelp.getProperties().set ("iconSize", 19);   // (the ? only fills the middle of its grid)
+        timeline.versionBtn.getProperties().set ("icon", "versions");
+        timeline.onVersionLabel = [this] { resized(); };
     }
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
-    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bHelp,
-                                                             &timeline, masterKnob.get(), &vuL, &vuR })
+    MidiLearn::get().add (masterKnob->getSlider(), "master", "MASTER gain");
+    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bRef, &bHelp,
+                                                             &timeline, &timeline.versionBtn, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
     // ---------------- RIFFS section
@@ -491,7 +525,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     length.onChange = [this] (double v) { st.riff().bars = (int) v; fitWholeRiff (st.riff().drums, (int) v); st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
     signature.setTooltip ("Beats per bar");
     signature.onChange = [this] (double v) { setMeter ((int) v); };
+    riffGain.setTooltip ("RIFF GAIN: the whole riff louder or softer, after its RIFF FX, without changing its mix (drag or scroll, Shift for 0.1 dB, double-click to type)");
+    riffGain.onChange = [this] (double v) { st.riff().gain = juce::Decibels::decibelsToGain ((float) v); st.changed (0); };
     for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
+    sigUnit.setTooltip ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes");
+    sigUnit.onChange = [this] (double v) { setUnit (4 << juce::jlimit (0, 2, (int) v)); };
     leadIn.addItem ("NONE", 1);
     for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
     leadIn.setTooltip ("Clicks to count you in before recording starts");
@@ -538,7 +576,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.closePluginEditor = [this] (juce::AudioProcessor* p) { pluginPanel->closeEditorFor (p); };
     st.scanPlugins = [this] { pluginPanel->showScanner(); };
     st.choosePlugin = [this] (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked) { pluginPanel->chooseEffect (anchor, std::move (picked)); };
-    engine.onLayerPluginsChanged = [this] { lanes.layerPluginsChanged(); };
+    engine.onLayerPluginsChanged = [this] { lanes.layerPluginsChanged(); if (layerEditor != nullptr) layerEditor->lanes.layerPluginsChanged(); };
     // The lanes' plugins load one at a time, and each holds the window up while it does: say which one, and how far it is
     engine.onLayerPluginLoad = [this]
     {
@@ -639,6 +677,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     tunerPanel = std::make_unique<TunerPanel> (st);
     setupPanel = std::make_unique<SetupPanel> (st);
     setupPanel->onCheckForUpdates = [this] { checkForUpdates (true); };
+    setupPanel->onSendFeedback = [this] { showSendFeedback(); };
     bassPanel = std::make_unique<BassPanel> (st);
     bassPanel->onDeleteBass = [this] (const juce::String& id) { engine.releaseBass (id); };
     tabPanels = { &lanesView, drumPanel.get(), bassPanel.get(), ampPanel.get(), pluginPanel.get(), tunerPanel.get(), setupPanel.get() };
@@ -728,7 +767,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bHistory.onClick = [this] { showHistory(); };
     bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
-    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel, &takesSel,
+    for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &riffGain, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
                                                              &bUndo, &bRedo, &bHistory })
         addAndMakeVisible (c);
@@ -745,6 +784,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     clickKnob = std::make_unique<Knob> ("Click", 0.0, 1.0, 0.01, 0.5, [] (double v) { return juce::String ((int) std::lround (v * 100)) + "%"; });
     clickKnob->setValue (engine.getClickLevel());
     clickKnob->onChange = [this] (double v) { engine.setClickLevel ((float) v); st.props.getUserSettings()->setValue ("clickLevel", v); };
+    MidiLearn::get().add (clickKnob->getSlider(), "click", "Metronome CLICK");
     inGainKnob = std::make_unique<Knob> ("Gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     inGainKnob->setValue (engine.getInputGain());
     clickKnob->beside = inGainKnob->beside = true;
@@ -873,12 +913,15 @@ void MainComponent::applyRefresh (int f)
         bSongPlay.setToggleState (song, juce::dontSendNotification);
         bSongPlay.setIcon (song ? RoundButton::pause : RoundButton::play);   // a play/pause toggle
         bSongStop.setToggleState (! playing, juce::dontSendNotification);
+        if (layerEditor != nullptr) layerEditor->setTransport (song, loop);   // 2.4.5 Beta 2
         rPlay.setToggleState (loop, juce::dontSendNotification);
         rStop.setToggleState (! playing, juce::dontSendNotification);
         rRec.setToggleState (rec, juce::dontSendNotification);
         tMetro.setToggleState (p.metronome, juce::dontSendNotification);
         tempo.setValue (st.riff().bpm);
         signature.setValue (st.riff().beatsPerBar);
+        sigUnit.setValue (st.riff().beatUnit == 16 ? 2 : st.riff().beatUnit == 8 ? 1 : 0);
+        riffGain.setValue (std::round (juce::Decibels::gainToDecibels (st.riff().gain, Riff::minGainDb) * 10.0f) / 10.0f);
         leadIn.setSelectedId (juce::jlimit (0, 4, p.countInBars) + 1, juce::dontSendNotification);
         takesSel.setSelectedId (p.loopTakes ? 2 : 1, juce::dontSendNotification);
         tLoopMute.setToggleState (p.loopMuteTakes, juce::dontSendNotification);
@@ -920,6 +963,7 @@ void MainComponent::applyRefresh (int f)
     if (f & R_DRUMS) drumPanel->rebuild();
     if (f & (R_DRUMS | R_EDITOR | R_RIFFS)) bassPanel->rebuild();
     if (f & R_PLUGINS) pluginPanel->rebuild();
+    if (layerEditor != nullptr && (f & (R_EDITOR | R_RIFFS | R_SONG))) layerEditor->refresh (f);   // 2.4.5
     if (f & R_SETUP)
     {
         setupPanel->rebuild();
@@ -944,8 +988,53 @@ void MainComponent::updateTitle()
 }
 
 // ================================================================ layout
+// 2.4.5: the LAYER EDITOR, over the main screen
+void MainComponent::openLayerEditor (int layer)
+{
+    if (layerEditor == nullptr)
+    {
+        layerEditor = std::make_unique<LayerEditor> (st);
+        layerEditor->bank.onPlay = grid.onPlay;
+        layerEditor->bank.onCreate = grid.onCreate;
+        layerEditor->onClose = [this] { closeLayerEditor(); };
+        addAndMakeVisible (*layerEditor);
+        layerEditor->setBounds (getLocalBounds());
+    }
+    layerEditor->toFront (false);
+    layerEditor->refresh (R_EDITOR | R_RIFFS);
+    layerEditor->showLayer (layer);
+    refresh (R_TRANSPORT);   // its play keys show what's playing
+}
+
+void MainComponent::closeLayerEditor()
+{
+    if (layerEditor == nullptr) return;
+    layerEditor.reset();
+    lanes.rebuild();   // (its selection and envelopes there are its own)
+    grabKeyboardFocus();
+}
+
+void MainComponent::layerEditorForTesting (int layer, double from, double to, double zoomBeats, bool envelope)
+{
+    if (layer < 0) { closeLayerEditor(); return; }
+    openLayerEditor (layer);
+    auto& ed = *layerEditor;
+    if (envelope)
+    {
+        ed.lanes.envShown.insert (layer);
+        auto& e = st.riff().mix[(size_t) layer].env;
+        if (! e.active()) { e.add (0.0, 1.0f); e.add (4.0, 1.0f); e.add (5.0, 0.35f); e.add (7.0, 0.35f); e.add (8.0, 1.0f); }
+        ed.refresh (R_EDITOR);
+    }
+    ed.lanes.select (layer, from, to);
+    if (zoomBeats > 0) ed.zoomBy (zoomBeats / ed.lanes.totalBeats(), (from + to) * 0.5);
+}
+
+LanesComponent& MainComponent::editLanes() { return layerEditor != nullptr ? layerEditor->lanes : lanes; }
+
 void MainComponent::resized()
 {
+    if (layerEditor != nullptr) layerEditor->setBounds (getLocalBounds());
     engravings.clear();
     ambient.setSize (getWidth(), getHeight());
     const bool cards = Theme::soft();   // Bloom in the Window: the sections are cards with a small gap between them
@@ -1006,30 +1095,48 @@ void MainComponent::resized()
             // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
             // only then are the keys squeezed.
             struct Key { juce::TextButton* b; bool joinsNext; };
-            const std::array<Key, 6> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false } } };
-            const int gap = 8, helpW = fb.getHeight() + 18;
-            const int room = fb.getWidth() - gap - helpW;          // for the keys and the gaps between them
-            const int gaps = gap * 2 - 3;                          // two gaps between the bars, less the joins' overlaps
+            // 2.4.5: the song's VERSION key (the timeline's) comes after REF, a bar of its own
+            const std::array<Key, 8> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false }, { &bRef, false },
+                                             { &timeline.versionBtn, false } } };
+            // When even the narrowest, smallest words don't fit (the OG theme's spaced capitals in a small window),
+            // the VERSION key shows only its icon and the bars move a little closer together.
+            auto& version = timeline.versionBtn;
+            bool compact = false;
+            int gap = 8, room = 0, gaps = 0;
+            const int helpW = fb.getHeight() + 18;
+            auto keyWidth = [&] (juce::TextButton& b, float size, float narrow)
+            {
+                return compact && &b == &version ? fb.getHeight() + 4 : RFLook::iconKeyWidth (b, size, narrow);
+            };
             auto keysWidth = [&] (float size, float narrow)
             {
                 int w = 0;
-                for (auto& key : row) w += RFLook::iconKeyWidth (*key.b, size, narrow);
+                for (auto& key : row) w += keyWidth (*key.b, size, narrow);
                 return w;
             };
-            float size = 13.0f, narrow = 1.0f;
-            for (;; size -= 0.1f)
+            float size = 13.0f, narrow = 1.0f, k = 1.0f;
+            for (;;)
             {
-                // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
-                const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
-                narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
-                if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+                gap = compact ? 5 : 8;
+                room = fb.getWidth() - gap - helpW;   // for the keys and the gaps between them
+                gaps = gap * 4 - 3;                   // four gaps between the bars, less the joins' overlaps
+                for (size = 13.0f;; size -= 0.1f)
+                {
+                    // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
+                    const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
+                    narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
+                    if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+                }
+                narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
+                k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+                if (k >= 0.96f || compact) break;   // (a squeeze this small still shows every word)
+                compact = true;
             }
-            narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
-            const float k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+            version.getProperties().set ("iconOnly", compact);
             for (auto& key : row)
             {
                 key.b->getProperties().set ("fontSize", size);
-                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) RFLook::iconKeyWidth (*key.b, size, narrow) * k)));
+                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) keyWidth (*key.b, size, narrow) * k)));
                 if (key.joinsNext) fb.setLeft (fb.getX() - 1);
                 else fb.removeFromLeft (gap);
             }
@@ -1088,13 +1195,14 @@ void MainComponent::resized()
         engraving (nameRow.removeFromLeft (84), "RIFF NAME", 12.0f);
         riffName.setBounds (nameRow);
         left.removeFromTop (10);
-        leftPanelA = left.removeFromTop (100);
+        leftPanelA = left.removeFromTop (128);
         {
             auto pa = leftPanelA.reduced (10, 8);
-            for (auto [lc, label] : { std::pair<LcdNumber*, const char*> { &tempo, "TEMPO (BPM)" }, { &length, "LENGTH (BARS)" }, { &signature, "SIGNATURE" } })
+            for (auto [lc, label] : { std::pair<LcdNumber*, const char*> { &tempo, "TEMPO (BPM)" }, { &length, "LENGTH (BARS)" }, { &signature, "SIGNATURE" }, { &riffGain, "RIFF GAIN" } })
             {
                 auto row = pa.removeFromTop (26);
                 engraving (row.removeFromLeft (108), label, 12.0f, true);
+                if (lc == &signature) sigUnit.setBounds (row.removeFromRight (row.getWidth() / 2).reduced (0, 2).withTrimmedLeft (3));
                 lc->setBounds (row.reduced (0, 2));
                 pa.removeFromTop (2);
             }
@@ -1635,6 +1743,7 @@ void MainComponent::timerCallback()
     {
         progress.set (-1, false, false);
         lanes.setPlayhead (-1, false);
+        if (layerEditor != nullptr) layerEditor->setPlayhead (-1, false);
         grid.setLive ({});
         drumPanel->setPlayStep (-1);
         bassPanel->setPlayStep (-1);
@@ -1645,6 +1754,7 @@ void MainComponent::timerCallback()
     const bool here = pos.riffId == st.selRiff && pos.riffId.isNotEmpty();
     progress.set (here ? pos.progress : -1, engine.isRecording(), false);
     lanes.setPlayhead (here ? pos.progress : -1, engine.isRecording());
+    if (layerEditor != nullptr) { layerEditor->setPlayhead (here ? pos.progress : -1, engine.isRecording()); layerEditor->bank.setLive (pos.riffId); }
     grid.setLive (pos.riffId);
     {
         // where in the (1, 2 or 4 bar) pattern the drummer is
@@ -1762,7 +1872,7 @@ void MainComponent::toggleRecord()
     const bool punching = st.punch.activeFor (st.selRiff) && st.riff().takes[(size_t) st.armed].isNotEmpty();
     if (punching)
     {
-        const double beat = engine.getSampleRate() * 60.0 / st.riff().bpm;
+        const double beat = engine.getSampleRate() * 60.0 / st.riff().beatBpm();
         punchFrom = (juce::int64) std::llround (st.punch.fromBeat * beat);
         punchTo = (juce::int64) std::llround (st.punch.toBeat * beat);
     }
@@ -1775,7 +1885,7 @@ void MainComponent::toggleRecord()
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
                       + (ok ? juce::String() : " - " + err)
-                      + (Diagnostics::isOn() ? "\n" + engine.latencyReport (st.project.latencyOffsetMs) : juce::String()));
+                      + (Diagnostics::isOn() ? "\n" + engine.latencyReport (engine.effectiveOffsetMs (st.project.latencyOffsetMs)) : juce::String()));
     if (! ok) st.say (err);
     else if (punching) pendingPunch = { st.selRiff, punchFrom, punchTo };
 }
@@ -2027,7 +2137,7 @@ void MainComponent::createRiff()
     auto r = st.project.makeRiff ("Riff " + juce::String (st.project.riffs.size() + 1), st.project.findRiff (st.selRiff));
     if (auto* cur = st.project.findRiff (st.selRiff))
     {
-        r.bpm = cur->bpm; r.beatsPerBar = cur->beatsPerBar; r.bars = cur->bars;
+        r.bpm = cur->bpm; r.beatsPerBar = cur->beatsPerBar; r.beatUnit = cur->beatUnit; r.bars = cur->bars;
         r.drums = defaultDrums (r.beatsPerBar);
     }
     st.project.riffs.push_back (r);
@@ -2056,8 +2166,7 @@ void MainComponent::deleteRiff()
         const auto idx = (size_t) std::distance (rs.begin(), it);
         const auto name = it->name;
         rs.erase (it);
-        auto& song = st.project.song;
-        song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
+        st.project.removeFromSongs (id);   // (every version of the song)
         st.changed (R_RIFFS | R_SONG);
         sayWithUndo ("Deleted " + name);
         selectRiff (rs[idx > 0 ? idx - 1 : 0].id);
@@ -2073,11 +2182,71 @@ void MainComponent::setBpm (double v)
     v = Project::clampBpm (v);
     auto& r = st.riff();
     if (v == r.bpm) return;
+    const double old = r.bpm;
     r.bpm = v;
     st.project.bpm = v;   // new riffs start from the last tempo used
     st.changed (R_TRANSPORT | R_EDITOR | R_SONG | R_DRUMS | R_RIFFS);
-    // Only this riff changes; warn only if it already has recordings that won't follow.
-    if (r.numTakes() > 0) st.say ("Heads up: " + r.name + "'s recorded takes don't stretch to the new tempo");
+    // Only this riff changes. 2.4.5: its recordings follow (stretched without changing pitch; Undo puts them back).
+    if (r.numTakes() > 0) scheduleStretch (r.id, old);
+}
+
+void MainComponent::scheduleStretch (const juce::String& riffId, double oldBpm)
+{
+    stretchFrom.emplace (riffId, oldBpm);   // (the first: where its takes still are)
+    const int gen = ++stretchGen;
+    juce::Timer::callAfterDelay (700, [sp = juce::Component::SafePointer<MainComponent> (this), riffId, gen]
+    {
+        if (sp != nullptr && sp->stretchGen == gen) sp->runStretch (riffId);
+    });
+}
+
+void MainComponent::runStretch (const juce::String& riffId)
+{
+    auto from = stretchFrom.find (riffId);
+    if (from == stretchFrom.end() || stretching.count (riffId)) return;   // (busy: it's run again when that one's done)
+    const double fromBpm = from->second;
+    stretchFrom.erase (from);
+    for (auto& [other, bpm] : std::map<juce::String, double> (stretchFrom)) runStretch (other);   // (others waiting too)
+    const auto* r = st.project.findRiff (riffId);
+    if (r == nullptr) return;
+    auto plan = std::make_shared<TakeStretch::Plan> (TakeStretch::plan (st.project, riffId, fromBpm, r->bpm));
+    if (plan->empty()) return;
+    stretching.insert (riffId);
+    const auto riffName = r->name;
+    const auto bpmText = Project::bpmText (r->bpm);
+    toast.show ("Stretching " + riffName + "'s recordings to " + bpmText + " BPM...");
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), plan, riffName, bpmText]
+    {
+        juce::String err;
+        const bool ok = TakeStretch::render (*plan, err);
+        juce::MessageManager::callAsync ([sp, plan, ok, err, riffName, bpmText]
+        {
+            if (sp == nullptr) return;
+            sp->stretching.erase (plan->riffId);
+            const int n = ok ? TakeStretch::apply (sp->st.project, *plan) : 0;
+            if (auto w = sp->stretchFrom.find (plan->riffId); w != sp->stretchFrom.end())
+            {   // the tempo changed again meanwhile: from where the takes are now
+                if (n == 0) w->second = plan->fromBpm;
+                sp->runStretch (plan->riffId);
+            }
+            if (! ok) { sp->st.say ("Couldn't stretch " + riffName + "'s recordings: " + err); return; }
+            if (n == 0) return;
+            const auto what = "Stretched " + riffName + "'s recordings to " + bpmText + " BPM";
+            sp->st.history.name (what);
+            sp->st.changed (R_EDITOR | R_RIFFS);
+            sp->sayWithUndo (what + " (Undo keeps them as they were)");
+        });
+    });
+}
+
+void MainComponent::setUnit (int unit)
+{
+    auto& r = st.riff();
+    unit = Riff::validUnit (unit);
+    if (unit == r.beatUnit) return;
+    r.beatUnit = unit;   // (the drums and bass keep their beats: they're just shorter or longer notes now)
+    st.changed (R_EDITOR | R_SONG | R_DRUMS | R_TRANSPORT | R_RIFFS);
+    if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
 
 void MainComponent::setMeter (int n)
@@ -2518,6 +2687,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
+        // 2.4.5: part of a layer, selected on its lane
+        if ((c == 'x' || c == 'c' || c == 'v') && (currentTab == 0 || layerEditor != nullptr) && ! editingText() && ! engine.isRecording()
+            && (c == 'v' ? editLanes().sel.riffId == st.selRiff && editLanes().sel.layer >= 0 : editLanes().hasSelection()))
+        {
+            editLanes().edit (c == 'x' ? LanesComponent::Edit::cut : c == 'c' ? LanesComponent::Edit::copy : LanesComponent::Edit::paste);
+            return true;
+        }
         if (c == 'z' || c == 'y')
         {
             if (! editingText()) undo (c == 'y' || mods.isShiftDown());   // (a text field undoes its own typing)
@@ -2533,6 +2709,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         else playRiff();
         return true;
     }
+    if (k == juce::KeyPress::escapeKey && editLanes().sel.layer >= 0 && ! engine.isPlaying()) { editLanes().edit (LanesComponent::Edit::selectNone); return true; }
+    if (k == juce::KeyPress::escapeKey && layerEditor != nullptr && ! engine.isPlaying()) { closeLayerEditor(); return true; }   // 2.4.5
     if (k == juce::KeyPress::escapeKey) { songPaused = {}; engine.stop(); refresh (R_TRANSPORT); return true; }
     // page-turner foot pedals send these
     if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
@@ -2547,7 +2725,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         showLayer (st.armed);
         return true;
     }
-    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
+    { editLanes().edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && layerEditor == nullptr && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
     if (ch == 'm') { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); return true; }
@@ -2821,6 +3001,7 @@ void MainComponent::loadProject (Project&& p, const juce::File& f, bool recoveri
     applyRefresh (R_ALL);
     updateTitle();
     warnAboutMissingTones();
+    loadReference (st.project.referenceFile, false);   // 2.4.5: its reference track, if it has one
 }
 
 void MainComponent::warnAboutMissingTones()
@@ -3593,6 +3774,8 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
                 for (auto& pc : pieces) pc.take = bring (pc.take);
                 st.project.comps[nid] = pieces;
             }
+            if (auto x = src->stretches.find (old); x != src->stretches.end())
+                st.project.stretches[nid] = { bring (x->second.from), x->second.ratio };
             return nid;
         };
         for (int i = 0; i < list->boxes.size(); ++i)
@@ -3630,29 +3813,41 @@ void MainComponent::cmdExport()
     for (auto& i : Export::formats()) fmtNames.add (i.label);
     aw->addComboBox ("fmt", fmtNames, "Format");
     aw->getComboBoxComponent ("fmt")->setSelectedItemIndex (juce::jlimit (0, fmtNames.size() - 1, st.props.getUserSettings()->getIntValue ("exportFormatIndex", 0)));
+    // 2.4.5: loudness normalising (the mix only; stems stay as mixed so they still add up to it)
+    juce::StringArray loudNames;
+    for (auto& t : Loudness::targets()) loudNames.add (t.label);
+    aw->addComboBox ("loud", loudNames, "Loudness");
+    aw->getComboBoxComponent ("loud")->setSelectedItemIndex (juce::jlimit (0, loudNames.size() - 1, st.props.getUserSettings()->getIntValue ("exportLoudnessIndex", 0)));
+    aw->getComboBoxComponent ("loud")->setTooltip ("Turns the whole mix up or down to that loudness, so it sounds as loud as other songs on that site. "
+                                                   "Peaks that would go over -1 dB are held down. Stems stay as mixed.");
     if (st.project.song.empty()) aw->getComboBoxComponent ("what")->setSelectedItemIndex (1);
     aw->addCustomComponent (stems);
     aw->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (CloudShare::enabled()) aw->addButton ("Share to CloudForge...", 2);   // (hidden until a later release)
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw, stems] (int result)
     {
         const int what = aw->getComboBoxComponent ("what")->getSelectedItemIndex();
         const int fmt = aw->getComboBoxComponent ("fmt")->getSelectedItemIndex();
+        const int loud = juce::jmax (0, aw->getComboBoxComponent ("loud")->getSelectedItemIndex());
         const bool wantStems = stems->t.getToggleState();
         const bool wantDry = wantStems && stems->dry.getToggleState();
         const bool wantMidi = wantStems && stems->midi.getToggleState();
         dialogContent.reset();
+        if (result == 2) { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showShareCloudForge(); }); return; }
         if (result != 1) return;
         if (what == 0 && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
         st.props.getUserSettings()->setValue ("exportFormatIndex", fmt);
+        st.props.getUserSettings()->setValue ("exportLoudnessIndex", loud);
+        const double lufs = Loudness::targets()[(size_t) juce::jmin (loud, (int) Loudness::targets().size() - 1)].lufs;
         const juce::String ext = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)].ext;
         const auto base = juce::File::createLegalFileName (what == 0 ? st.project.name : st.project.name + " - " + st.riff().name);
         chooser = std::make_unique<juce::FileChooser> ("Export audio", Folders::exports (st.props.getUserSettings()).getChildFile (base + ext), "*" + ext);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, what, fmt, wantStems, wantDry, wantMidi, ext] (const juce::FileChooser& fc)
+                              [this, what, fmt, wantStems, wantDry, wantMidi, ext, lufs] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
-                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry, wantMidi);
+                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry, wantMidi, lufs);
                               });
     }), true);
 }
@@ -3671,8 +3866,10 @@ struct ExportJob : juce::ThreadWithProgressWindow
         juce::File target;
         Export::Info info;
         bool stems = false, dryStems = false, drumMidi = false;
+        double targetLufs = 0;   // 2.4.5: the mix normalised to this loudness (0: as mixed; stems always stay as mixed)
     };
-    ExportJob (Plan p, AudioEngine& e, juce::Component* over, std::function<void (bool ok, bool cancelled, int files, const juce::String& error)> whenDone)
+    using Done = std::function<void (bool ok, bool cancelled, int files, const juce::String& error, const Loudness::Result& loudness)>;
+    ExportJob (Plan p, AudioEngine& e, juce::Component* over, Done whenDone)
         : juce::ThreadWithProgressWindow ("Exporting", true, true, -1, "Cancel", over),   // (cancel waits for the render to stop: it checks often)
           plan (std::move (p)), engine (e), done (std::move (whenDone)) {}
 
@@ -3689,7 +3886,14 @@ struct ExportJob : juce::ThreadWithProgressWindow
         juce::AudioBuffer<float> buf;
         auto writeFile = [&] (const juce::File& f) { ++files; setStatusMessage ("Writing " + f.getFileName()); return Export::write (buf, sr, f, plan.info.format, error); };
         auto render = [&] (const Project& p, int only, const RenderProgress& pr) { return engine.renderSong (p, segs, only, sr, buf, pr); };
-        steps.push_back ({ "Rendering the mix", [&] (const RenderProgress& pr) { return render (proj, -1, pr) && writeFile (plan.target); } });
+        steps.push_back ({ "Rendering the mix", [&] (const RenderProgress& pr)
+        {
+            if (! render (proj, -1, pr)) return false;
+            setStatusMessage (plan.targetLufs != 0 ? "Normalising to " + Loudness::text (plan.targetLufs) : juce::String ("Measuring the loudness"));
+            if (plan.targetLufs != 0) loudness = Loudness::normalise (buf, sr, plan.targetLufs);
+            else loudness.before = loudness.after = Loudness::integrated (buf, sr);
+            return writeFile (plan.target);
+        } });
         std::optional<Project> dryProj;
         if (plan.stems)
         {
@@ -3759,20 +3963,72 @@ struct ExportJob : juce::ThreadWithProgressWindow
     }
     void threadComplete (bool userPressedCancel) override
     {
-        if (done) done (ok && ! userPressedCancel, userPressedCancel, files, error);
+        if (done) done (ok && ! userPressedCancel, userPressedCancel, files, error, loudness);
         delete this;
     }
 
     Plan plan;
     AudioEngine& engine;
-    std::function<void (bool, bool, int, const juce::String&)> done;
+    Done done;
+    Loudness::Result loudness;
     bool ok = true;
     int files = 0;
     juce::String error;
 };
 }
 
-void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi)
+// 2.4.5: Share to CloudForge (only with RIFFFORGE_CLOUDFORGE=1 for now)
+void MainComponent::showShareCloudForge()
+{
+    if (shareWindow != nullptr) { shareWindow->toFront (true); return; }
+    auto* screen = new ShareCloudForge (st, engine);
+    screen->onClose = [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp) if (auto* w = sp->shareWindow.getComponent()) w->exitModalState (0);
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (screen);
+    o.dialogTitle = "Share to CloudForge";
+    o.dialogBackgroundColour = Theme::bg;
+    o.escapeKeyTriggersCloseButton = false;   // (a share under way is stopped with its own Cancel)
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    shareWindow = o.launchAsync();
+    if (auto* w = shareWindow.getComponent()) w->setIcon (appIcon());
+}
+
+void MainComponent::showSendFeedback()
+{
+    if (feedbackWindow != nullptr) { feedbackWindow->toFront (true); return; }
+    auto* screen = new SendFeedback (st, engine);
+    screen->onClose = [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp) if (auto* w = sp->feedbackWindow.getComponent()) w->exitModalState (0);
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (screen);
+    o.dialogTitle = "Send feedback";
+    o.dialogBackgroundColour = Theme::bg;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    feedbackWindow = o.launchAsync();
+    if (auto* w = feedbackWindow.getComponent()) w->setIcon (appIcon());
+}
+
+std::unique_ptr<juce::Component> MainComponent::sendFeedbackForTesting()
+{
+    return std::make_unique<SendFeedback> (st, engine);
+}
+
+std::unique_ptr<juce::Component> MainComponent::shareCloudForgeForTesting()
+{
+    return std::make_unique<ShareCloudForge> (st, engine);
+}
+
+void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi, double targetLufs)
 {
     ExportJob::Plan plan;
     plan.proj = std::make_shared<Project> (st.project);
@@ -3780,14 +4036,23 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
     plan.target = target;
     plan.info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
     plan.stems = stems; plan.dryStems = dryStems; plan.drumMidi = drumMidi;
+    plan.targetLufs = targetLufs;
     exporting = true;
-    auto* job = new ExportJob (std::move (plan), engine, this, [sp = juce::Component::SafePointer<MainComponent> (this), target] (bool ok, bool cancelled, int files, const juce::String& error)
+    auto* job = new ExportJob (std::move (plan), engine, this, [sp = juce::Component::SafePointer<MainComponent> (this), target]
+                               (bool ok, bool cancelled, int files, const juce::String& error, const Loudness::Result& loud)
     {
         if (! sp) return;
         sp->exporting = false;
         if (cancelled) sp->toast.show ("Export cancelled" + (files > 0 ? " (" + juce::String (files) + (files == 1 ? " file was" : " files were") + " already written)" : juce::String()),
                                        files > 0 ? "Show" : juce::String(), [target] { target.revealToUser(); });
-        else if (ok) sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files"), "Show", [target] { target.revealToUser(); });
+        else if (ok)
+        {
+            // the mix's loudness: as mixed, or where normalising took it (and from where)
+            juce::String l = "the mix is " + Loudness::text (loud.after);
+            if (std::isfinite (loud.before) && std::abs (loud.gainDb) >= 0.05f)
+                l << " (was " << Loudness::text (loud.before) << (loud.limited ? ", peaks held under -1 dB" : "") << ")";
+            sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files") + ": " + l, "Show", [target] { target.revealToUser(); });
+        }
         else sp->toast.show ("Export failed: " + (error.isNotEmpty() ? error : juce::String ("check the folder is writable")));
     });
     job->launchThread();
@@ -3841,7 +4106,7 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     st.history.name ("Punch in " + r->layerName (track));
     st.changed (R_EDITOR | R_RIFFS);
     const auto& rf = *r;
-    const double beat = comped.sampleRate * 60.0 / rf.bpm;
+    const double beat = comped.sampleRate * 60.0 / rf.beatBpm();
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
     sayWithUndo ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat));
 }
@@ -3886,4 +4151,128 @@ void MainComponent::footAction (FootSwitch::Action a)
         case A::redo:      undo (true); break;
         case A::count: break;
     }
+}
+
+// ============================================================ 2.4.5: REFERENCE TRACK
+bool MainComponent::referenceMatched() const { return st.props.getUserSettings()->getBoolValue ("referenceMatch", true); }
+
+void MainComponent::chooseReference()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Reference track: a finished song to compare yours with",
+                                                   Folders::projects (st.props.getUserSettings()), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              if (fc.getResult().existsAsFile()) loadReference (fc.getResult().getFullPathName(), true);
+                          });
+}
+
+void MainComponent::loadReference (const juce::String& path, bool turnOn)
+{
+    const int gen = ++refGen;
+    engine.setReference (nullptr, 0);
+    refLoaded = false; refLufs = 0;
+    bRef.setToggleState (false, juce::dontSendNotification);
+    if (path != st.project.referenceFile) { st.project.referenceFile = path; st.changed (0, false); }
+    if (path.isEmpty()) return;
+    const juce::File f (path);
+    if (! f.existsAsFile())
+    {
+        st.say ("This song's reference track, " + f.getFileName() + ", isn't there any more. Right-click REF to load another");
+        return;
+    }
+    if (turnOn) toast.show ("Loading the reference track " + f.getFileName() + "...");
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), f, gen, turnOn]
+    {
+        juce::String err;
+        auto a = AudioImport::read (f, 0, 0, err);
+        const double lufs = a != nullptr ? Loudness::integrated (a->audio, a->sampleRate) : 0.0;
+        std::shared_ptr<const juce::AudioBuffer<float>> buf;
+        if (a != nullptr) buf = std::make_shared<const juce::AudioBuffer<float>> (std::move (a->audio));
+        const double rate = a != nullptr ? a->sampleRate : 0;
+        juce::MessageManager::callAsync ([sp, f, gen, turnOn, err, lufs, buf, rate]
+        {
+            if (sp == nullptr || sp->refGen != gen) return;
+            if (buf == nullptr) { sp->st.say ("Couldn't load the reference track " + f.getFileName() + ": " + err); return; }
+            sp->engine.setReference (buf, rate);
+            sp->refLoaded = true;
+            sp->refLufs = std::isfinite (lufs) ? lufs : 0.0;
+            sp->applyReferenceGain();
+            if (turnOn)
+            {
+                sp->toast.show ("Reference track: " + f.getFileName() + " (" + Loudness::text (lufs) + "). Click REF to switch between it and your song");
+                if (sp->referenceMatched()) sp->measureMixLoudness();
+            }
+        });
+    });
+}
+
+void MainComponent::toggleReference()
+{
+    if (! refLoaded) { chooseReference(); return; }
+    const bool on = ! engine.referenceOn();
+    engine.setReferenceOn (on);
+    bRef.setToggleState (on, juce::dontSendNotification);
+    if (on && referenceMatched() && mixLufs == 0) measureMixLoudness();
+    toast.show (on ? "Listening to the reference: " + juce::File (st.project.referenceFile).getFileName() + (engine.isPlaying() ? juce::String() : juce::String (" (press play)"))
+                   : juce::String ("Listening to your song"));
+}
+
+void MainComponent::applyReferenceGain()
+{
+    float db = 0;
+    if (referenceMatched() && refLufs != 0 && mixLufs != 0) db = (float) juce::jlimit (-30.0, 12.0, mixLufs - refLufs);
+    engine.setReferenceGain (juce::Decibels::decibelsToGain (db));
+}
+
+// The song's loudness (its mix, rendered in the background), so the reference can be played as loud as it
+void MainComponent::measureMixLoudness()
+{
+    auto proj = std::make_shared<Project> (st.project);
+    auto segs = proj->songSegments();
+    if (segs.empty()) segs = { st.selRiff };
+    const int gen = refGen;
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), proj, segs, gen, eng = &engine]
+    {
+        juce::AudioBuffer<float> buf;
+        const double sr = 48000;
+        const bool ok = eng->renderSong (*proj, segs, -1, sr, buf);
+        const double lufs = ok ? Loudness::integrated (buf, sr) : 0.0;
+        juce::MessageManager::callAsync ([sp, gen, lufs]
+        {
+            if (sp == nullptr || sp->refGen != gen || ! std::isfinite (lufs) || lufs == 0) return;
+            sp->mixLufs = lufs;
+            sp->applyReferenceGain();
+        });
+    });
+}
+
+void MainComponent::showReferenceMenu()
+{
+    const auto file = juce::File (st.project.referenceFile);
+    juce::PopupMenu m;
+    m.addSectionHeader ("REFERENCE TRACK");
+    if (refLoaded)
+    {
+        m.addItem (1, "Listen to it (A/B)", true, engine.referenceOn());
+        m.addItem (2, "As loud as my song" + (mixLufs != 0 && refLufs != 0 ? juce::String ("  (it's ") + Loudness::text (refLufs) + ", the song " + Loudness::text (mixLufs) + ")" : juce::String()),
+                   true, referenceMatched());
+        m.addItem (3, "Measure my song again (after mixing)", referenceMatched());
+        m.addSeparator();
+    }
+    m.addItem (4, refLoaded ? "Load another..." : "Load a reference track...");
+    m.addItem (5, "Remove " + (file.getFileName().isNotEmpty() ? file.getFileName() : juce::String ("it")), st.project.referenceFile.isNotEmpty());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bRef), [this] (int r)
+    {
+        if (r == 1) toggleReference();
+        else if (r == 2)
+        {
+            st.props.getUserSettings()->setValue ("referenceMatch", ! referenceMatched());
+            if (referenceMatched() && mixLufs == 0) measureMixLoudness();
+            applyReferenceGain();
+        }
+        else if (r == 3) { mixLufs = 0; measureMixLoudness(); toast.show ("Measuring your song's loudness..."); }
+        else if (r == 4) chooseReference();
+        else if (r == 5) { engine.setReferenceOn (false); loadReference ({}, false); toast.show ("Reference track removed"); }
+    });
 }

@@ -453,6 +453,8 @@ namespace Skin
             m["save"]    = line ("M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8");
             m["saveAs"]  = line ("M12 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v2M7 3v5h8M7 21v-8h5M19.5 13.5a1.6 1.6 0 0 1 2.3 2.3L16.5 21H14v-2.5z");
             m["mixDown"] = line ("M4 7v2M7.5 5v5M16.5 5v5M20 7v2M12 3v11M8.5 10.5L12 14l3.5-3.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2");
+            m["reference"] = line ("M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z");   // headphones
+            m["versions"] = line ("M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5");   // stacked sheets: song versions
             m["help"]    = line ("M8.5 8.5a3.6 3.6 0 0 1 7 1.2c0 2.4-3.5 3-3.5 5M12 19.2h.01");
             m["guide"]   = line ("M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z");   // an open book
             // the Discord mark (Simple Icons, CC0)
@@ -1397,10 +1399,21 @@ public:
     }
 };
 
+// 2.4.5: a slider that a right-click doesn't move (the right-click is for its menu: MIDI learn)
+class MenuSafeSlider : public juce::Slider
+{
+public:
+    void mouseDown (const juce::MouseEvent& e) override { rightClick = e.mods.isPopupMenu(); if (! rightClick) juce::Slider::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! rightClick) juce::Slider::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (! rightClick) juce::Slider::mouseUp (e); rightClick = false; }
+private:
+    bool rightClick = false;
+};
+
 // ---------------------------------------------------------------- knob with label + value
 // 2.4.4: a lane's volume or pan slider that shows its value under the track ("-1.9 dB", "L 30", "C"),
 // so layers can be balanced by number. Give it the whole row's height: the track stays in the middle.
-class ValueSlider : public juce::Slider
+class ValueSlider : public MenuSafeSlider
 {
 public:
     enum Shows { volume, pan };
@@ -1461,6 +1474,7 @@ public:
         updateText();
     }
     void setValue (double v) { slider.setValue (v, juce::dontSendNotification); updateText(); }
+    juce::Slider& getSlider() { return slider; }   // (MIDI learn)
     double getValue() const { return slider.getValue(); }
     void lookAndFeelChanged() override
     {
@@ -1492,7 +1506,7 @@ public:
         value.setBounds (r.removeFromTop (12));
     }
     std::function<void (double)> onChange;
-    juce::Slider slider;
+    MenuSafeSlider slider;
 private:
     void updateText() { value.setText (formatter ? formatter (slider.getValue()) : juce::String (slider.getValue(), 1), juce::dontSendNotification); }
     std::function<juce::String (double)> formatter;
@@ -2028,9 +2042,13 @@ public:
     {
         show (msg, actionLabel, std::move (f), {}, {});
     }
-    // What a message is, from its words: RiffForge's errors all say that something couldn't be done
-    // ("Couldn't save: ...", "RiffForge couldn't reopen your audio device...").
-    static Skin::Message kindOf (const juce::String& msg) { return msg.containsIgnoreCase ("couldn't") ? Skin::Message::error : Skin::Message::done; }
+    // What a message is, from its words: RiffForge's errors say that something couldn't be done or failed
+    // ("Couldn't save: ...", "Export failed: ...", "...so RiffForge can't hear your guitar").
+    static Skin::Message kindOf (const juce::String& msg)
+    {
+        for (auto* word : { "couldn't", "failed", "can't" }) if (msg.containsIgnoreCase (word)) return Skin::Message::error;
+        return Skin::Message::done;
+    }
     Skin::Message kind() const { return shownKind; }
     bool staysUntilAnswered() const { return isVisible() && ! isTimerRunning(); }
     // two buttons: the first is the main one (bold); a toast with buttons stays longer. An error has a red badge
@@ -2086,12 +2104,14 @@ private:
 // ---------------------------------------------------------------- tuner pitch detection (YIN-style)
 namespace Tuner
 {
-    inline float detect (const float* buf, int n, double sr)
+    // lowestHz: the lowest pitch looked for (60 for guitar; 2.4.5: lower for a bass or a 7-string tuning, which needs
+    // a longer buffer, about four of its periods)
+    inline float detect (const float* buf, int n, double sr, double lowestHz = 60.0)
     {
         double rms = 0;
         for (int i = 0; i < n; ++i) rms += buf[i] * buf[i];
         if (std::sqrt (rms / n) < 0.008) return 0;
-        const int minLag = (int) (sr / 1400), maxLag = (int) (sr / 60), W = n - maxLag;
+        const int minLag = (int) (sr / 1400), maxLag = (int) (sr / juce::jmax (20.0, lowestHz)), W = n - maxLag;
         if (W <= 0) return 0;
         std::vector<float> cm ((size_t) maxLag + 2, 1.0f);
         double running = 0;
@@ -2116,11 +2136,59 @@ namespace Tuner
         return (float) (sr / (tau + shift));
     }
     struct Note { juce::String name; int octave; int cents; };
-    inline Note noteFor (float f)
+    inline juce::String noteName (int midi)
     {
         static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        const double midi = 69 + 12 * std::log2 (f / 440.0);
+        return names[((midi % 12) + 12) % 12];
+    }
+    // a4: the pitch A4 is tuned to (2.4.5: 430 to 450 Hz; 440 is standard)
+    inline double midiOf (double f, double a4 = 440.0) { return 69 + 12 * std::log2 (f / a4); }
+    inline Note noteFor (float f, double a4 = 440.0)
+    {
+        const double midi = midiOf (f, a4);
         const int nearest = (int) std::lround (midi);
-        return { names[((nearest % 12) + 12) % 12], nearest / 12 - 1, (int) std::lround ((midi - nearest) * 100) };
+        return { noteName (nearest), nearest / 12 - 1, (int) std::lround ((midi - nearest) * 100) };
+    }
+
+    // 2.4.5: tunings. Each string's note (MIDI numbers, lowest string first); Chromatic has none: any note.
+    struct Tuning { const char* name; std::vector<int> strings; };
+    inline const std::vector<Tuning>& tunings()
+    {
+        static const std::vector<Tuning> t {
+            { "Chromatic", {} },
+            { "Standard (E A D G B E)",             { 40, 45, 50, 55, 59, 64 } },
+            { "Drop D (D A D G B E)",               { 38, 45, 50, 55, 59, 64 } },
+            { "Half step down (Eb Ab Db Gb Bb Eb)", { 39, 44, 49, 54, 58, 63 } },
+            { "Whole step down (D G C F A D)",      { 38, 43, 48, 53, 57, 62 } },
+            { "Drop C# (C# G# C# F# A# D#)",        { 37, 44, 49, 54, 58, 63 } },
+            { "Drop C (C G C F A D)",               { 36, 43, 48, 53, 57, 62 } },
+            { "Drop B (B F# B E G# C#)",            { 35, 42, 47, 52, 56, 61 } },
+            { "DADGAD",                             { 38, 45, 50, 55, 57, 62 } },
+            { "Open D (D A D F# A D)",              { 38, 45, 50, 54, 57, 62 } },
+            { "Open G (D G D G B D)",               { 38, 43, 50, 55, 59, 62 } },
+            { "Open E (E B E G# B E)",              { 40, 47, 52, 56, 59, 64 } },
+            { "7-string (B E A D G B E)",           { 35, 40, 45, 50, 55, 59, 64 } },
+            { "Bass (E A D G)",                     { 28, 33, 38, 43 } },
+            { "5-string bass (B E A D G)",          { 23, 28, 33, 38, 43 } },
+        };
+        return t;
+    }
+    // Which string of the tuning a pitch is for (the nearest, by pitch), and how far off it is in cents. -1: Chromatic.
+    struct StringMatch { int string = -1; int target = 0; double cents = 0; };
+    inline StringMatch matchString (const Tuning& t, double f, double a4 = 440.0)
+    {
+        StringMatch m;
+        if (t.strings.empty() || f <= 0) return m;
+        const double midi = midiOf (f, a4);
+        for (int i = 0; i < (int) t.strings.size(); ++i)
+            if (m.string < 0 || std::abs (midi - t.strings[(size_t) i]) < std::abs (midi - m.target)) { m.string = i; m.target = t.strings[(size_t) i]; }
+        m.cents = (midi - m.target) * 100.0;
+        return m;
+    }
+    inline double lowestHz (const Tuning& t, double a4 = 440.0)
+    {
+        if (t.strings.empty()) return 60.0;
+        const double f = a4 * std::pow (2.0, (t.strings.front() - 69) / 12.0);
+        return juce::jmin (60.0, f * 0.85);
     }
 }

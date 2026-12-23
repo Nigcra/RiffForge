@@ -70,6 +70,26 @@ struct PluginSlotState
     bool operator== (const PluginSlotState& o) const { return sameSlot (o); }
 };
 
+// 2.4.5: a point on a layer's volume envelope: where (in the riff's beats, from its start) and how loud
+// (0 = silent, 1 = as the take is). Between points the level glides in a straight line; before the first
+// and after the last it holds. No points: no envelope.
+struct EnvPoint
+{
+    double beat = 0;
+    float gain = 1.0f;
+    bool operator== (const EnvPoint&) const = default;
+};
+struct Envelope
+{
+    std::vector<EnvPoint> points;   // sorted by beat
+    bool active() const { return ! points.empty(); }
+    float at (double beat) const;   // the level at that beat
+    void add (double beat, float gain);   // a point (replacing one on the same beat); returns nothing, keeps them sorted
+    // A section silent, with short fades either side so it doesn't click (fade in beats)
+    void silence (double from, double to, double fade);
+    bool operator== (const Envelope&) const = default;
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 struct LayerMix
@@ -78,6 +98,7 @@ struct LayerMix
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
+    Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
     bool fxOff = false;  // its FX switched off as a whole (each effect keeps its settings and whether it's on)
     // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
     // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
@@ -85,7 +106,7 @@ struct LayerMix
     std::vector<PluginSlotState> plugins;
     bool operator== (const LayerMix& o) const
     {
-        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && fxOff == o.fxOff
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff
             && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
     }
 };
@@ -93,9 +114,26 @@ struct LayerMix
 struct Riff
 {
     juce::String id, name;
+    // Its colour in the riff bank and the song (Theme::trackColour 0..5). -1: by its place in the bank, as before;
+    // moving a riff gives every riff its colour for good, so each keeps it wherever it goes (AppState::moveRiff).
+    int colour = -1;
+    // Its place in the riff bank (0 = top left, row by row). -1: right after the riff before it, as before; moving a
+    // riff gives every riff its place for good, so the bank can have free slots between riffs (Project::riffSlots).
+    int slot = -1;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
-    int beatsPerBar = 4;   // and time signature
+    int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit
+    // 2.4.5: real x/8 and x/16 time signatures. The tempo still counts quarter notes (like RiffWorks and every
+    // DAW); a beat is the bottom number's note, so 7/8 at 120 is seven eighths at 240 eighths a minute. The
+    // drums, bass and metronome play beats of that note (as 7/8 imports did before, as 7/4 at double tempo).
+    int beatUnit = 4;      // 4, 8 or 16
+    double beatBpm() const { return bpm * beatUnit / 4.0; }   // beats of the bottom number a minute
+    juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
+    static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
+    // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
+    // RIFF FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
+    float gain = 1.0f;
+    static constexpr float minGainDb = -24.0f, maxGainDb = 6.0f;
     juce::String notes;
     DrumPart drums;
     // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always
@@ -144,6 +182,15 @@ struct SongBlock
     bool operator== (const SongBlock&) const = default;
 };
 
+// 2.4.5: SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version, a long intro...).
+// The one playing is always Project::song; the others wait here, each with its own name and blocks.
+struct SongVersion
+{
+    juce::String name;
+    std::vector<SongBlock> song;
+    bool operator== (const SongVersion&) const = default;
+};
+
 struct Take
 {
     std::shared_ptr<const juce::AudioBuffer<float>> audio;   // stereo
@@ -190,8 +237,15 @@ struct Project
     bool loopTakes = false;      // TAKES: LOOP keeps recording pass after pass, each extra take on a new layer
     bool loopMuteTakes = true;   // LOOP mutes the extra take layers; LOOP (NO MUTE) leaves them playing
     int latencyOffsetMs = 0;            // added on top of the driver-reported latency
+    juce::String referenceFile;         // 2.4.5: REFERENCE TRACK: a mix to compare the song with (the file's full path; not undone)
     std::vector<Riff> riffs;
     std::vector<SongBlock> song;
+    juce::String versionName = "Main";     // 2.4.5: the name of the arrangement in `song`
+    std::vector<SongVersion> versions;     // and the song's other arrangements (SongVersion)
+    // Switches to versions[i] (the one playing now takes its place in the list). False if there's no such version.
+    bool switchVersion (int i);
+    // A riff that's deleted leaves every arrangement
+    void removeFromSongs (const juce::String& riffId);
     std::vector<PluginSlotState> plugins; // the PLUGINS chain is the same for the whole song
     // When drumKit is Kits::pluginKit, the Virtual Drummer plays this instrument plugin over MIDI,
     // with these note numbers (General MIDI drums by default).
@@ -209,12 +263,17 @@ struct Project
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
     // takes are saved with the song even when no layer plays them.
     std::map<juce::String, std::vector<CompPiece>> comps;
+    // 2.4.5: time-stretched takes (TakeStretch.h): by the stretched take's id, the take it was stretched from and how
+    // much longer it is (new length / original length). The originals are saved with the song, so stretching again
+    // always starts from them (no loss from stretching a stretch).
+    struct Stretched { juce::String from; double ratio = 1.0; bool operator== (const Stretched&) const = default; };
+    std::map<juce::String, Stretched> stretches;
     // The takes a song (or just the riffs in `only`) needs: what its layers play, and what their comps are made of.
     std::set<juce::String> takesUsed (const juce::StringArray* only = nullptr) const;
 
     Riff* findRiff (const juce::String& id);
     const Riff* findRiff (const juce::String& id) const;
-    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.bpm; }
+    double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.beatBpm(); }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
     // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it
@@ -222,6 +281,16 @@ struct Project
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
     // DUPLICATE: a copy of the riff with its own id, layers and takes included (they share audio).
     Riff duplicateRiff (const Riff&, const juce::String& name) const;
+    // Where each riff is in the bank (riffs are kept in that order): its own slot, or the one after the riff
+    // before it; always after the one before
+    std::vector<int> riffSlots() const;
+    int riffAtSlot (int slot) const;   // the riff in that slot, -1 if it's free
+    int lastRiffSlot() const;          // the last slot with a riff (-1: none)
+    // The riff at `from` to slot `toSlot` of the bank: a free slot takes it as it is (its old slot is left free); in a
+    // taken one, that riff and the ones right after it move along by one, up to the next free slot. Every riff first
+    // keeps the slot and colour it has now, so the colours go with the riffs. The song's blocks stay. False if
+    // nothing moved.
+    bool moveRiff (int from, int toSlot);
 
     static void normalise (Riff&);                     // names, takes and mix the same length (a riff can have none)
     void normalise();                                  // every riff

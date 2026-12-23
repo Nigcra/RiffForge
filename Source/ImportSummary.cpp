@@ -25,7 +25,7 @@ constexpr Drums kOrder[] = { Drums::stems, Drums::songExport, Drums::bounce, Dru
 // "4/4", or "7/8 > 7/4" when RiffWorks' time signature came across as another (the same length)
 juce::String meterText (const RiffWorks::Import::RiffInfo& r)
 {
-    const auto here = juce::String (r.beats) + "/4";
+    const auto here = juce::String (r.beats) + "/" + juce::String (r.unit);
     return r.rwMeter == here ? here : r.rwMeter + juce::String (juce::CharPointer_UTF8 (" \xe2\x86\x92 ")) + here;
 }
 
@@ -147,7 +147,7 @@ struct ImportSummary::Table : juce::Component
             g.drawText (r.name, cell (0), juce::Justification::centredLeft, true);
             g.setFont (Skin::mono (12.0f));
             g.drawText (Project::bpmText (r.bpm), cell (1), juce::Justification::centredLeft);
-            g.setColour (r.rwMeter == juce::String (r.beats) + "/4" ? Theme::text : juce::Colour (0xfff5a623));
+            g.setColour (r.rwMeter == juce::String (r.beats) + "/" + juce::String (r.unit) ? Theme::text : juce::Colour (0xfff5a623));
             g.drawText (meterText (r), cell (2), juce::Justification::centredLeft);
             g.setColour (Theme::text);
             g.drawText (juce::String (r.bars), cell (3), juce::Justification::centredLeft);

@@ -51,6 +51,7 @@ struct AppState
         bool fxOff = false;
         std::vector<PluginSlotState> plugins;
     } fxClipboard;
+    Take editClip; juce::String editClipLabel;   // 2.4.5: part of a layer, cut or copied (LayerEdit.h)
 
     // wired up by MainComponent
     std::function<void()> onDirty;
@@ -63,6 +64,11 @@ struct AppState
     std::function<void (const juce::String&)> showTab;
     std::function<void (const juce::String&)> switchOn;   // "drums" or "bass": the Virtual Drummer or Bassist on in the selected riff (+ DRUMMER, + BASSIST)
     std::function<void (const juce::File&, int)> importAudio;   // an audio file or REX loop into a layer of the selected riff (-1: the first empty one)
+    std::function<void (int)> openLayerEditor;
+    // 2.4.5 Beta 2: the LAYER EDITOR's play keys. 0: play or pause the song, 1: back a block of the song,
+    // 2: on to the next block, 3: play or stop the riff being edited
+    enum Transport { songPlayPause, songBack, songNext, riffPlayStop };
+    std::function<void (Transport)> transport;   // 2.4.5: the LAYER EDITOR window, showing that layer of the selected riff
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
     // A plugin's own window (the PLUGINS tab keeps them), closing it, and the plugin scanner (layers' PLUGINS drawer)
     std::function<void (juce::AudioProcessor*)> openPluginEditor, closePluginEditor;
@@ -94,9 +100,23 @@ struct AppState
 
     juce::Colour riffColour (const juce::String& id) const
     {
+        const auto slots = project.riffSlots();   // (without a colour of its own: its slot's, as before)
         for (size_t i = 0; i < project.riffs.size(); ++i)
-            if (project.riffs[i].id == id) return Theme::trackColour ((int) (i % 6));
+            if (project.riffs[i].id == id) return Theme::trackColour (project.riffs[i].colour >= 0 ? project.riffs[i].colour : slots[i] % 6);
         return Theme::muted;
+    }
+
+    // Moves a riff to another place in the riff bank (Project::moveRiff: the colours go with the riffs, as in
+    // RiffWorks), as one undo step
+    bool moveRiff (int from, int toSlot)
+    {
+        if (from < 0 || from >= (int) project.riffs.size()) return false;
+        const auto name = project.riffs[(size_t) from].name;
+        if (! project.moveRiff (from, toSlot)) return false;
+        history.name ("Move riff " + name);
+        changed (R_RIFFS | R_SONG);
+        sayWithUndo ("Moved " + name);
+        return true;
     }
 
     void say (const juce::String& m) { if (toast) toast (m, {}, {}); }

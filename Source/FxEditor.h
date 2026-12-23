@@ -18,6 +18,9 @@ public:
     static void open (AppState&, Kind, const juce::String& riffId, int layer, juce::Component& anchor);
     // The FX button's look: lit when the strip has anything on, its tooltip says what
     static void styleButton (juce::TextButton&, const FxStrip&, const juce::String& what);
+    // 2.4.5: the PRESETS menu, under anchor: RiffForge's and your own to load (apply), and saving or deleting your own.
+    // strip: the FX it's for, now (nullptr: gone). Nothing happens once anchor is gone. The lanes' FX drawers use it too.
+    static void presetMenu (AppState&, juce::Component& anchor, std::function<FxStrip* ()> strip, std::function<void (const FxPresets::Preset&)> apply);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -33,7 +36,9 @@ private:
     juce::String riffId;
     int layer;
     juce::OwnedArray<Card> cards;
-    juce::TextButton copyAll, allOff;
+    juce::TextButton copyAll, allOff, presets { "PRESETS" };   // (2.4.5: FxPresets)
+    void showPresets();
+    void applyPreset (const FxPresets::Preset&);
     juce::ToggleButton drumsBass { "Drums and bass too" };
     juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // MASTER FX
     juce::String subtitle;

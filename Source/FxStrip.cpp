@@ -468,3 +468,78 @@ void FxProcessor::reverbBlock (const FxStrip::Reverb& r, float* L, float* R, int
     }
     reverb.processStereo (L, R, n);
 }
+
+// ---- 2.4.5: FX presets
+namespace FxPresets
+{
+const std::vector<Preset>& builtIn()
+{
+    static const std::vector<Preset> list = []
+    {
+        std::vector<Preset> v;
+        auto add = [&v] (const char* name, auto&& set) { FxStrip f; set (f); v.push_back ({ name, f }); };
+        add ("Slapback", [] (FxStrip& f) { f.delay.on = true; f.delay.time = 110; f.delay.feedback = 10; f.delay.mix = 30; });
+        add ("Dotted-eighth echo", [] (FxStrip& f) { f.delay.on = true; f.delay.sync = "1/8d"; f.delay.feedback = 40; f.delay.mix = 28; });
+        add ("Dub echo", [] (FxStrip& f) { f.filter.on = true; f.filter.type = "low"; f.filter.cutoff = 3200; f.filter.resonance = 2;
+                                           f.delay.on = true; f.delay.sync = "1/4"; f.delay.feedback = 62; f.delay.mix = 35; f.delay.pingPong = true; });
+        add ("Big room", [] (FxStrip& f) { f.reverb.on = true; f.reverb.size = 80; f.reverb.damping = 40; f.reverb.mix = 35; });
+        add ("Ambient swell", [] (FxStrip& f) { f.delay.on = true; f.delay.sync = "1/4"; f.delay.feedback = 60; f.delay.mix = 30;
+                                                f.reverb.on = true; f.reverb.size = 92; f.reverb.damping = 30; f.reverb.mix = 45; });
+        add ("Wide chorus", [] (FxStrip& f) { f.mod.on = true; f.mod.type = "chorus"; f.mod.rate = 0.8f; f.mod.depth = 60; f.mod.mix = 50; });
+        add ("Jet flanger", [] (FxStrip& f) { f.mod.on = true; f.mod.type = "flanger"; f.mod.rate = 0.25f; f.mod.depth = 75; f.mod.mix = 50; });
+        add ("Tremolo", [] (FxStrip& f) { f.mod.on = true; f.mod.type = "tremolo"; f.mod.rate = 5; f.mod.depth = 70; f.mod.mix = 100; });
+        add ("Tight comp", [] (FxStrip& f) { f.comp.on = true; f.comp.threshold = -24; f.comp.ratio = 4; f.comp.attack = 5; f.comp.release = 120; f.comp.makeup = 6; });
+        add ("Telephone", [] (FxStrip& f) { f.filter.on = true; f.filter.type = "band"; f.filter.cutoff = 1500; f.filter.resonance = 3;
+                                            f.drive.on = true; f.drive.type = "soft"; f.drive.amount = 3; f.drive.tone = 7; });
+        add ("Lo-fi", [] (FxStrip& f) { f.drive.on = true; f.drive.type = "crush"; f.drive.amount = 5; f.drive.mix = 60;
+                                        f.filter.on = true; f.filter.type = "low"; f.filter.cutoff = 5000; f.filter.resonance = 1; });
+        add ("Bright and present", [] (FxStrip& f) { f.eq.on = true; f.eq.low = -3; f.eq.mid = 2; f.eq.midFreq = 2500; f.eq.high = 4; });
+        return v;
+    }();
+    return list;
+}
+
+std::vector<Preset> mine (juce::PropertySet& s)
+{
+    std::vector<Preset> v;
+    const auto all = juce::JSON::parse (s.getValue (settingsKey, "[]"));
+    if (auto* a = all.getArray())
+        for (auto& p : *a)
+        {
+            const auto name = p.getProperty ("name", "").toString().trim();
+            if (name.isNotEmpty()) v.push_back ({ name, FxStrip::fromVar (p["fx"]) });
+        }
+    std::sort (v.begin(), v.end(), [] (const Preset& a, const Preset& b) { return a.name.compareNatural (b.name) < 0; });
+    return v;
+}
+
+static void write (juce::PropertySet& s, const std::vector<Preset>& v)
+{
+    juce::Array<juce::var> a;
+    for (auto& p : v)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("name", p.name);
+        o->setProperty ("fx", p.fx.toVar());
+        a.add (juce::var (o));
+    }
+    s.setValue (settingsKey, juce::JSON::toString (juce::var (a), true));
+}
+
+void save (juce::PropertySet& s, const juce::String& name, const FxStrip& fx)
+{
+    auto v = mine (s);
+    const auto n = name.trim();
+    if (n.isEmpty()) return;
+    v.erase (std::remove_if (v.begin(), v.end(), [&] (const Preset& p) { return p.name.equalsIgnoreCase (n); }), v.end());
+    v.push_back ({ n, fx });
+    write (s, v);
+}
+
+void remove (juce::PropertySet& s, const juce::String& name)
+{
+    auto v = mine (s);
+    v.erase (std::remove_if (v.begin(), v.end(), [&] (const Preset& p) { return p.name == name; }), v.end());
+    write (s, v);
+}
+}

@@ -59,6 +59,7 @@ public:
     void stepAnimationForTesting (float seconds) { ambient.warmUp (seconds); repaint(); }
     void playSongForTesting() { playSong (0); }
     LanesComponent& lanesForTesting() { return lanes; }
+    LanesComponent& editLanesForTesting() { return editLanes(); }   // (the LAYER EDITOR's while it's open)
     double fullFrameMsForTesting() const { return fullFrameMs; }
     int ambientFramesForTesting() const { return ambientFrames; }
     bool isPlayingForTesting() { return engine.isPlaying(); }
@@ -92,6 +93,8 @@ public:
     // which: 0 a note, 1 a note with UNDO, 2 an error, 3 the busy note with a bar, 4 the busy note without, else none of them
     void showMessageForTesting (int which);
     void flushRefreshForTesting() { handleUpdateNowIfNeeded(); }
+    // 2.4.5: the LAYER EDITOR, open on a layer with part of it selected and zoomed (closed again with -1)
+    void layerEditorForTesting (int layer, double from, double to, double zoomBeats, bool envelope);
     RecentsScreen* recentsScreen() const;
     void launchedNormally();                       // after startup: post-update message + automatic update check
     void checkForUpdates (bool manual);
@@ -116,7 +119,7 @@ private:
     void cmdImport();
     void showImport (std::shared_ptr<Project> src);
     void cmdExport();
-    void runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems = false, bool drumMidi = false);
+    void runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems = false, bool drumMidi = false, double targetLufs = 0);
     // A RiffWorks song (.rws) as a new song, or (asRiffs) to pick riffs from, like IMPORT.
     void importRiffWorks (const juce::File&, bool asRiffs, const juce::File& songExport = {},
                           std::vector<juce::File> riffsTogether = {}, const juce::String& togetherName = {});   // several .rwr as one song
@@ -156,6 +159,7 @@ private:
     void playSong (int fromBlock);
     int currentBlock() const;
     void setBpm (double bpm);
+    void setUnit (int unit);
     void setMeter (int beatsPerBar);
     void showTapTempo();
     void applyTheme (Theme::Style s, bool save = true);
@@ -172,6 +176,24 @@ private:
 
     // ---- SONG section
     RoundButton bRewind { RoundButton::rewind }, bSongStop { RoundButton::stop, Theme::lcd }, bSongPlay { RoundButton::play }, bForward { RoundButton::forward };
+    // 2.4.5: REF, the reference track: click for A/B (or to load one), right-click for its menu
+    struct RefKey : juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+        bool popup = false;   // the last click was a right-click
+        void clicked (const juce::ModifierKeys& m) override { popup = m.isPopupMenu(); }
+    };
+    RefKey bRef { "REF" };
+    double refLufs = 0, mixLufs = 0;   // measured (0: not yet)
+    bool refLoaded = false;
+    int refGen = 0;                    // which load / measure is current
+    void chooseReference();
+    void loadReference (const juce::String& path, bool turnOn);
+    void toggleReference();
+    void showReferenceMenu();
+    void measureMixLoudness();
+    void applyReferenceGain();
+    bool referenceMatched() const;
     juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (MASTER FX took its job)
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;
@@ -188,8 +210,12 @@ private:
     // ---- RIFF RECORDER section
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
-    LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
+    LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v); } };
+    // 2.4.5: RIFF GAIN in dB (Riff::gain), the whole riff louder or softer without changing its mix
+    LcdNumber riffGain { Riff::minGainDb, Riff::maxGainDb, 0.5, [] (double v) { return (v > 0.04 ? "+" : "") + juce::String (v, 1) + " dB"; }, 0.1, 0.1 };
     juce::ComboBox leadIn, armSel, takesSel;
+    // 2.4.5: the bottom number of the time signature: 0, 1, 2 = /4, /8, /16
+    LcdNumber sigUnit { 0, 2, 1, [] (double v) { return "/" + juce::String (4 << juce::jlimit (0, 2, (int) v)); } };
     // loop recording: the layers this session made
     struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
@@ -226,6 +252,10 @@ private:
     juce::Viewport lanesView;
     void sizeLanes();
     LanesComponent lanes { st };
+    std::unique_ptr<class LayerEditor> layerEditor;   // 2.4.5: open over the main screen (right-click a layer)
+    void openLayerEditor (int layer);
+    void closeLayerEditor();
+    LanesComponent& editLanes();   // the lanes the edit keys act on: the editor's while it's open
     std::unique_ptr<AmpPanel> ampPanel;
     std::unique_ptr<PluginPanel> pluginPanel;
     std::unique_ptr<DrumPanel> drumPanel;
@@ -315,7 +345,13 @@ private:
 
     Toast toast;
     juce::RecentlyOpenedFilesList recent;
-    juce::Component::SafePointer<juce::DialogWindow> startWindow, recentsWindow, tapWindow, updateWindow;
+    juce::Component::SafePointer<juce::DialogWindow> startWindow, recentsWindow, tapWindow, updateWindow, shareWindow, feedbackWindow;
+    void showSendFeedback();      // 2.4.5: the ? menu and SETTINGS > APP & HELP
+    void showShareCloudForge();   // 2.4.5: hidden until a later release (CloudShare::enabled())
+public:
+    std::unique_ptr<juce::Component> shareCloudForgeForTesting();
+    std::unique_ptr<juce::Component> sendFeedbackForTesting();
+private:
     void showUpdateWindow (const Update::Release* found);
 public:
     void showToneBrowser (const juce::String& tab);
@@ -362,6 +398,13 @@ private:
     int pendingFlags = 0;
 
     bool exporting = false;
+    // 2.4.5: takes follow a riff's tempo (TakeStretch.h). A tempo change waits a moment (the tempo is often
+    // dragged or nudged several times), then the riff's takes are stretched in the background.
+    std::map<juce::String, double> stretchFrom;   // by riff: the tempo its takes are at, while a stretch is waiting
+    int stretchGen = 0;
+    std::set<juce::String> stretching;            // riffs being stretched now (a newer change waits for it)
+    void scheduleStretch (const juce::String& riffId, double oldBpm);
+    void runStretch (const juce::String& riffId);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

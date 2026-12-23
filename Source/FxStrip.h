@@ -91,3 +91,15 @@ struct FxStrip
     static FxStrip fromVar (const juce::var&);
     bool operator== (const FxStrip&) const = default;
 };
+
+// 2.4.5: FX presets (like RiffWorks): a whole strip with a name. A few come with RiffForge; your own are
+// kept in the app's settings (not the song), so every song, and every layer, riff and MASTER FX, can use them.
+namespace FxPresets
+{
+    struct Preset { juce::String name; FxStrip fx; };
+    const std::vector<Preset>& builtIn();
+    std::vector<Preset> mine (juce::PropertySet&);                                  // sorted by name
+    void save (juce::PropertySet&, const juce::String& name, const FxStrip&);        // (the same name: replaced)
+    void remove (juce::PropertySet&, const juce::String& name);
+    constexpr const char* settingsKey = "fxPresets";
+}

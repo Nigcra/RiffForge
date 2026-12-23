@@ -489,6 +489,27 @@ public:
                 save (*box, "foot_switch.png");
                 box->setLookAndFeel (nullptr);
             }
+            if (window->main->stateForTesting().riff().numLayers() > 1)
+            {
+                // 2.4.5: the LAYER EDITOR: the whole riff with part of a layer selected, then zoomed in with an envelope
+                const auto& rf = window->main->stateForTesting().riff();
+                const double bpb = rf.beatsPerBar;
+                window->main->layerEditorForTesting (0, bpb, bpb * 2.5, 0, false);
+                save (*window->main, "layer_editor.png");
+                window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
+                save (*window->main, "layer_editor_zoom.png");
+                // a layer's FX in its drawer, in the editor as on the main screen
+                window->main->layerEditorForTesting (0, 0, 0, 0, false);
+                window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
+                save (*window->main, "layer_editor_fx.png");
+                window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
+                window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+                // 2.4.5: the Share to CloudForge window (hidden in releases for now)
+                auto share = window->main->shareCloudForgeForTesting();
+                save (*share, "share_cloudforge.png");
+                auto feedback = window->main->sendFeedbackForTesting();
+                save (*feedback, "send_feedback.png");
+            }
             if (auto summary = window->main->importSummaryForTesting())
                 save (*summary, "import_summary.png");   // after --import-rws
             {
