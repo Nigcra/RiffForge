@@ -931,11 +931,27 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
         if (startAt > 0 && m == PlayMode::song && startSegment > 0 && startSegment - 1 < (int) s->song.size())
             transport.prevRiff = s->song[(size_t) (startSegment - 1)];   // (so a resumed riff doesn't crash as if it had just started)
         renderer.reset();
+        // the reference track starts where the song does (a riff loop: from its top)
+        double startSec = 0;
+        if (m == PlayMode::song)
+            for (int k = 0; k < startSegment && k < (int) s->song.size(); ++k) startSec += s->riffs[(size_t) s->song[(size_t) k]].length / s->sr;
+        refStartSec.store (startSec + juce::jmax ((juce::int64) 0, startAt) / s->sr);
+        refRestart.store (true);
         playing.store (true);
     }
     currentMode = m;
     if (onTransportChanged) onTransportChanged();
     return true;
+}
+
+void AudioEngine::setReference (std::shared_ptr<const juce::AudioBuffer<float>> audio, double rate)
+{
+    const juce::SpinLock::ScopedLockType l (refLock);
+    refRetired = refAudio;
+    refAudio = std::move (audio);
+    refRate = rate > 0 ? rate : 48000.0;
+    refRestart.store (true);   // (from where the song is: the next play() sets it; meanwhile from the top)
+    if (refAudio == nullptr) refOn.store (false);
 }
 
 void AudioEngine::stop()
@@ -1524,6 +1540,34 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 drumTestAt -= n;
             }
             addPluginOutput (*drumInst, drumScratch, drumMidi, L, R, n, renderer.pluginGain);
+        }
+    }
+    if (playing.load())
+    {   // 2.4.5: the reference track (A/B)
+        std::shared_ptr<const juce::AudioBuffer<float>> ra;
+        double rr = 0;
+        { const juce::SpinLock::ScopedLockType l (refLock); ra = refAudio; rr = refRate; }
+        if (ra != nullptr)
+        {
+            if (refRestart.exchange (false)) refPos = refStartSec.load() * rr;
+            const double step = rr / juce::jmax (1.0, sampleRate.load());
+            if (refOn.load() && ! recActive.load())
+            {
+                const int len = ra->getNumSamples();
+                const float g = refGain.load();
+                const float* a = ra->getReadPointer (0);
+                const float* b = ra->getReadPointer (juce::jmin (1, ra->getNumChannels() - 1));
+                for (int i = 0; i < n; ++i)
+                {
+                    const double at = refPos + i * step;
+                    const int k = (int) at;
+                    if (k + 1 >= len) { L[i] = R[i] = 0.0f; continue; }
+                    const float f = (float) (at - k);
+                    L[i] = (a[k] + (a[k + 1] - a[k]) * f) * g;
+                    R[i] = (b[k] + (b[k + 1] - b[k]) * f) * g;
+                }
+            }
+            refPos += n * step;
         }
     }
     if (masterMute.load()) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); }

@@ -172,6 +172,24 @@ private:
 
     // ---- SONG section
     RoundButton bRewind { RoundButton::rewind }, bSongStop { RoundButton::stop, Theme::lcd }, bSongPlay { RoundButton::play }, bForward { RoundButton::forward };
+    // 2.4.5: REF, the reference track: click for A/B (or to load one), right-click for its menu
+    struct RefKey : juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+        bool popup = false;   // the last click was a right-click
+        void clicked (const juce::ModifierKeys& m) override { popup = m.isPopupMenu(); }
+    };
+    RefKey bRef { "REF" };
+    double refLufs = 0, mixLufs = 0;   // measured (0: not yet)
+    bool refLoaded = false;
+    int refGen = 0;                    // which load / measure is current
+    void chooseReference();
+    void loadReference (const juce::String& path, bool turnOn);
+    void toggleReference();
+    void showReferenceMenu();
+    void measureMixLoudness();
+    void applyReferenceGain();
+    bool referenceMatched() const;
     juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (FX4ALL took its job)
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;

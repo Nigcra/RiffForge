@@ -416,6 +416,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
     bHelp.onClick = [this] { showHelpMenu (bHelp); };
+    bRef.onClick = [this] { if (bRef.popup) showReferenceMenu(); else toggleReference(); };
+    bRef.setTooltip ("REFERENCE TRACK: a finished song to compare yours with. Click to load one; then click to switch between your song and it "
+                     "(it plays from the same place, as loud as your mix). Right-click for more");
     bHelp.setTooltip ("Help and community: the RiffForge user guide or the RiffForge Discord, in your web browser");
     bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
     bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
@@ -423,7 +426,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         // The file keys carry icons, in three bars: NEW | RECENTS | OPEN, SAVE | SAVE AS..., and MIX DOWN in the
         // accent colour. HELP / SUPPORT is a ? key with a menu arrow at the end of the row.
         const std::pair<juce::TextButton*, const char*> icons[] { { &bNew, "new" }, { &bRecents, "recents" }, { &bOpen, "open" }, { &bSave, "save" },
-                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bHelp, "help" } };
+                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bRef, "reference" }, { &bHelp, "help" } };
         for (auto& [b, icon] : icons) b->getProperties().set ("icon", icon);
         for (auto* b : { &bNew, &bRecents, &bOpen, &bSave, &bSaveAs }) b->getProperties().set ("joined", true);
         bNew.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -440,7 +443,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
     MidiLearn::get().add (masterKnob->getSlider(), "master", "MASTER gain");
-    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bHelp,
+    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bRef, &bHelp,
                                                              &timeline, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
@@ -980,10 +983,10 @@ void MainComponent::resized()
             // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
             // only then are the keys squeezed.
             struct Key { juce::TextButton* b; bool joinsNext; };
-            const std::array<Key, 6> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false } } };
+            const std::array<Key, 7> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false }, { &bRef, false } } };
             const int gap = 8, helpW = fb.getHeight() + 18;
             const int room = fb.getWidth() - gap - helpW;          // for the keys and the gaps between them
-            const int gaps = gap * 2 - 3;                          // two gaps between the bars, less the joins' overlaps
+            const int gaps = gap * 3 - 3;                          // three gaps between the bars, less the joins' overlaps
             auto keysWidth = [&] (float size, float narrow)
             {
                 int w = 0;
@@ -2853,6 +2856,7 @@ void MainComponent::loadProject (Project&& p, const juce::File& f, bool recoveri
     applyRefresh (R_ALL);
     updateTitle();
     warnAboutMissingTones();
+    loadReference (st.project.referenceFile, false);   // 2.4.5: its reference track, if it has one
 }
 
 void MainComponent::warnAboutMissingTones()
@@ -3949,4 +3953,128 @@ void MainComponent::footAction (FootSwitch::Action a)
         case A::redo:      undo (true); break;
         case A::count: break;
     }
+}
+
+// ============================================================ 2.4.5: REFERENCE TRACK
+bool MainComponent::referenceMatched() const { return st.props.getUserSettings()->getBoolValue ("referenceMatch", true); }
+
+void MainComponent::chooseReference()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Reference track: a finished song to compare yours with",
+                                                   Folders::projects (st.props.getUserSettings()), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              if (fc.getResult().existsAsFile()) loadReference (fc.getResult().getFullPathName(), true);
+                          });
+}
+
+void MainComponent::loadReference (const juce::String& path, bool turnOn)
+{
+    const int gen = ++refGen;
+    engine.setReference (nullptr, 0);
+    refLoaded = false; refLufs = 0;
+    bRef.setToggleState (false, juce::dontSendNotification);
+    if (path != st.project.referenceFile) { st.project.referenceFile = path; st.changed (0, false); }
+    if (path.isEmpty()) return;
+    const juce::File f (path);
+    if (! f.existsAsFile())
+    {
+        st.say ("This song's reference track, " + f.getFileName() + ", isn't there any more. Right-click REF to load another");
+        return;
+    }
+    if (turnOn) toast.show ("Loading the reference track " + f.getFileName() + "...");
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), f, gen, turnOn]
+    {
+        juce::String err;
+        auto a = AudioImport::read (f, 0, 0, err);
+        const double lufs = a != nullptr ? Loudness::integrated (a->audio, a->sampleRate) : 0.0;
+        std::shared_ptr<const juce::AudioBuffer<float>> buf;
+        if (a != nullptr) buf = std::make_shared<const juce::AudioBuffer<float>> (std::move (a->audio));
+        const double rate = a != nullptr ? a->sampleRate : 0;
+        juce::MessageManager::callAsync ([sp, f, gen, turnOn, err, lufs, buf, rate]
+        {
+            if (sp == nullptr || sp->refGen != gen) return;
+            if (buf == nullptr) { sp->st.say ("Couldn't load the reference track " + f.getFileName() + ": " + err); return; }
+            sp->engine.setReference (buf, rate);
+            sp->refLoaded = true;
+            sp->refLufs = std::isfinite (lufs) ? lufs : 0.0;
+            sp->applyReferenceGain();
+            if (turnOn)
+            {
+                sp->toast.show ("Reference track: " + f.getFileName() + " (" + Loudness::text (lufs) + "). Click REF to switch between it and your song");
+                if (sp->referenceMatched()) sp->measureMixLoudness();
+            }
+        });
+    });
+}
+
+void MainComponent::toggleReference()
+{
+    if (! refLoaded) { chooseReference(); return; }
+    const bool on = ! engine.referenceOn();
+    engine.setReferenceOn (on);
+    bRef.setToggleState (on, juce::dontSendNotification);
+    if (on && referenceMatched() && mixLufs == 0) measureMixLoudness();
+    toast.show (on ? "Listening to the reference: " + juce::File (st.project.referenceFile).getFileName() + (engine.isPlaying() ? juce::String() : juce::String (" (press play)"))
+                   : juce::String ("Listening to your song"));
+}
+
+void MainComponent::applyReferenceGain()
+{
+    float db = 0;
+    if (referenceMatched() && refLufs != 0 && mixLufs != 0) db = (float) juce::jlimit (-30.0, 12.0, mixLufs - refLufs);
+    engine.setReferenceGain (juce::Decibels::decibelsToGain (db));
+}
+
+// The song's loudness (its mix, rendered in the background), so the reference can be played as loud as it
+void MainComponent::measureMixLoudness()
+{
+    auto proj = std::make_shared<Project> (st.project);
+    auto segs = proj->songSegments();
+    if (segs.empty()) segs = { st.selRiff };
+    const int gen = refGen;
+    juce::Thread::launch ([sp = juce::Component::SafePointer<MainComponent> (this), proj, segs, gen, eng = &engine]
+    {
+        juce::AudioBuffer<float> buf;
+        const double sr = 48000;
+        const bool ok = eng->renderSong (*proj, segs, -1, sr, buf);
+        const double lufs = ok ? Loudness::integrated (buf, sr) : 0.0;
+        juce::MessageManager::callAsync ([sp, gen, lufs]
+        {
+            if (sp == nullptr || sp->refGen != gen || ! std::isfinite (lufs) || lufs == 0) return;
+            sp->mixLufs = lufs;
+            sp->applyReferenceGain();
+        });
+    });
+}
+
+void MainComponent::showReferenceMenu()
+{
+    const auto file = juce::File (st.project.referenceFile);
+    juce::PopupMenu m;
+    m.addSectionHeader ("REFERENCE TRACK");
+    if (refLoaded)
+    {
+        m.addItem (1, "Listen to it (A/B)", true, engine.referenceOn());
+        m.addItem (2, "As loud as my song" + (mixLufs != 0 && refLufs != 0 ? juce::String ("  (it's ") + Loudness::text (refLufs) + ", the song " + Loudness::text (mixLufs) + ")" : juce::String()),
+                   true, referenceMatched());
+        m.addItem (3, "Measure my song again (after mixing)", referenceMatched());
+        m.addSeparator();
+    }
+    m.addItem (4, refLoaded ? "Load another..." : "Load a reference track...");
+    m.addItem (5, "Remove " + (file.getFileName().isNotEmpty() ? file.getFileName() : juce::String ("it")), st.project.referenceFile.isNotEmpty());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bRef), [this] (int r)
+    {
+        if (r == 1) toggleReference();
+        else if (r == 2)
+        {
+            st.props.getUserSettings()->setValue ("referenceMatch", ! referenceMatched());
+            if (referenceMatched() && mixLufs == 0) measureMixLoudness();
+            applyReferenceGain();
+        }
+        else if (r == 3) { mixLufs = 0; measureMixLoudness(); toast.show ("Measuring your song's loudness..."); }
+        else if (r == 4) chooseReference();
+        else if (r == 5) { engine.setReferenceOn (false); loadReference ({}, false); toast.show ("Reference track removed"); }
+    });
 }
