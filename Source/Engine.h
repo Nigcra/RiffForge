@@ -4,6 +4,7 @@
 
 #pragma once
 #include "PeakLimiter.h"
+#include <limits>
 #include "Project.h"
 #include "Drums.h"
 #include "DrumRoom.h"
@@ -279,6 +280,33 @@ public:
     double getSampleRate() const { return sampleRate.load(); }
     juce::StringArray activeInputNames();
 
+    // ---- 2.4.5: latency calibration. Clicks go out and come back in (a loopback cable, or the guitar
+    // cable held to a headphone), and the time they take is measured. While it runs nothing else plays.
+    struct Calibration
+    {
+        bool ok = false;
+        int measured = 0;        // samples, out and back in (the median of the clicks that agree)
+        int reported = 0;        // what the driver says the same trip takes
+        int heard = 0, sent = 0; // clicks found, and agreeing with each other
+        int offsetMs = 0;        // what the extra offset should be: measured - reported
+        juce::String why;        // when it failed
+    };
+    static constexpr int calClicks = 8;
+    bool startCalibration();          // false: no device open
+    bool calibrationRunning() const { return calActive.load(); }
+    bool calibrationFinished() const { return calDone.load(); }
+    Calibration finishCalibration();  // after calibrationFinished()
+    void cancelCalibration() { calActive.store (false); calDone.store (false); }
+    // The analysis on its own (tests): rec is what came in, the clicks went out at clickAt
+    static Calibration analyseCalibration (const float* rec, int len, const std::vector<int>& clickAt, const std::vector<float>& click,
+                                           double sr, int reported);
+    static std::vector<float> calibrationClick (double sr);
+    // A calibrated device's own extra offset (ms) takes the place of the song's; none: INT_MIN
+    std::atomic<int> deviceOffsetMs { std::numeric_limits<int>::min() };
+    bool hasDeviceOffset() const { return deviceOffsetMs.load() != std::numeric_limits<int>::min(); }
+    int effectiveOffsetMs (int songMs) const { return hasDeviceOffset() ? deviceOffsetMs.load() : songMs; }
+    static juce::String calibrationKey (juce::AudioIODevice& d) { return "latencyCal." + d.getTypeName() + "." + d.getName(); }
+
     // ---- plugins
     int numPlugins() const { return (int) slots.size(); }
     juce::AudioPluginInstance* plugin (int i);
@@ -426,6 +454,13 @@ private:
     bool clockChecked = false; double clockFromMs = 0.0; juce::int64 clockFromSamples = 0;
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
+    std::atomic<bool> calActive { false }, calDone { false };
+    juce::AudioBuffer<float> calBuf;   // what came in (one channel)
+    std::vector<float> calClick;
+    std::vector<int> calAt;            // where each click starts
+    juce::int64 calPos = 0;            // (audio thread)
+    int calReported = 0;
+    double calSr = 0;
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
     std::atomic<float> outSquaresL { 0 }, outSquaresR { 0 };   // sums of squares since takeOutputMeanSquare, over outSquaresN samples
     std::atomic<int> outSquaresN { 0 };

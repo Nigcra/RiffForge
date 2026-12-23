@@ -260,7 +260,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **Keyboard:** Space = play/stop (pause/carry on while the song plays) · R = record · M = metronome · H = mute/hear loop takes · C = comp the armed layer · 1–9 = arm layer · ↑ ↓ = arm the layer above/below · ← → or Page Up/Down = previous/next riff · Delete = delete the armed layer · Esc = stop · Ctrl/Cmd + S / Shift+S / O / N / E = save / save as / open / new / export · Ctrl/Cmd + Z / Shift+Z (or Y) = undo / redo
 
-**If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early).
+**If takes sound late or early:** RiffForge already corrects for the latency your driver reports. If takes still sound a bit off against the drums, adjust **Extra offset** in Settings (positive if late, negative if early). Or press **CALIBRATE...** (2.4.5): with a cable from an output to the guitar input (or the guitar cable held to a headphone), RiffForge plays clicks, measures how long they take to come back, and sets the offset for that audio device in every song.
 
 ### Undo and redo
 The two arrows at the bottom right (or **Ctrl/Cmd+Z** and **Shift+Ctrl/Cmd+Z**) take back what you did, one step at a time, and do it again. They work while the riff or the song plays, but not while you record.

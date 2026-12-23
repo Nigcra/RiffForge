@@ -2487,8 +2487,27 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     offset.setRange (-50, 200, 1);
     offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
     offset.setTextValueSuffix (" ms");
-    offset.onValueChange = [this] { st.project.latencyOffsetMs = (int) offset.getValue(); st.changed (0, false); };
-    offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.project.latencyOffsetMs)); };
+    offset.onValueChange = [this]
+    {   // a calibrated device keeps its own (in the settings, for every song); otherwise it's the song's
+        auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+        if (dev != nullptr && st.engine.hasDeviceOffset())
+        {
+            st.engine.deviceOffsetMs.store ((int) offset.getValue());
+            st.props.getUserSettings()->setValue (AudioEngine::calibrationKey (*dev), (int) offset.getValue());
+            return;
+        }
+        st.project.latencyOffsetMs = (int) offset.getValue(); st.changed (0, false);
+    };
+    calibrate.setTooltip ("Measure the real delay: RiffForge plays clicks and listens for them on the guitar input, then sets the extra offset for this audio device");
+    calibrate.onClick = [this] { startCalibration(); };
+    forgetCal.setTooltip ("Forget this device's calibration: the song's own extra offset is used again");
+    forgetCal.onClick = [this]
+    {
+        if (auto* dev = st.engine.deviceManager.getCurrentAudioDevice()) st.props.getUserSettings()->removeValue (AudioEngine::calibrationKey (*dev));
+        loadDeviceOffset();
+        rebuild();
+    };
+    offset.onDragEnd = [this] { if (Diagnostics::isOn()) Diagnostics::log ("Extra offset set to " + juce::String (st.project.latencyOffsetMs) + " ms\n" + st.engine.latencyReport (st.engine.effectiveOffsetMs (st.project.latencyOffsetMs))); };
     offsetLabel.setText ("Extra offset", juce::dontSendNotification);
     latInfo.setColour (juce::Label::textColourId, Theme::text);
     latInfo.setJustificationType (juce::Justification::topLeft);
@@ -2568,7 +2587,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     projDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::projectsKey, {}); Diagnostics::log ("Projects folder: back to the default"); updateFolders(); };
     expDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::exportsKey, {}); Diagnostics::log ("Exports folder: back to the default"); updateFolders(); };
     updateFolders();
-    for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &help,
+    for (auto* c : std::initializer_list<juce::Component*> { &inHead, &latHead, &chanLabel, &channel, gain.get(), &monitor, &latInfo, &offset, &offsetLabel, &calibrate, &forgetCal, &help,
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow,
                                                              &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault,
@@ -2672,12 +2691,69 @@ void SetupPanel::logDeviceSoon (const juce::String& why)
     {
         if (safe == nullptr || ! Diagnostics::isOn()) return;
         Diagnostics::log (why + "\n" + Diagnostics::audioReport (safe->st.engine.deviceManager)
-                          + safe->st.engine.latencyReport (safe->st.project.latencyOffsetMs)
+                          + safe->st.engine.latencyReport (safe->st.engine.effectiveOffsetMs (safe->st.project.latencyOffsetMs))
                           + "SETTINGS page:\n" + Diagnostics::settingsPageReport (*safe->selector)
                           + "  RiffForge input channel: " + safe->channel.getText()
                           + ", INPUT strip: " + juce::String (safe->st.engine.activeInputNames().size()) + " input(s)"
                           + "\nLook: " + Theme::describe() + lookOfWindow (*safe));
     });
+}
+
+void SetupPanel::loadDeviceOffset()
+{
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    auto* s = st.props.getUserSettings();
+    const auto key = dev != nullptr ? AudioEngine::calibrationKey (*dev) : juce::String();
+    st.engine.deviceOffsetMs.store (dev != nullptr && s->containsKey (key) ? s->getIntValue (key) : std::numeric_limits<int>::min());
+}
+
+void SetupPanel::startCalibration()
+{
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || ! dev->isOpen()) { st.say ("Open an audio device first"); return; }
+    auto* aw = new juce::AlertWindow ("Calibrate latency",
+        "RiffForge will play " + juce::String (AudioEngine::calClicks) + " short clicks and listen for them on the guitar input, to measure the real delay "
+        "of " + dev->getName() + ".\n\n"
+        "Connect a cable from an output of your interface to the guitar input (best), or hold the tip of your guitar cable against "
+        "a headphone earpiece with the headphones turned up a little.\n\nIt takes about 4 seconds; nothing else plays meanwhile.",
+        juce::MessageBoxIconType::NoIcon);
+    aw->addButton ("START", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<SetupPanel> (this)] (int r)
+    {
+        if (safe == nullptr || r != 1) return;
+        if (! safe->st.engine.startCalibration()) { safe->st.say ("Couldn't start: no audio device is open"); return; }
+        safe->calWaiting = true;
+        safe->calibrate.setEnabled (false);
+        safe->calibrate.setButtonText ("LISTENING...");
+        if (! safe->isTimerRunning()) safe->startTimerHz (25);
+        safe->st.refresh (R_TRANSPORT);   // (playback stopped)
+    }), true);
+}
+
+void SetupPanel::finishCalibration()
+{
+    calWaiting = false;
+    calibrate.setEnabled (true);
+    calibrate.setButtonText ("CALIBRATE...");
+    const auto c = st.engine.finishCalibration();
+    auto* dev = st.engine.deviceManager.getCurrentAudioDevice();
+    const double sr = st.engine.getSampleRate();
+    Diagnostics::log ("Latency calibration: " + juce::String (c.ok ? "ok" : "failed") + ", measured " + juce::String (c.measured) + " samples, driver says "
+                      + juce::String (c.reported) + ", " + juce::String (c.heard) + " of " + juce::String (c.sent) + " clicks agree" + (c.ok ? juce::String() : ": " + c.why));
+    if (! c.ok || dev == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Latency calibration", c.why.isNotEmpty() ? c.why : juce::String ("The audio device closed."));
+        return;
+    }
+    const int ms = juce::jlimit ((int) offset.getMinimum(), (int) offset.getMaximum(), c.offsetMs);
+    st.props.getUserSettings()->setValue (AudioEngine::calibrationKey (*dev), ms);
+    loadDeviceOffset();
+    rebuild();
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Latency calibration",
+        "The clicks took " + juce::String (c.measured * 1000.0 / sr, 1) + " ms to come back; the driver says " + juce::String (c.reported * 1000.0 / sr, 1) + " ms.\n\n"
+        "Extra offset for " + dev->getName() + ": " + (ms >= 0 ? "+" : "") + juce::String (ms) + " ms (" + juce::String (c.heard) + " of " + juce::String (c.sent)
+        + " clicks agreed). RiffForge remembers it for this device, in every song.");
 }
 
 void SetupPanel::rebuild()
@@ -2699,7 +2775,11 @@ void SetupPanel::rebuild()
                          : juce::String ("No audio device open"))
                      + "\nSong audio in memory: " + juce::String (juce::roundToInt ((double) st.project.audioBytes() / (1024.0 * 1024.0))) + " MB",
                      juce::dontSendNotification);
-    offset.setValue (st.project.latencyOffsetMs, juce::dontSendNotification);
+    loadDeviceOffset();
+    offset.setValue (st.engine.effectiveOffsetMs (st.project.latencyOffsetMs), juce::dontSendNotification);
+    forgetCal.setVisible (st.engine.hasDeviceOffset());
+    offsetLabel.setText (st.engine.hasDeviceOffset() ? "Calibrated" : "Extra offset", juce::dontSendNotification);
+    offsetLabel.setTooltip (st.engine.hasDeviceOffset() && dev != nullptr ? "Measured for " + dev->getName() + ": used for every song on this device" : juce::String ("Added to the driver's latency, for this song"));
     gain->setValue (st.engine.getInputGain());
     monitor.setToggleState (st.engine.getMonitor(), juce::dontSendNotification);
     autoUpdate.setToggleState (st.props.getUserSettings()->getBoolValue ("autoCheckUpdates", true), juce::dontSendNotification);
@@ -2776,6 +2856,11 @@ void SetupPanel::resized()
         auto orow = a.removeFromTop (28);
         offsetLabel.setBounds (orow.removeFromLeft (86));
         offset.setBounds (orow);
+        a.removeFromTop (4);
+        auto crow = a.removeFromTop (26);
+        calibrate.setBounds (crow.removeFromLeft (120));
+        crow.removeFromLeft (6);
+        if (forgetCal.isVisible()) forgetCal.setBounds (crow.removeFromLeft (76));
         a.removeFromTop (4);
         help.setBounds (a);
     }

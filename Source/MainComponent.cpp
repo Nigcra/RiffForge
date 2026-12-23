@@ -1738,7 +1738,7 @@ void MainComponent::toggleRecord()
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
                       + (ok ? juce::String() : " - " + err)
-                      + (Diagnostics::isOn() ? "\n" + engine.latencyReport (st.project.latencyOffsetMs) : juce::String()));
+                      + (Diagnostics::isOn() ? "\n" + engine.latencyReport (engine.effectiveOffsetMs (st.project.latencyOffsetMs)) : juce::String()));
     if (! ok) st.say (err);
     else if (punching) pendingPunch = { st.selRiff, punchFrom, punchTo };
 }
