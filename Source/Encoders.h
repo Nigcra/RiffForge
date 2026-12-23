@@ -24,6 +24,8 @@ namespace Export
     bool aacAvailable();
 
     bool write (const juce::AudioBuffer<float>& audio, double sampleRate, const juce::File& file, Format, juce::String& error);
+    // 2.4.5: OGG Vorbis at a chosen bit rate (Share to CloudForge keeps files small)
+    bool writeOgg (const juce::AudioBuffer<float>& audio, double sampleRate, const juce::File& file, int kbps, juce::String& error);
 }
 
 // Platform AAC encoders (AacEncoder_mac.mm / AacEncoder_win.cpp)

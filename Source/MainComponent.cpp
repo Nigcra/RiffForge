@@ -31,6 +31,7 @@
 #include "RiffWorks.h"
 #include "LookPanels.h"
 #include "TakeStretch.h"
+#include "ShareCloudForge.h"
 #include <BinaryData.h>
 
 static juce::String currentAppVersion();
@@ -3758,6 +3759,7 @@ void MainComponent::cmdExport()
     if (st.project.song.empty()) aw->getComboBoxComponent ("what")->setSelectedItemIndex (1);
     aw->addCustomComponent (stems);
     aw->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    if (CloudShare::enabled()) aw->addButton ("Share to CloudForge...", 2);   // (hidden until a later release)
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw, stems] (int result)
     {
@@ -3768,6 +3770,7 @@ void MainComponent::cmdExport()
         const bool wantDry = wantStems && stems->dry.getToggleState();
         const bool wantMidi = wantStems && stems->midi.getToggleState();
         dialogContent.reset();
+        if (result == 2) { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showShareCloudForge(); }); return; }
         if (result != 1) return;
         if (what == 0 && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
         st.props.getUserSettings()->setValue ("exportFormatIndex", fmt);
@@ -3908,6 +3911,32 @@ struct ExportJob : juce::ThreadWithProgressWindow
     int files = 0;
     juce::String error;
 };
+}
+
+// 2.4.5: Share to CloudForge (only with RIFFFORGE_CLOUDFORGE=1 for now)
+void MainComponent::showShareCloudForge()
+{
+    if (shareWindow != nullptr) { shareWindow->toFront (true); return; }
+    auto* screen = new ShareCloudForge (st, engine);
+    screen->onClose = [sp = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (sp) if (auto* w = sp->shareWindow.getComponent()) w->exitModalState (0);
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (screen);
+    o.dialogTitle = "Share to CloudForge";
+    o.dialogBackgroundColour = Theme::bg;
+    o.escapeKeyTriggersCloseButton = false;   // (a share under way is stopped with its own Cancel)
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    shareWindow = o.launchAsync();
+    if (auto* w = shareWindow.getComponent()) w->setIcon (appIcon());
+}
+
+std::unique_ptr<juce::Component> MainComponent::shareCloudForgeForTesting()
+{
+    return std::make_unique<ShareCloudForge> (st, engine);
 }
 
 void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi, double targetLufs)

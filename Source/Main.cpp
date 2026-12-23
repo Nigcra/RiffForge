@@ -499,6 +499,9 @@ public:
                 window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
                 save (*window->main, "layer_editor_zoom.png");
                 window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+                // 2.4.5: the Share to CloudForge window (hidden in releases for now)
+                auto share = window->main->shareCloudForgeForTesting();
+                save (*share, "share_cloudforge.png");
             }
             if (auto summary = window->main->importSummaryForTesting())
                 save (*summary, "import_summary.png");   // after --import-rws

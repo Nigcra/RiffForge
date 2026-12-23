@@ -342,7 +342,11 @@ private:
 
     Toast toast;
     juce::RecentlyOpenedFilesList recent;
-    juce::Component::SafePointer<juce::DialogWindow> startWindow, recentsWindow, tapWindow, updateWindow;
+    juce::Component::SafePointer<juce::DialogWindow> startWindow, recentsWindow, tapWindow, updateWindow, shareWindow;
+    void showShareCloudForge();   // 2.4.5: hidden until a later release (CloudShare::enabled())
+public:
+    std::unique_ptr<juce::Component> shareCloudForgeForTesting();
+private:
     void showUpdateWindow (const Update::Release* found);
 public:
     void showToneBrowser (const juce::String& tab);
