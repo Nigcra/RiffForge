@@ -306,6 +306,7 @@ Each strip has seven effects in a fixed order: **Filter** (low-, high- or band-p
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
 - **COPY TO ALL LAYERS** in a layer's strip gives its FX to the other layers in this riff. **ALL OFF** in LAYER FX switches off everything in the riff: LAYER FX and every layer's own FX (the settings are kept). (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
+- **PRESETS** (2.4.5) in every FX strip: twelve built in (Slapback, Dotted-eighth echo, Dub echo, Big room, Ambient swell, Wide chorus, Jet flanger, Tremolo, Tight comp, Telephone, Lo-fi, Bright and present), plus your own, saved by name in RiffForge's settings for every song.
 - **MIX DOWN** includes all of them. **Stems** include each layer's FX and LAYER FX, but not FX4ALL.
 - They're saved with the song. Older versions of RiffForge ignore them.
 

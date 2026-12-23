@@ -3187,6 +3187,23 @@ int main (int argc, char** argv)
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
         }
+        // 2.4.5: FX presets: built-in ones, and your own (saved, replaced by name, deleted)
+        {
+            bool allOn = true; juce::StringArray names;
+            for (auto& p : FxPresets::builtIn()) { allOn = allOn && p.fx.active() && p.fx == FxStrip::fromVar (p.fx.toVar()); names.addIfNotAlreadyThere (p.name); }
+            CHECK (FxPresets::builtIn().size() >= 10 && allOn && names.size() == (int) FxPresets::builtIn().size(),
+                   "fx presets: RiffForge's own all do something, have their own names, and survive saving");
+            juce::PropertySet ps;
+            CHECK (FxPresets::mine (ps).empty(), "fx presets: none of your own to start with");
+            FxStrip a; a.reverb.on = true; a.reverb.size = 77;
+            FxStrip b; b.delay.on = true; b.delay.sync = "1/8";
+            FxPresets::save (ps, "Verb", a); FxPresets::save (ps, "Echo", b); FxPresets::save (ps, "verb", b);
+            const auto got = FxPresets::mine (ps);
+            CHECK (got.size() == 2 && got[0].name == "Echo" && got[1].name == "verb" && got[1].fx == b && got[0].fx == b,
+                   "fx presets: saved, in name order; the same name again replaces it");
+            FxPresets::remove (ps, "Echo");
+            CHECK (FxPresets::mine (ps).size() == 1 && FxPresets::mine (ps)[0].name == "verb", "fx presets: deleted");
+        }
         // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
         {
             const double csr = 48000;
