@@ -650,6 +650,39 @@ int main (int argc, char** argv)
         eng.stop();
     }
 
+    // ---- 2.4.5: the reference track: A/B plays it instead of the song, from the same place, at its gain
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        for (auto& r : proj.riffs) { r.bars = 1; r.drums.enabled = false; }
+        proj.song = { { proj.riffs[0].id, 1 }, { proj.riffs[1].id, 1 } };
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.setMasterGain (1.0f);
+        // a ramp at 24 kHz (half the device's rate): sample k is k / 1e6
+        auto ref = std::make_shared<juce::AudioBuffer<float>> (2, 240000);
+        for (int k = 0; k < 240000; ++k) { ref->setSample (0, k, k / 1.0e6f); ref->setSample (1, k, -k / 1.0e6f); }
+        eng.setReference (ref, 24000);
+        eng.setReferenceOn (true);
+        eng.setReferenceGain (0.5f);
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        inBuf.clear();
+        const int seg1 = (int) std::llround (proj.riffSeconds (proj.riffs[0]) * 48000);
+        eng.play (PlayMode::song, proj.riffs[0].id, 1);   // from the second riff: the reference from there too
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        const float expect = (seg1 / 2 + 100 / 2.0f) / 1.0e6f * 0.5f;   // sample 100 of the block, at half rate, at half gain
+        CHECK (std::abs (outBuf.getSample (0, 100) - expect) < 2e-6f && std::abs (outBuf.getSample (1, 100) + expect) < 2e-6f,
+               "reference: plays from where the song is, at its own rate, at its gain (" + juce::String (outBuf.getSample (0, 100), 6) + " / " + juce::String (expect, 6) + ")");
+        eng.setReferenceOn (false);
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        CHECK (std::abs (outBuf.getSample (0, 100) - (seg1 / 2 + (256 + 100) / 2.0f) / 1.0e6f * 0.5f) > 1e-5f, "reference: off, the song plays again");
+        eng.setReference (nullptr, 0);
+        CHECK (! eng.hasReference() && ! eng.referenceOn(), "reference: removed, and A/B is off");
+        eng.stop();
+    }
+
     // ---- 2.4.0: SESSION + PART, and VARIATION (in the spirit of InstantDrummer)
     {
         const auto rock = *DrumPatterns::get().find ("rf:rock");
@@ -3344,6 +3377,18 @@ int main (int argc, char** argv)
             Take none;
             CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
         }
+        // 2.4.5: the reference track is saved with the song (its path), and a song without one is as before
+        {
+            Project rp = Project::createDemo();
+            rp.referenceFile = "/home/someone/Music/A finished song.flac";
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_reference_test.riffforge");
+            juce::String err; Project back, back2;
+            const bool ok = saveProjectFile (rp, file, err) && loadProjectFile (back, file, err);
+            rp.referenceFile.clear();
+            const bool ok2 = saveProjectFile (rp, file, err) && loadProjectFile (back2, file, err) && ! file.loadFileAsString().contains ("\"reference\"");
+            file.deleteFile();
+            CHECK (ok && ok2 && back.referenceFile == "/home/someone/Music/A finished song.flac" && back2.referenceFile.isEmpty(), "reference track: saved with the song " + err);
+        }
         // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
         {
             const double csr = 48000;
@@ -5603,9 +5648,9 @@ int main (int argc, char** argv)
 
         // ---- what isn't the song's music isn't a step
         fresh();
-        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; });
+        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; p.referenceFile = "/music/ref.wav"; });
         edit ([&] { p.riffs[0].name = "Verse"; });   // (the name field says changed() whenever it's left)
-        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES and latency aren't steps, nor is no change");
+        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES, latency and the reference track aren't steps, nor is no change");
 
         // ---- a deleted riff comes back with its blocks in the song, and is the riff to show
         fresh();

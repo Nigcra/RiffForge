@@ -275,6 +275,14 @@ public:
         return k > 0 ? std::pair<float, float> { l / (float) k, r / (float) k } : std::pair<float, float> { 0.0f, 0.0f };
     }
     void setMasterGain (float g) { masterGain.store (g); }
+    // 2.4.5: REFERENCE TRACK: a finished mix to compare the song with. While it's on (A/B), it plays instead of the
+    // song, from the same place in the song (from the top in a riff loop), at `gain` (loudness matched), through
+    // MASTER. Not while recording. audio: stereo at `rate` (any: it's read at the device's rate); null: none.
+    void setReference (std::shared_ptr<const juce::AudioBuffer<float>> audio, double rate);
+    bool hasReference() const { const juce::SpinLock::ScopedLockType l (refLock); return refAudio != nullptr; }
+    void setReferenceOn (bool on) { refOn.store (on); }
+    bool referenceOn() const { return refOn.load(); }
+    void setReferenceGain (float g) { refGain.store (g); }
     float getMasterGain() const { return masterGain.load(); }
     void setClickLevel (float g) { clickLevel.store (g); }
     float getClickLevel() const { return clickLevel.load(); }
@@ -468,6 +476,14 @@ private:
     juce::int64 calPos = 0;            // (audio thread)
     int calReported = 0;
     double calSr = 0;
+    std::shared_ptr<const juce::AudioBuffer<float>> refAudio;   // the reference track (under refLock)
+    std::shared_ptr<const juce::AudioBuffer<float>> refRetired; // the one before (so the audio thread never frees it)
+    double refRate = 48000;
+    mutable juce::SpinLock refLock;
+    std::atomic<bool> refOn { false }, refRestart { false };
+    std::atomic<float> refGain { 1.0f };
+    std::atomic<double> refStartSec { 0.0 };
+    double refPos = 0;   // where it is in the reference, in its samples (audio thread)
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
     std::atomic<float> outSquaresL { 0 }, outSquaresR { 0 };   // sums of squares since takeOutputMeanSquare, over outSquaresN samples
     std::atomic<int> outSquaresN { 0 };

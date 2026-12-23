@@ -398,6 +398,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (str->getProperties().size() > 0) o->setProperty ("stretches", juce::var (str));
         else delete str;
     }
+    if (p.referenceFile.isNotEmpty()) o->setProperty ("reference", p.referenceFile);
     o->setProperty ("metronome", p.metronome); o->setProperty ("countIn", p.countInBars > 0); o->setProperty ("countInBars", p.countInBars); o->setProperty ("loopTakes", p.loopTakes); o->setProperty ("loopMuteTakes", p.loopMuteTakes); o->setProperty ("latencyOffsetMs", p.latencyOffsetMs);
     // Mix, drum lane and tone are kept per riff. The song-level copies (from the first riff) are
     // only there so versions before 1.8.8 can still open the file.
@@ -566,6 +567,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             if (auto* a = prop.value.getArray(); a != nullptr && a->size() == 2 && (double) (*a)[1] > 0)
                 p.stretches[prop.name.toString()] = { (*a)[0].toString(), (double) (*a)[1] };
     p.latencyOffsetMs = (int) v.getProperty ("latencyOffsetMs", 0);
+    p.referenceFile = v.getProperty ("reference", "").toString();
     // Before 2.4.0 the layers were the song's ("tracks"), and each riff had a take and a mix for each
     std::vector<juce::String> songNames;
     if (auto* a = v["tracks"].getArray())
