@@ -205,18 +205,18 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
 {
     for (auto& id : FxStrip::slotIds()) addAndMakeVisible (cards.add (new Card (*this, id)));
     allOff.setButtonText ("ALL OFF");
-    allOff.setTooltip (kind == Kind::riff ? "Switch off every effect in this riff: these LAYER FX and each layer's own FX (their settings are kept)"
+    allOff.setTooltip (kind == Kind::riff ? "Switch off every effect in this riff: these RIFF FX and each layer's own FX (their settings are kept)"
                                           : "Switch every effect in this strip off (their settings are kept)");
     allOff.onClick = [this]
     {
         if (auto* x = strip())
         {
             for (auto& id : FxStrip::slotIds()) x->setOn (id, false);
-            // LAYER FX: everything in this riff, so nothing a COPY TO ALL LAYERS gave out stays on
+            // RIFF FX: everything in this riff, so nothing a COPY TO ALL LAYERS gave out stays on
             if (kind == Kind::riff)
                 if (auto* r = st.project.findRiff (riffId))
                     for (auto& m : r->mix) for (auto& id : FxStrip::slotIds()) m.fx.setOn (id, false);
-            st.history.name (kind == Kind::riff ? "All LAYER FX off in " + (st.project.findRiff (riffId) != nullptr ? st.project.findRiff (riffId)->name : juce::String())
+            st.history.name (kind == Kind::riff ? "All RIFF FX off in " + (st.project.findRiff (riffId) != nullptr ? st.project.findRiff (riffId)->name : juce::String())
                                                 : "All " + title().upToFirstOccurrenceOf (":", false, false) + " off");
             st.changed (kind == Kind::song ? (R_SONG | R_EDITOR) : R_EDITOR);
             repaint();
@@ -229,7 +229,7 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
     addAndMakeVisible (presets);
     if (kind == Kind::layer)
     {
-        // 2.4.4: COPY TO ALL LAYERS stays inside this riff (FX4ALL is for the whole song)
+        // 2.4.4: COPY TO ALL LAYERS stays inside this riff (MASTER FX is for the whole song)
         const auto* r = st.project.findRiff (riffId);
         const auto name = r != nullptr ? r->layerName (layer) : juce::String();
         const int others = r != nullptr ? juce::jmax (0, juce::jmin (r->numLayers(), (int) r->mix.size()) - 1) : 0;
@@ -254,24 +254,24 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
     }
     else if (kind == Kind::riff)
     {
-        drumsBass.setTooltip ("These LAYER FX on this riff's drums and bass too, not only its recorded layers");
+        drumsBass.setTooltip ("These RIFF FX on this riff's drums and bass too, not only its recorded layers");
         drumsBass.setToggleState (st.project.findRiff (riffId) == nullptr || st.project.findRiff (riffId)->fxDrumsBass, juce::dontSendNotification);
         drumsBass.onClick = [this] { if (auto* r = st.project.findRiff (riffId)) { r->fxDrumsBass = drumsBass.getToggleState(); edited (false); } };
         addAndMakeVisible (drumsBass);
-        subtitle = "On every layer in this riff (after each layer's own FX). Only this riff: FX4ALL is for the whole song";
+        subtitle = "On every layer in this riff (after each layer's own FX). Only this riff: MASTER FX is for the whole song";
     }
     else
     {
-        // FX4ALL: the whole song, and the Virtual Drummer and Virtual Bassist if you like
+        // MASTER FX: the whole song, and the Virtual Drummer and Virtual Bassist if you like
         songDrums.setToggleState (st.project.songFxDrums, juce::dontSendNotification);
         songBass.setToggleState (st.project.songFxBass, juce::dontSendNotification);
-        songDrums.setTooltip ("FX4ALL on the Virtual Drummer too");
-        songBass.setTooltip ("FX4ALL on the Virtual Bassist too");
-        songDrums.onClick = [this] { st.project.songFxDrums = songDrums.getToggleState(); st.history.name ("FX4ALL on the drummer"); edited (false); };
-        songBass.onClick = [this] { st.project.songFxBass = songBass.getToggleState(); st.history.name ("FX4ALL on the bassist"); edited (false); };
+        songDrums.setTooltip ("MASTER FX on the Virtual Drummer too");
+        songBass.setTooltip ("MASTER FX on the Virtual Bassist too");
+        songDrums.onClick = [this] { st.project.songFxDrums = songDrums.getToggleState(); st.history.name ("MASTER FX on the drummer"); edited (false); };
+        songBass.onClick = [this] { st.project.songFxBass = songBass.getToggleState(); st.history.name ("MASTER FX on the bassist"); edited (false); };
         addAndMakeVisible (songDrums);
         addAndMakeVisible (songBass);
-        subtitle = "On every riff in the song, on top of each riff's LAYER FX, before the master limiter. Stems are exported without them.";
+        subtitle = "On every riff in the song, on top of each riff's RIFF FX, before the master limiter. Stems are exported without them.";
     }
     setSize (cards.size() * cardW + (cards.size() - 1) * gap + 32, 56 + cardH + 52);
 }
@@ -290,8 +290,8 @@ FxStrip* FxStripEditor::strip()
 juce::String FxStripEditor::title() const
 {
     const auto* r = st.project.findRiff (riffId);
-    if (kind == Kind::song) return "FX4ALL: the whole song";
-    if (kind == Kind::riff) return "LAYER FX: " + (r != nullptr ? r->name : juce::String());
+    if (kind == Kind::song) return "MASTER FX: the whole song";
+    if (kind == Kind::riff) return "RIFF FX: " + (r != nullptr ? r->name : juce::String());
     return "Layer FX: " + (r != nullptr ? r->layerName (layer) + "  (" + r->name + ")" : juce::String());
 }
 

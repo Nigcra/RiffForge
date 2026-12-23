@@ -67,7 +67,7 @@ private:
     AppState& st;
     juce::OwnedArray<juce::Component> rows;
     juce::TextButton addLayerBtn { "+ ADD LAYER" };
-    FxButton riffFxBtn;   // 2.4.4: LAYER FX (this riff's layers)
+    FxButton riffFxBtn;   // 2.4.4: RIFF FX (this riff's layers)
     juce::TextButton addDrumsBtn { "+ DRUMMER" }, addBassBtn { "+ BASSIST" };   // shown while that one is off in this riff
     int virtualRows = 0;   // the drum and bass lanes shown (they come first)
     Overlay overlay { *this };

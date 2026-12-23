@@ -3766,7 +3766,7 @@ int main (int argc, char** argv)
             r.mix[1].volume = 0.5f; r.mix[1].pan = -1.0f; r.mix[1].mute = true;   // (muted: still bounced when chosen)
             r.mix[2].volume = 1.0f;                                               // (not chosen)
             r.gain = 0.25f;                                                       // RIFF GAIN: not in the bounce
-            r.fx.reverb.on = true;                                                // LAYER FX: not in the bounce
+            r.fx.reverb.on = true;                                                // RIFF FX: not in the bounce
             bp.riffs = { r };
             bp.song = { { r.id, 1 } };
             Take out; juce::String err;
@@ -3916,7 +3916,7 @@ int main (int argc, char** argv)
             Project::copyMixByName (q2.riffs[0], other);
             CHECK (! other.mix[0].env.active(), "envelope: MIX TO ALL RIFFS doesn't copy it");
         }
-        // 2.4.5: RIFF GAIN: the whole riff, after its LAYER FX (riff FX), drums and bass too; saved with the song
+        // 2.4.5: RIFF GAIN: the whole riff, after its RIFF FX, drums and bass too; saved with the song
         {
             Project g = song; g.songFx = {};
             auto& gr = g.riffs[0];

@@ -95,11 +95,11 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     };
     addAndMakeVisible (zoom);
 
-    layerFx.setTooltip ("LAYER FX: effects on every layer of this riff");
+    layerFx.setTooltip ("RIFF FX: effects on every layer of this riff");
     layerFx.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());
     layerFx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, layerFx); };
     fx4all.isFx4All = true;
-    fx4all.setTooltip ("FX4ALL: effects on the whole song");
+    fx4all.setTooltip ("MASTER FX: effects on the whole song");
     fx4all.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
     fx4all.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::song, {}, -1, fx4all); };
     addAndMakeVisible (layerFx);
@@ -158,8 +158,8 @@ void LayerEditor::refresh (int flags)
     {
         if (lastRiff != st.selRiff) { lanes.viewFrom = 0; lanes.viewBeats = 0; lanes.sel = {}; lastRiff = st.selRiff; }
         lanes.rebuild();
-        FxStripEditor::styleButton (layerFx, st.riff().fx, "LAYER FX");
-        FxStripEditor::styleButton (fx4all, st.project.songFx, "FX4ALL");
+        FxStripEditor::styleButton (layerFx, st.riff().fx, "RIFF FX");
+        FxStripEditor::styleButton (fx4all, st.project.songFx, "MASTER FX");
         layerFx.repaint(); fx4all.repaint();
     }
     updateButtons();
@@ -321,7 +321,7 @@ void LayerEditor::resized()
         auto t = r.removeFromTop (44).reduced (14, 8);
         fxLabel.setBounds (t.removeFromLeft (64));
         layerFx.setBounds (t.removeFromLeft (100)); t.removeFromLeft (8);
-        fx4all.setBounds (t.removeFromLeft (90)); t.removeFromLeft (16);
+        fx4all.setBounds (t.removeFromLeft (110)); t.removeFromLeft (16);
         saveNote.setBounds (t);
     }
     auto bottom = r.removeFromBottom (44).reduced (14, 6);

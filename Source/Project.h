@@ -110,7 +110,7 @@ struct Riff
     juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
     static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
     // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
-    // LAYER FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
+    // RIFF FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
     float gain = 1.0f;
     static constexpr float minGainDb = -24.0f, maxGainDb = 6.0f;
     juce::String notes;
@@ -232,8 +232,8 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
-    FxStrip songFx;                       // 2.4.4: Song FX (FX4ALL), on everything that plays, before the master limiter
-    bool songFxDrums = true, songFxBass = true;   // FX4ALL on the Virtual Drummer / Virtual Bassist too
+    FxStrip songFx;                       // 2.4.4: Song FX (MASTER FX), on everything that plays, before the master limiter
+    bool songFxDrums = true, songFxBass = true;   // MASTER FX on the Virtual Drummer / Virtual Bassist too
     std::map<juce::String, Take> takes;
     int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their

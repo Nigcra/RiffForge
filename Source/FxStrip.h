@@ -93,7 +93,7 @@ struct FxStrip
 };
 
 // 2.4.5: FX presets (like RiffWorks): a whole strip with a name. A few come with RiffForge; your own are
-// kept in the app's settings (not the song), so every song, and every layer, riff and FX4ALL, can use them.
+// kept in the app's settings (not the song), so every song, and every layer, riff and MASTER FX, can use them.
 namespace FxPresets
 {
     struct Preset { juce::String name; FxStrip fx; };

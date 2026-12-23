@@ -11,7 +11,7 @@
 // 2.4.5: the LAYER EDITOR, over the main window (right-click a layer: Open the layer editor). The riff bank stands
 // down its left side (the same pads, two wide), the selected riff's layers fill the middle, taller and zoomable,
 // with the editing buttons above them: cut, copy, paste, silence, volume, fades, crossfade, snap, undo and zoom.
-// LAYER FX, FX4ALL and each layer's FX and VOL (volume envelope) are there too. Below: the song, to jump between
+// RIFF FX, MASTER FX and each layer's FX and VOL (volume envelope) are there too. Below: the song, to jump between
 // riffs, with play keys for the song (back a block, play/pause, on a block) and, above the layers, one that plays
 // and stops the riff being edited (Beta 2). Edits go into the song as they're made, with undo, like everything else.
 class LayerEditor : public juce::Component, private juce::ScrollBar::Listener
@@ -53,7 +53,7 @@ private:
     juce::TextButton close { "X" }, cut { "CUT" }, copy { "COPY" }, paste { "PASTE" }, silence { "SILENCE" }, volume { "VOLUME" },
                      fadeIn { "FADE IN" }, fadeOut { "FADE OUT" }, xfade, snap, undo { "UNDO" }, fit { "FIT RIFF" },
                      zoomOut { "-" }, zoomIn { "+" }, create { "CREATE" }, prev, next;
-    FxButton layerFx { "LAYER FX" }, fx4all { "FX4ALL" };
+    FxButton layerFx { "RIFF FX" }, fx4all { "MASTER FX" };
     // 2.4.5 Beta 2: play keys. The song's (back a block, play/pause, on a block) by the song strip;
     // the riff's (play/stop the riff being edited, looping) above the layers
     RoundButton songBack { RoundButton::rewind }, songPlay { RoundButton::play }, songNext { RoundButton::forward }, riffPlay { RoundButton::play };

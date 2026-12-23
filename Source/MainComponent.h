@@ -192,7 +192,7 @@ private:
     void measureMixLoudness();
     void applyReferenceGain();
     bool referenceMatched() const;
-    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (FX4ALL took its job)
+    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (MASTER FX took its job)
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;
     VUMeter vuL { "L" }, vuR { "R" };
@@ -322,7 +322,7 @@ private:
     juce::TextButton bGlowScene;               // ...the scene and intensity ("NEON · 6"), which opens GLOW: STAGE SCENES
     LcdNumber glowLevel { 1, 10, 1 };          // (not shown since 2.4.4: the intensity is in the scenes window)
     juce::TextButton bLook;                    // 2.4.4: LOOK ("OG · SOLID"): theme, panels, corners and the riff bank
-    FxButton bFx4All { "FX4ALL" };             // 2.4.4: the song's FX, beside the tabs
+    FxButton bFx4All { "MASTER FX" };             // 2.4.4: the song's FX, beside the tabs
     void showGlowPanel();
     void showLookPanel();
     void lookChanged (bool save = true);       // corners or the riff bank changed

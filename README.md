@@ -144,9 +144,9 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
 - **Built-in updater:** checks for new versions at launch (you can turn this off), verifies the download, and installs it with one click.
-- **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER and FX4ALL tabs and the SETTINGS cog show at a glance which ones are in use.
+- **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER and MASTER FX tabs and the SETTINGS cog show at a glance which ones are in use.
 - **Chromatic tuner**, analog-style VU meters, eighteen themes (nine of them animated), glass and frosted panels, corner styles, a riff bank of 6 to 18 slots, and Stage scene glow, all drawn in code.
-- **Mix like RiffWorks:** seven effects on every layer, the same seven on the whole riff (LAYER FX) and on the whole song (FX4ALL). Layer faders show their level in dB, and pan shows L, C or R.
+- **Mix like RiffWorks:** seven effects on every layer, the same seven on the whole riff (RIFF FX) and on the whole song (MASTER FX). Layer faders show their level in dB, and pan shows L, C or R.
 - **Wrong-speed warning:** RiffForge checks that your audio device really runs at the sample rate its driver reports, and warns you (with how to fix it) before anything gets recorded out of tune.
 
 ## Getting a build
@@ -211,10 +211,10 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **RIFF RECORDER (main area)**
 - Stop, loop-play and record buttons; the riff name; TEMPO / LENGTH / SIGNATURE readouts. Drag a readout, scroll it, or double-click to type. Tempos go to 0.01 BPM: type one like 117.25, or hold Shift while you drag or scroll to move in 0.1 steps.
-- **RIFF GAIN** (2.4.5): the whole riff louder or softer (-24 to +6 dB), after its LAYER FX, drums and bass included, like RiffWorks' riff gain knob. RiffWorks imports bring their riff gain across.
+- **RIFF GAIN** (2.4.5): the whole riff louder or softer (-24 to +6 dB), after its RIFF FX, drums and bass included, like RiffWorks' riff gain knob. RiffWorks imports bring their riff gain across.
 - **Volume envelopes** (2.4.5): right-click a layer and choose **Volume envelope** to open a line over the take (choose it again, or *Hide envelope* on the lane's right-click menu, to close it). Click to add points, drag them, double-click to delete; right-click for Silence (a beat or bar), fades and Reset. It works before the layer's FX (tails ring on), on top of the fader, per riff, in playback, mixdown and stems.
 - **Editing a layer** (2.4.5): right-click a layer and choose **Edit in the layer editor...** (on the main screen, layers aren't edited, so a stray click never changes a take; its **CLEAR** button still works). In the editor, drag across a layer's lane to select part of it (it snaps to 16ths of a beat; hold Shift for anywhere), or double-click to select a bar. Right-click the selection to **Cut**, **Copy**, **Paste**, **Silence** it, make it louder or softer (+6 to -12 dB), or **Fade in** / **Fade out**. Ctrl+X, Ctrl+C, Ctrl+V and Delete work too (Cmd on a Mac), and Esc lets go of the selection. To paste, click where the part should go (or right-click there: *Paste ... at bar n, beat n*); it can go into another layer, another riff, or an empty layer. Pastes crossfade into the take (equal power, 10 ms; 50 or 200 ms under *Crossfade when pasting*), and cuts and silences ramp at their edges so nothing clicks. Each edit is undoable, makes a new take and keeps the old one, and is done to the dry guitar too, so re-amping matches.
-- **Layer editor** (2.4.5): right-click a layer and choose **Edit in the layer editor...** for a bigger window to edit in. The riff bank runs down the left (click a riff to edit its layers, or use the arrows at the bottom), the song is a strip along the bottom with its own play keys (back a block, play/pause, next block), a play/stop key above the layers loops the riff you're editing, and every layer of the riff is stacked in the middle (scroll if there are many). Zoom with **-** / **+**, the slider or Ctrl+mouse wheel; Shift+wheel or the scroll bar moves along; **FIT RIFF** shows it all. The toolbar has Cut, Copy, Paste, Silence, Volume, Fade in/out, the paste crossfade, snap (16ths, 8ths, beats or off) and Undo; each lane has M, S, its FX and **VOL** for its volume envelope, and **LAYER FX** and **FX4ALL** are at the top. There's no save button: every edit goes into the song as you make it, and Ctrl+Z undoes it. Esc or X closes it.
+- **Layer editor** (2.4.5): right-click a layer and choose **Edit in the layer editor...** for a bigger window to edit in. The riff bank runs down the left (click a riff to edit its layers, or use the arrows at the bottom), the song is a strip along the bottom with its own play keys (back a block, play/pause, next block), a play/stop key above the layers loops the riff you're editing, and every layer of the riff is stacked in the middle (scroll if there are many). Zoom with **-** / **+**, the slider or Ctrl+mouse wheel; Shift+wheel or the scroll bar moves along; **FIT RIFF** shows it all. The toolbar has Cut, Copy, Paste, Silence, Volume, Fade in/out, the paste crossfade, snap (16ths, 8ths, beats or off) and Undo; each lane has M, S, its FX and **VOL** for its volume envelope, and **RIFF FX** and **MASTER FX** are at the top. There's no save button: every edit goes into the song as you make it, and Ctrl+Z undoes it. Esc or X closes it.
 - **Every riff has its own layers,** like RiffWorks. A layer you add or record in the chorus exists only in the chorus, and a riff can have up to 99. A new song or riff starts with no layers, just the drums and bass, like RiffWorks: press record and your first take makes a layer (or use **+ ADD LAYER** to name one first). **DUPLICATE** copies a riff with its layers and takes. Right-click a layer > **Copy to riff** puts it on the other riff's layer with the same name, or adds one. With more layers than fit, scroll the list (or use the SCROLL knob); **↑ ↓** arm the layer above or below and scroll to it.
   - Songs from before 2.4.0 had one set of layers for the whole song. When you open one, each riff keeps the layers it has recordings on (a riff with none keeps them all). Songs saved by 2.4.0 still open in older versions.
 - **Every layer has an icon,** like RiffWorks: the instrument on it. It goes by the layer's name at first ("Bass", "Vox", "Acoustic L"...). Click it to pick another of the 17, for this layer or for every layer with that name in the song.
@@ -298,13 +298,13 @@ On **AMP RACK**, the **RE-AMP** strip along the bottom does it:
 
 The dry guitar is kept with the new take, so you can re-amp it again and again. It's saved in the song (as mono FLAC, so songs grow by about half again). Takes recorded before 2.2 don't have a dry guitar, so they can't be re-amped.
 
-### FX: each layer, LAYER FX and FX4ALL
+### FX: each layer, RIFF FX and MASTER FX
 Add effects to what you've recorded, for mixing. There are **FX strips** in three places, and they all work the same way:
 - **A layer's FX:** the **FX** button on each layer. On that layer's recorded sound, before its volume and pan.
-- **LAYER FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it's on, the button lights **cyan** and every layer's FX button in that riff shows a cyan bar and dot.
-- **FX4ALL:** the tab after TUNER. On every riff in the song, on top of each riff's LAYER FX, just before the master limiter. Switches choose whether the Virtual Drummer and Virtual Bassist go through it. While it's on, every FX button glows **orange** around its edge.
+- **RIFF FX:** next to **+ ADD LAYER**. On the whole riff: its layers (after their own FX) and, with **Drums and bass too** ticked (the default), its drums and bass. While it's on, the button lights **cyan** and every layer's FX button in that riff shows a cyan bar and dot.
+- **MASTER FX:** the tab after TUNER. On every riff in the song, on top of each riff's RIFF FX, just before the master limiter. Switches choose whether the Virtual Drummer and Virtual Bassist go through it. While it's on, every FX button glows **orange** around its edge.
 
-(Before 2.4.4, LAYER FX was called RIFF FX, and FX4ALL was the SONG FX button.)
+(In 2.4.4, RIFF FX was called LAYER FX and MASTER FX was called FX4ALL. Before that, MASTER FX was the SONG FX button.)
 
 ![A layer's FX strip](docs/screenshots/fx-layer.png)
 
@@ -312,13 +312,13 @@ Each strip has seven effects in a fixed order: **Filter** (low-, high- or band-p
 
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
-- **COPY TO ALL LAYERS** in a layer's strip gives its FX to the other layers in this riff. **ALL OFF** in LAYER FX switches off everything in the riff: LAYER FX and every layer's own FX (the settings are kept). (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
+- **COPY TO ALL LAYERS** in a layer's strip gives its FX to the other layers in this riff. **ALL OFF** in RIFF FX switches off everything in the riff: RIFF FX and every layer's own FX (the settings are kept). (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
 - **PRESETS** (2.4.5) in every FX strip: twelve built in (Slapback, Dotted-eighth echo, Dub echo, Big room, Ambient swell, Wide chorus, Jet flanger, Tremolo, Tight comp, Telephone, Lo-fi, Bright and present), plus your own, saved by name in RiffForge's settings for every song.
-- **MIX DOWN** includes all of them. **Stems** include each layer's FX and LAYER FX, but not FX4ALL.
+- **MIX DOWN** includes all of them. **Stems** include each layer's FX and RIFF FX, but not MASTER FX.
 - They're saved with the song. Older versions of RiffForge ignore them.
 
 ### Bouncing layers
-**Bounce layers** (2.4.5): right-click a layer, choose **Bounce layers to a new layer...**, tick the layers to mix, and they become one new **Bounce** layer as they sound now (volume, pan, volume envelope and FX; tails from the end come round into the start). The originals are muted (an option) and kept; LAYER FX, RIFF GAIN and FX4ALL still play on top. Undo takes it back.
+**Bounce layers** (2.4.5): right-click a layer, choose **Bounce layers to a new layer...**, tick the layers to mix, and they become one new **Bounce** layer as they sound now (volume, pan, volume envelope and FX; tails from the end come round into the start). The originals are muted (an option) and kept; RIFF FX, RIFF GAIN and MASTER FX still play on top. Undo takes it back.
 
 ### Importing audio and REX loops
 Right-click a layer and choose **Import audio...**, or drop a file anywhere on RiffForge, to put audio into a layer of the riff you're on (a dropped file goes into the first empty layer, or a new one). **Undo** puts the layer back.

@@ -329,7 +329,7 @@ struct TrackRow : RowBase
         so.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.solo = ! x.solo; st.changed (R_EDITOR); };
         miniButton (fx, "FX", "");
         FxStripEditor::styleButton (fx, mx.fx, "Layer FX");
-        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's LAYER FX covers this layer too
+        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's RIFF FX covers this layer too
         fx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::layer, st.selRiff, index, fx); };
         for (auto* sl : { &vol, &pan })
         {
@@ -1013,7 +1013,7 @@ void LanesComponent::bounce (int layer)
     bounceList.reset (list);
     auto* aw = new juce::AlertWindow ("Bounce layers",
         "Mixes the layers you tick into one new layer in " + riff.name + ", as they sound now: their volume, pan, volume envelope and FX. "
-        "LAYER FX, RIFF GAIN and FX4ALL still play on top.", juce::MessageBoxIconType::NoIcon, this);
+        "RIFF FX, RIFF GAIN and MASTER FX still play on top.", juce::MessageBoxIconType::NoIcon, this);
     aw->addCustomComponent (list);
     aw->addButton ("Bounce", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -1136,7 +1136,7 @@ LanesComponent::LanesComponent (AppState& s, bool ed) : editor (ed), headW (ed ?
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
-    riffFxBtn.setButtonText ("LAYER FX");
+    riffFxBtn.setButtonText ("RIFF FX");
     riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
     riffFxBtn.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());   // beta 3: its own colour (cyan)
     addAndMakeVisible (riffFxBtn);
@@ -1191,7 +1191,7 @@ void LanesComponent::rebuild()
     for (auto* c : rows) if (auto* rb = dynamic_cast<RowBase*> (c)) rb->lanes = this;
     if (editor) viewFrom = juce::jlimit (0.0, juce::jmax (0.0, totalBeats() - (viewBeats > 0 ? viewBeats : totalBeats())), viewFrom);
     addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
-    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "LAYER FX");
+    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "RIFF FX");
     riffFxBtn.repaint();
     overlay.toFront (false);
     resized();

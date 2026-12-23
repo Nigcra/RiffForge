@@ -37,19 +37,19 @@ private:
     void showPresets();
     void applyPreset (const FxPresets::Preset&);
     juce::ToggleButton drumsBass { "Drums and bass too" };
-    juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // FX4ALL
+    juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // MASTER FX
     juce::String subtitle;
     static constexpr int cardW = 132, cardH = 280, gap = 8;
 };
 
-// An FX button (2.4.4). While FX4ALL (the song's FX) has anything on, every FX button glows in
-// FX4ALL's colour around its edges, so it's clear that more than this riff's FX are playing.
+// An FX button (2.4.4). While MASTER FX (the song's FX) has anything on, every FX button glows in
+// MASTER FX's colour around its edges, so it's clear that more than this riff's FX are playing.
 class FxButton : public juce::TextButton
 {
 public:
     using juce::TextButton::TextButton;
-    bool isFx4All = false;    // the FX4ALL tab itself
-    bool layerFxOn = false;   // a layer's FX button: its riff's LAYER FX is on (set by the lanes)
+    bool isFx4All = false;    // the MASTER FX tab itself
+    bool layerFxOn = false;   // a layer's FX button: its riff's RIFF FX is on (set by the lanes)
 
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
@@ -59,7 +59,7 @@ public:
         else juce::TextButton::paintButton (g, over, down);
 
         if (layerFxOn)
-        {   // LAYER FX: a cyan bar along the bottom and a corner lamp, inside the button
+        {   // RIFF FX: a cyan bar along the bottom and a corner lamp, inside the button
             auto bar = r.reduced (juce::jmax (4.0f, rad), 0).withTop (r.getBottom() - 3.5f).withBottom (r.getBottom() - 1.0f);
             g.setColour (Theme::layerFx.withAlpha (0.35f)); g.fillRoundedRectangle (bar.expanded (1.5f), 2.0f);
             g.setColour (Theme::layerFx); g.fillRoundedRectangle (bar, 1.5f);
@@ -68,14 +68,14 @@ public:
             g.setColour (Theme::layerFx); g.fillEllipse (dot);
         }
         if (Theme::fx4allOn)
-        {   // FX4ALL: a bold, hot-orange ring around the outside
+        {   // MASTER FX: a bold, hot-orange ring around the outside
             g.setColour (Theme::fx4all.withAlpha (0.25f)); g.drawRoundedRectangle (r.expanded (0.5f), rad + 0.5f, 3.0f);
             g.setColour (Theme::fx4all); g.drawRoundedRectangle (r.reduced (0.5f), juce::jmax (0.0f, rad - 0.5f), 2.2f);
         }
     }
 
 private:
-    // On the OG theme FX4ALL is drawn like the tabs beside it; it lights up in its colour when on
+    // On the OG theme MASTER FX is drawn like the tabs beside it; it lights up in its colour when on
     void paintOgTab (juce::Graphics& g, bool over, bool down)
     {
         auto r = getLocalBounds().toFloat().reduced (0.5f);
