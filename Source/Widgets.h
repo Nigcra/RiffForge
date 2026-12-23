@@ -454,6 +454,7 @@ namespace Skin
             m["saveAs"]  = line ("M12 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v2M7 3v5h8M7 21v-8h5M19.5 13.5a1.6 1.6 0 0 1 2.3 2.3L16.5 21H14v-2.5z");
             m["mixDown"] = line ("M4 7v2M7.5 5v5M16.5 5v5M20 7v2M12 3v11M8.5 10.5L12 14l3.5-3.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2");
             m["reference"] = line ("M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z");   // headphones
+            m["versions"] = line ("M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5");   // stacked sheets: song versions
             m["help"]    = line ("M8.5 8.5a3.6 3.6 0 0 1 7 1.2c0 2.4-3.5 3-3.5 5M12 19.2h.01");
             m["guide"]   = line ("M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z");   // an open book
             // the Discord mark (Simple Icons, CC0)

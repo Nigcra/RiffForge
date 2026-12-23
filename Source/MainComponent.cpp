@@ -9,6 +9,7 @@
 #include "PowerThrottling.h"
 #include "Loudness.h"
 #include "MidiLearn.h"
+#include "LayerEditor.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -354,6 +355,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         showTab ("LAYERS");
         lanes.importAudio (f, layer);
     };
+    st.openLayerEditor = [this] (int layer) { openLayerEditor (layer); };
     st.openComp = [this] (int layer)
     {
         showTab ("LAYERS");   // (the box opens next to the layer's lane, once it's on screen)
@@ -438,13 +440,15 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         bHelp.getProperties().set ("iconOnly", true);
         bHelp.getProperties().set ("menuArrow", true);
         bHelp.getProperties().set ("iconSize", 19);   // (the ? only fills the middle of its grid)
+        timeline.versionBtn.getProperties().set ("icon", "versions");
+        timeline.onVersionLabel = [this] { resized(); };
     }
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
     MidiLearn::get().add (masterKnob->getSlider(), "master", "MASTER gain");
     for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bRef, &bHelp,
-                                                             &timeline, masterKnob.get(), &vuL, &vuR })
+                                                             &timeline, &timeline.versionBtn, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
     // ---------------- RIFFS section
@@ -897,6 +901,7 @@ void MainComponent::applyRefresh (int f)
     if (f & R_DRUMS) drumPanel->rebuild();
     if (f & (R_DRUMS | R_EDITOR | R_RIFFS)) bassPanel->rebuild();
     if (f & R_PLUGINS) pluginPanel->rebuild();
+    if (layerEditor != nullptr && (f & (R_EDITOR | R_RIFFS | R_SONG))) layerEditor->refresh (f);   // 2.4.5
     if (f & R_SETUP)
     {
         setupPanel->rebuild();
@@ -921,8 +926,52 @@ void MainComponent::updateTitle()
 }
 
 // ================================================================ layout
+// 2.4.5: the LAYER EDITOR, over the main screen
+void MainComponent::openLayerEditor (int layer)
+{
+    if (layerEditor == nullptr)
+    {
+        layerEditor = std::make_unique<LayerEditor> (st);
+        layerEditor->bank.onPlay = grid.onPlay;
+        layerEditor->bank.onCreate = grid.onCreate;
+        layerEditor->onClose = [this] { closeLayerEditor(); };
+        addAndMakeVisible (*layerEditor);
+        layerEditor->setBounds (getLocalBounds());
+    }
+    layerEditor->toFront (false);
+    layerEditor->refresh (R_EDITOR | R_RIFFS);
+    layerEditor->showLayer (layer);
+}
+
+void MainComponent::closeLayerEditor()
+{
+    if (layerEditor == nullptr) return;
+    layerEditor.reset();
+    lanes.rebuild();   // (its selection and envelopes there are its own)
+    grabKeyboardFocus();
+}
+
+void MainComponent::layerEditorForTesting (int layer, double from, double to, double zoomBeats, bool envelope)
+{
+    if (layer < 0) { closeLayerEditor(); return; }
+    openLayerEditor (layer);
+    auto& ed = *layerEditor;
+    if (envelope)
+    {
+        ed.lanes.envShown.insert (layer);
+        auto& e = st.riff().mix[(size_t) layer].env;
+        if (! e.active()) { e.add (0.0, 1.0f); e.add (4.0, 1.0f); e.add (5.0, 0.35f); e.add (7.0, 0.35f); e.add (8.0, 1.0f); }
+        ed.refresh (R_EDITOR);
+    }
+    ed.lanes.select (layer, from, to);
+    if (zoomBeats > 0) ed.zoomBy (zoomBeats / ed.lanes.totalBeats(), (from + to) * 0.5);
+}
+
+LanesComponent& MainComponent::editLanes() { return layerEditor != nullptr ? layerEditor->lanes : lanes; }
+
 void MainComponent::resized()
 {
+    if (layerEditor != nullptr) layerEditor->setBounds (getLocalBounds());
     engravings.clear();
     ambient.setSize (getWidth(), getHeight());
     const bool cards = Theme::soft();   // Bloom in the Window: the sections are cards with a small gap between them
@@ -983,30 +1032,48 @@ void MainComponent::resized()
             // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
             // only then are the keys squeezed.
             struct Key { juce::TextButton* b; bool joinsNext; };
-            const std::array<Key, 7> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false }, { &bRef, false } } };
-            const int gap = 8, helpW = fb.getHeight() + 18;
-            const int room = fb.getWidth() - gap - helpW;          // for the keys and the gaps between them
-            const int gaps = gap * 3 - 3;                          // three gaps between the bars, less the joins' overlaps
+            // 2.4.5: the song's VERSION key (the timeline's) comes after REF, a bar of its own
+            const std::array<Key, 8> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false }, { &bRef, false },
+                                             { &timeline.versionBtn, false } } };
+            // When even the narrowest, smallest words don't fit (the OG theme's spaced capitals in a small window),
+            // the VERSION key shows only its icon and the bars move a little closer together.
+            auto& version = timeline.versionBtn;
+            bool compact = false;
+            int gap = 8, room = 0, gaps = 0;
+            const int helpW = fb.getHeight() + 18;
+            auto keyWidth = [&] (juce::TextButton& b, float size, float narrow)
+            {
+                return compact && &b == &version ? fb.getHeight() + 4 : RFLook::iconKeyWidth (b, size, narrow);
+            };
             auto keysWidth = [&] (float size, float narrow)
             {
                 int w = 0;
-                for (auto& key : row) w += RFLook::iconKeyWidth (*key.b, size, narrow);
+                for (auto& key : row) w += keyWidth (*key.b, size, narrow);
                 return w;
             };
-            float size = 13.0f, narrow = 1.0f;
-            for (;; size -= 0.1f)
+            float size = 13.0f, narrow = 1.0f, k = 1.0f;
+            for (;;)
             {
-                // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
-                const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
-                narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
-                if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+                gap = compact ? 5 : 8;
+                room = fb.getWidth() - gap - helpW;   // for the keys and the gaps between them
+                gaps = gap * 4 - 3;                   // four gaps between the bars, less the joins' overlaps
+                for (size = 13.0f;; size -= 0.1f)
+                {
+                    // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
+                    const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
+                    narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
+                    if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+                }
+                narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
+                k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+                if (k >= 0.96f || compact) break;   // (a squeeze this small still shows every word)
+                compact = true;
             }
-            narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
-            const float k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+            version.getProperties().set ("iconOnly", compact);
             for (auto& key : row)
             {
                 key.b->getProperties().set ("fontSize", size);
-                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) RFLook::iconKeyWidth (*key.b, size, narrow) * k)));
+                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) keyWidth (*key.b, size, narrow) * k)));
                 if (key.joinsNext) fb.setLeft (fb.getX() - 1);
                 else fb.removeFromLeft (gap);
             }
@@ -1611,6 +1678,7 @@ void MainComponent::timerCallback()
     {
         progress.set (-1, false, false);
         lanes.setPlayhead (-1, false);
+        if (layerEditor != nullptr) layerEditor->setPlayhead (-1, false);
         grid.setLive ({});
         drumPanel->setPlayStep (-1);
         bassPanel->setPlayStep (-1);
@@ -1621,6 +1689,7 @@ void MainComponent::timerCallback()
     const bool here = pos.riffId == st.selRiff && pos.riffId.isNotEmpty();
     progress.set (here ? pos.progress : -1, engine.isRecording(), false);
     lanes.setPlayhead (here ? pos.progress : -1, engine.isRecording());
+    if (layerEditor != nullptr) { layerEditor->setPlayhead (here ? pos.progress : -1, engine.isRecording()); layerEditor->bank.setLive (pos.riffId); }
     grid.setLive (pos.riffId);
     {
         // where in the (1, 2 or 4 bar) pattern the drummer is
@@ -2554,10 +2623,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
         // 2.4.5: part of a layer, selected on its lane
-        if ((c == 'x' || c == 'c' || c == 'v') && currentTab == 0 && ! editingText() && ! engine.isRecording()
-            && (c == 'v' ? lanes.sel.riffId == st.selRiff && lanes.sel.layer >= 0 : lanes.hasSelection()))
+        if ((c == 'x' || c == 'c' || c == 'v') && (currentTab == 0 || layerEditor != nullptr) && ! editingText() && ! engine.isRecording()
+            && (c == 'v' ? editLanes().sel.riffId == st.selRiff && editLanes().sel.layer >= 0 : editLanes().hasSelection()))
         {
-            lanes.edit (c == 'x' ? LanesComponent::Edit::cut : c == 'c' ? LanesComponent::Edit::copy : LanesComponent::Edit::paste);
+            editLanes().edit (c == 'x' ? LanesComponent::Edit::cut : c == 'c' ? LanesComponent::Edit::copy : LanesComponent::Edit::paste);
             return true;
         }
         if (c == 'z' || c == 'y')
@@ -2575,7 +2644,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         else playRiff();
         return true;
     }
-    if (k == juce::KeyPress::escapeKey && lanes.sel.layer >= 0 && ! engine.isPlaying()) { lanes.edit (LanesComponent::Edit::selectNone); return true; }
+    if (k == juce::KeyPress::escapeKey && editLanes().sel.layer >= 0 && ! engine.isPlaying()) { editLanes().edit (LanesComponent::Edit::selectNone); return true; }
+    if (k == juce::KeyPress::escapeKey && layerEditor != nullptr && ! engine.isPlaying()) { closeLayerEditor(); return true; }   // 2.4.5
     if (k == juce::KeyPress::escapeKey) { songPaused = {}; engine.stop(); refresh (R_TRANSPORT); return true; }
     // page-turner foot pedals send these
     if (k == juce::KeyPress::rightKey || k == juce::KeyPress::pageDownKey) { stepRiff (1); return true; }
@@ -2590,9 +2660,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         showLayer (st.armed);
         return true;
     }
-    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && lanes.hasSelection() && ! engine.isRecording())
-    { lanes.edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
-    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
+    { editLanes().edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
+    if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && layerEditor == nullptr && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }
     if (ch == 'm') { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); return true; }

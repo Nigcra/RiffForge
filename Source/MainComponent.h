@@ -91,6 +91,8 @@ public:
     // which: 0 a note, 1 a note with UNDO, 2 an error, 3 the busy note with a bar, 4 the busy note without, else none of them
     void showMessageForTesting (int which);
     void flushRefreshForTesting() { handleUpdateNowIfNeeded(); }
+    // 2.4.5: the LAYER EDITOR, open on a layer with part of it selected and zoomed (closed again with -1)
+    void layerEditorForTesting (int layer, double from, double to, double zoomBeats, bool envelope);
     RecentsScreen* recentsScreen() const;
     void launchedNormally();                       // after startup: post-update message + automatic update check
     void checkForUpdates (bool manual);
@@ -248,6 +250,10 @@ private:
     juce::Viewport lanesView;
     void sizeLanes();
     LanesComponent lanes { st };
+    std::unique_ptr<class LayerEditor> layerEditor;   // 2.4.5: open over the main screen (right-click a layer)
+    void openLayerEditor (int layer);
+    void closeLayerEditor();
+    LanesComponent& editLanes();   // the lanes the edit keys act on: the editor's while it's open
     std::unique_ptr<AmpPanel> ampPanel;
     std::unique_ptr<PluginPanel> pluginPanel;
     std::unique_ptr<DrumPanel> drumPanel;

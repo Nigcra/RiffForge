@@ -124,6 +124,7 @@ target_sources(RiffForge PRIVATE
     Source/Comp.cpp
     Source/MidiLearn.cpp
     Source/LayerEdit.cpp
+    Source/LayerEditor.cpp
     Source/TakeStretch.cpp
     Source/CompEditor.cpp
     Source/FootSwitch.cpp

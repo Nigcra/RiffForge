@@ -88,13 +88,11 @@ SongTimeline::SongTimeline (AppState& s) : st (s)
 {
     versionBtn.setTooltip ("SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version...). Pick one to play and edit it, or make a new one");
     versionBtn.onClick = [this] { showVersionMenu(); };
-    addAndMakeVisible (versionBtn);
     setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
 
 void SongTimeline::resized()
 {
-    // at the ruler's right end (the ruler is where the playhead's moved, so it's kept short)
-    versionBtn.setBounds (getWidth() - 6 - 150, 3, 150, (int) kRulerH + 2);
+    // (the VERSION button is in the main window's toolbar, after REF)
 }
 
 void SongTimeline::askVersionName (const juce::String& title, const juce::String& start, std::function<void (juce::String)> then)
@@ -249,8 +247,16 @@ void SongTimeline::setPlayhead (double s) { if (std::abs (s - playSec) > 1e-3) {
 void SongTimeline::paint (juce::Graphics& g)
 {
     {
-        const auto label = "VERSION: " + st.project.versionName.toUpperCase() + juce::String::fromUTF8 (" \xe2\x96\xbe");
-        if (versionBtn.getButtonText() != label) versionBtn.setButtonText (label);
+        // (a long name is cut short on the key; the menu shows it whole)
+        auto name = st.project.versionName.toUpperCase();
+        if (name.length() > 12) name = name.substring (0, 11).trimEnd() + juce::String::fromUTF8 ("\xe2\x80\xa6");
+        const auto label = name + juce::String::fromUTF8 (" \xe2\x96\xbe");
+        if (versionBtn.getButtonText() != label)
+        {
+            versionBtn.setButtonText (label);
+            if (onVersionLabel) juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<SongTimeline> (this)]
+                                                                 { if (sp != nullptr && sp->onVersionLabel) sp->onVersionLabel(); });
+        }
     }
     auto r = getLocalBounds().toFloat();
     g.setColour (Theme::screen); g.fillRoundedRectangle (r, 4);

@@ -49,7 +49,11 @@ private:
     void showBlockMenu (int idx);
     void showVersionMenu();     // 2.4.5: SONG VERSIONS
     void askVersionName (const juce::String& title, const juce::String& start, std::function<void (juce::String)> then);
+public:
+    // The VERSION button: the timeline keeps it up to date, the main window shows it in its toolbar after REF.
     juce::TextButton versionBtn;
+    std::function<void()> onVersionLabel;   // its words changed (so the toolbar can make room)
+private:
 
     bool onSeekHandle (juce::Point<float>) const;   // the ruler, or the playhead's marker
     double secondsAt (float x) const;
@@ -65,8 +69,9 @@ class RiffGrid : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     // 2.4.4: how many slots show (LOOK > RIFF SLOTS SHOWN): 3 x 2, 4 x 2, 6 x 2 or 6 x 3
-    static int cols() { return Theme::riffCols(); }
-    static int rows() { return Theme::riffRows(); }
+    int cols() const { return fixedCols > 0 ? fixedCols : Theme::riffCols(); }
+    int rows() const { return fixedRows > 0 ? fixedRows : Theme::riffRows(); }
+    int fixedCols = 0, fixedRows = 0;   // 2.4.5: the LAYER EDITOR's bank stands up (2 wide, as many rows as fit)
     explicit RiffGrid (AppState&);
     void setLive (const juce::String& riffId);
     void setRowOffset (int r) { rowOffset = juce::jlimit (0, maxRowOffset(), r); repaint(); }
