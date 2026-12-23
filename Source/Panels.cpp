@@ -48,7 +48,7 @@ static juce::String latencyTip()
 static void paintPresetColumn (juce::Graphics& g, Skin::Texture& tex, juce::Rectangle<int> r, const juce::String& title)
 {
     tex.draw (g, r, Theme::beigeHi, Theme::beigeLo, 77, 0.05f);
-    g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
+    g.setColour (Theme::soft() ? Theme::line : juce::Colours::black.withAlpha (0.5f)); g.fillRect (r.getRight() - 1, r.getY(), 1, r.getHeight());
     Skin::engrave (g, title, r.withHeight (30).translated (0, 6), juce::Justification::centred, 12.0f);
 }
 
@@ -84,8 +84,8 @@ struct Unit : juce::Component
             g.fillRoundedRectangle (r, 12);
             g.setColour (amp ? Theme::ampBorder : Theme::line2); g.drawRoundedRectangle (r, 12, 1);
             g.setColour (amp ? Theme::ampTitle : Theme::muted);
-            g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
-            g.drawText (title.toUpperCase(), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
+            g.setFont (Theme::soft() ? Skin::ui (13.0f, true) : juce::Font (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f)));
+            g.drawText (Theme::label (title.toUpperCase()), 16, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
             g.setColour ((amp ? Theme::ampBorder : Theme::line2).withAlpha (0.6f));
             g.fillRect (juce::Rectangle<float> (12, 29, r.getWidth() - 24, 1));   // under the title
             if (mark.isValid()) T3kBrand::draw (g, mark, juce::Rectangle<float> ((float) getWidth() - 88, 8, 34, 14));
@@ -112,7 +112,7 @@ struct Unit : juce::Component
         g.setColour (juce::Colours::black.withAlpha (0.22f)); g.fillRoundedRectangle (r.withHeight (28).reduced (3, 3), 4);
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillRect (juce::Rectangle<float> (r.getX() + 6, r.getY() + 28, r.getWidth() - 12, 1));
         g.setColour (juce::Colour (0xfff4efe2));
-        g.setFont (juce::FontOptions (amp ? 15.0f : 13.0f, juce::Font::bold).withKerningFactor (0.08f));
+        g.setFont (Skin::caption (amp ? 15.0f : 13.0f, 0.08f));
         g.drawText (title.toUpperCase(), 20, 6, getWidth() - (mark.isValid() ? 110 : 70) - header.size() * 26, 18, juce::Justification::centredLeft);
         if (mark.isValid())
         {
@@ -172,7 +172,7 @@ void AmpPanel::addToneFile (bool cab, int pedal, bool second)
         if (cab) { C.on = true; C.source = "ir"; C.ir = id; C.irName = info->name; }
         else if (pedal >= 0 && pedal < (int) R.pedals.size()) { auto& Pd = R.pedals[(size_t) pedal]; Pd.on = true; Pd.source = "nam"; Pd.nam = id; Pd.namName = info->name; }
         else { A.on = true; A.source = "nam"; A.nam = id; A.namName = info->name; }
-        safe->st.toneChanged ("Tone " + info->name);
+        safe->st.history.name ("Tone " + info->name);
         safe->st.engine.rackChanged();
         safe->st.changed (R_AMP, false);
         safe->st.say ("Now playing through " + info->name);
@@ -210,16 +210,11 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     toAll.onClick = [this]
     {
         const auto tone = st.riff().rack;
-        std::vector<std::pair<juce::String, RackSettings>> before;
-        for (auto& r : st.project.riffs) { before.push_back ({ r.id, r.rack }); r.rack = tone; }
+        for (auto& r : st.project.riffs) r.rack = tone;
         st.engine.rackChanged();
+        st.history.name ("Tone to every riff");
         st.changed (R_AMP, false);
-        st.toast ("Every riff now has this tone", "Undo", [s = &st, before]
-        {
-            for (auto& [id, old] : before) if (auto* r = s->project.findRiff (id)) r->rack = old;
-            s->engine.rackChanged();
-            s->changed (R_AMP, false);
-        });
+        st.sayWithUndo ("Every riff now has this tone");
     };
     presets.getProperties().set ("lcd", true);
     view.setViewedComponent (&rack, false);
@@ -231,7 +226,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     auto load = [this] (const RackSettings& r, const juce::String& what)
     {
         previous = st.riff().rack;
-        st.riff().rack = r; st.toneChanged ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
+        st.riff().rack = r; st.history.name ("Load " + what); st.engine.rackChanged(); st.changed (R_AMP, false); st.say ("Loaded " + what);
     };
     reloadBtn.onClick = [this, load] { load (previous, "previous settings"); };
     storeA.onClick = [this] { slotA = st.riff().rack; hasA = true; st.say ("Stored tone in A"); };
@@ -266,7 +261,7 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     {
         st.engine.rackChanged();
         st.changed (R_AMP, false);
-        st.toast (what, "Undo", [sp = juce::Component::SafePointer<AmpPanel> (this)] { if (sp) sp->undoTone (false); });
+        st.sayWithUndo (what);
     };
     chainView->onSound = [this] { st.engine.rackChanged(); st.changed (0, false); rebuild(); };
     for (auto* b : { &rackView, &forgeView })
@@ -300,50 +295,29 @@ AmpPanel::AmpPanel (AppState& s) : st (s)
     standardOrder.onClick = [this]
     {
         auto& R = st.riff().rack;
-        const auto before = R;
         R.removeBlock ("amp2");
         R.removeBlock ("cab2");
         while ((int) R.pedals.size() > RackSettings::kRackPedals) R.removePedal ((int) R.pedals.size() - 1);
         R.order.clear();
-        st.toneChanged ("Back to the standard order");
+        st.history.name ("Back to the standard order");
         st.engine.rackChanged();
         st.changed (R_AMP, false);
-        st.toast ("The tone's blocks are back in the standard order", "Undo", [s = &st, riffId = st.selRiff, before]
-        {
-            if (auto* r = s->project.findRiff (riffId)) { r->rack = before; s->engine.rackChanged(); s->changed (R_AMP, false); }
-        });
+        st.sayWithUndo ("The tone's blocks are back in the standard order");
     };
     for (auto* b : { &undoBtn, &redoBtn }) { addAndMakeVisible (b); small (*b); }
-    undoBtn.setTooltip ("Undo the last tone edit (Ctrl/Cmd+Z)");
-    redoBtn.setTooltip ("Redo it (Shift+Ctrl/Cmd+Z)");
-    undoBtn.onClick = [this] { undoTone (false); };
-    redoBtn.onClick = [this] { undoTone (true); };
+    undoBtn.onClick = [this] { if (st.undo) st.undo (false); };   // (the song's: the same as under MIX TO ALL RIFFS)
+    redoBtn.onClick = [this] { if (st.undo) st.undo (true); };
     forge = st.props.getUserSettings()->getValue ("ampView") == "forge";
     rebuild();
 }
 
 void AmpPanel::updateUndo()
 {
-    undoBtn.setEnabled (! st.toneUndo.empty());
-    redoBtn.setEnabled (! st.toneRedo.empty());
-    undoBtn.setTooltip (st.toneUndo.empty() ? juce::String ("No tone edits to undo") : "Undo: " + st.toneUndo.back().what + " (Ctrl/Cmd+Z)");
-    redoBtn.setTooltip (st.toneRedo.empty() ? juce::String ("Nothing to redo") : "Redo: " + st.toneRedo.back().what + " (Shift+Ctrl/Cmd+Z)");
-}
-
-bool AmpPanel::keyPressed (const juce::KeyPress& k)
-{
-    if (! k.getModifiers().isCommandDown()) return false;
-    const int c = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) k.getKeyCode());
-    if (c == 'Z') { undoTone (k.getModifiers().isShiftDown()); return true; }
-    if (c == 'Y') { undoTone (true); return true; }
-    return false;
-}
-
-void AmpPanel::undoTone (bool redo)
-{
-    const auto what = st.undoTone (redo);
-    st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
-    updateUndo();
+    const bool ready = ! st.history.held() && ! st.engine.isRecording();
+    undoBtn.setEnabled (ready && st.history.canUndo());
+    redoBtn.setEnabled (ready && st.history.canRedo());
+    undoBtn.setTooltip (st.history.undoTip (false));
+    redoBtn.setTooltip (st.history.undoTip (true));
 }
 
 void AmpPanel::setForge (bool on)
@@ -367,7 +341,7 @@ void AmpPanel::applyPreset (int id)
         st.riff().rack = RackSettings::fromVar (props.getValueAt (k));
     }
     const auto name = presets.getText();
-    st.toneChanged ("Preset " + name);
+    st.history.name ("Preset " + name);
     st.engine.rackChanged();
     st.changed (R_AMP, false);
     st.say ("Loaded \"" + name + "\"");
@@ -406,7 +380,6 @@ void AmpPanel::rebuild()
     }
 
     units.clear();
-    st.toneSeen();   // (the tone as it is now: the next edit's "before")
     updateUndo();
     auto& R = st.riff().rack;
     // AMP RACK or AMP FORGE (2.4.3). The AMP RACK shows the standard order only: a chain arranged in
@@ -450,8 +423,8 @@ void AmpPanel::rebuild()
         resized();
         return;
     }
-    // every edit goes on the tone's undo list (what: how Undo names it; the same edit in a row is one step)
-    auto push = [this] (const juce::String& what = "Tone change") { st.toneChanged (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); updateUndo(); };
+    // what: how undo names the edit
+    auto push = [this] (const juce::String& what = "Tone change") { st.history.name (what); st.engine.rackChanged(); st.changed (0, false); if (forge) chainView->repaint(); };
     // each unit is a block of the chain (its id, for AMP FORGE: it shows the clicked block's only)
     juce::String unitId;
     auto blockName = [] (const juce::String& id) { return RackSettings::isPedal (id) ? "Pedal " + juce::String (id.getTrailingIntValue() + 1) : ForgeChain::kindLabel (id); };
@@ -830,8 +803,8 @@ void AmpPanel::paint (juce::Graphics& g)
         g.setColour (Theme::text.withAlpha (0.08f));
         g.fillRect (reampStrip.withHeight (1).translated (0, -6));
         g.setColour (Theme::text.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-        g.drawText ("RE-AMP", reampStrip.withWidth (64), juce::Justification::centredLeft);
+        g.setFont (Skin::font (12.5f, true));
+        g.drawText (Theme::label ("RE-AMP"), reampStrip.withWidth (64), juce::Justification::centredLeft);
     }
 }
 
@@ -922,7 +895,6 @@ void AmpPanel::printTone()
             self.printing = false;
             auto* r = self.st.project.findRiff (riffId);
             if (! ok || r == nullptr) { self.updateReamp(); self.st.say ("Couldn't print the tone: " + err); return; }
-            std::vector<std::pair<int, juce::String>> undo;
             juce::StringArray names;
             for (auto& j : *jobs)
             {
@@ -930,23 +902,16 @@ void AmpPanel::printTone()
                 const auto id = newId();
                 self.st.project.takes[id] = j.out;
                 r->takes[(size_t) j.track] = id;
-                undo.push_back ({ j.track, j.oldId });
                 names.add (r->layerName (j.track));
             }
-            self.st.changed (R_EDITOR | R_RIFFS);
+            if (! names.isEmpty())
+            {
+                self.st.history.name ("Re-amp " + names.joinIntoString (", "));
+                self.st.changed (R_EDITOR | R_RIFFS);
+            }
             self.updateReamp();
-            if (undo.empty()) return;
-            auto& st = self.st;
-            const auto msg = "Re-amped " + names.joinIntoString (", ") + " in " + riffName + (pluginError.isNotEmpty() ? " (" + pluginError + ")" : juce::String());
-            if (st.toast)
-                st.toast (msg, "Undo", [&st, riffId, undo]
-                {
-                    if (auto* rr = st.project.findRiff (riffId))
-                    {
-                        for (auto& [track, old] : undo) if (track < (int) rr->takes.size()) rr->takes[(size_t) track] = old;
-                        st.changed (R_EDITOR | R_RIFFS);
-                    }
-                });
+            if (names.isEmpty()) return;
+            self.st.sayWithUndo ("Re-amped " + names.joinIntoString (", ") + " in " + riffName + (pluginError.isNotEmpty() ? " (" + pluginError + ")" : juce::String()));
         });
     });
 }
@@ -960,7 +925,8 @@ void AmpPanel::layoutRack()
         if (auto* rig = dynamic_cast<RigView*> (units[0]))
         {
             rack.labels.clear(); rack.arrows.clear();
-            const int h = rig->layout (avail);
+            // all of it in view when the window allows (drawn a little smaller if need be); it scrolls only below that
+            const int h = rig->layout (avail, view.getHeight() - 2);
             rig->setBounds (0, 0, avail, h);
             rack.setSize (avail, h);
             return;
@@ -1152,9 +1118,9 @@ struct PluginRow : juce::Component
         g.setColour (Theme::line2); g.drawRoundedRectangle (r.reduced (0.5f), 10, 1);
         g.setColour (Theme::muted); g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain));
         g.drawText (juce::String (index + 1), 12, 0, 20, getHeight(), juce::Justification::centredLeft);
-        g.setColour (active.getToggleState() ? Theme::text : Theme::muted); g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.setColour (active.getToggleState() ? Theme::text : Theme::muted); g.setFont (Skin::font (14.0f, true));
         g.drawText (name, 34, 0, 300, getHeight(), juce::Justification::centredLeft);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.0f));
+        g.setColour (Theme::muted); g.setFont (Skin::font (12.0f));
         g.drawText (maker, 340, 0, 260, getHeight(), juce::Justification::centredLeft);
     }
     void resized() override
@@ -1209,6 +1175,7 @@ void PluginPanel::rebuild()
             [this, i, p]
             {
                 editors.erase (p);
+                st.history.park (st.engine.pluginState (i));   // (so undo can load it again as it was)
                 st.engine.removePlugin (i);
                 st.changed (0, false);
             }));
@@ -1227,7 +1194,7 @@ void PluginPanel::paint (juce::Graphics& g)
     if (rows.isEmpty())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::font (14.0f));
         g.drawFittedText ("Your guitar runs through: Input  ->  Built-in rack  ->  [your plugins]  ->  Track\n"
                           "Add amp sims, pedals or reverbs (" + pluginFormats() + "). "
                           "To use only a plugin amp, pick the \"DI (No Amp)\" preset on the Amp tab.",
@@ -1637,17 +1604,12 @@ void DrumPanel::choosePart (const juce::String& part)
     auto& d = r.drums;
     const auto base = DrumPatterns::get().find (d.patternId);
     if (! base || part == d.part) return;
-    const auto old = d;
-    const auto rid = r.id;
     const bool edited = d.style == "Custom";
     DrumParts::make (*base, part).applyTo (d, r.beatsPerBar);
     d.part = part;
+    st.history.name ("Drum part " + part + " in " + r.name);
     st.changed (R_DRUMS | R_EDITOR);
-    if (edited && st.toast)
-        st.toast (part + ": made from " + base->name + " (your edits to the pattern were replaced)", "Undo", [this, rid, old]
-        {
-            if (auto* rr = st.project.findRiff (rid)) { rr->drums = old; st.changed (R_DRUMS | R_EDITOR); }
-        });
+    if (edited) st.sayWithUndo (part + ": made from " + base->name + " (your edits to the pattern were replaced)");
 }
 
 void DrumPanel::setLength (int bars)
@@ -1843,8 +1805,6 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 auto* r = st.project.findRiff (riffId);
                 if (r == nullptr) return;
                 if (! got) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Drums from audio", err); return; }
-                const auto old = r->drums;
-                const double oldBpm = r->bpm;
                 auto pat = got->pattern;
                 pat.name = f.getFileNameWithoutExtension();
                 pat.id = "audio:" + juce::String::toHexString (pat.name.hashCode64());
@@ -1857,15 +1817,10 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
                 if (setTempo) r->bpm = Project::clampBpm (bpm);
                 const auto note = "Drums: transcribed from " + f.getFileName() + ".";
                 if (! r->notes.contains (note)) r->notes = r->notes.isEmpty() ? note : r->notes + "\n" + note;
+                st.history.name ("Drums from " + f.getFileName());
                 st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT);
-                if (st.toast)
-                    st.toast ("Transcribed " + juce::String (got->hits) + " hits from " + f.getFileName()
-                              + (got->wholeRiff ? " (the whole riff, as played)" : " (its main groove, looped)") + ". Undo?", "Undo",
-                              [sp, riffId, old, oldBpm]
-                              {
-                                  if (sp == nullptr) return;
-                                  if (auto* rr = sp->st.project.findRiff (riffId)) { rr->drums = old; rr->bpm = oldBpm; sp->st.changed (R_EDITOR | R_DRUMS | R_TRANSPORT); }
-                              });
+                st.sayWithUndo ("Transcribed " + juce::String (got->hits) + " hits from " + f.getFileName()
+                                + (got->wholeRiff ? " (the whole riff, as played)" : " (its main groove, looped)") + ". Undo?");
             });
         });
     }), true);
@@ -2067,11 +2022,11 @@ void DrumPanel::paint (juce::Graphics& g)
     paintPresetColumn (g, colTex, getLocalBounds().removeFromLeft (150), "DRUM PRESETS");
     {
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xff2e2a24));
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.15f));
-        g.drawText ("KIT", kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
-        g.drawText ("FEEL", unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+        g.setFont (Skin::caption (10.5f, 0.15f));
+        g.drawText (Theme::label ("KIT"), kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+        g.drawText (Theme::label ("FEEL"), unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xffd9d0b8));
-        g.drawText ("ROOM", room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
+        g.drawText (Theme::label ("ROOM"), room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
     }
     auto f = faceplate().toFloat();
     const bool md = Theme::modern();
@@ -2079,20 +2034,21 @@ void DrumPanel::paint (juce::Graphics& g)
     {
         g.setColour (Theme::panel); g.fillRoundedRectangle (f, 12);
         g.setColour (Theme::line2); g.drawRoundedRectangle (f, 12, 1);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f));
-        auto lab = [&] (juce::Component& c, const char* t) { g.drawText (t, c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
-        lab (style, "PATTERN"); lab (unit, "FEEL");
-        g.drawText ("ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
+        g.setColour (Theme::muted); g.setFont (Theme::soft() ? Skin::ui (12.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f)));
+        auto lab = [&] (juce::Component& c, const char* t) { g.drawText (Theme::label (t), c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
+        lab (style, "PATTERN");
+        if (! Theme::soft()) lab (unit, "FEEL");   // (the column on the left has written it already)
+        g.drawText (Theme::soft() ? "On" : "ON", enabled.getBounds().translated (0, Theme::soft() ? -18 : -14), juce::Justification::centred);
         auto sc = screen().toFloat();
         g.setColour (Theme::screen); g.fillRoundedRectangle (sc, 8);
         g.setColour (Theme::line); g.drawRoundedRectangle (sc, 8, 1);
         auto in = sc.reduced (10);
         const auto& d = st.riff().drums;
-        g.setColour (Theme::accent); g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+        g.setColour (Theme::accent); g.setFont (Skin::font (20.0f, true));
         g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.55f).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
-        g.setColour (Theme::muted); g.setFont (juce::FontOptions (12.0f));
+        g.setColour (Theme::muted); g.setFont (Skin::font (12.0f));
         g.drawFittedText (patternLine(), in.removeFromTop (16).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
-        g.setFont (juce::FontOptions (10.5f));
+        g.setFont (Skin::font (10.5f));
         g.drawFittedText (kitLine(), in.toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
         auto gb = grid.getBounds().toFloat().expanded (6, 6);
         g.setColour (Theme::screen); g.fillRoundedRectangle (gb, 8);
@@ -2114,15 +2070,15 @@ void DrumPanel::paint (juce::Graphics& g)
         const auto strip = juce::Rectangle<float> (f.getX() + 14, f.getY(), 18, f.getHeight());
         g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, strip.getCentreX(), strip.getCentreY()));
         g.setColour (juce::Colour (0xfff4efe2));
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.2f));
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold).withKerningFactor (0.12f));
-        g.drawText ("VIRTUAL DRUMMER", juce::Rectangle<float> (strip.getCentreX() - f.getHeight() / 2, strip.getCentreY() - 9, f.getHeight(), 18), juce::Justification::centred);
+        g.setFont (Skin::caption (11.0f, 0.2f));
+        g.setFont (Skin::caption (10.0f, 0.12f));
+        g.drawText (Theme::label ("VIRTUAL DRUMMER"), juce::Rectangle<float> (strip.getCentreX() - f.getHeight() / 2, strip.getCentreY() - 9, f.getHeight(), 18), juce::Justification::centred);
     }
     // cream label plates
     auto plate = [&] (juce::Rectangle<int> r, const juce::String& t)
     {
         g.setColour (juce::Colour (0xfff1e9d2)); g.fillRoundedRectangle (r.toFloat(), 4);
-        g.setColour (juce::Colour (0xff1d1b18)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.setColour (juce::Colour (0xff1d1b18)); g.setFont (Skin::font (11.0f, true));
         g.drawText (t, r.withHeight (16).translated (8, 2), juce::Justification::centredLeft);
     };
     plate (style.getBounds().expanded (8, 0).withTop (style.getY() - 20).withBottom (style.getBottom() + 8), "SESSION");
@@ -2139,16 +2095,16 @@ void DrumPanel::paint (juce::Graphics& g)
     g.fillEllipse (icon.withSizeKeepingCentre (6, 6));
     const auto& d = st.riff().drums;
     g.setColour (juce::Colour (0xff111111));
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.setFont (Skin::font (16.0f, true));
     g.drawFittedText (d.enabled ? d.style + (d.part.isNotEmpty() && d.part != "Verse" && d.style != "Custom" ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + d.part : juce::String()) : juce::String ("Drums off"), in.removeFromTop (in.getHeight() * 0.5f).reduced (8, 0).toNearestInt(), juce::Justification::bottomLeft, 1, 0.7f);
-    g.setFont (juce::FontOptions (11.5f));
+    g.setFont (Skin::font (11.5f));
     g.setColour (juce::Colour (0xff444444));
     auto info = in.reduced (8, 0);
     g.drawFittedText (patternLine(), info.removeFromTop (15).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
-    g.setFont (juce::FontOptions (10.0f));
+    g.setFont (Skin::font (10.0f));
     g.drawFittedText (kitLine(), info.toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
     // power label
-    g.setColour (juce::Colour (0xfff4efe2)); g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setColour (juce::Colour (0xfff4efe2)); g.setFont (Skin::font (10.0f, true));
     g.drawText ("ON", enabled.getBounds().translated (0, -14), juce::Justification::centred);
     // grid backdrop
     auto gb = grid.getBounds().toFloat().expanded (6, 6);
@@ -2227,12 +2183,13 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
     auto area = cellArea();
     const float rowH = (float) area.getHeight() / Lane::count;
     const float colW = (float) area.getWidth() / (barsShown() * spb);
-    g.setFont (juce::FontOptions (juce::jlimit (7.5f, 11.0f, rowH * 0.85f), juce::Font::bold));   // smaller rows, smaller labels
+    const float labelSize = juce::jlimit (7.5f, 11.0f, rowH * 0.85f);   // smaller rows, smaller labels
+    g.setFont (Theme::soft() ? Skin::ui (labelSize) : juce::Font (juce::FontOptions (labelSize, juce::Font::bold)));
     for (int l = 0; l < Lane::count; ++l)
     {
         const float y = (float) area.getY() + l * rowH;
         g.setColour (Theme::muted);
-        g.drawText (juce::String (laneLabel (l)).toUpperCase(), 0, (int) y, 64, (int) rowH, juce::Justification::centredRight);
+        g.drawText (Theme::label (juce::String (laneLabel (l)).toUpperCase()), 0, (int) y, 64, (int) rowH, juce::Justification::centredRight);
         for (int i = 0; i < steps; ++i)
         {
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
@@ -2265,9 +2222,9 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
             const float x = (float) area.getX() + b * spb * colW;
             if (b > 0) { g.setColour ((Theme::modern() ? Theme::accent : juce::Colour (0xfff1e9d2)).withAlpha (0.7f)); g.fillRect (x - 1.0f, (float) area.getY(), 2.0f, (float) area.getHeight()); }
             g.setColour (Theme::muted);
-            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.setFont (Skin::font (9.5f, true));
             const int bar = first / spb + b + 1;
-            g.drawText ("BAR " + juce::String (bar) + (paged() && b == 0 ? " OF " + juce::String (d.bars) : juce::String()),
+            g.drawText (Theme::label ("BAR ") + juce::String (bar) + (paged() && b == 0 ? (Theme::soft() ? " of " : " OF ") + juce::String (d.bars) : juce::String()),
                         juce::Rectangle<float> (x + 3, (float) area.getY() - 13, 90, 12), juce::Justification::centredLeft);
         }
     if (paged())
@@ -2368,7 +2325,7 @@ void TunerPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().reduced (20);
     const bool inTune = has && std::abs (cents) <= 4;
     g.setColour (inTune ? Theme::ok : (has ? Theme::text : Theme::muted));
-    g.setFont (juce::FontOptions (64.0f, juce::Font::bold));
+    g.setFont (Skin::font (64.0f, true));
     auto noteArea = r.removeFromTop (76);
     g.drawText (has ? note + juce::String (octave) : "-", noteArea, juce::Justification::centred);
     auto scale = r.removeFromTop (44).withSizeKeepingCentre (460, 40).toFloat();
@@ -2513,7 +2470,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     selector->setSize (520, 360);
     selView.setViewedComponent (selector.get(), false);
     selView.setScrollBarsShown (true, false);
-    addAndMakeVisible (selView);
+    hookDeviceTypeBox();
     styleHeading (inHead, "Guitar input"); styleHeading (latHead, "Latency compensation");
     chanLabel.setText ("Input channel", juce::dontSendNotification);
     gain = std::make_unique<Knob> ("Input gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
@@ -2621,11 +2578,47 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     settingsView.setScrollBarsShown (true, false);
     addAndMakeVisible (settingsView);
     updateDiagnostics();     // after addAndMakeVisible: SHOW LOG FILE only appears once there's a file
+    // 2.4.4: design B
+    settingsBody.addAndMakeVisible (selView);
+    styleHeading (liveLabel, "Live level");
+    liveLabel.setText ("Live level", juce::dontSendNotification);
+    settingsBody.addAndMakeVisible (liveLabel);
+    settingsBody.addAndMakeVisible (liveLevel);
+    for (auto* h : { &inHead, &latHead, &updHead, &communityHead, &footHead, &diagHead, &folderHead }) h->setVisible (false);   // the cards have titles
+    communityText.setVisible (false);
+    selector->setItemHeight (22);   // beta 3: a little tighter, so the whole page fits the default window
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
 }
 
-SetupPanel::~SetupPanel() { st.engine.deviceManager.removeChangeListener (this); }
+void SetupPanel::hookDeviceTypeBox()
+{
+    // JUCE's selector switches the device type as soon as its box changes, on the message thread, and the
+    // window stops answering until the new driver is open. Put a note up first, then switch once it's drawn.
+    const auto& types = st.engine.deviceManager.getAvailableDeviceTypes();
+    for (auto* c : selector->getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (c); box != nullptr && box->getNumItems() == types.size() && types.size() > 1
+                                                          && box->getItemText (0) == types[0]->getTypeName())
+        {
+            auto switchType = box->onChange;
+            box->onChange = [this, box, switchType]
+            {
+                if (box->getText() == st.engine.deviceManager.getCurrentAudioDeviceType()) { if (switchType) switchType(); return; }
+                busy.show (*this, "Changing device type to " + box->getText() + "...");
+                if (Diagnostics::isOn()) Diagnostics::log ("Changing the audio device type to " + box->getText());
+                juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<SetupPanel> (this), switchType]
+                {
+                    if (sp == nullptr) return;
+                    if (switchType) switchType();
+                    sp->busy.setVisible (false);
+                    sp->resized();
+                });
+            };
+            return;
+        }
+}
+
+SetupPanel::~SetupPanel() { stopTimer(); st.engine.deviceManager.removeChangeListener (this); }
 
 void SetupPanel::updateDiagnostics()
 {
@@ -2714,70 +2707,142 @@ void SetupPanel::rebuild()
 
 void SetupPanel::paint (juce::Graphics& g)
 {
-    g.setColour (Theme::line);
-    g.fillRect (selView.getRight() + 12, 12, 1, getHeight() - 24);
+    g.setColour (Theme::accent);
+    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    g.drawText ("SETTINGS", 14, 4, 130, 26, juce::Justification::centredLeft, false);
+    g.setColour (Theme::muted);
+    g.setFont (juce::FontOptions (11.5f));
+    g.drawText ("Changes save automatically", getLocalBounds().reduced (14, 0).withY (4).withHeight (26), juce::Justification::centredRight, false);
 }
+
+// The cards are drawn on the scrolling body, behind their controls
+struct SetupCardsPainter : juce::Component
+{
+    std::function<void (juce::Graphics&)> draw;
+    void paint (juce::Graphics& g) override { if (draw) draw (g); }
+};
 
 void SetupPanel::resized()
 {
-    auto r = getLocalBounds().reduced (14, 10);
-    auto left = r.removeFromLeft (juce::jmin (560, r.getWidth() / 2));
-    selView.setBounds (left);
-    selector->setSize (left.getWidth() - 12, juce::jmax (360, selector->getHeight()));
-    r.removeFromLeft (28);
+    // beta 3: no search box; everything fits at the default window size, and scrolls (wheel too) when smaller
+    auto r = getLocalBounds().reduced (10, 0).withTrimmedTop (34).withTrimmedBottom (6);
     settingsView.setBounds (r);
-    const bool scrolls = r.getHeight() < settingsHeight;
-    settingsBody.setSize (r.getWidth() - (scrolls ? settingsView.getScrollBarThickness() + 4 : 0), juce::jmax (r.getHeight(), settingsHeight));
-    r = settingsBody.getLocalBounds();
-    auto col1 = r.removeFromLeft (r.getWidth() / 2 - 10);
-    inHead.setBounds (col1.removeFromTop (22));
-    auto row = col1.removeFromTop (30);
-    chanLabel.setBounds (row.removeFromLeft (110));
-    channel.setBounds (row.removeFromLeft (220).reduced (0, 2));
-    col1.removeFromTop (6);
-    gain->setBounds (col1.removeFromTop (76).removeFromLeft (80));
-    monitor.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (18);
-    updHead.setBounds (col1.removeFromTop (22));
-    auto urow = col1.removeFromTop (28);
-    checkNow.setBounds (urow.removeFromRight (120).reduced (0, 1));
-    updVersion.setBounds (urow);
-    autoUpdate.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (14);
-    communityHead.setBounds (col1.removeFromTop (22));
-    discord.setBounds (col1.removeFromTop (28).removeFromLeft (170));
-    col1.removeFromTop (14);
-    footHead.setBounds (col1.removeFromTop (22));
-    auto frow = col1.removeFromTop (28);
-    footSetup.setBounds (frow.removeFromRight (100).reduced (0, 1));
-    footStatus.setBounds (frow);
-    r.removeFromLeft (20);
-    latHead.setBounds (r.removeFromTop (22));
-    latInfo.setBounds (r.removeFromTop (76));
-    auto orow = r.removeFromTop (30);
-    offsetLabel.setBounds (orow.removeFromLeft (90));
-    offset.setBounds (orow.removeFromLeft (260));
-    r.removeFromTop (8);
-    help.setBounds (r.removeFromTop (130));
-    r.removeFromTop (14);
-    diagHead.setBounds (r.removeFromTop (22));
-    diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));
-    diagInfo.setBounds (r.removeFromTop (48));
-    diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
-    r.removeFromTop (14);
-    folderHead.setBounds (r.removeFromTop (22));
-    for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
-                                            std::tuple { &recName, &recPath, &recChoose, &recDefault } })
+    const bool scrollsY = r.getHeight() < settingsHeight, scrollsX = r.getWidth() < settingsMinWidth;
+    settingsView.setScrollBarsShown (scrollsY, scrollsX);
+    settingsBody.setSize (juce::jmax (settingsMinWidth, r.getWidth() - (scrollsY ? settingsView.getScrollBarThickness() + 4 : 0)),
+                          juce::jmax (r.getHeight() - (scrollsX ? settingsView.getScrollBarThickness() + 4 : 0), settingsHeight));
+    // three columns, two rows; AUDIO DEVICE is the whole first column
+    auto b = settingsBody.getLocalBounds().reduced (2);
+    const int gap = 8, colW = (b.getWidth() - 2 * gap) / 3;
+    const int inputH = 162, foldersH = juce::jmax (190, (b.getHeight() - gap) / 2);
+    auto c1 = b.removeFromLeft (colW); b.removeFromLeft (gap);
+    auto c2 = b.removeFromLeft (colW); b.removeFromLeft (gap);
+    auto c3 = b;
+    cards.clear();
+    const auto amber = juce::Colour (0xfff5c542), green = juce::Colour (0xff3ddc84), blue = juce::Colour (0xff7aa7ff), purple = juce::Colour (0xffc08bff), orange = juce::Colour (0xffff9f5a);
+    cards.push_back ({ c1, "AUDIO DEVICE", "output input device driver test channels sample rate buffer size asio wasapi coreaudio alsa interface", amber });
+    cards.push_back ({ c2.removeFromTop (inputH), "GUITAR INPUT", "input channel gain level meter monitor amp", green });
+    c2.removeFromTop (gap);
+    cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
+    c3.removeFromTop (gap);
+    cards.push_back ({ c2, "LATENCY", "latency compensation round trip offset delay late early memory", blue });
+    cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help", orange });
+    auto inner = [] (juce::Rectangle<int> box) { return box.reduced (12, 8).withTrimmedTop (26); };
+
+    // AUDIO DEVICE: JUCE's device selector
     {
-        auto row = r.removeFromTop (28);
-        def->setBounds (row.removeFromRight (62).reduced (0, 1));
-        row.removeFromRight (6);
-        choose->setBounds (row.removeFromRight (74).reduced (0, 1));
-        name->setBounds (row);
-        path->setBounds (r.removeFromTop (20));   // the folder, on its own line
-        r.removeFromTop (6);
+        auto a = inner (cards[0].box);
+        selView.setBounds (a);
+        selector->setSize (a.getWidth() - (selector->getHeight() > a.getHeight() ? selView.getScrollBarThickness() : 0), juce::jmax (100, selector->getHeight()));
     }
-    recNote.setBounds (r.removeFromTop (48));
+    // GUITAR INPUT
+    {
+        auto a = inner (cards[1].box);
+        auto row = a.removeFromTop (56);
+        gain->setBounds (row.removeFromLeft (64));
+        row.removeFromLeft (8);
+        chanLabel.setBounds (row.removeFromTop (20));
+        channel.setBounds (row.removeFromTop (28).reduced (0, 2));
+        a.removeFromTop (4);
+        liveLabel.setBounds (a.removeFromTop (16));
+        liveLevel.setBounds (a.removeFromTop (14));
+        a.removeFromTop (6);
+        monitor.setBounds (a.removeFromTop (24));
+    }
+    // LATENCY
+    {
+        auto a = inner (cards[3].box);
+        latInfo.setBounds (a.removeFromTop (36));
+        auto orow = a.removeFromTop (28);
+        offsetLabel.setBounds (orow.removeFromLeft (86));
+        offset.setBounds (orow);
+        a.removeFromTop (4);
+        help.setBounds (a);
+    }
+    // FOLDERS
+    {
+        auto a = inner (cards[2].box);
+        for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
+                                                std::tuple { &recName, &recPath, &recChoose, &recDefault } })
+        {
+            auto row = a.removeFromTop (24);
+            def->setBounds (row.removeFromRight (58).reduced (0, 1));
+            row.removeFromRight (6);
+            choose->setBounds (row.removeFromRight (70).reduced (0, 1));
+            name->setBounds (row);
+            path->setBounds (a.removeFromTop (16));
+            a.removeFromTop (2);
+        }
+        recNote.setBounds (a);
+    }
+    // APP & HELP: version and CHECK NOW; updates at start; diagnostic log right under it; then FOOT SWITCH and DISCORD
+    {
+        auto a = inner (cards[4].box);
+        auto urow = a.removeFromTop (28);
+        checkNow.setBounds (urow.removeFromRight (110).reduced (0, 1));
+        updVersion.setBounds (urow);
+        autoUpdate.setBounds (a.removeFromTop (24));
+        auto drow = a.removeFromTop (24);
+        diagShow.setBounds (drow.removeFromRight (120).reduced (0, 1));
+        diagToggle.setBounds (drow);
+        diagInfo.setBounds (a.removeFromTop (30));
+        a.removeFromTop (4);
+        auto brow = a.removeFromTop (28);
+        footSetup.setBounds (brow.removeFromLeft ((brow.getWidth() - 8) / 2));
+        brow.removeFromLeft (8);
+        discord.setBounds (brow);
+        footStatus.setVisible (false);
+        communityText.setVisible (false);
+    }
+    // the cards behind the controls
+    if (cardsPainter == nullptr)
+    {
+        cardsPainter = std::make_unique<SetupCardsPainter>();
+        cardsPainter->setInterceptsMouseClicks (false, false);
+        settingsBody.addAndMakeVisible (*cardsPainter);
+        cardsPainter->toBack();
+    }
+    cardsPainter->setBounds (settingsBody.getLocalBounds());
+    static_cast<SetupCardsPainter*> (cardsPainter.get())->draw = [this] (juce::Graphics& g)
+    {
+        for (auto& c : cards)
+        {
+            auto box = c.box.toFloat().reduced (0.5f);
+            const float rad = Theme::corner (10.0f, 40.0f);
+            g.setColour (Theme::panel2); g.fillRoundedRectangle (box, rad);
+            g.setColour (Theme::line2); g.drawRoundedRectangle (box, rad, 1.0f);
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                juce::Path clip; clip.addRoundedRectangle (box, rad);
+                g.reduceClipRegion (clip);
+                g.setColour (c.colour); g.fillRect (box.withHeight (3.0f));
+            }
+            g.setColour (Theme::text);
+            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+            g.drawText (c.title, c.box.reduced (12, 8).withHeight (24), juce::Justification::centredLeft, false);
+        }
+    };
+    cardsPainter->repaint();
     updateFolders();   // (the paths are shortened to fit)
 }
 
@@ -2833,5 +2898,6 @@ void SetupPanel::updateFootStatus()
     int set = 0;
     for (int a = 0; a < (int) FootSwitch::Action::count; ++a) set += fs->binding ((FootSwitch::Action) a).type != FootSwitch::Binding::none;
     footStatus.setText (fs->input().isEmpty() ? juce::String ("Off") : juce::String (set) + (set == 1 ? " pedal set" : " pedals set"), juce::dontSendNotification);
+    footSetup.setButtonText (fs->input().isEmpty() ? juce::String ("FOOT SWITCH") : "FOOT SWITCH (" + juce::String (set) + ")");
     footStatus.setTooltip (fs->input().isEmpty() ? juce::String ("Not listening to any MIDI input") : "Listening to: " + fs->inputName());
 }

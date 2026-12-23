@@ -83,5 +83,6 @@ private:
     int sourceAt (juce::int64 sample) const;
     juce::int64 dragFrom = 0, dragTo = 0;
     double playhead = -1;
+    History::Hold hold;       // the whole visit is one step for undo, made once this box is gone
     bool done = false;
 };

@@ -23,6 +23,16 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
 };
 
+// UNDO and REDO: a key like the others, with an arrow that turns back (or on) in place of its name.
+class TurnButton : public juce::TextButton
+{
+public:
+    explicit TurnButton (bool forward) : juce::TextButton (forward ? "REDO" : "UNDO"), redo (forward) {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+private:
+    bool redo;
+};
+
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, public juce::FileDragAndDropTarget, private juce::Timer, private juce::AsyncUpdater
 {
 public:
@@ -35,6 +45,8 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void openFile (const juce::File&);
+    void openFileNow (const juce::File&);   // (openFile, after its "opening a big song" note is up)
+    void openFileAsking (const juce::File&);    // asks first when there are unsaved changes
     // Songs and RiffWorks songs dropped on the window open (after asking about unsaved changes).
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -157,7 +169,7 @@ private:
 
     // ---- SONG section
     RoundButton bRewind { RoundButton::rewind }, bSongStop { RoundButton::stop, Theme::lcd }, bSongPlay { RoundButton::play }, bForward { RoundButton::forward };
-    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" };
+    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (FX4ALL took its job)
     SongTimeline timeline { st };
     std::unique_ptr<Knob> masterKnob;
     VUMeter vuL { "L" }, vuR { "R" };
@@ -166,14 +178,17 @@ private:
     juce::TextButton bImport { "IMPORT" }, bCreate { "CREATE" }, bDelete { "DELETE" }, bExportRiff { "EXPORT" }, bDuplicate { "DUPLICATE" };
     RiffGrid grid { st };
     juce::Slider gridScroll;
+    juce::TextButton bRiffUp, bRiffDown;   // 2.4.4: LOOK > RIFF SCROLLING > Arrows: a page at a time
+    juce::Label riffPage;
+    void updateRiffPager();
 
     // ---- RIFF RECORDER section
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
     LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
     juce::ComboBox leadIn, armSel, takesSel;
-    // loop recording: what this session changed, for its Undo
-    struct LoopSession { juce::String riffId, oldTake, takeName; int track = -1; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
+    // loop recording: the layers this session made
+    struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
@@ -213,6 +228,19 @@ private:
     std::unique_ptr<SetupPanel> setupPanel;
     juce::Slider laneScroll;
     juce::TextButton bDeleteAll { "DELETE ALL" }, bUnsoloAll { "UNSOLO ALL" }, bMixToAll { "MIX TO ALL RIFFS" };
+    // ---- undo and redo (History.h), at the bottom of the same column
+    TurnButton bUndo { false }, bRedo { true };
+    juce::TextButton bHistory { "HISTORY" };
+    void undo (bool redo);
+    void showHistory();                              // every step, to go straight to one
+    void restore (const History::Step&, const juce::String& message);
+    void applyPlugins (const History::State&, const juce::String& message);   // the plugins a state lists: loaded, let go, in order
+    void parkDrumPlugin();                           // before it's unloaded: keeps its settings for undo
+    void historyTick();                              // makes the steps, between edits
+    bool historyBusy() const { return engine.isRecording() || st.history.held(); }
+    void sayWithUndo (const juce::String& message, const juce::String& action = {}, std::function<void()> fn = {}, int showForMs = 0);
+    struct UndoToast { int message = 0, step = 0; } undoToast;   // the message with an UNDO button, and the step it's for (0: not made yet)
+    juce::String historyShown;                       // what the buttons were last set to
 
     // ---- INPUT / MONITOR strip
     juce::TextButton bInput { "INPUT" };
@@ -256,9 +284,17 @@ private:
     void refreshAmbient();
     void setPanelStyle (Theme::PanelStyle, int seeThrough, bool save = true);
     void showPanelPicker();
-    LedToggle glowToggle;
-    LcdNumber glowLevel { 1, 10, 1 };
+    juce::TextButton glowToggle;               // 2.4.4: ON / OFF, above...
+    juce::TextButton bGlowScene;               // ...the scene and intensity ("NEON · 6"), which opens GLOW: STAGE SCENES
+    LcdNumber glowLevel { 1, 10, 1 };          // (not shown since 2.4.4: the intensity is in the scenes window)
+    juce::TextButton bLook;                    // 2.4.4: LOOK ("OG · SOLID"): theme, panels, corners and the riff bank
+    FxButton bFx4All { "FX4ALL" };             // 2.4.4: the song's FX, beside the tabs
+    void showGlowPanel();
+    void showLookPanel();
+    void lookChanged (bool save = true);       // corners or the riff bank changed
+    void updateHeaderButtons();
     void setGlow (bool on, int level, bool save = true);
+    void styleEditors();   // the riff name's and notes' font, for the theme
     void updateTabLights();
     void repaintGlowAreas();
     void paintGlow (juce::Graphics&);
@@ -266,6 +302,7 @@ private:
     // layout + decoration
     juce::Rectangle<int> songArea, riffsArea, recArea, ioArea, rail1, rail2, transportBox, fileBox, timelineBox, gridBox, contentBox,
                          progressBox, leftPanelA, leftPanelB, notesBox, ventBox, brandBox, songLabel, riffsLabel, recLabel, ioLabel, monLabel;
+    Brand::Icon brandIcon;
     std::vector<Engraving> engravings;
     Skin::Texture songTex, recTex, riffsTex, ioTex;
 
@@ -292,6 +329,13 @@ private:
         std::function<void()> fn;
         void changeListenerCallback (juce::ChangeBroadcaster*) override { if (fn) fn(); }
     } kitWatcher;
+    // beta 4: the audio device going away under the app (Windows' Spatial sound, a driver reset, a cable):
+    // say so and open it again instead of leaving the song silent or crashing
+    KitWatcher deviceWatcher;
+    juce::String lastDeviceName;
+    bool reopeningDevice = false;
+    void deviceLost (const juce::String& why);
+    BusyNote busyNote;   // beta 4: opening a big song
     std::map<juce::String, KitLibrary::State> kitStates;
     void installUpdate (const juce::File& script, const juce::String& version);
     // Launch-time update check: its result is shown on the start window's update button

@@ -137,14 +137,26 @@ void Project::removeLayer (Riff& r, int index)
     r.mix.erase (r.mix.begin() + index);
 }
 
+int Project::copyFxByName (const Riff& from, int layer, Riff& to)
+{
+    if (layer < 0 || layer >= from.numLayers()) return 0;
+    const auto& name = from.names[(size_t) layer];
+    int n = 0;
+    for (int i = 0; i < to.numLayers(); ++i)
+        if (to.names[(size_t) i] == name && ! (&to == &from && i == layer)) { to.mix[(size_t) i].fx = from.mix[(size_t) layer].fx; ++n; }
+    return n;
+}
+
 void Project::copyMixByName (const Riff& from, Riff& to)
 {
     std::map<juce::String, int> seen;
     for (int i = 0; i < to.numLayers(); ++i)
     {
         const int nth = seen[to.names[(size_t) i]]++;
+        const auto icon = to.mix[(size_t) i].icon;
+        const auto fx = to.mix[(size_t) i].fx;   // (FX have their own COPY TO ALL RIFFS: copyFxByName)
         for (int k = 0, n = 0; k < from.numLayers(); ++k)
-            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; break; }
+            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; to.mix[(size_t) i].icon = icon; to.mix[(size_t) i].fx = fx; break; }
     }
 }
 
@@ -332,6 +344,9 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
+    if (! (p.songFx == FxStrip())) o->setProperty ("songFx", p.songFx.toVar());
+    if (! p.songFxDrums) o->setProperty ("songFxDrums", false);
+    if (! p.songFxBass) o->setProperty ("songFxBass", false);
     {   // comped takes' pieces
         auto* comps = new juce::DynamicObject();
         const auto used = p.takesUsed (only);
@@ -402,6 +417,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         {
             auto lv = mixVar (r.mix[(size_t) i], r.names[(size_t) i]);
             lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
+            if (const auto& icon = r.mix[(size_t) i].icon; icon.isNotEmpty()) lv.getDynamicObject()->setProperty ("icon", icon);
+            if (! (r.mix[(size_t) i].fx == FxStrip())) lv.getDynamicObject()->setProperty ("fx", r.mix[(size_t) i].fx.toVar());
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -421,6 +438,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         ro->setProperty ("drumBus", drumBusVar (r));
         ro->setProperty ("bass", bassToVar (r));
         ro->setProperty ("rack", r.rack.toVar());
+        if (! (r.fx == FxStrip())) ro->setProperty ("fx", r.fx.toVar());
+        if (! r.fxDrumsBass) ro->setProperty ("fxDrumsBass", false);
         riffs.add (ro);
     }
     o->setProperty ("riffs", riffs);
@@ -477,6 +496,9 @@ static void projectFromVar (Project& p, const juce::var& v)
     // Songs from before 1.9.5 had no room: they stay dry.
     p.drumRoom = v.getProperty ("drumRoom", "dry").toString();
     p.drumRoomLevel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("drumRoomLevel", 0.35));
+    p.songFx = FxStrip::fromVar (v["songFx"]);
+    p.songFxDrums = (bool) v.getProperty ("songFxDrums", true);
+    p.songFxBass = (bool) v.getProperty ("songFxBass", true);
     p.countInBars = v.hasProperty ("countInBars") ? juce::jlimit (0, 4, (int) v.getProperty ("countInBars", 1))
                                                   : ((bool) v.getProperty ("countIn", true) ? 1 : 0);   // before 2.1: on/off
     p.loopTakes = v.getProperty ("loopTakes", false);
@@ -535,6 +557,8 @@ static void projectFromVar (Project& p, const juce::var& v)
                     const auto t = lv["take"];
                     r.takes.push_back (t.isVoid() ? juce::String() : t.toString());
                     r.mix.push_back (mixFrom (lv));
+                    r.mix.back().icon = lv.getProperty ("icon", "").toString();
+                    r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
                 }
             }
             else
@@ -559,6 +583,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             Project::normalise (r);
             drumBusInto (r, rv.hasProperty ("drumBus") ? rv["drumBus"] : v["drumBus"]);
             r.rack = rv.hasProperty ("rack") ? RackSettings::fromVar (rv["rack"]) : songRack;
+            r.fx = FxStrip::fromVar (rv["fx"]);
+            r.fxDrumsBass = (bool) rv.getProperty ("fxDrumsBass", true);
             p.riffs.push_back (r);
         }
     if (auto* a = v["song"].getArray())

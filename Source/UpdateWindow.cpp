@@ -232,10 +232,10 @@ void UpdatePanel::paint (juce::Graphics& g)
     g.drawLine (c.x - 12, c.y + 16, c.x + 12, c.y + 16, 3.0f);
     top.removeFromLeft (16);
     g.setColour (Theme::text);
-    g.setFont (juce::FontOptions (21.0f, juce::Font::bold));
+    g.setFont (Skin::font (21.0f, true));
     g.drawFittedText (heading, top.removeFromTop (30), juce::Justification::bottomLeft, 1);
     g.setColour (Theme::muted);
-    g.setFont (juce::FontOptions (13.5f));
+    g.setFont (Skin::font (13.5f));
     if (state == State::checking)
     {
         const juce::String dots = juce::String::repeatedString (".", 1 + (spin / 4) % 3);
@@ -261,7 +261,7 @@ void UpdatePanel::paint (juce::Graphics& g)
     if (notes.isVisible())
     {
         g.setColour (Theme::muted);
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.12f));
+        g.setFont (Skin::caption (11.5f, 0.12f));
         g.drawText ("WHAT'S NEW", notes.getBounds().translated (0, -18).withHeight (14), juce::Justification::centredLeft);
     }
 }

@@ -6,6 +6,7 @@
 #include <JuceHeader.h>
 #include <set>
 #include "AmpRack.h"
+#include "FxStrip.h"
 #include "SfzKit.h"
 
 constexpr int kMaxLayers = 99;   // layers per riff (2.4.0; was 16 for the whole song)
@@ -33,6 +34,7 @@ struct DrumPart
     std::array<std::vector<uint8_t>, Lane::count> pattern;  // 16th steps for all its bars (Step::)
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
+    bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)
 };
 
 // The Virtual Bassist's part in one riff: notes on a 16th grid, looped through the riff.
@@ -53,14 +55,18 @@ struct BassPart
     int stepsPerBar = 16;          // the riff's beats per bar x 4
     std::vector<BassNote> notes;
     int length() const { return bars * stepsPerBar; }
+    bool operator== (const BassPart&) const = default;
 };
 
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 struct LayerMix
 {
+    juce::String icon;   // its instrument (LayerIcons.h); empty: the one its name suggests. Kept here so it goes wherever the layer does.
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
+    FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
+    bool operator== (const LayerMix&) const = default;
 };
 
 struct Riff
@@ -85,10 +91,25 @@ struct Riff
     float bassVolume = 0.8f;           // its lane in this riff
     bool bassMute = false, bassSolo = false;
     RackSettings rack;                 // AMP RACK: the guitar tone for this riff
+    FxStrip fx;                        // 2.4.4: Riff FX, on the riff's mix
+    bool fxDrumsBass = true;           // ...with the drums and bass in it too (else just the layers)
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
+    // Is anything in this riff soloed? The drum and bass lanes' solo counts only while the Virtual Drummer or
+    // Bassist is on: switched off, its lane isn't shown, so nothing would tell why the layers went quiet.
+    bool anySolo() const
+    {
+        bool any = (drumSolo && drums.enabled) || (bassSolo && bass.enabled);
+        for (auto& m : mix) any |= m.solo;
+        return any;
+    }
+    bool operator== (const Riff&) const = default;
 };
 
-struct SongBlock { juce::String riffId; int repeats = 1; };
+struct SongBlock
+{
+    juce::String riffId; int repeats = 1;
+    bool operator== (const SongBlock&) const = default;
+};
 
 struct Take
 {
@@ -113,6 +134,15 @@ struct PluginSlotState
     juce::String name;
     juce::String stateBase64;
     bool bypassed = false;
+    juce::String uid;              // which plugin this is while the song is open (not saved), so undo can bring it back
+};
+
+// A plugin in the PLUGINS chain, as undo sees it (History.h)
+struct PluginRef
+{
+    juce::String uid, name;
+    bool bypassed = false;
+    bool operator== (const PluginRef&) const = default;
 };
 
 struct Project
@@ -148,6 +178,8 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
+    FxStrip songFx;                       // 2.4.4: Song FX (FX4ALL), on everything that plays, before the master limiter
+    bool songFxDrums = true, songFxBass = true;   // FX4ALL on the Virtual Drummer / Virtual Bassist too
     std::map<juce::String, Take> takes;
     int loadedVersion = 3;   // the file format it was opened from (not saved): before 3, its layers were the song's and were moved into each riff
     // A comped take's pieces, by the comp take's id, so it can be edited again (Comp.h). Their
@@ -177,8 +209,10 @@ struct Project
     static int addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce::String& takeId, bool mute = true);
     static void removeLayer (Riff&, int index);
     // MIX TO ALL RIFFS: each of `to`'s layers gets the mix of `from`'s layer with the same name (the
-    // second "Rhythm" the second's); layers `from` doesn't have keep theirs
+    // second "Rhythm" the second's); layers `from` doesn't have keep theirs. Icons stay as they are.
     static void copyMixByName (const Riff& from, Riff& to);
+    // Layer FX: `from`'s layer's FX onto every layer of `to` with that name. Returns how many got them.
+    static int copyFxByName (const Riff& from, int layer, Riff& to);
     // Layer names across the song, in order of first use (stems: one per name)
     juce::StringArray layerNamesInSong() const;
     juce::int64 audioBytes() const;   // the takes (and their dry guitars) in memory

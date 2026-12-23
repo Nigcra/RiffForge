@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Marcus Elliott
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "FxEditor.h"
 #include "AudioImport.h"
 #include "Folders.h"
 #include "CompEditor.h"
@@ -25,14 +26,43 @@
 #include "Encoders.h"
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
+#include "LookPanels.h"
 #include <BinaryData.h>
 
 static juce::String currentAppVersion();
 
 // ================================================================ monitor button (guitar icon)
-void MonitorButton::paintButton (juce::Graphics& g, bool over, bool)
+// Bloom in the Window's MONITOR: a wide tile with a guitar, the name and On / Off.
+static void paintMonitorTile (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, bool down)
+{
+    auto fill = on ? Theme::accent : down ? Theme::bg : over ? Theme::hover : Theme::panel2;
+    if (on && over) fill = fill.brighter (0.1f);
+    if (on && down) fill = fill.darker (0.2f);
+    Skin::control (g, r, fill, on ? fill : Theme::line, on ? fill.darker (0.4f) : Theme::line2, 6.0f);
+    const auto ink = on ? Theme::onAccent : Theme::text;
+    // an acoustic guitar leaning to the right, drawn upright in a 24 x 24 box first
+    juce::Path guitar, details;
+    guitar.addRoundedRectangle (10.2f, -3.5f, 3.6f, 4.5f, 1.0f);    // head
+    guitar.addRectangle (11.1f, 0.0f, 1.8f, 12.0f);                 // neck
+    guitar.addEllipse (7.8f, 8.8f, 8.4f, 7.6f);                     // body
+    guitar.addRoundedRectangle (8.7f, 12.0f, 6.6f, 6.0f, 2.0f);
+    guitar.addEllipse (6.5f, 14.4f, 11.0f, 9.0f);
+    details.addEllipse (10.3f, 13.9f, 3.4f, 3.4f);                  // sound hole
+    details.addRoundedRectangle (9.8f, 19.3f, 4.4f, 1.2f, 0.6f);    // bridge
+    const float size = juce::jmin (34.0f, r.getHeight() - 12.0f), s = size / 28.0f;
+    const auto place = juce::AffineTransform::rotation (0.7f, 12.0f, 11.0f).translated (2.5f, 3.5f).scaled (s).translated (r.getX() + 10.0f, r.getCentreY() - size * 0.5f);
+    g.setColour (ink);  g.fillPath (guitar, place);
+    g.setColour (fill); g.fillPath (details, place);
+    auto t = r.withTrimmedLeft (20.0f + size).withSizeKeepingCentre (juce::jmax (0.0f, r.getWidth() - 20.0f - size), 35.0f);
+    g.setColour (ink);
+    g.setFont (Skin::ui (14.0f, true)); g.drawText ("Monitor", t.removeFromTop (19.0f), juce::Justification::centredLeft);
+    g.setFont (Skin::ui (12.0f));       g.drawText (on ? "On" : "Off", t, juce::Justification::centredLeft);
+}
+
+void MonitorButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     auto r = getLocalBounds().toFloat().reduced (1);
+    if (Theme::soft()) { paintMonitorTile (g, r, getToggleState(), over, down); return; }
     if (Theme::modern()) { g.setColour (getToggleState() ? Theme::ok.withAlpha (0.12f) : Theme::panel2); g.fillRoundedRectangle (r, 7); }
     else
     {
@@ -53,6 +83,21 @@ void MonitorButton::paintButton (juce::Graphics& g, bool over, bool)
     g.fillRect (c.x - s * 0.18f, r.getY() + 4, s * 0.36f, c.y - r.getY() - 2);
     g.setColour (Theme::modern() ? Theme::panel2 : juce::Colour (0xff222222));
     g.fillEllipse (c.x - s * 0.35f, c.y + s * 0.55f, s * 0.7f, s * 0.7f);
+}
+
+void TurnButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (buttonColourId), over, down);
+    const auto r = getLocalBounds().toFloat().reduced (4);
+    const float s = juce::jmin (r.getWidth(), r.getHeight(), 18.0f) / 18.0f;
+    juce::Path p;
+    p.startNewSubPath (-3.5f, -7.5f); p.lineTo (-7.5f, -3.5f); p.lineTo (-3.5f, 0.5f);
+    p.startNewSubPath (-7.0f, -3.5f); p.lineTo (2.5f, -3.5f);
+    p.addCentredArc (2.5f, 1.25f, 4.75f, 4.75f, 0, 0, juce::MathConstants<float>::pi);
+    p.lineTo (-2.5f, 6.0f);
+    p.applyTransform (juce::AffineTransform::scale (redo ? -s : s, s).translated (r.getCentreX(), r.getCentreY() + 0.75f * s));
+    g.setColour ((Theme::modern() ? Theme::text : Theme::keyText).withAlpha (isEnabled() ? 1.0f : 0.35f));
+    g.strokePath (p, juce::PathStrokeType (2.1f * s, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 static void setRecursiveNoFocus (juce::Component& c)
@@ -87,6 +132,84 @@ static constexpr int kNoArm = 999;                     // ARM: NONE
 // +4.75 dB of its own; the limiter that replaced it (PeakLimiter.h) adds nothing, so 0 dB sounds the same.
 static constexpr double kDefaultMasterGain = 1.0;
 static constexpr double kOldDefaultMasterGain = 0.5623;
+
+// GLOW is remembered separately for Bloom in the Window, where it starts off: halos wash out its light greys.
+static juce::String glowKey() { return Theme::soft() ? "glowOnBloom" : "glowOn"; }
+
+// 2.4.4: the user guide, from HELP / SUPPORT
+static constexpr const char* kUserGuide = "https://webdevhero2010.github.io/RiffForge/#help";
+// the RiffForge Discord, from the ? key's menu (the same invite as SETTINGS > Community)
+static constexpr const char* kDiscord = "https://discord.gg/MGCbetZPn8";
+
+// The ? key (HELP / SUPPORT) opens a menu: the user guide, or the Discord. Each item shows its icon in the menu's text colour.
+static void showHelpMenu (juce::Component& key)
+{
+    const auto c = key.getLookAndFeel().findColour (juce::PopupMenu::textColourId);
+    auto icon = [c] (const char* name)
+    {
+        const auto& k = Skin::keyIcon (name);
+        auto d = std::make_unique<juce::DrawablePath>();
+        d->setPath (k.path);
+        if (k.filled) d->setFill (c);
+        else
+        {
+            d->setFill (juce::Colours::transparentBlack);
+            d->setStrokeFill (c);
+            d->setStrokeType (juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        return d;
+    };
+    juce::PopupMenu m;
+    juce::PopupMenu::Item guide (Theme::label ("User guide")), discord (Theme::label ("RiffForge Discord"));
+    guide.setImage (icon ("guide")).setAction ([] { juce::URL (kUserGuide).launchInDefaultBrowser(); });
+    discord.setImage (icon ("discord")).setAction ([] { juce::URL (kDiscord).launchInDefaultBrowser(); });
+    m.addItem (std::move (guide));
+    m.addItem (std::move (discord));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&key));
+}
+
+// 2.4.4: SETTINGS is a cog at the end of the tabs (it's still the tab called SETTINGS, for showTab)
+class CogTabButton : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        getProperties().set ("ownLight", true);   // its light sits in the cog's middle, not at the edge
+        getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), over, down);
+        const auto c = getLocalBounds().toFloat().getCentre().translated (0, -0.5f);
+        const float outer = 12.0f, inner = 9.2f, hole = 5.2f;
+        juce::Path cog;
+        const int teeth = 8;
+        for (int i = 0; i < teeth * 2; ++i)
+        {
+            const float a0 = juce::MathConstants<float>::twoPi * (float) i / (teeth * 2) - 0.12f, a1 = a0 + juce::MathConstants<float>::twoPi / (teeth * 2) + 0.12f;
+            const float rad = (i % 2 == 0) ? outer : inner;
+            const auto p0 = c.getPointOnCircumference (rad, a0), p1 = c.getPointOnCircumference (rad, a1);
+            if (i == 0) cog.startNewSubPath (p0); else cog.lineTo (p0);
+            cog.lineTo (p1);
+        }
+        cog.closeSubPath();
+        cog.addEllipse (c.x - hole, c.y - hole, hole * 2, hole * 2);
+        cog.setUsingNonZeroWinding (false);
+        g.setColour (getToggleState() ? (Theme::modern() ? Theme::accent : Theme::lcd) : Theme::modern() ? Theme::text : juce::Colour (0xffd9d4c7));
+        g.fillPath (cog);
+
+        // the tab light: a round lamp set into the cog's middle
+        auto& p = getProperties();
+        const bool on = (bool) p["engaged"];
+        const auto lc = p.contains ("engagedColour") ? juce::Colour ((juce::uint32) (juce::int64) p["engagedColour"]) : Theme::ok;
+        auto lamp = juce::Rectangle<float> (hole * 2 - 2.6f, hole * 2 - 2.6f).withCentre (c);
+        if (on && Theme::glow() > 0)
+            for (int i = 3; i >= 1; --i) { g.setColour (lc.withAlpha ((0.10f + 0.2f * Theme::glow()) / (float) i)); g.fillEllipse (lamp.expanded ((float) i * 1.6f)); }
+        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (lamp.expanded (0.8f));
+        const auto base = on ? lc : juce::Colour (0xff5a5a5a);
+        g.setGradientFill (juce::ColourGradient (base.brighter (on ? 0.5f : 0.2f), lamp.getCentreX() - 1.5f, lamp.getY() + 1.5f, base.darker (0.35f), lamp.getCentreX(), lamp.getBottom(), true));
+        g.fillEllipse (lamp);
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.55f : 0.2f));
+        g.fillEllipse (lamp.getX() + lamp.getWidth() * 0.28f, lamp.getY() + lamp.getHeight() * 0.18f, lamp.getWidth() * 0.3f, lamp.getHeight() * 0.22f);
+    }
+};
 
 static void ledKey (juce::TextButton& b, juce::Colour c = Theme::rec)
 {
@@ -205,9 +328,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     st.onDirty = [this] { updateTitle(); };
     st.refresh = [this] (int f) { refresh (f); };
     st.toast = [this] (const juce::String& m, const juce::String& a, std::function<void()> fn) { toast.show (m, a, std::move (fn)); };
+    st.toastWithUndo = [this] (const juce::String& m) { sayWithUndo (m); };
+    st.undo = [this] (bool redo) { undo (redo); };
+    st.history.reset (st);
     st.selectRiff = [this] (const juce::String& id) { selectRiff (id); };
     st.playSong = [this] (int b) { playSong (b); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
+    st.switchOn = [this] (const juce::String& what)   // + DRUMMER / + BASSIST under the lanes
+    {
+        if (what == "bass") { bassPanel->switchOn(); return; }   // (as its ON switch: it writes a line if there's none)
+        st.riff().drums.enabled = true;
+        st.changed (R_EDITOR | R_DRUMS);
+    };
     st.importAudio = [this] (const juce::File& f, int layer)
     {
         showTab ("LAYERS");
@@ -220,21 +352,42 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
 
     engine.onTransportChanged = [this] { refresh (R_TRANSPORT); };
+    engine.onClockMismatch = [this] (double reported, double measured)
+    {   // beta 4: a driver that says one rate while the hardware runs at another (recordings come out at the wrong pitch)
+        const auto real = juce::String ((int) AudioEngine::nearestStandardRate (measured));
+        Diagnostics::log ("Audio device clock: the driver says " + juce::String ((int) reported) + " Hz, but it runs at about "
+                          + juce::String (measured, 0) + " Hz (" + real + " Hz). If takes play out of tune elsewhere, this is why.");
+        // (a warning box that has to be answered: takes recorded meanwhile come out out of tune)
+        const auto said = juce::String ((int) reported);
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+            .withTitle ("Your audio device is running at the wrong speed")
+            .withMessage ("Your audio device says it runs at " + said + " Hz, but it's really running at about " + real + " Hz.\n\n"
+                          "Anything you record like this will sound out of tune (higher or lower) when it's played anywhere else.\n\n"
+                          #if JUCE_WINDOWS
+                          "To fix it: open Windows Sound settings, choose the device (output and input), and set its Format to "
+                          + said + " Hz. Then restart RiffForge.\n"
+                         #elif JUCE_MAC
+                          "To fix it: open Audio MIDI Setup, choose the device, and set its Format to " + said + " Hz. Then restart RiffForge.\n"
+                         #else
+                          "To fix it: set the device to " + said + " Hz in your system's sound settings, then restart RiffForge.\n"
+                         #endif
+                          "Or pick " + real + " Hz in RiffForge's Settings.")
+            .withButton ("Open Settings").withButton ("I understand")
+            .withAssociatedComponent (this),
+            [sp = juce::Component::SafePointer<MainComponent> (this)] (int r) { if (sp && r == 1) sp->showTab ("SETTINGS"); });
+    };
     engine.onPluginsChanged = [this] { refresh (R_PLUGINS); };
     engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)
     {
-        st.dirty = true; updateTitle();
+        auto* r = st.project.findRiff (riffId);
+        st.history.name ("Record " + (r ? r->layerName (track) : juce::String()));
+        st.changed (R_EDITOR | R_RIFFS, false);   // (the engine plays it already)
         if (pendingPunch.from < pendingPunch.to && pendingPunch.riffId == riffId && old.isNotEmpty())
         {
             punchIn (riffId, track, id, old);
             return;
         }
-        refresh (R_EDITOR | R_RIFFS);
-        auto* r = st.project.findRiff (riffId);
-        const auto msg = "Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String());
-        if (old.isNotEmpty())
-            toast.show (msg, "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
-        else toast.show (msg);
+        sayWithUndo ("Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String()));
     };
 
     // ---------------- SONG section
@@ -253,12 +406,31 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
     bMix.onClick = [this] { cmdExport(); };
+    bHelp.onClick = [this] { showHelpMenu (bHelp); };
+    bHelp.setTooltip ("Help and community: the RiffForge user guide or the RiffForge Discord, in your web browser");
     bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
     bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
+    {
+        // The file keys carry icons, in three bars: NEW | RECENTS | OPEN, SAVE | SAVE AS..., and MIX DOWN in the
+        // accent colour. HELP / SUPPORT is a ? key with a menu arrow at the end of the row.
+        const std::pair<juce::TextButton*, const char*> icons[] { { &bNew, "new" }, { &bRecents, "recents" }, { &bOpen, "open" }, { &bSave, "save" },
+                                                                 { &bSaveAs, "saveAs" }, { &bMix, "mixDown" }, { &bHelp, "help" } };
+        for (auto& [b, icon] : icons) b->getProperties().set ("icon", icon);
+        for (auto* b : { &bNew, &bRecents, &bOpen, &bSave, &bSaveAs }) b->getProperties().set ("joined", true);
+        bNew.setConnectedEdges (juce::Button::ConnectedOnRight);
+        bRecents.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+        bOpen.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        bSave.setConnectedEdges (juce::Button::ConnectedOnRight);
+        bSaveAs.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        bMix.getProperties().set ("hot", true);
+        bHelp.getProperties().set ("iconOnly", true);
+        bHelp.getProperties().set ("menuArrow", true);
+        bHelp.getProperties().set ("iconSize", 19);   // (the ? only fills the middle of its grid)
+    }
     masterKnob = std::make_unique<Knob> ("Gain", 0.0, 1.6, 0.001, kDefaultMasterGain, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     masterKnob->setValue (engine.getMasterGain());
     masterKnob->onChange = [this] (double v) { engine.setMasterGain ((float) v); st.props.getUserSettings()->setValue ("masterGain", v); };
-    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix,
+    for (auto* c : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward, &bNew, &bRecents, &bOpen, &bSave, &bSaveAs, &bMix, &bHelp,
                                                              &timeline, masterKnob.get(), &vuL, &vuR })
         addAndMakeVisible (c);
 
@@ -276,8 +448,25 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     gridScroll.getProperties().set ("knob", "black");
     gridScroll.getProperties().set ("ticks", true);
     gridScroll.setTooltip ("Scroll the riff bank");
-    gridScroll.onValueChange = [this] { grid.setRowOffset ((int) std::lround (gridScroll.getValue())); };
-    for (auto* c : std::initializer_list<juce::Component*> { &bImport, &bCreate, &bDelete, &bExportRiff, &bDuplicate, &grid, &gridScroll }) addAndMakeVisible (c);
+    gridScroll.onValueChange = [this] { grid.setRowOffset ((int) std::lround (gridScroll.getValue())); updateRiffPager(); };
+    // 2.4.4: double-click a riff to play it (another one while it plays: that one instead)
+    grid.onPlay = [this] (const juce::String& id)
+    {
+        if (st.selRiff != id && st.selectRiff) st.selectRiff (id);
+        songPaused = {};
+        playRiff();
+    };
+    grid.onScrolled = [this] { gridScroll.setValue (grid.getRowOffset(), juce::dontSendNotification); updateRiffPager(); };
+    bRiffUp.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb2"));
+    bRiffDown.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xbc"));
+    bRiffUp.setTooltip ("The previous page of riffs");
+    bRiffDown.setTooltip ("The next page of riffs");
+    bRiffUp.onClick = [this] { grid.pageBy (-1); };
+    bRiffDown.onClick = [this] { grid.pageBy (1); };
+    riffPage.setJustificationType (juce::Justification::centred);
+    riffPage.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    riffPage.setInterceptsMouseClicks (false, false);
+    for (auto* c : std::initializer_list<juce::Component*> { &bImport, &bCreate, &bDelete, &bExportRiff, &bDuplicate, &grid, &gridScroll, &bRiffUp, &bRiffDown, &riffPage }) addAndMakeVisible (c);
 
     // ---------------- RIFF RECORDER section
     rStop.setTooltip ("Stop (Esc)"); rPlay.setTooltip ("Loop the selected riff (Space)"); rRec.setTooltip ("Record the armed track (R)");
@@ -378,6 +567,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
     drumPanel->onDrumPluginOff = [this]
     {   // another kit was picked: unload the plugin (big samplers hold a lot of memory)
+        parkDrumPlugin();
         if (auto* p = engine.getDrumPlugin()) pluginPanel->closeEditorFor (p);
         engine.clearDrumPlugin();
         st.project.drumPlugin = {};
@@ -408,6 +598,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         }
     };
     KitLibrary::get().addChangeListener (&kitWatcher);
+    deviceWatcher.fn = [this]
+    {
+        auto* dev = engine.deviceManager.getCurrentAudioDevice();
+        if (dev != nullptr && dev->isOpen()) { lastDeviceName = dev->getName(); return; }
+        if (lastDeviceName.isNotEmpty()) deviceLost ("\"" + lastDeviceName + "\" stopped");
+    };
+    engine.deviceManager.addChangeListener (&deviceWatcher);
+    engine.onDeviceError = [this] (const juce::String& e) { deviceLost (e); };
     tunerPanel = std::make_unique<TunerPanel> (st);
     setupPanel = std::make_unique<SetupPanel> (st);
     setupPanel->onCheckForUpdates = [this] { checkForUpdates (true); };
@@ -417,7 +615,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     const juce::StringArray tabNames { "LAYERS", "VIRTUAL DRUMMER", "VIRTUAL BASSIST", "AMP RACK", "PLUGINS", "TUNER", "SETTINGS" };
     for (int i = 0; i < tabNames.size(); ++i)
     {
-        auto* b = tabButtons.add (new juce::TextButton (tabNames[i]));
+        auto* b = tabButtons.add (tabNames[i] == "SETTINGS" ? new CogTabButton (tabNames[i]) : new juce::TextButton (tabNames[i]));
         b->getProperties().set ("tab", true);
         b->setRadioGroupId (77);
         b->setClickingTogglesState (true);
@@ -435,6 +633,13 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
                                "Settings - audio device, guitar input, latency and app updates; light is on when an audio device is open" };
         for (int i = 0; i < tabButtons.size(); ++i) tabButtons[i]->setTooltip (tips[i]);
     }
+    // 2.4.4: FX4ALL, between TUNER and the SETTINGS cog: FX on every riff in the song
+    bFx4All.isFx4All = true;
+    bFx4All.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
+    bFx4All.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::song, {}, -1, bFx4All); };
+    FxStripEditor::styleButton (bFx4All, st.project.songFx, "FX4ALL");
+    Theme::fx4allOn = st.project.songFx.active();
+    addAndMakeVisible (bFx4All);
     tabButtons[0]->setToggleState (true, juce::dontSendNotification);
     lanesView.setVisible (true);
 
@@ -455,39 +660,38 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bMixToAll.onClick = [this]
     {
         const auto& src = st.riff();
-        std::vector<std::pair<juce::String, Riff>> before;
-        for (auto& r : st.project.riffs) before.push_back ({ r.id, r });
         for (auto& r : st.project.riffs)
         {
             if (r.id == src.id) continue;
             Project::copyMixByName (src, r);
             r.drumVolume = src.drumVolume; r.drumMute = src.drumMute; r.drumSolo = src.drumSolo;
         }
+        st.history.name ("Mix of " + src.name + " to every riff");
         st.changed (R_EDITOR);
-        toast.show ("Copied the mix of " + src.name + " to every riff", "Undo", [this, before]
-        {
-            for (auto& [id, old] : before)
-                if (auto* r = st.project.findRiff (id); r != nullptr && r->mix.size() == old.mix.size()) { r->mix = old.mix; r->drumVolume = old.drumVolume; r->drumMute = old.drumMute; r->drumSolo = old.drumSolo; }
-            st.changed (R_EDITOR);
-        });
+        sayWithUndo ("Copied the mix of " + src.name + " to every riff");
     };
     bDeleteAll.onClick = [this]
     {
         auto& r = st.riff();
         if (r.numTakes() == 0) return;
-        const auto old = r.takes; const auto id = r.id;
         for (auto& t : r.takes) t = {};
         st.changed (R_EDITOR | R_RIFFS);
-        toast.show ("Cleared all layers in " + r.name, "Undo", [this, old, id] { if (auto* x = st.project.findRiff (id); x != nullptr && x->takes.size() == old.size()) { x->takes = old; st.changed (R_EDITOR | R_RIFFS); } });
+        sayWithUndo ("Cleared all layers in " + r.name);
     };
     bUnsoloAll.onClick = [this]
     {   // every riff, so no solo stays hidden in another one
         for (auto& r : st.project.riffs) { for (auto& m : r.mix) m.solo = false; r.drumSolo = false; }
+        st.history.name ("Unsolo all");
         st.changed (R_EDITOR);
     };
+    bUndo.onClick = [this] { undo (false); };
+    bRedo.onClick = [this] { undo (true); };
+    bHistory.onClick = [this] { showHistory(); };
+    bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
     for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &leadIn, &armSel, &takesSel,
-                                                             &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll })
+                                                             &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
+                                                             &bUndo, &bRedo, &bHistory })
         addAndMakeVisible (c);
 
     // ---------------- INPUT / MONITOR strip
@@ -504,26 +708,41 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     clickKnob->onChange = [this] (double v) { engine.setClickLevel ((float) v); st.props.getUserSettings()->setValue ("clickLevel", v); };
     inGainKnob = std::make_unique<Knob> ("Gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
     inGainKnob->setValue (engine.getInputGain());
+    clickKnob->beside = inGainKnob->beside = true;
+    levels.title = "Levels";
     inGainKnob->onChange = [this] (double v) { engine.setInputGain ((float) v); st.props.getUserSettings()->setValue ("inputGain", v); setupPanel->rebuild(); };
     themeSel.getProperties().set ("lcd", true);
     for (auto s : Theme::allStyles()) themeSel.addItem (Theme::nameOf (s), (int) s);
     themeSel.setSelectedId ((int) Theme::style, juce::dontSendNotification);
     themeSel.setTooltip ("Theme - same layout, different look");
     themeSel.onChange = [this] { applyTheme ((Theme::Style) themeSel.getSelectedId()); };
-    addAndMakeVisible (themeSel);
-    bPanels.setTooltip ("Panel style: solid, glass or frosted glass");
     bPanels.onClick = [this] { showPanelPicker(); };
-    addAndMakeVisible (bPanels);
-    glowToggle.setTooltip ("Glow: light up the riff bank, meters, monitor and input");
+    // 2.4.4: THEME and PANELS are in the LOOK window; GLOW is ON / OFF over its scene and intensity
+    bLook.setTooltip ("Look: theme, panels, corners and the riff bank");
+    bLook.onClick = [this] { showLookPanel(); };
+    bLook.getProperties().set ("lcd", true);
+    addAndMakeVisible (bLook);
+    glowToggle.setClickingTogglesState (true);
+    glowToggle.setTooltip ("Glow on or off: light up the riff bank, meters, monitor and input");
     glowToggle.onClick = [this] { setGlow (glowToggle.getToggleState(), Theme::glowLevel); };
-    glowLevel.setTooltip ("Glow intensity, 1 (faint) to 10 (brightest) - drag, scroll or click the arrows");
+    bGlowScene.setTooltip ("Glow: the stage scene, what glows and how brightly");
+    bGlowScene.onClick = [this] { showGlowPanel(); };
     glowLevel.onChange = [this] (double v) { setGlow (Theme::glowOn, (int) v); };
     addAndMakeVisible (glowToggle);
-    addAndMakeVisible (glowLevel);
+    addAndMakeVisible (bGlowScene);
     {
         auto* us = st.props.getUserSettings();
-        setGlow (us->getBoolValue ("glowOn", true), us->getIntValue ("glowLevel", 5), false);
+        Theme::glowScene = (Theme::GlowScene) juce::jlimit (0, 4, us->getIntValue ("glowScene", 0));
+        Theme::glowZones = juce::jlimit (0, (int) Theme::zoneAll, us->getIntValue ("glowZones", Theme::zoneAll));
+        Theme::corners = (Theme::Corners) juce::jlimit (0, 3, us->getIntValue ("corners", 1));
+        const int slots = us->getIntValue ("riffSlots", 18);
+        Theme::riffSlots = slots == 6 || slots == 8 || slots == 12 ? slots : 18;
+        Theme::riffFill = (Theme::RiffFill) juce::jlimit (0, 2, us->getIntValue ("riffFill", 0));
+        Theme::riffLabel = (Theme::RiffLabel) juce::jlimit (0, 2, us->getIntValue ("riffLabel", 0));
+        Theme::riffArrows = us->getBoolValue ("riffArrows", false);
+        setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
+    styleEditors();
     for (auto* c : std::initializer_list<juce::Component*> { &bInput, &inChannel, &inMeter, &bMonitor, clickKnob.get(), inGainKnob.get(), &levels, &loadMeter })
         addAndMakeVisible (c);
 
@@ -551,9 +770,11 @@ MainComponent::~MainComponent()
     Diagnostics::stopWatchdog();
     juce::Desktop::getInstance().removeGlobalMouseListener (&inputLag);
     KitLibrary::get().removeChangeListener (&kitWatcher);
+    engine.deviceManager.removeChangeListener (&deviceWatcher);
+    engine.onDeviceError = nullptr;
     if (auto* w = kitWindow.getComponent()) delete w;
     engine.onKitMessage = nullptr;
-    engine.onTransportChanged = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
+    engine.onTransportChanged = nullptr; engine.onClockMismatch = nullptr; engine.onPluginsChanged = nullptr; engine.onTakeRecorded = nullptr;
     engine.onLoopTake = nullptr; engine.onLoopFinished = nullptr;
     engine.stop();
     pluginPanel->closeAllEditors();
@@ -584,6 +805,15 @@ void MainComponent::applyRefresh (int f)
 {
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
+    FxStripEditor::styleButton (bFx4All, p.songFx, "FX4ALL");
+    if (Theme::fx4allOn != p.songFx.active())
+    {   // every FX button glows in FX4ALL's colour while it's on
+        Theme::fx4allOn = p.songFx.active();
+        f |= R_EDITOR;
+        // beta 3: repaint every window straight away, so no FX button keeps (or misses) the glow until something else redraws it
+        for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+            if (auto* c = juce::Desktop::getInstance().getComponent (i)) c->repaint();
+    }
     if (f & R_RIFFS) f |= R_AMP;             // the effects panel edits the shown riff's settings directly
     if (f & R_TRANSPORT)
     {
@@ -610,6 +840,7 @@ void MainComponent::applyRefresh (int f)
     {
         gridScroll.setRange (0, juce::jmax (1, grid.maxRowOffset()), 1);
         gridScroll.setEnabled (grid.maxRowOffset() > 0);
+        updateRiffPager();
         grid.repaint();
         timeline.repaint();
     }
@@ -667,15 +898,17 @@ void MainComponent::resized()
 {
     engravings.clear();
     ambient.setSize (getWidth(), getHeight());
-    auto r = getLocalBounds().reduced (6);
-    const int labelW = 24;
+    const bool cards = Theme::soft();   // Bloom in the Window: the sections are cards with a small gap between them
+    auto r = getLocalBounds().reduced (cards ? 8 : 6);
+    const int labelW = cards ? 27 : 24, railH = cards ? 8 : 12;
 
     // ---- SONG
     songArea = r.removeFromTop (150);
-    rail1 = r.removeFromTop (12);
+    rail1 = r.removeFromTop (railH);
     ioArea = r.removeFromBottom (70);
+    if (cards) r.removeFromBottom (railH);
     riffsArea = r.removeFromTop (104);
-    rail2 = r.removeFromTop (12);
+    rail2 = r.removeFromTop (railH);
     recArea = r;
 
     {
@@ -684,22 +917,20 @@ void MainComponent::resized()
         a.reduce (10, 10);
         brandBox = a.removeFromRight (344);
         {
-            auto row = brandBox.removeFromBottom (24).reduced (8, 0);
-            auto lvl = row.removeFromRight (52);
-            row.removeFromRight (4);
-            auto tog = row.removeFromRight (30);
-            row.removeFromRight (10);
-            auto pan = row.removeFromRight (88);
-            row.removeFromRight (8);
-            themeSel.setBounds (row);
-            bPanels.setBounds (pan);
-            glowToggle.setBounds (tog);
-            glowLevel.setBounds (lvl);
-            engraving (row.translated (0, -16).withHeight (14), "THEME", 10.0f, true);
-            engraving (pan.translated (0, -16).withHeight (14), "PANELS", 10.0f, true);
-            engraving (tog.getUnion (lvl).translated (0, -16).withHeight (14), "GLOW", 10.0f, true);
+            // 2.4.4: LOOK, and GLOW's ON / OFF over its scene button
+            auto rows = brandBox.removeFromBottom (52).reduced (8, 0);
+            auto glowCol = rows.removeFromRight (138);
+            rows.removeFromRight (12);
+            auto look = rows.removeFromRight (150).removeFromTop (24);
+            bLook.setBounds (look);
+            glowToggle.setBounds (glowCol.removeFromTop (24));
+            glowCol.removeFromTop (4);
+            bGlowScene.setBounds (glowCol.removeFromTop (24));
+            engraving (look.translated (0, -16).withHeight (14), "LOOK", 10.0f, true);
+            engraving (glowToggle.getBounds().translated (0, -16).withHeight (14), "GLOW", 10.0f, true);
         }
-        brandBox.removeFromBottom (14);
+        brandBox.removeFromBottom (12);                       // down to the top of those words
+        brandBox.setTop (songArea.getY());
         auto meters = a.removeFromRight (236);
         auto knobArea = a.removeFromRight (90);
         masterKnob->setBounds (knobArea.withSizeKeepingCentre (76, 100));
@@ -708,7 +939,8 @@ void MainComponent::resized()
         vuL.setBounds (vu.removeFromLeft (vu.getWidth() / 2).reduced (3, 4));
         vuR.setBounds (vu.reduced (3, 4));
         a.removeFromRight (10);
-        transportBox = a.removeFromLeft (220).withTrimmedTop (34).withTrimmedBottom (4);
+        transportBox = a.removeFromLeft (220);
+        transportBox = transportBox.withTrimmedTop (34).withTrimmedBottom (4);   // the project lettering goes above the keys (in every theme)
         auto tb = transportBox.reduced (10, 8);
         const int bw = tb.getWidth() / 4;
         for (auto* b : std::initializer_list<juce::Component*> { &bRewind, &bSongStop, &bSongPlay, &bForward })
@@ -717,11 +949,41 @@ void MainComponent::resized()
         fileBox = a.removeFromTop (30);
         auto fb = fileBox.reduced (6, 4);
         {
-            // their widths, scaled down together when the window is narrow
-            const std::array<std::pair<juce::TextButton*, int>, 6> row { { { &bNew, 56 }, { &bRecents, 80 }, { &bOpen, 60 }, { &bSave, 56 }, { &bSaveAs, 84 }, { &bMix, 84 } } };
-            const int gap = 6, wanted = 56 + 80 + 60 + 56 + 84 + 84 + gap * 5;
-            const float k = juce::jmin (1.0f, (float) fb.getWidth() / (float) wanted);
-            for (auto& [b, w] : row) { b->setBounds (fb.removeFromLeft (juce::roundToInt (w * k))); fb.removeFromLeft (juce::roundToInt (gap * k)); }
+            // The keys in three bars (a key overlaps the one before it by 1 px, so their edges are one line), then
+            // HELP / SUPPORT: the ? key with its menu arrow (user guide, Discord), the same gap after MIX DOWN.
+            // Each key is as wide as its icon and words at full size (13), and never wider: in a wide window the room
+            // left over stays after the ? key. When the row is short of room, the words are first drawn narrower, then
+            // smaller together (down to 9.5), both by as little as it takes, so the row is filled without a gap;
+            // only then are the keys squeezed.
+            struct Key { juce::TextButton* b; bool joinsNext; };
+            const std::array<Key, 6> row { { { &bNew, true }, { &bRecents, true }, { &bOpen, false }, { &bSave, true }, { &bSaveAs, false }, { &bMix, false } } };
+            const int gap = 8, helpW = fb.getHeight() + 18;
+            const int room = fb.getWidth() - gap - helpW;          // for the keys and the gaps between them
+            const int gaps = gap * 2 - 3;                          // two gaps between the bars, less the joins' overlaps
+            auto keysWidth = [&] (float size, float narrow)
+            {
+                int w = 0;
+                for (auto& key : row) w += RFLook::iconKeyWidth (*key.b, size, narrow);
+                return w;
+            };
+            float size = 13.0f, narrow = 1.0f;
+            for (;; size -= 0.1f)
+            {
+                // the words' share of the width is what narrowing shrinks: how narrow must they be at this size?
+                const int all = keysWidth (size, 1.0f), rest = keysWidth (size, 0.0f);
+                narrow = juce::jmin (1.0f, (float) (room - gaps - rest) / (float) juce::jmax (1, all - rest));
+                if (narrow >= RFLook::iconKeyNarrowest || size <= 9.5f) break;
+            }
+            narrow = juce::jmax (narrow, RFLook::iconKeyNarrowest);
+            const float k = juce::jlimit (0.1f, 1.0f, (float) (room - gaps) / (float) juce::jmax (1, keysWidth (size, narrow)));
+            for (auto& key : row)
+            {
+                key.b->getProperties().set ("fontSize", size);
+                key.b->setBounds (fb.removeFromLeft (juce::roundToInt ((float) RFLook::iconKeyWidth (*key.b, size, narrow) * k)));
+                if (key.joinsNext) fb.setLeft (fb.getX() - 1);
+                else fb.removeFromLeft (gap);
+            }
+            bHelp.setBounds (fb.removeFromLeft (helpW));
         }
         a.removeFromTop (8);
         timelineBox = a;
@@ -742,8 +1004,20 @@ void MainComponent::resized()
         bExportRiff.setBounds (row2.removeFromLeft (kw)); row2.removeFromLeft (6);
         bDuplicate.setBounds (row2.removeFromLeft (kw + 30));
         auto knob = a.removeFromRight (84);
-        gridScroll.setBounds (knob.withSizeKeepingCentre (72, 72));
-        engraving (knob.removeFromBottom (12).translated (0, 4), "SCROLL", 9.0f, false, juce::Justification::centred);
+        gridScroll.setVisible (! Theme::riffArrows);
+        for (auto* c : std::initializer_list<juce::Component*> { &bRiffUp, &bRiffDown, &riffPage }) c->setVisible (Theme::riffArrows);
+        if (Theme::riffArrows)
+        {
+            auto k = knob.withSizeKeepingCentre (60, juce::jmin (knob.getHeight(), 84));
+            bRiffUp.setBounds (k.removeFromTop (28));
+            bRiffDown.setBounds (k.removeFromBottom (28));
+            riffPage.setBounds (k);
+        }
+        else
+        {
+            gridScroll.setBounds (knob.withSizeKeepingCentre (72, 72));
+            engraving (knob.removeFromBottom (12).translated (0, 4), "SCROLL", 9.0f, false, juce::Justification::centred);
+        }
         a.removeFromLeft (14); a.removeFromRight (10);
         gridBox = a;
         grid.setBounds (gridBox.reduced (5));
@@ -820,16 +1094,23 @@ void MainComponent::resized()
         a.removeFromTop (8);
         auto tabsRow = a.removeFromTop (30);
         // each tab as wide as its label (+ room for the status light), shrunk evenly if space is short
+        // 2.4.4: the SETTINGS cog at the right-hand edge, FX4ALL after TUNER
+        tabButtons.getLast()->setBounds (tabsRow.removeFromRight (52));
+        tabsRow.removeFromRight (8);
+        std::vector<juce::Component*> row;
+        for (int i = 0; i < tabButtons.size() - 1; ++i) row.push_back (tabButtons[i]);
+        row.push_back (&bFx4All);
         std::vector<int> widths;
         int total = 0;
-        for (auto* b : tabButtons)
+        for (auto* c : row)
         {
-            const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)), b->getButtonText()) + 52;
-            widths.push_back (juce::jmax (110, w)); total += widths.back();
+            const auto text = c == &bFx4All ? bFx4All.getButtonText() : static_cast<juce::TextButton*> (c)->getButtonText();
+            const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)), text) + (c == &bFx4All ? 36 : 52);
+            widths.push_back (juce::jmax (c == &bFx4All ? 90 : 110, w)); total += widths.back();
         }
-        const int avail = tabsRow.getWidth() - 6 * (tabButtons.size() - 1);
+        const int avail = tabsRow.getWidth() - 6 * ((int) row.size() - 1);
         const float squeeze = total > avail ? (float) avail / (float) total : 1.0f;
-        for (int i = 0; i < tabButtons.size(); ++i) { tabButtons[i]->setBounds (tabsRow.removeFromLeft ((int) ((float) widths[(size_t) i] * squeeze))); tabsRow.removeFromLeft (6); }
+        for (size_t i = 0; i < row.size(); ++i) { row[i]->setBounds (tabsRow.removeFromLeft ((int) ((float) widths[i] * squeeze))); tabsRow.removeFromLeft (6); }
         a.removeFromTop (8);
         contentBox = a;
         for (auto* p : tabPanels) p->setBounds (contentBox.reduced (6));
@@ -842,8 +1123,39 @@ void MainComponent::resized()
         bDeleteAll.setBounds (right.removeFromTop (26).reduced (6, 0)); right.removeFromTop (8);
         bUnsoloAll.setBounds (right.removeFromTop (26).reduced (6, 0)); right.removeFromTop (8);
         bMixToAll.setBounds (right.removeFromTop (26).reduced (6, 0));
+        {   // at the bottom (there's room in the smallest window too)
+            auto h = right.removeFromBottom (58).reduced (6, 0);
+            bHistory.setBounds (h.removeFromBottom (26));
+            h.removeFromBottom (6);
+            bUndo.setBounds (h.removeFromLeft ((h.getWidth() - 6) / 2));
+            bRedo.setBounds (h.withTrimmedLeft (6));
+        }
     }
     // ---- INPUT / MONITOR
+    if (cards)
+    {
+        auto a = ioArea;
+        ioLabel = a.removeFromLeft (labelW);
+        monLabel = ventBox = {};
+        a.reduce (10, 7);
+        auto keys = a.removeFromLeft (124);
+        bInput.setBounds (keys.removeFromTop (keys.getHeight() / 2).withTrimmedBottom (1));
+        inChannel.setBounds (keys.withTrimmedTop (1));
+        a.removeFromLeft (18);
+        const int meterW = juce::jlimit (120, 210, a.getWidth() / 5);
+        inMeter.setBounds (a.removeFromLeft (meterW).withSizeKeepingCentre (meterW, 44));
+        a.removeFromLeft (18);
+        bMonitor.setBounds (a.removeFromLeft (144));
+        a.removeFromRight (4);
+        loadMeter.setBounds (a.removeFromRight (66));
+        a.removeFromRight (18);
+        const int levelsW = juce::jmin (430, a.getWidth() - 2 * 108 - 26);
+        levels.setBounds (a.removeFromRight (levelsW).withSizeKeepingCentre (levelsW, 50));
+        a.removeFromRight (10);
+        inGainKnob->setBounds (a.removeFromRight (108));
+        clickKnob->setBounds (a.removeFromRight (108));
+    }
+    else
     {
         auto a = ioArea;
         ioLabel = a.removeFromLeft (labelW);
@@ -898,6 +1210,12 @@ void MainComponent::paint (juce::Graphics& g)
     }
     auto section = [&] (juce::Rectangle<int> r, Skin::Texture& tex, juce::Colour hi, juce::Colour lo, juce::uint32 seed)
     {
+        if (Theme::soft())
+        {
+            g.setColour (Theme::beigeHi); g.fillRoundedRectangle (r.toFloat(), 8);
+            g.setColour (Theme::line); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8, 1);
+            return;
+        }
         tex.draw (g, r, hi, lo, seed, 0.07f);
         if (Theme::modern()) { g.setColour (Theme::line); g.drawRect (r, 1); return; }
         g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRect (r, 1);
@@ -921,23 +1239,25 @@ void MainComponent::paint (juce::Graphics& g)
 
     // recessed bays
     Skin::bezel (g, transportBox.toFloat(), 10, juce::Colour (0xff17181d));
-    Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
+    if (! Theme::soft()) Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
     Skin::bezel (g, timelineBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, gridBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, progressBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, contentBox.toFloat(), 8, Theme::panel);
+    const bool shadows = ! Theme::glassy() && ! Theme::soft();
+    const float corner = Theme::soft() ? 6.0f : Theme::modern() ? 10.0f : 8.0f;
     for (auto box : { leftPanelA, leftPanelB })
     {
-        if (! Theme::glassy()) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (box.toFloat().translated (0, 1.5f), 8); }
+        if (shadows) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (box.toFloat().translated (0, 1.5f), 8); }
         g.setGradientFill (juce::ColourGradient (Theme::sidePanelHi, 0, (float) box.getY(), Theme::sidePanelLo, 0, (float) box.getBottom(), false));
-        g.fillRoundedRectangle (box.toFloat(), Theme::modern() ? 10.0f : 8.0f);
-        g.setColour (Theme::sidePanelLine); g.drawRoundedRectangle (box.toFloat().reduced (0.5f), Theme::modern() ? 10.0f : 8.0f, 1);
+        g.fillRoundedRectangle (box.toFloat(), corner);
+        g.setColour (Theme::sidePanelLine); g.drawRoundedRectangle (box.toFloat().reduced (0.5f), corner, 1);
     }
     {
         auto nb = notesBox.toFloat();
-        if (! Theme::glassy()) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (nb.translated (0, 1.5f), 8); }
-        g.setColour (Theme::modern() ? Theme::panel : juce::Colour (0xff1a1d2e)); g.fillRoundedRectangle (nb, Theme::modern() ? 10.0f : 8.0f);
-        if (Theme::modern()) { g.setColour (Theme::line); g.drawRoundedRectangle (nb.reduced (0.5f), 10, 1); }
+        if (shadows) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (nb.translated (0, 1.5f), 8); }
+        g.setColour (Theme::modern() ? Theme::panel : juce::Colour (0xff1a1d2e)); g.fillRoundedRectangle (nb, corner);
+        if (Theme::modern()) { g.setColour (Theme::line); g.drawRoundedRectangle (nb.reduced (0.5f), corner, 1); }
         if (! notesBox.isEmpty()) Skin::engrave (g, "RIFF NOTES", notesBox.reduced (12, 6).withHeight (14), juce::Justification::centredLeft, 12.0f, Theme::text);
     }
     // vent grille
@@ -954,15 +1274,24 @@ void MainComponent::paint (juce::Graphics& g)
     }
     // brand
     {
-        auto b = brandBox.toFloat();
-        g.drawImage (appIcon(), juce::Rectangle<float> (b.getX() - 4, b.getCentreY() - 28, 48, 48), juce::RectanglePlacement::centred);
+        // the icon and the lettering beside it, centred together in the space above THEME, PANELS and GLOW
+        // (Bloom in the Window: its own font, and RIFF RECORDER in its own case)
+        const bool soft = Theme::soft();
+        const auto name = Brand::lettering ("RiffForge", soft ? Skin::ui (26.0f, true) : juce::Font (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic)));
+        const auto line = Brand::lettering (Theme::label ("RIFF RECORDER", true), soft ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f)));
+        // the icon's dark tile starts and ends with the lettering: the top of RiffForge, the bottom of RIFF RECORDER
+        constexpr float tile = 40.0f, gap = 9.0f;
+        const float width = tile + gap + juce::jmax (name.getBounds().getWidth(), line.getBounds().getWidth());
+        const auto area = brandBox.toFloat();
+        const float x = std::round (area.getCentreX() - width / 2), y = std::round (area.getCentreY() - tile / 2), textX = x + tile + gap;
+        if (soft) g.setOpacity (1.0f);
+        brandIcon.draw (g, [] { return appIcon(); }, juce::Rectangle<float> (x, y, tile, tile).expanded (5));   // (the picture has a shadow around the tile)
         g.setColour (Theme::modern() ? Theme::text : juce::Colour (0xfff2ede2));
-        g.setFont (juce::FontOptions (30.0f, juce::Font::bold | juce::Font::italic));
-        g.drawText ("RiffForge", b.withTrimmedLeft (46).withHeight (40).translated (0, b.getHeight() / 2 - 30), juce::Justification::centredLeft);
-        g.setColour (Theme::modern() ? Theme::accent : Theme::lcd);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.3f));
-        g.drawText ("RIFF RECORDER", b.withTrimmedLeft (48).withHeight (16).translated (0, b.getHeight() / 2 + 8), juce::Justification::centredLeft);
+        g.fillPath (name, juce::AffineTransform::translation (textX, y - name.getBounds().getY()));
+        g.setColour (soft ? Theme::muted : Theme::modern() ? Theme::accent : Theme::lcd);
+        g.fillPath (line, juce::AffineTransform::translation (textX, y + tile - line.getBounds().getBottom()));
     }
+    Brand::drawProjectMark (g, { (float) transportBox.getX(), (float) transportBox.getY() - 36.0f }, ! Theme::modern(), Theme::text.withAlpha (0.85f));
     for (auto& e : engravings)
         Skin::engrave (g, e.text, e.r, e.just, e.size, e.light ? Theme::text : Theme::ink);
 }
@@ -1005,23 +1334,30 @@ void MainComponent::paintOverChildren (juce::Graphics&)
 void MainComponent::paintGlow (juce::Graphics& g)
 {
     if (Theme::glow() <= 0) return;
-    const auto warm = Theme::modern() ? Theme::accent : juce::Colour (0xffff9d00);
+    // 2.4.4: a stage scene sets the colours (Theme: the theme's own), and each part can be left dark
+    const auto scene = Theme::sceneColours (Theme::glowScene);
+    const auto warm = scene ? scene->first : Theme::modern() ? Theme::accent : juce::Colour (0xffff9d00);
+    const auto second = scene ? scene->second : Theme::modern() ? Theme::accent : juce::Colour (0xffffd36a);
     // riff bank: a steady glow, a little stronger while something plays
-    Skin::glow (g, gridBox.toFloat(), warm, (engine.isPlaying() ? 0.9f : 0.65f) * (Theme::modern() ? 1.0f : 1.4f), 6.0f);
+    if (Theme::glowsAt (Theme::zoneRiffs))
+        Skin::glow (g, gridBox.toFloat(), warm, (engine.isPlaying() ? 0.9f : 0.65f) * (Theme::modern() ? 1.0f : 1.4f), Theme::corner (6.0f, (float) gridBox.getHeight()));
     // master VU meters breathe with the signal
-    for (auto* vu : { &vuL, &vuR })
-    {
-        auto b = vu->getBounds().toFloat().reduced (1);
-        Skin::glow (g, b, Theme::modern() ? Theme::accent : juce::Colour (0xffffd36a), 0.3f + 0.7f * vu->level(), b.getHeight() * 0.5f);
-    }
+    if (Theme::glowsAt (Theme::zoneVu))
+        for (auto* vu : { &vuL, &vuR })
+        {
+            auto b = vu->getBounds().toFloat().reduced (1);
+            Skin::glow (g, b, scene ? warm : second, 0.3f + 0.7f * vu->level(), b.getHeight() * 0.5f);
+        }
     // input: key and meter light up while the input is on
-    if (engine.isInputEnabled())
+    if (engine.isInputEnabled() && Theme::glowsAt (Theme::zoneInput))
     {
-        Skin::glow (g, bInput.getBounds().toFloat(), Theme::ok, 0.8f, 4.0f);
-        Skin::glow (g, inMeter.getBounds().toFloat(), inMeter.levelColour(), 0.25f + 0.75f * inMeter.level(), 4.0f);
+        Skin::glow (g, bInput.getBounds().toFloat(), scene ? second : Theme::ok, 0.8f, 4.0f);
+        Skin::glow (g, inMeter.getBounds().toFloat(), scene ? second : inMeter.levelColour(), 0.25f + 0.75f * inMeter.level(), 4.0f);
     }
-    if (bMonitor.getToggleState()) Skin::glow (g, bMonitor.getBounds().toFloat().reduced (1), Theme::ok, 0.9f, 6.0f);
-    Skin::glow (g, levels.getBounds().toFloat(), levels.levelColour(), 0.15f + 0.85f * levels.level(), 4.0f);
+    if (bMonitor.getToggleState() && Theme::glowsAt (Theme::zoneMonitor))
+        Skin::glow (g, bMonitor.getBounds().toFloat().reduced (1), scene ? warm : Theme::soft() ? Theme::accent : Theme::ok, 0.9f, 6.0f);
+    if (Theme::glowsAt (Theme::zoneLevels))
+        Skin::glow (g, levels.getBounds().toFloat(), scene ? second : levels.levelColour(), 0.15f + 0.85f * levels.level(), 4.0f);
 }
 
 void MainComponent::repaintGlowAreas()
@@ -1033,16 +1369,22 @@ void MainComponent::repaintGlowAreas()
     repaint (gridBox.expanded (m));
 }
 
+void MainComponent::styleEditors()
+{
+    riffName.applyFontToAllText (Theme::soft() ? Skin::ui (13.0f) : Skin::mono (13.0f));
+    notes.applyFontToAllText (Theme::soft() ? Skin::ui (13.0f) : juce::Font (juce::FontOptions (13.0f)));
+}
+
 void MainComponent::setGlow (bool on, int level, bool save)
 {
     Theme::glowOn = on;
     Theme::glowLevel = juce::jlimit (1, 10, level);
     glowToggle.setToggleState (on, juce::dontSendNotification);
     glowLevel.setValue (Theme::glowLevel);
-    glowLevel.setAlpha (on ? 1.0f : 0.45f);
+    updateHeaderButtons();
     if (save)
     {
-        st.props.getUserSettings()->setValue ("glowOn", on);
+        st.props.getUserSettings()->setValue (glowKey(), on);
         st.props.getUserSettings()->setValue ("glowLevel", Theme::glowLevel);
     }
     repaint();
@@ -1170,6 +1512,7 @@ void MainComponent::offerRecovery (std::function<void (bool recovered)> then)
                                       p.name = info.name;
                                       loadProject (std::move (p), info.original.existsAsFile() ? info.original : juce::File(), true);
                                       st.dirty = true;   // still unsaved: SAVE puts it back where it was
+                                      st.history.neverSaved();
                                       updateTitle();
                                       toast.show ("Recovered " + info.name + ". Save it to keep it.", "Save", [this] { cmdSave (false); }, {}, {}, 12000);
                                       if (then) then (true);
@@ -1204,6 +1547,7 @@ void MainComponent::timerCallback()
     vuL.push (l); vuR.push (r);
     levels.push (l, 0); levels.push (r, 1);
     watchLoad();
+    historyTick();
     autosaveTick();
     repaintGlowAreas();
     updateTabLights();
@@ -1354,8 +1698,7 @@ void MainComponent::loopTake (const juce::String& riffId, int track, int pass, c
     const auto layer = r->names[(size_t) track];
     if (pass == 0)
     {
-        loopSession.riffId = riffId; loopSession.oldTake = r->takes[(size_t) track]; loopSession.takeName = layer;
-        loopSession.track = track; loopSession.newLayers.clear();
+        loopSession.riffId = riffId; loopSession.takeName = layer; loopSession.newLayers.clear();
         r->takes[(size_t) track] = takeId;
     }
     else
@@ -1423,24 +1766,12 @@ void MainComponent::loopFinished (const juce::String& riffId, int, int takes)
     const auto msg = loopMessage (takes, session.takeName, r->name, canComp);
     int layerIndex = -1;
     for (int i = 0; i < r->numLayers(); ++i) if (r->names[(size_t) i] == session.takeName) { layerIndex = i; break; }
-    auto undo = [this, session]
-    {
-        engine.stop();
-        auto* rr = st.project.findRiff (session.riffId);
-        if (rr == nullptr) return;
-        for (auto it = session.newLayers.rbegin(); it != session.newLayers.rend(); ++it)
-            for (int i = rr->numLayers(); --i >= 0;)
-                if (rr->names[(size_t) i] == *it) { Project::removeLayer (*rr, i); break; }
-        for (int i = 0; i < rr->numLayers(); ++i)
-            if (rr->names[(size_t) i] == session.takeName) { rr->takes[(size_t) i] = session.oldTake; break; }
-        if (st.armed >= 0) st.armed = st.riff().numLayers() == 0 ? -1 : juce::jlimit (0, st.riff().numLayers() - 1, st.armed);
-        st.changed (R_EDITOR | R_RIFFS);
-    };
+    // (the whole session is one step: none are made while it's recording)
+    st.history.name (takes == 1 ? "Record " + session.takeName : "Record " + juce::String (takes) + " takes of " + session.takeName);
     if (canComp && layerIndex >= 0)
-        toast.show (msg, "Comp", [this, layerIndex, riffId] { if (st.selRiff != riffId) selectRiff (riffId); st.openComp (layerIndex); },
-                    "Undo", undo, 10000);
+        sayWithUndo (msg, "Comp", [this, layerIndex, riffId] { if (st.selRiff != riffId) selectRiff (riffId); st.openComp (layerIndex); }, 10000);
     else
-        toast.show (msg, "Undo", undo);
+        sayWithUndo (msg);
 }
 
 juce::Image MainComponent::appIcon()
@@ -1608,6 +1939,7 @@ void MainComponent::duplicateRiff()
     auto copy = st.project.duplicateRiff (st.riff(), st.riff().name + " copy");   // its layers and takes too
     auto it = std::find_if (st.project.riffs.begin(), st.project.riffs.end(), [this] (auto& r) { return r.id == st.selRiff; });
     st.project.riffs.insert (it + 1, copy);
+    st.history.name ("Duplicate " + st.riff().name);
     st.changed (R_RIFFS | R_SONG);
     selectRiff (copy.id);
 }
@@ -1621,10 +1953,12 @@ void MainComponent::deleteRiff()
         auto& rs = st.project.riffs;
         auto it = std::find_if (rs.begin(), rs.end(), [&] (auto& r) { return r.id == id; });
         const auto idx = (size_t) std::distance (rs.begin(), it);
+        const auto name = it->name;
         rs.erase (it);
         auto& song = st.project.song;
         song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
         st.changed (R_RIFFS | R_SONG);
+        sayWithUndo ("Deleted " + name);
         selectRiff (rs[idx > 0 ? idx - 1 : 0].id);
     };
     if (st.riff().numTakes() == 0) { doDelete(); return; }
@@ -1656,6 +1990,26 @@ void MainComponent::setMeter (int n)
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
 
+// Labels keep the colours they were given when they were made, so after switching the theme they could be
+// unreadable (the old theme's cream text on the new one's light grey). The old theme's text colours become the new one's.
+using TextColours = std::array<juce::Colour, 6>;
+static TextColours textColours() { return { Theme::text, Theme::muted, Theme::accent, Theme::ok, Theme::rec, Theme::ink }; }
+static void recolourLabels (juce::Component& parent, const TextColours& was, const TextColours& now)
+{
+    for (auto* c : parent.getChildren())
+    {
+        const int id = dynamic_cast<juce::Label*> (c) != nullptr ? (int) juce::Label::textColourId
+                     : dynamic_cast<juce::HyperlinkButton*> (c) != nullptr ? (int) juce::HyperlinkButton::textColourId : 0;
+        if (id != 0 && c->isColourSpecified (id))
+        {
+            const auto col = c->findColour (id);
+            for (size_t i = 0; i < was.size(); ++i)
+                if ((was[i].getARGB() & 0xffffffu) == (col.getARGB() & 0xffffffu)) { c->setColour (id, now[i].withAlpha (col.getAlpha())); break; }
+        }
+        recolourLabels (*c, was, now);
+    }
+}
+
 void MainComponent::applyTheme (Theme::Style s, bool save)
 {
     Diagnostics::uiDoing ("changing the theme");
@@ -1669,7 +2023,11 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
         Theme::panelStyle = Theme::PanelStyle::frosted;
         st.props.getUserSettings()->setValue ("panelStyle", (int) Theme::panelStyle);
     }
+    const bool wasFluent = Theme::soft();
+    const auto oldText = textColours();
     Theme::apply (s);
+    recolourLabels (*this, oldText, textColours());
+    if (wasFluent != Theme::soft()) setGlow (st.props.getUserSettings()->getBoolValue (glowKey(), ! Theme::soft()), Theme::glowLevel, false);
     refreshAmbient();
     look.refresh();
     if (save) Diagnostics::log ("Theme changed: " + Theme::describe() + " (window " + juce::String (getWidth()) + " x " + juce::String (getHeight())
@@ -1678,12 +2036,23 @@ void MainComponent::applyTheme (Theme::Style s, bool save)
     riffName.setColour (juce::TextEditor::textColourId, Theme::lcdText);
     notes.setColour (juce::TextEditor::textColourId, Theme::notesText);
     notes.setTextToShowWhenEmpty ("Enter notes here", Theme::notesText.withAlpha (0.45f));
+    styleEditors();
     themeSel.setSelectedId ((int) s, juce::dontSendNotification);
     if (auto* w = getTopLevelComponent()) if (auto* dw = dynamic_cast<juce::DocumentWindow*> (w)) dw->setBackgroundColour (Theme::bg);
     sendLookAndFeelChange();
     applyRefresh (R_ALL);
     resized();
     repaint();
+    // beta 3: open windows (the LOOK window, FX editors...) redraw in the new theme straight away too;
+    // otherwise some of their buttons kept the old theme's colours until the mouse passed over them
+    juce::Component::SafePointer<MainComponent> sp (this);
+    juce::MessageManager::callAsync ([sp]
+    {
+        if (sp == nullptr) return;
+        auto& d = juce::Desktop::getInstance();
+        for (int i = 0; i < d.getNumComponents(); ++i)
+            if (auto* c = d.getComponent (i); c != nullptr && c != sp->getTopLevelComponent()) { c->sendLookAndFeelChange(); c->repaint(); }
+    });
     st.say ("Theme: " + Theme::nameOf (s));
 }
 
@@ -1706,6 +2075,7 @@ void MainComponent::refreshAmbient()
     ambient.setSize (getWidth(), getHeight());
     const char* names[] = { "SOLID", "GLASS", "FROSTED" };
     bPanels.setButtonText (Theme::modern() ? names[(int) Theme::panelStyle] : "SOLID");
+    updateHeaderButtons();
     bPanels.setEnabled (Theme::modern());
     bPanels.setTooltip (Theme::modern() ? "Panel style: solid, glass or frosted glass"
                                         : "THE OG THEME is modelled on real hardware, so its panels stay solid. Glass works with every other theme.");
@@ -1734,7 +2104,74 @@ void MainComponent::showPanelPicker()
 {
     auto picker = std::make_unique<PanelPicker>();
     picker->onChange = [this] (Theme::PanelStyle p, int amount) { setPanelStyle (p, amount); };
-    juce::CallOutBox::launchAsynchronously (std::move (picker), bPanels.getScreenBounds(), nullptr);
+    juce::CallOutBox::launchAsynchronously (std::move (picker), bLook.getScreenBounds(), nullptr);
+}
+
+// ================================================================ 2.4.4: LOOK and GLOW windows
+void MainComponent::updateHeaderButtons()
+{
+    const char* panels[] = { "SOLID", "GLASS", "FROSTED" };
+    auto themeShort = Theme::style == Theme::Style::og ? juce::String ("OG") : Theme::nameOf (Theme::style).toUpperCase();
+    if (themeShort.length() > 12) themeShort = themeShort.substring (0, 11).trimEnd() + "..";
+    bLook.setButtonText (themeShort + juce::String::fromUTF8 (" \xc2\xb7 ") + (Theme::modern() ? panels[(int) Theme::panelStyle] : "SOLID")
+                         + juce::String::fromUTF8 (" \xe2\x96\xbe"));
+    glowToggle.setButtonText (Theme::glowOn ? "ON" : "OFF");
+    const auto scene = Theme::sceneColours (Theme::glowScene);
+    glowToggle.getProperties().set ("onColour", (juce::int64) (scene ? scene->first : Theme::ok).getARGB());
+    bGlowScene.setButtonText (Theme::sceneShort (Theme::glowScene) + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (Theme::glowLevel)
+                              + juce::String::fromUTF8 (" \xe2\x96\xbe"));
+    bGlowScene.setAlpha (Theme::glowOn ? 1.0f : 0.55f);
+    glowToggle.repaint();
+}
+
+void MainComponent::showGlowPanel()
+{
+    auto panel = std::make_unique<LookPanels::GlowPanel>();
+    panel->onChange = [this]
+    {
+        auto* us = st.props.getUserSettings();
+        us->setValue ("glowScene", (int) Theme::glowScene);
+        us->setValue ("glowZones", Theme::glowZones);
+        setGlow (Theme::glowOn, Theme::glowLevel);
+    };
+    juce::CallOutBox::launchAsynchronously (std::move (panel), bGlowScene.getScreenBounds(), nullptr);
+}
+
+void MainComponent::showLookPanel()
+{
+    auto panel = std::make_unique<LookPanels::LookPanel>();
+    panel->onTheme = [this] (Theme::Style s) { applyTheme (s); };
+    panel->onPanels = [this] (Theme::PanelStyle p) { setPanelStyle (p, Theme::seeThrough); };
+    panel->onChange = [this] { lookChanged(); };
+    juce::CallOutBox::launchAsynchronously (std::move (panel), bLook.getScreenBounds(), nullptr);
+}
+
+void MainComponent::lookChanged (bool save)
+{
+    if (save)
+    {
+        auto* us = st.props.getUserSettings();
+        us->setValue ("corners", (int) Theme::corners);
+        us->setValue ("riffSlots", Theme::riffSlots);
+        us->setValue ("riffFill", (int) Theme::riffFill);
+        us->setValue ("riffLabel", (int) Theme::riffLabel);
+        us->setValue ("riffArrows", Theme::riffArrows);
+        st.props.saveIfNeeded();
+    }
+    grid.setRowOffset (grid.getRowOffset());   // (fewer or more rows now)
+    applyRefresh (R_RIFFS);
+    resized();
+    repaint();
+    for (auto* c : getChildren()) c->repaint();
+}
+
+void MainComponent::updateRiffPager()
+{
+    const int pages = grid.numPages(), page = grid.currentPage();
+    riffPage.setText ("PAGE " + juce::String (page + 1) + " / " + juce::String (pages), juce::dontSendNotification);
+    riffPage.setColour (juce::Label::textColourId, Theme::modern() ? Theme::text : Theme::ink);
+    bRiffUp.setEnabled (page > 0);
+    bRiffDown.setEnabled (page + 1 < pages);
 }
 
 // ================================================================ software update
@@ -1893,15 +2330,18 @@ void MainComponent::chooseDrumPlugin()
         const auto desc = (*instruments)[idx];
         if (auto* old = engine.getDrumPlugin()) pluginPanel->closeEditorFor (old);
         st.say ("Loading " + desc.name + "...");
-        engine.setDrumPlugin (desc, {}, [this, desc] (juce::String err)
+        parkDrumPlugin();
+        const auto uid = newId();
+        engine.setDrumPlugin (desc, {}, [this, desc, uid] (juce::String err)
         {
             if (err.isNotEmpty()) { st.say (err); return; }
             st.project.drumKit = Kits::pluginKit;
-            if (auto xml = desc.createXml()) st.project.drumPlugin = { xml->toString (juce::XmlElement::TextFormat().singleLine()), desc.name, {}, false };
+            if (auto xml = desc.createXml()) st.project.drumPlugin = { xml->toString (juce::XmlElement::TextFormat().singleLine()), desc.name, {}, false, uid };
+            st.history.name ("Drum plugin " + desc.name);
             st.changed (R_DRUMS);
             st.say ("The Virtual Drummer now plays " + desc.name + ". Load a kit in its window.");
             if (auto* p = engine.getDrumPlugin()) pluginPanel->openProcessorEditor (p);
-        });
+        }, uid);
     });
 }
 
@@ -1952,6 +2392,8 @@ void MainComponent::showTapTempo()
     if (auto* w = tapWindow.getComponent()) w->setIcon (appIcon());
 }
 
+static bool editingText() { return dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr; }
+
 bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
@@ -1962,11 +2404,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         if (c == 'o') { cmdOpen(); return true; }
         if (c == 'n') { cmdNew(); return true; }
         if (c == 'e') { cmdExport(); return true; }
-        if ((c == 'z' || c == 'y') && currentTab == 3)   // the AMP RACK tab: undo / redo tone edits
+        if (c == 'z' || c == 'y')
         {
-            const bool redo = c == 'y' || mods.isShiftDown();
-            const auto what = st.undoTone (redo);
-            st.say (what.isEmpty() ? juce::String (redo ? "Nothing to redo" : "No tone edits to undo") : (redo ? "Redid: " : "Undid: ") + what);
+            if (! editingText()) undo (c == 'y' || mods.isShiftDown());   // (a text field undoes its own typing)
             return true;
         }
         return false;
@@ -2019,6 +2459,193 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
+// ---------------------------------------------------------------- undo and redo (History.h)
+void MainComponent::historyTick()
+{
+    // a knob being turned, a take being recorded: the step is made once it's over
+    if (! engine.isRecording() && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+        st.history.settle (st, editingText());
+
+    // a message's UNDO button is for the edit it tells of: it goes when there's a newer one
+    if (undoToast.message != 0)
+    {
+        if (toast.message() != undoToast.message) undoToast = {};
+        else if (undoToast.step == 0) { if (! st.history.pending (st) && ! st.history.held()) undoToast.step = st.history.serial(); }
+        else if (undoToast.step != st.history.serial()) { toast.hide(); undoToast = {}; }
+    }
+
+    const auto now = juce::String (st.history.serial()) + " " + juce::String (st.history.position()) + " " + juce::String ((int) st.history.canRedo()) + " " + juce::String ((int) historyBusy());
+    if (now == historyShown) return;
+    historyShown = now;
+    bUndo.setEnabled (! historyBusy() && st.history.canUndo());
+    bRedo.setEnabled (! historyBusy() && st.history.canRedo());
+    bHistory.setEnabled (! historyBusy() && (st.history.canUndo() || st.history.canRedo()));
+    bUndo.setTooltip (st.history.undoTip (false));
+    bRedo.setTooltip (st.history.undoTip (true));
+    ampPanel->updateUndo();
+}
+
+void MainComponent::sayWithUndo (const juce::String& message, const juce::String& action, std::function<void()> fn, int showForMs)
+{
+    const int from = st.history.serial();
+    auto undoIt = [this, from]
+    {
+        st.history.settle (st);
+        if (st.history.serial() == from) st.say ("Nothing to undo");   // (it changed nothing)
+        else undo (false);
+    };
+    if (action.isNotEmpty()) toast.show (message, action, std::move (fn), "Undo", undoIt, showForMs);
+    else toast.show (message, "Undo", undoIt, {}, {}, showForMs);
+    undoToast = { toast.message(), 0 };
+}
+
+void MainComponent::undo (bool redo)
+{
+    if (engine.isRecording()) { st.say ("Stop recording first"); return; }
+    if (st.history.held() || juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) return;   // (a plugin's loading, a knob's being turned, a window's open)
+    grabKeyboardFocus();   // a text field being typed in is done
+    st.history.settle (st);
+    if (auto s = st.history.step (st, redo)) restore (*s, (redo ? "Redid: " : "Undid: ") + s->label);
+    else st.say (redo ? "Nothing to redo" : "Nothing to undo");
+}
+
+void MainComponent::showHistory()
+{
+    if (historyBusy()) return;
+    grabKeyboardFocus();
+    st.history.settle (st);
+    const auto steps = st.history.labels();
+    const int here = st.history.position();
+    juce::PopupMenu m;
+    m.addItem (1, st.history.hasForgotten() ? "As far back as it goes" : "The song as it was opened", true, here == 0);
+    for (int i = 0; i < steps.size(); ++i)
+    {
+        juce::PopupMenu::Item item (steps[i]);
+        item.setID (i + 2).setTicked (i + 1 == here);
+        if (i + 1 > here) item.setColour (Theme::muted);   // undone
+        m.addItem (item);
+    }
+    const int w = 240;   // opens upwards, over the arrows, in line with their right edge
+    const auto area = bUndo.getScreenBounds().getUnion (bHistory.getScreenBounds());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bHistory).withTargetScreenArea (area.withLeft (area.getRight() - w)).withMinimumWidth (w)
+                         .withPreferredPopupDirection (juce::PopupMenu::Options::PopupDirection::upwards).withItemThatMustBeVisible (here + 1), [this, steps, serial = st.history.serial()] (int r)
+    {
+        if (r <= 0 || historyBusy() || serial != st.history.serial()) return;
+        if (auto s = st.history.jumpTo (st, r - 1)) restore (*s, r == 1 ? juce::String ("Back to the start") : "At: " + steps[r - 2]);
+    });
+}
+
+void MainComponent::restore (const History::Step& s, const juce::String& message)
+{
+    const auto was = st.selRiff;
+    const int layersWas = st.riff().numLayers();
+    s.state.applyTo (st.project);
+    // show the riff the edit was made in
+    if (st.project.findRiff (s.riffId) != nullptr) st.selRiff = s.riffId;
+    else if (st.project.findRiff (was) == nullptr) st.selRiff = st.project.findRiff (s.selRiff) != nullptr ? s.selRiff : st.project.riffs.front().id;
+    const int layers = st.riff().numLayers();
+    if (st.selRiff != was || layers != layersWas) st.armed = s.selRiff == st.selRiff ? s.armed : layers > 0 ? 0 : -1;
+    st.armed = juce::jlimit (-1, layers - 1, st.armed);
+    st.punch = {};                   // (it, and HEAR IT, go by the layers and bars there were)
+    engine.setReampPreview (-1);
+    selectRiff (st.selRiff);
+    engine.rackChanged();            // (and the rest of the song: projectChanged)
+    st.changed (R_ALL, false);
+    st.history.restored (st);
+    handleUpdateNowIfNeeded();       // now, not later: the AMP RACK's knobs point into the riffs there were
+    toast.show (message);
+    applyPlugins (s.state, message);
+    if (st.history.atSaved (st)) { st.dirty = false; Recovery::clear(); updateTitle(); }
+}
+
+void MainComponent::parkDrumPlugin() { st.history.park (engine.drumPluginState()); }
+
+void MainComponent::applyPlugins (const History::State& to, const juce::String& message)
+{
+    auto wanted = [&to] (const juce::String& uid) { return std::any_of (to.plugins.begin(), to.plugins.end(), [&] (auto& p) { return p.uid == uid; }); };
+    // ---- the ones that go
+    const auto chain = engine.pluginChain();
+    for (int i = (int) chain.size(); --i >= 0;)
+        if (! wanted (chain[(size_t) i].uid))
+        {
+            st.history.park (engine.pluginState (i));
+            pluginPanel->closeEditorFor (engine.plugin (i));
+            engine.removePlugin (i);
+        }
+    auto& drum = st.project.drumPlugin;
+    const bool otherDrum = drum.uid != to.drumPluginUid;
+    if (otherDrum)
+    {
+        parkDrumPlugin();
+        if (auto* p = engine.getDrumPlugin()) pluginPanel->closeEditorFor (p);
+        engine.clearDrumPlugin();
+        const auto* back = st.history.parked (to.drumPluginUid);
+        drum = back != nullptr ? *back : PluginSlotState();
+    }
+    // ---- the ones that come back: loaded one after the other, with the history on hold meanwhile
+    struct Loading
+    {
+        std::vector<std::pair<PluginSlotState, int>> plugins;   // and their places in the chain
+        size_t next = 0;
+        std::vector<PluginRef> order;
+        PluginSlotState drum;
+        juce::StringArray failed;
+        juce::String message;
+        std::unique_ptr<History::Hold> hold;
+        std::function<void()> step;
+    };
+    auto load = std::make_shared<Loading>();
+    load->order = to.plugins;
+    load->message = message;
+    for (size_t i = 0; i < to.plugins.size(); ++i)
+        if (std::none_of (chain.begin(), chain.end(), [&] (auto& p) { return p.uid == to.plugins[i].uid; }))
+            if (auto* p = st.history.parked (to.plugins[i].uid)) load->plugins.push_back ({ *p, (int) i });
+    if (otherDrum) load->drum = drum;
+
+    auto finish = [this] (Loading& l)
+    {
+        if (engine.pluginChain() != l.order) engine.arrangePlugins (l.order);
+        st.history.notePlugins (st);
+        l.hold = nullptr;
+        refresh (R_PLUGINS | R_DRUMS);
+    };
+    if (load->plugins.empty() && load->drum.descriptionXml.isEmpty()) { finish (*load); return; }
+
+    load->hold = std::make_unique<History::Hold> (st.history);
+    toast.show (message + ". Loading " + (load->plugins.empty() ? load->drum.name : load->plugins.front().first.name) + "...", {}, {}, {}, {}, 60000);
+    load->step = [this, finish, weak = std::weak_ptr<Loading> (load)]
+    {
+        auto l = weak.lock();   // (each load below keeps it alive)
+        if (l == nullptr) return;
+        auto loaded = [l] (juce::String err)
+        {
+            if (err.isNotEmpty()) l->failed.add (err);
+            l->step();
+        };
+        if (l->next < l->plugins.size())
+        {
+            const auto& [plugin, at] = l->plugins[l->next++];
+            engine.insertPlugin (plugin, at, loaded);
+            return;
+        }
+        if (l->drum.descriptionXml.isNotEmpty())
+        {
+            const auto d = std::exchange (l->drum, {});
+            juce::PluginDescription desc;
+            if (auto xml = juce::parseXML (d.descriptionXml); xml != nullptr && desc.loadFromXml (*xml))
+            {
+                engine.setDrumPlugin (desc, d.stateBase64, loaded, d.uid);
+                return;
+            }
+            l->failed.add ("Couldn't load " + d.name);
+        }
+        finish (*l);
+        toast.show (l->failed.isEmpty() ? l->message : l->message + ". " + l->failed.joinIntoString (". "));
+    };
+    load->step();
+}
+
 // ---------------------------------------------------------------- files
 void MainComponent::confirmDiscard (std::function<void()> then)
 {
@@ -2067,8 +2694,12 @@ void MainComponent::loadProject (Project&& p, const juce::File& f, bool recoveri
     st.selRiff = st.project.riffs.front().id;
     st.armed = st.riff().numLayers() > 0 ? 0 : -1;
     engine.setProject (&st.project);
-    engine.restorePlugins ([this] (juce::StringArray missing)
+    st.history.reset (st);
+    auto hold = std::make_shared<std::unique_ptr<History::Hold>> (std::make_unique<History::Hold> (st.history));   // (its plugins coming in aren't edits)
+    engine.restorePlugins ([this, hold] (juce::StringArray missing)
     {
+        st.history.notePlugins (st);
+        hold->reset();
         if (! missing.isEmpty()) toast.show ("Missing plugins on this computer: " + missing.joinIntoString (", "));
         refresh (R_PLUGINS);
     });
@@ -2089,6 +2720,37 @@ void MainComponent::warnAboutMissingTones()
     if (missing.isEmpty()) return;
     st.toast ("Not on this computer: " + missing.joinIntoString (", ") + ". Playing the classic amp / cab instead.", "FIND TONES",
               [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp) sp->showToneBrowser ("my-all"); });
+}
+
+void MainComponent::deviceLost (const juce::String& why)
+{
+    // Windows changed the output under us (Spatial sound on or off, the default device, a driver reset...).
+    // Wait a moment (a device type switch in Settings closes the device briefly too); if it's still gone,
+    // tell the user and open the same device again; if that fails, point them at Settings.
+    if (reopeningDevice) return;
+    reopeningDevice = true;
+    juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<MainComponent> (this), why]
+    {
+        if (sp == nullptr) return;
+        auto& dm = sp->engine.deviceManager;
+        auto isOpen = [&dm] { auto* d = dm.getCurrentAudioDevice(); return d != nullptr && d->isOpen(); };
+        const auto setup = dm.getAudioDeviceSetup();
+        if (isOpen() || (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty()))   // back already, or switched off on purpose
+        {
+            sp->reopeningDevice = false;
+            if (! isOpen()) sp->lastDeviceName = {};
+            return;
+        }
+        Diagnostics::log ("The audio device went away while RiffForge was running (" + why + "). Reopening it.");
+        sp->st.say ("Windows changed the audio output (for example Spatial sound). Reopening your audio device...");
+        dm.closeAudioDevice();          // (keeps its settings for restartLastAudioDevice)
+        dm.restartLastAudioDevice();
+        sp->reopeningDevice = false;
+        if (isOpen()) { sp->st.say ("Your audio device is back"); Diagnostics::log ("The audio device is open again"); return; }
+        Diagnostics::log ("Couldn't reopen the audio device");
+        sp->st.toast ("RiffForge couldn't reopen your audio device after Windows changed it. Pick it again in Settings.", "SETTINGS",
+                      [sp] { if (sp) sp->showTab ("SETTINGS"); });
+    });
 }
 
 void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
@@ -2114,7 +2776,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
             for (int i = 0; i < c.size(); ++i) if (RackSettings::isPedal (c[i]) && c[i] != "p" + juce::String ((int) R.pedals.size() - 1)) last = i;
             if (last >= 0) R.moveBlock ("p" + juce::String ((int) R.pedals.size() - 1), last + 1);
         }
-        st.toneChanged ("Pedal " + t.name);
+        st.history.name ("Pedal " + t.name);
         engine.rackChanged();
         st.changed (R_AMP, false);
         st.say (t.name + " is pedal " + juce::String ((int) R.pedals.size()) + " for " + st.riff().name);
@@ -2122,7 +2784,7 @@ void MainComponent::useTone (const ToneInfo& t, const juce::String& slot)
     }
     if (slot == "cab") { R.cab.on = true; R.cab.source = "ir"; R.cab.ir = t.id; R.cab.irName = t.name; }
     else { R.amp.on = true; R.amp.source = "nam"; R.amp.nam = t.id; R.amp.namName = t.name; }
-    st.toneChanged ((slot == "cab" ? "Cab " : "Amp ") + t.name);
+    st.history.name ((slot == "cab" ? "Cab " : "Amp ") + t.name);
     engine.rackChanged();
     st.changed (R_AMP, false);
     st.say (t.name + (slot == "cab" ? " is the cab" : " is the amp") + " for " + st.riff().name);
@@ -2168,6 +2830,25 @@ std::unique_ptr<juce::Component> MainComponent::toneBrowserForTesting()
 void MainComponent::openFile (const juce::File& f)
 {
     if (RiffWorks::isSongFile (f)) { importRiffWorks (f, false); return; }
+    // beta 4: a big song takes a while to open: say so first (drawn before the window stops answering)
+    constexpr juce::int64 bigSong = 100 * 1024 * 1024;
+    if (f.getSize() > bigSong && ! busyNote.isVisible())
+    {
+        busyNote.show (*this, "Opening " + f.getFileNameWithoutExtension() + " (" + juce::File::descriptionOfSizeInBytes (f.getSize()) + ")...",
+                       "Big songs take a little longer to open. RiffForge isn't frozen.");
+        juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<MainComponent> (this), f]
+        {
+            if (sp == nullptr) return;
+            sp->openFileNow (f);
+            sp->busyNote.setVisible (false);
+        });
+        return;
+    }
+    openFileNow (f);
+}
+
+void MainComponent::openFileNow (const juce::File& f)
+{
     Project p; juce::String err;
     if (loadProjectFile (p, f, err))
     {
@@ -2183,6 +2864,8 @@ void MainComponent::openFile (const juce::File& f)
     }
     else st.say ("Couldn't open " + f.getFileName() + ": " + err);
 }
+
+void MainComponent::openFileAsking (const juce::File& f) { confirmDiscard ([this, f] { openFile (f); }); }
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
@@ -2207,7 +2890,7 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
     const juce::File f (files[0]);
     if (f.isDirectory()) { importRiffWorksFolder (f); return; }
     if (AudioImport::isAudioFile (f)) { if (st.importAudio) st.importAudio (f, -1); return; }
-    confirmDiscard ([this, f] { openFile (f); });
+    openFileAsking (f);
 }
 
 namespace
@@ -2216,6 +2899,7 @@ namespace
 // One song opens; a folder's songs are each saved as RiffForge songs in `saveTo`.
 struct RiffWorksImportJob : juce::ThreadWithProgressWindow
 {
+    static juce::int64 songSize (const juce::File& f) { return f.getSize(); }   // (a .rws holds its audio)
     struct Result
     {
         juce::File file, saved;
@@ -2250,11 +2934,15 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
                 if (threadShouldExit()) break;
                 const int k = done_++;
                 const auto who = total > 1 ? f.getFileNameWithoutExtension() + " (" + juce::String (k + 1) + " of " + juce::String (total) + "): " : juce::String();
+                // beta 4: a big song says up front that it takes a while
+                const bool big = songSize (f) > 100 * 1024 * 1024;
+                const auto bigNote = big ? "\nThis is a big song (" + juce::File::descriptionOfSizeInBytes (songSize (f)) + "): importing it can take a few minutes."
+                                         : juce::String();
                 juce::String err;
                 auto im = RiffWorks::importSong (f, err, [&] (float p, const juce::String& what)
                 {
                     setProgress ((k + p * (saveTo == juce::File() ? 1.0 : 0.85)) / total);
-                    setStatusMessage (who + what);
+                    setStatusMessage (who + what + bigNote);
                 }, total == 1 ? songExport : juce::File());
                 if (im) parts.push_back (std::move (*im));
                 else if (together) r.error << (r.error.isEmpty() ? "" : "; ") << f.getFileName() << ": " << err;
@@ -2266,7 +2954,8 @@ struct RiffWorksImportJob : juce::ThreadWithProgressWindow
                 if (together && r.error.isNotEmpty()) r.import->notes.add ("Not imported: " + r.error);
                 if (saveTo != juce::File() && ! threadShouldExit())
                 {
-                    setStatusMessage (name + ": Saving");
+                    setStatusMessage (name + ": Saving" + (r.import->project.audioBytes() > 100 * 1024 * 1024 ? juce::String ("\nBig songs take a minute to save.") : juce::String()));
+                    setProgress (-1.0);   // (the bar keeps moving while it saves)
                     auto target = saveTo.getNonexistentChildFile (juce::File::createLegalFileName (name), ".riffforge", false);
                     juce::String err;
                     r.import->project.name = target.getFileNameWithoutExtension();
@@ -2497,6 +3186,7 @@ void MainComponent::importRiffWorks (const juce::File& file, bool asRiffs, const
             shown->project = {};
             sp->loadProject (std::move (im->project), {});
             sp->st.dirty = true;      // not saved as a RiffForge song yet
+            sp->st.history.neverSaved();
             sp->updateTitle();
             sp->addRecent (f);
             sp->st.say ("Imported " + sp->st.project.name + " from RiffWorks");
@@ -2525,6 +3215,7 @@ bool MainComponent::importRiffWorksForTesting (const juce::File& f, const juce::
     keep->project = {};
     loadProject (std::move (im->project), {});
     st.dirty = true;
+    st.history.neverSaved();
     updateTitle();
     lastImportForTesting = keep;
     return true;
@@ -2590,8 +3281,8 @@ void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> t
         {
             if (! sp) return;
             auto& st = sp->st;
-            std::vector<Riff> before = st.project.riffs;
             const int n = AutoParts::apply (st.project, *written);
+            st.history.name ("AI parts for " + juce::String (n) + (n == 1 ? " riff" : " riffs"));
             st.changed (R_ALL);
             juce::String msg;
             if (! written->drums.empty()) msg << "The AI Drummer wrote " << (int) written->drums.size() << " drum parts";
@@ -2599,13 +3290,8 @@ void MainComponent::writeAiParts (bool drums, bool bass, std::function<void()> t
             if (msg.isEmpty()) msg = written->error.isNotEmpty() ? written->error : juce::String ("No parts were written");
             else if (written->failed > 0) msg << " (" << written->failed << " riffs had too little to go on)";
             Diagnostics::log ("AI parts for every riff: " + msg);
-            sp->toast.show (msg, n > 0 ? "Undo" : juce::String(), [sp, before]
-            {
-                if (! sp) return;
-                for (auto& old : before)
-                    if (auto* r = sp->st.project.findRiff (old.id)) { r->drums = old.drums; r->bass = old.bass; }
-                sp->st.changed (R_ALL);
-            }, {}, {}, 12000);
+            if (n > 0) sp->sayWithUndo (msg, {}, {}, 12000);
+            else sp->toast.show (msg, {}, {}, {}, {}, 12000);
             if (then) then();
         });
     });
@@ -2657,7 +3343,7 @@ void MainComponent::saveTo (const juce::File& f)
     // Saving as "test" makes the song "test": in the title bar, the start window and exported files.
     const auto oldName = st.project.name;
     st.project.name = f.getFileNameWithoutExtension();
-    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
+    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; st.history.markSaved (st); Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
     else { st.project.name = oldName; st.say ("Couldn't save: " + err); }
 }
 
@@ -2813,6 +3499,7 @@ void MainComponent::showImport (std::shared_ptr<Project> src)
         dialogContent.reset();
         if (n == 0) return;
         st.project.normalise();          // the other song may have had a different number of layers
+        st.history.name ("Import " + juce::String (n) + (n == 1 ? " riff" : " riffs"));
         st.changed (R_RIFFS | R_SONG);
         st.say ("Imported " + juce::String (n) + " riff(s), each with its own tempo and time signature");
     }), true);
@@ -2994,10 +3681,10 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
 
 void MainComponent::showLayer (int layer)
 {
-    // scroll the LAYERS list just enough to show the layer's row (rows: drums, bass, then the layers)
+    // scroll the LAYERS list just enough to show the layer's row (rows: drums and bass when they're on, then the layers)
     const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
     if (maxY == 0 || layer < 0) return;
-    const int top = LanesComponent::rowH * (layer + 2), bottom = top + LanesComponent::rowH;
+    const int top = LanesComponent::rowH() * (layer + lanes.firstLayerRow()), bottom = top + LanesComponent::rowH();
     int y = lanesView.getViewPositionY();
     if (top < y) y = top;
     else if (bottom > y + lanesView.getHeight()) y = bottom - lanesView.getHeight();
@@ -3037,13 +3724,12 @@ void MainComponent::punchIn (const juce::String& riffId, int track, const juce::
     st.project.takes[cid] = comped;
     st.project.comps[cid] = pieces;
     r->takes[(size_t) track] = cid;
-    engine.projectChanged();
-    refresh (R_EDITOR | R_RIFFS);
+    st.history.name ("Punch in " + r->layerName (track));
+    st.changed (R_EDITOR | R_RIFFS);
     const auto& rf = *r;
     const double beat = comped.sampleRate * 60.0 / rf.bpm;
     auto beatName = [&] (juce::int64 s) { const int b = (int) std::llround (s / beat); return juce::String (b / rf.beatsPerBar + 1) + "." + juce::String (b % rf.beatsPerBar + 1); };
-    toast.show ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat),
-                "Undo", [this, riffId, track, old] { if (auto* rr = st.project.findRiff (riffId)) { rr->takes[(size_t) track] = old; st.changed (R_EDITOR | R_RIFFS); } });
+    sayWithUndo ("Punched in " + rf.layerName (track) + ", beats " + beatName (punch.from) + " to " + beatName (punch.to - (juce::int64) beat));
 }
 
 void MainComponent::stepRiff (int delta)
@@ -3082,6 +3768,8 @@ void MainComponent::footAction (FootSwitch::Action a)
             break;
         case A::metronome: st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); break;
         case A::loopMute:  if (st.project.loopTakes) setLoopMute (! st.project.loopMuteTakes); break;
+        case A::undo:      undo (false); break;
+        case A::redo:      undo (true); break;
         case A::count: break;
     }
 }

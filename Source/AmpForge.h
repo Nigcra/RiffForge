@@ -65,6 +65,7 @@ private:
     juce::Rectangle<float> powerButton (int i) const;
     juce::Rectangle<float> removeButton (int i) const;
     void showAddMenu (int atIndex, juce::Point<int> where);
+    void addSwapMenu (juce::PopupMenu&, const juce::String& id, std::shared_ptr<std::vector<std::function<void()>>> actions);
     void edited (const juce::String& select, const juce::String& what);   // what: how Undo names it
     void toggle (const juce::String& id);
     void duplicate (const juce::String& id);

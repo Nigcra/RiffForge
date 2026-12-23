@@ -67,7 +67,12 @@ class RiffForgeApplication : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return JUCE_APPLICATION_NAME_STRING; }
-    const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
+    // A test build (a pre-release, 2.4.4): "2.4.4-beta.1" (the build workflow sets it from the tag)
+    const juce::String getApplicationVersion() override
+    {
+        const juce::String pre (RIFFFORGE_PRERELEASE);
+        return juce::String (JUCE_APPLICATION_VERSION_STRING) + (pre.isNotEmpty() ? "-" + pre : juce::String());
+    }
     // A plugin-scanner copy of RiffForge runs alongside the main one (see PluginScanner.h).
     // A link (riffforge://...) also starts a second copy, which hands the link to the open one (see AppLinks.h).
     bool moreThanOneInstanceAllowed() override
@@ -688,7 +693,8 @@ public:
     void anotherInstanceStarted (const juce::String& commandLine) override
     {
         if (auto link = AppLinks::findLink (commandLine); link.isNotEmpty()) { handleLink (link); return; }
-        openFromCommandLine (commandLine);
+        // (a song double-clicked while RiffForge is open: it mustn't replace unsaved work without asking)
+        if (openFromCommandLine (commandLine)) window->toFront (true);
     }
 
 private:
@@ -715,7 +721,7 @@ private:
         {
             arg = arg.unquoted();
             if ((arg.endsWithIgnoreCase (".riffforge") || arg.endsWithIgnoreCase (".rws") || arg.endsWithIgnoreCase (".rwr")) && ! arg.startsWith ("--") && window && window->main)
-                if (juce::File::isAbsolutePath (arg)) { window->main->openFile (juce::File (arg)); opened = true; }
+                if (juce::File::isAbsolutePath (arg)) { window->main->openFileAsking (juce::File (arg)); opened = true; }
         }
         return opened;
     }

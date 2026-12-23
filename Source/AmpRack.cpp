@@ -488,6 +488,13 @@ void AmpRackProcessor::prepareToPlay (double sampleRate, int maxBlock)
     gAtk = 1.0f - std::exp (-1.0f / (float) (sr * 0.001));
     gRel = 1.0f - std::exp (-1.0f / (float) (sr * 0.08));
     gEnvRel = 1.0f - std::exp (-1.0f / (float) (sr * 0.02));
+    // Metal gate: opens in 0.1 ms, holds 12 ms past the last note, closes in 18 ms
+    mAtk = 1.0f - std::exp (-1.0f / (float) (sr * 0.0001));
+    mRel = 1.0f - std::exp (-1.0f / (float) (sr * 0.018));
+    mEnvRel = 1.0f - std::exp (-1.0f / (float) (sr * 0.004));
+    metalHoldLen = (int) (sr * 0.012);
+    metalKeyHp.set (rf::Biquad::highpass, sr, 70.0, 0.707); metalKeyHp.reset();   // (hum and rumble don't hold it open)
+    metalRing.assign ((size_t) juce::nextPowerOfTwo (juce::jmax (maxBlock, 16) + 8192), 0.0f); metalPos = 0; metalEnv = metalGain = 0; metalHold = 0; metalOpen = false;
     cAtk = 1.0f - std::exp (-1.0f / (float) (sr * 0.004));
     cRel = 1.0f - std::exp (-1.0f / (float) (sr * 0.18));
     for (auto& a : amps) for (auto* f : { &a.preHP, &a.preMid, &a.bass, &a.mid, &a.treble, &a.presence }) f->reset();
@@ -568,6 +575,8 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     audioGen.store (table != nullptr ? table->gen : 0);
     if (table == nullptr || table->gen != resolvedGen) resolveTones (table);
     // ---- the mono part of the chain, in its order (AMP FORGE; the standard order otherwise)
+    const bool metal = s.gate.on && s.gate.type == "metal" && ! metalRing.empty();
+    if (metal) metalGate (in, n);   // (from the clean guitar, before anything changes it)
     juce::FloatVectorOperations::copy (m, in, n);
     int pathLatency = 0, k = 0;
     for (; k < plan.count; ++k)
@@ -576,7 +585,8 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (st >= stChorus) break;   // the stereo part starts
         if (st == stGate && s.gate.on)
         {
-            if (s.gate.type != "classic") effects.gate (s, m, n);
+            if (metal) applyMetal (m, n, pathLatency);
+            else if (s.gate.type != "classic") effects.gate (s, m, n);
             else
                 for (int i = 0; i < n; ++i)
                 {
@@ -601,6 +611,13 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else if (st >= stPedal && st < stPedal + PedalSettings::kMax) pathLatency += pedalChain.processOne (st - stPedal, m, n);
         else if (st == stAmp || st == stAmp + 1) pathLatency += processAmp (st - stAmp, st == stAmp ? s.amp : s.amp2, n);
         else if (st == stCab || st == stCab + 1) processCab (st - stCab, st == stCab ? s.cab : s.cab2, n);
+    }
+
+    // the Metal gate again, after the amps and cabs: their hiss and hum stop with the guitar
+    if (metal)
+    {
+        applyMetal (m, n, pathLatency);
+        metalPos = (metalPos + n) & ((int) metalRing.size() - 1);
     }
 
     // the padding that keeps every path at the same latency
@@ -657,6 +674,30 @@ void AmpRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             if (a > 0.9f) d[i] = std::copysign (0.9f + 0.1f * std::tanh ((a - 0.9f) / 0.1f), d[i]);
         }
     }
+}
+
+// ---------------------------------------------------------------- the Metal gate
+void AmpRackProcessor::metalGate (const float* key, int n) noexcept
+{
+    const float open = gateThr, close = gateThr * 0.5f;   // closes 6 dB below where it opens: no chatter
+    const int mask = (int) metalRing.size() - 1;
+    for (int i = 0; i < n; ++i)
+    {
+        const float a = std::fabs (metalKeyHp.process (key[i]));
+        metalEnv += (a > metalEnv ? 1.0f : mEnvRel) * (a - metalEnv);
+        if (metalEnv > open) { metalOpen = true; metalHold = metalHoldLen; }
+        else if (metalEnv < close && metalOpen && --metalHold <= 0) metalOpen = false;
+        const float target = metalOpen ? 1.0f : 0.0f;
+        metalGain += (target > metalGain ? mAtk : mRel) * (target - metalGain);
+        metalRing[(size_t) ((metalPos + i) & mask)] = metalGain;
+    }
+}
+
+void AmpRackProcessor::applyMetal (float* m, int n, int latency) const noexcept
+{
+    // the gain from `latency` samples ago, so it lines up with audio that a stage (NAM, oversampling) delayed
+    const int mask = (int) metalRing.size() - 1, lat = juce::jlimit (0, mask - 512, latency);
+    for (int i = 0; i < n; ++i) m[i] *= metalRing[(size_t) ((metalPos + i - lat) & mask)];
 }
 
 // ---------------------------------------------------------------- the stages
