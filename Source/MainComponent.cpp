@@ -2021,8 +2021,7 @@ void MainComponent::deleteRiff()
         const auto idx = (size_t) std::distance (rs.begin(), it);
         const auto name = it->name;
         rs.erase (it);
-        auto& song = st.project.song;
-        song.erase (std::remove_if (song.begin(), song.end(), [&] (auto& b) { return b.riffId == id; }), song.end());
+        st.project.removeFromSongs (id);   // (every version of the song)
         st.changed (R_RIFFS | R_SONG);
         sayWithUndo ("Deleted " + name);
         selectRiff (rs[idx > 0 ? idx - 1 : 0].id);
