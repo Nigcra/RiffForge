@@ -35,6 +35,7 @@
 #include "DrumTranscriber.h"
 #include "TimeStretch.h"
 #include "TakeStretch.h"
+#include "Loudness.h"
 #include "RecentList.h"
 #include "Recovery.h"
 #include "Folders.h"
@@ -3276,6 +3277,72 @@ int main (int argc, char** argv)
             TakeStretch::render (stale, err);
             sp.riffs[0].bpm = 95;   // (the tempo moved on meanwhile)
             CHECK (TakeStretch::apply (sp, stale) == 0 && sp.riffs[0].takes[0] == "orig", "time-stretch: a stretch for a tempo that's since changed isn't used");
+        }
+        // 2.4.5: loudness (EBU R128 / BS.1770): the EBU's own test (a 1 kHz sine at -23 dBFS is -23 LUFS), and normalising
+        {
+            auto sine = [] (double sr, float dbfs, double secs)
+            {
+                juce::AudioBuffer<float> b (2, (int) (sr * secs));
+                const float a = juce::Decibels::decibelsToGain (dbfs);
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (0, i, a * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * i / sr));
+                b.copyFrom (1, 0, b, 0, 0, b.getNumSamples());
+                return b;
+            };
+            auto s48 = sine (48000, -23.0f, 10), s44 = sine (44100, -23.0f, 10);
+            const double l48 = Loudness::integrated (s48, 48000), l44 = Loudness::integrated (s44, 44100);
+            CHECK (std::abs (l48 + 23.0) < 0.1 && std::abs (l44 + 23.0) < 0.1,
+                   "loudness: a 1 kHz sine at -23 dBFS measures -23 LUFS, at 48k and 44.1k (" + juce::String (l48, 2) + ", " + juce::String (l44, 2) + ")");
+            juce::AudioBuffer<float> quiet (2, 48000 * 5); quiet.clear();
+            CHECK (! std::isfinite (Loudness::integrated (quiet, 48000)) && ! std::isfinite (Loudness::normalise (quiet, 48000, -14).after)
+                   && quiet.getMagnitude (0, quiet.getNumSamples()) == 0.0f, "loudness: silence is silent, and normalising leaves it alone");
+            // a quiet passage doesn't drag the measurement down (the relative gate)
+            auto gated = sine (48000, -23.0f, 20);
+            gated.applyGain (0, 48000 * 10, juce::Decibels::decibelsToGain (-30.0f));
+            CHECK (std::abs (Loudness::integrated (gated, 48000) + 23.0) < 0.2, "loudness: a much quieter passage is gated out");
+            auto up = sine (48000, -23.0f, 10);
+            const auto r1 = Loudness::normalise (up, 48000, -14);
+            CHECK (std::abs (r1.after + 14.0) < 0.1 && std::abs (r1.gainDb - 9.0f) < 0.1f && ! r1.limited, "loudness: normalised up to -14 LUFS");
+            auto down = sine (48000, -3.0f, 10);
+            const auto r2 = Loudness::normalise (down, 48000, -16);
+            CHECK (std::abs (r2.after + 16.0) < 0.1 && r2.gainDb < 0 && ! r2.limited, "loudness: normalised down to -16 LUFS");
+            auto loud = sine (48000, -23.0f, 10);
+            const auto r3 = Loudness::normalise (loud, 48000, 3);   // (a sine peaks about at its loudness: +3 dB peaks)
+            CHECK (r3.limited && loud.getMagnitude (0, loud.getNumSamples()) <= juce::Decibels::decibelsToGain (-1.0f) * 1.001f,
+                   "loudness: turned up past -1 dB peaks, the limiter holds them");
+            CHECK (Loudness::targets()[0].lufs == 0 && Loudness::targets()[1].lufs == -14.0, "loudness: export choices start with as mixed, then -14");
+        }
+        // 2.4.5: BOUNCE: chosen layers mixed into one take with their volume and pan, the riff's length, not the riff's own gain or FX
+        {
+            Project bp;
+            Riff r = bp.makeRiff ("Bounce test");
+            while (r.numLayers() < 3) Project::addLayer (r);
+            const double bsr = 48000;
+            const int len = (int) std::llround (bp.riffSeconds (r) * bsr);
+            for (int i = 0; i < 3; ++i)
+            {
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, len);
+                for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (a->getWritePointer (c), 0.5f, len);
+                Take t; t.audio = a; t.sampleRate = bsr;
+                bp.takes["bt" + juce::String (i)] = t;
+                r.takes[(size_t) i] = "bt" + juce::String (i);
+            }
+            r.mix[0].volume = 0.8f; r.mix[0].pan = 0.0f;
+            r.mix[1].volume = 0.5f; r.mix[1].pan = -1.0f; r.mix[1].mute = true;   // (muted: still bounced when chosen)
+            r.mix[2].volume = 1.0f;                                               // (not chosen)
+            r.gain = 0.25f;                                                       // RIFF GAIN: not in the bounce
+            r.fx.reverb.on = true;                                                // LAYER FX: not in the bounce
+            bp.riffs = { r };
+            bp.song = { { r.id, 1 } };
+            Take out; juce::String err;
+            const bool ok = bounceLayers (bp, r.id, { 0, 1 }, out, err);
+            const int mid = len / 2;
+            CHECK (ok && out.audio != nullptr && out.audio->getNumSamples() == len && out.sampleRate == bsr
+                   && std::abs (out.audio->getSample (0, mid) - 0.65f) < 0.01f && std::abs (out.audio->getSample (1, mid) - 0.4f) < 0.01f,
+                   "bounce: the layers chosen, with their volume and pan, the riff's length (" + err + " "
+                   + (out.audio ? juce::String (out.audio->getSample (0, mid), 3) + " " + juce::String (out.audio->getSample (1, mid), 3) : juce::String()) + ")");
+            Take none;
+            CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
         }
         // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
         {

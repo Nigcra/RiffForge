@@ -7,6 +7,7 @@
 #include "Folders.h"
 #include "CompEditor.h"
 #include "PowerThrottling.h"
+#include "Loudness.h"
 #include "MainComponent.h"
 #include "Comp.h"
 #include "Diagnostics.h"
@@ -3656,6 +3657,13 @@ void MainComponent::cmdExport()
     for (auto& i : Export::formats()) fmtNames.add (i.label);
     aw->addComboBox ("fmt", fmtNames, "Format");
     aw->getComboBoxComponent ("fmt")->setSelectedItemIndex (juce::jlimit (0, fmtNames.size() - 1, st.props.getUserSettings()->getIntValue ("exportFormatIndex", 0)));
+    // 2.4.5: loudness normalising (the mix only; stems stay as mixed so they still add up to it)
+    juce::StringArray loudNames;
+    for (auto& t : Loudness::targets()) loudNames.add (t.label);
+    aw->addComboBox ("loud", loudNames, "Loudness");
+    aw->getComboBoxComponent ("loud")->setSelectedItemIndex (juce::jlimit (0, loudNames.size() - 1, st.props.getUserSettings()->getIntValue ("exportLoudnessIndex", 0)));
+    aw->getComboBoxComponent ("loud")->setTooltip ("Turns the whole mix up or down to that loudness, so it sounds as loud as other songs on that site. "
+                                                   "Peaks that would go over -1 dB are held down. Stems stay as mixed.");
     if (st.project.song.empty()) aw->getComboBoxComponent ("what")->setSelectedItemIndex (1);
     aw->addCustomComponent (stems);
     aw->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -3664,6 +3672,7 @@ void MainComponent::cmdExport()
     {
         const int what = aw->getComboBoxComponent ("what")->getSelectedItemIndex();
         const int fmt = aw->getComboBoxComponent ("fmt")->getSelectedItemIndex();
+        const int loud = juce::jmax (0, aw->getComboBoxComponent ("loud")->getSelectedItemIndex());
         const bool wantStems = stems->t.getToggleState();
         const bool wantDry = wantStems && stems->dry.getToggleState();
         const bool wantMidi = wantStems && stems->midi.getToggleState();
@@ -3671,14 +3680,16 @@ void MainComponent::cmdExport()
         if (result != 1) return;
         if (what == 0 && st.project.song.empty()) { st.say ("The song is empty - add riffs to it or export the selected riff"); return; }
         st.props.getUserSettings()->setValue ("exportFormatIndex", fmt);
+        st.props.getUserSettings()->setValue ("exportLoudnessIndex", loud);
+        const double lufs = Loudness::targets()[(size_t) juce::jmin (loud, (int) Loudness::targets().size() - 1)].lufs;
         const juce::String ext = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)].ext;
         const auto base = juce::File::createLegalFileName (what == 0 ? st.project.name : st.project.name + " - " + st.riff().name);
         chooser = std::make_unique<juce::FileChooser> ("Export audio", Folders::exports (st.props.getUserSettings()).getChildFile (base + ext), "*" + ext);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, what, fmt, wantStems, wantDry, wantMidi, ext] (const juce::FileChooser& fc)
+                              [this, what, fmt, wantStems, wantDry, wantMidi, ext, lufs] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
-                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry, wantMidi);
+                                  if (f != juce::File()) runExport (f.withFileExtension (ext), what, fmt, wantStems, wantDry, wantMidi, lufs);
                               });
     }), true);
 }
@@ -3697,8 +3708,10 @@ struct ExportJob : juce::ThreadWithProgressWindow
         juce::File target;
         Export::Info info;
         bool stems = false, dryStems = false, drumMidi = false;
+        double targetLufs = 0;   // 2.4.5: the mix normalised to this loudness (0: as mixed; stems always stay as mixed)
     };
-    ExportJob (Plan p, AudioEngine& e, juce::Component* over, std::function<void (bool ok, bool cancelled, int files, const juce::String& error)> whenDone)
+    using Done = std::function<void (bool ok, bool cancelled, int files, const juce::String& error, const Loudness::Result& loudness)>;
+    ExportJob (Plan p, AudioEngine& e, juce::Component* over, Done whenDone)
         : juce::ThreadWithProgressWindow ("Exporting", true, true, -1, "Cancel", over),   // (cancel waits for the render to stop: it checks often)
           plan (std::move (p)), engine (e), done (std::move (whenDone)) {}
 
@@ -3715,7 +3728,14 @@ struct ExportJob : juce::ThreadWithProgressWindow
         juce::AudioBuffer<float> buf;
         auto writeFile = [&] (const juce::File& f) { ++files; setStatusMessage ("Writing " + f.getFileName()); return Export::write (buf, sr, f, plan.info.format, error); };
         auto render = [&] (const Project& p, int only, const RenderProgress& pr) { return engine.renderSong (p, segs, only, sr, buf, pr); };
-        steps.push_back ({ "Rendering the mix", [&] (const RenderProgress& pr) { return render (proj, -1, pr) && writeFile (plan.target); } });
+        steps.push_back ({ "Rendering the mix", [&] (const RenderProgress& pr)
+        {
+            if (! render (proj, -1, pr)) return false;
+            setStatusMessage (plan.targetLufs != 0 ? "Normalising to " + Loudness::text (plan.targetLufs) : juce::String ("Measuring the loudness"));
+            if (plan.targetLufs != 0) loudness = Loudness::normalise (buf, sr, plan.targetLufs);
+            else loudness.before = loudness.after = Loudness::integrated (buf, sr);
+            return writeFile (plan.target);
+        } });
         std::optional<Project> dryProj;
         if (plan.stems)
         {
@@ -3785,20 +3805,21 @@ struct ExportJob : juce::ThreadWithProgressWindow
     }
     void threadComplete (bool userPressedCancel) override
     {
-        if (done) done (ok && ! userPressedCancel, userPressedCancel, files, error);
+        if (done) done (ok && ! userPressedCancel, userPressedCancel, files, error, loudness);
         delete this;
     }
 
     Plan plan;
     AudioEngine& engine;
-    std::function<void (bool, bool, int, const juce::String&)> done;
+    Done done;
+    Loudness::Result loudness;
     bool ok = true;
     int files = 0;
     juce::String error;
 };
 }
 
-void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi)
+void MainComponent::runExport (const juce::File& target, int what, int fmt, bool stems, bool dryStems, bool drumMidi, double targetLufs)
 {
     ExportJob::Plan plan;
     plan.proj = std::make_shared<Project> (st.project);
@@ -3806,14 +3827,23 @@ void MainComponent::runExport (const juce::File& target, int what, int fmt, bool
     plan.target = target;
     plan.info = Export::formats()[(size_t) juce::jlimit (0, (int) Export::formats().size() - 1, fmt)];
     plan.stems = stems; plan.dryStems = dryStems; plan.drumMidi = drumMidi;
+    plan.targetLufs = targetLufs;
     exporting = true;
-    auto* job = new ExportJob (std::move (plan), engine, this, [sp = juce::Component::SafePointer<MainComponent> (this), target] (bool ok, bool cancelled, int files, const juce::String& error)
+    auto* job = new ExportJob (std::move (plan), engine, this, [sp = juce::Component::SafePointer<MainComponent> (this), target]
+                               (bool ok, bool cancelled, int files, const juce::String& error, const Loudness::Result& loud)
     {
         if (! sp) return;
         sp->exporting = false;
         if (cancelled) sp->toast.show ("Export cancelled" + (files > 0 ? " (" + juce::String (files) + (files == 1 ? " file was" : " files were") + " already written)" : juce::String()),
                                        files > 0 ? "Show" : juce::String(), [target] { target.revealToUser(); });
-        else if (ok) sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files"), "Show", [target] { target.revealToUser(); });
+        else if (ok)
+        {
+            // the mix's loudness: as mixed, or where normalising took it (and from where)
+            juce::String l = "the mix is " + Loudness::text (loud.after);
+            if (std::isfinite (loud.before) && std::abs (loud.gainDb) >= 0.05f)
+                l << " (was " << Loudness::text (loud.before) << (loud.limited ? ", peaks held under -1 dB" : "") << ")";
+            sp->toast.show ("Exported " + juce::String (files) + (files == 1 ? " file" : " files") + ": " + l, "Show", [target] { target.revealToUser(); });
+        }
         else sp->toast.show ("Export failed: " + (error.isNotEmpty() ? error : juce::String ("check the folder is writable")));
     });
     job->launchThread();
