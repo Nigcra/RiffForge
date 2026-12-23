@@ -229,7 +229,7 @@ private:
     std::vector<Card> cards;
     LedMeter liveLevel { 1, 24 };
     juce::Label liveLabel;
-    void timerCallback() override { liveLevel.push (st.meterIn); }
+    void timerCallback() override { liveLevel.push (st.meterIn); if (calWaiting && st.engine.calibrationFinished()) finishCalibration(); }
     void visibilityChanged() override { if (isVisible()) startTimerHz (25); else stopTimer(); }
     std::unique_ptr<juce::Component> cardsPainter;
     // beta 4: switching the audio device type stalls the app for a moment (the old driver closes, the new one
@@ -242,6 +242,12 @@ private:
     juce::ToggleButton monitor { "Monitor input through the amp" };
     juce::Slider offset;
     juce::Label offsetLabel;
+    // 2.4.5: latency calibration (clicks out, back in), remembered for each device
+    juce::TextButton calibrate { "CALIBRATE..." }, forgetCal { "FORGET" };
+    bool calWaiting = false;
+    void startCalibration();
+    void finishCalibration();
+    void loadDeviceOffset();   // the open device's calibrated offset, if it has one, into the engine
     juce::Label updHead, updVersion;
     juce::ToggleButton autoUpdate { "Check for updates when RiffForge starts" };
     juce::TextButton checkNow { "CHECK NOW" };

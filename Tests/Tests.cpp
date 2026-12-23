@@ -3204,6 +3204,37 @@ int main (int argc, char** argv)
             FxPresets::remove (ps, "Echo");
             CHECK (FxPresets::mine (ps).size() == 1 && FxPresets::mine (ps)[0].name == "verb", "fx presets: deleted");
         }
+        // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
+        {
+            const double csr = 48000;
+            const auto click = AudioEngine::calibrationClick (csr);
+            std::vector<int> at; for (int k = 0; k < AudioEngine::calClicks; ++k) at.push_back (14400 + k * 19200);
+            const int len = at.back() + 19200 + 14400;
+            juce::Random rnd (3);
+            auto make = [&] (const std::function<int (int)>& delay, float gain, float noise)
+            {
+                std::vector<float> rec ((size_t) len);
+                for (auto& v : rec) v = (rnd.nextFloat() * 2 - 1) * noise;
+                for (int k = 0; k < (int) at.size(); ++k)
+                {
+                    const int d = delay (k);
+                    if (d < 0) continue;
+                    for (int i = 0; i < (int) click.size(); ++i) rec[(size_t) (at[(size_t) k] + d + i)] += click[(size_t) i] * gain;
+                }
+                return rec;
+            };
+            auto r1 = make ([] (int) { return 517; }, 0.3f, 0.002f);
+            auto c1 = AudioEngine::analyseCalibration (r1.data(), len, at, click, csr, 400);
+            CHECK (c1.ok && c1.measured == 517 && c1.heard == AudioEngine::calClicks && c1.offsetMs == 2,
+                   "calibration: finds the delay exactly, and the extra offset is what the driver didn't report (" + juce::String (c1.measured) + ", " + juce::String (c1.offsetMs) + " ms)");
+            auto r2 = make ([] (int k) { return k == 3 ? 2400 : 300; }, -0.05f, 0.002f);   // upside down, quiet, one stray
+            auto c2 = AudioEngine::analyseCalibration (r2.data(), len, at, click, csr, 300);
+            CHECK (c2.ok && c2.measured == 300 && c2.heard == AudioEngine::calClicks - 1 && c2.offsetMs == 0, "calibration: clicks upside down and quiet still count; one stray is left out");
+            auto r3 = make ([] (int) { return -1; }, 0.3f, 0.002f);
+            CHECK (! AudioEngine::analyseCalibration (r3.data(), len, at, click, csr, 300).ok, "calibration: nothing came back: it says so");
+            auto r4 = make ([] (int k) { return 200 + k * 300; }, 0.3f, 0.002f);
+            CHECK (! AudioEngine::analyseCalibration (r4.data(), len, at, click, csr, 300).ok, "calibration: clicks that don't agree: it says so");
+        }
         // 2.4.5: volume envelopes: straight lines between points, before the layer's FX, saved, not copied by MIX TO ALL RIFFS
         {
             Envelope e;

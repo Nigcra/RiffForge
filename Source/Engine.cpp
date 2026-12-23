@@ -991,7 +991,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     const juce::int64 length = s->riffs[(size_t) idx].length;
     const auto& rr = s->riffs[(size_t) idx];
     const juce::int64 preroll = std::llround (s->sr * 60.0 / rr.bpm * rr.beatsPerBar * juce::jlimit (0, 4, project->countInBars));
-    const juce::int64 lat = std::max<juce::int64> (0, roundTripLatency() + (juce::int64) std::llround (project->latencyOffsetMs * s->sr / 1000.0));
+    const juce::int64 lat = std::max<juce::int64> (0, roundTripLatency() + (juce::int64) std::llround (effectiveOffsetMs (project->latencyOffsetMs) * s->sr / 1000.0));
     if (length <= 0) { error = "This riff has no length"; return false; }
     // loop: a ring holding a few passes (the message thread empties it 30 times a second)
     const juce::int64 size = loop ? 3 * length + (juce::int64) s->sr : preroll + lat + length + maxBlock + 16;
@@ -1156,6 +1156,95 @@ void AudioEngine::audioDeviceError (const juce::String& e)
     juce::MessageManager::callAsync ([this, e] { if (onDeviceError) onDeviceError (e); });
 }
 
+std::vector<float> AudioEngine::calibrationClick (double sr)
+{
+    // a short burst at 2 kHz (about 1.3 ms): sharp enough to time, and it survives a headphone and a cable
+    const int len = juce::jmax (16, (int) std::lround (sr * 0.00133));
+    std::vector<float> c ((size_t) len);
+    for (int i = 0; i < len; ++i)
+        c[(size_t) i] = 0.5f * std::sin (juce::MathConstants<float>::twoPi * 2000.0f * (float) i / (float) sr)
+                      * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (len - 1)));
+    return c;
+}
+
+bool AudioEngine::startCalibration()
+{
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr || ! dev->isOpen() || sampleRate.load() <= 0) return false;
+    stop();
+    calActive.store (false); calDone.store (false);
+    const double sr = sampleRate.load();
+    calSr = sr;
+    calReported = deviceLatency.load();
+    calClick = calibrationClick (sr);
+    calAt.clear();
+    const int gap = (int) std::lround (sr * 0.4);   // (an echo from the room dies away before the next)
+    for (int k = 0; k < calClicks; ++k) calAt.push_back ((int) std::lround (sr * 0.3) + k * gap);
+    calBuf.setSize (1, calAt.back() + gap + (int) std::lround (sr * 0.3));
+    calBuf.clear();
+    calPos = 0;
+    calActive.store (true);
+    return true;
+}
+
+AudioEngine::Calibration AudioEngine::finishCalibration()
+{
+    calDone.store (false);
+    return analyseCalibration (calBuf.getReadPointer (0), calBuf.getNumSamples(), calAt, calClick, calSr, calReported);
+}
+
+AudioEngine::Calibration AudioEngine::analyseCalibration (const float* rec, int len, const std::vector<int>& clickAt, const std::vector<float>& click,
+                                                          double sr, int reported)
+{
+    Calibration c;
+    c.reported = reported;
+    c.sent = (int) clickAt.size();
+    const int maxLag = (int) std::lround (sr * 0.25), cl = (int) click.size();
+    std::vector<int> found;
+    std::vector<double> corr ((size_t) maxLag);
+    for (int k : clickAt)
+    {
+        // how well the click matches what came in, at each delay (either way up: a headphone can flip it)
+        for (int lag = 0; lag < maxLag; ++lag)
+        {
+            double s = 0;
+            const int from = k + lag;
+            if (from + cl > len) { corr[(size_t) lag] = 0; continue; }
+            for (int i = 0; i < cl; ++i) s += (double) rec[from + i] * click[(size_t) i];
+            corr[(size_t) lag] = std::abs (s);
+        }
+        const auto best = (int) (std::max_element (corr.begin(), corr.end()) - corr.begin());
+        auto sorted = corr;
+        std::nth_element (sorted.begin(), sorted.begin() + maxLag / 2, sorted.end());
+        const double floor = sorted[(size_t) maxLag / 2];
+        // a click, not noise: well above the rest of the window, and not lost in silence
+        if (corr[(size_t) best] > 1.0e-4 && corr[(size_t) best] > 8.0 * juce::jmax (floor, 1.0e-9)) found.push_back (best);
+    }
+    if (found.size() < 3)
+    {
+        c.why = found.empty() ? "No clicks came back in. Check the cable goes from an output to the guitar input, and that the input level isn't all the way down."
+                              : "Only " + juce::String ((int) found.size()) + " of " + juce::String (c.sent) + " clicks came back clearly. Turn the output up a little, or use a cable instead of a headphone.";
+        return c;
+    }
+    auto sorted = found;
+    std::sort (sorted.begin(), sorted.end());
+    const int median = sorted[sorted.size() / 2];
+    const int tol = juce::jmax (2, (int) std::lround (sr * 0.001));   // the clicks must agree to 1 ms
+    std::vector<int> agree;
+    for (int d : found) if (std::abs (d - median) <= tol) agree.push_back (d);
+    c.heard = (int) agree.size();
+    if (c.heard * 4 < c.sent * 3)
+    {
+        c.why = "The clicks came back at different times (" + juce::String (c.heard) + " of " + juce::String (c.sent) + " agreed). Keep things still and try again, or use a cable.";
+        return c;
+    }
+    std::sort (agree.begin(), agree.end());
+    c.measured = agree[agree.size() / 2];
+    c.offsetMs = (int) std::lround ((c.measured - reported) * 1000.0 / sr);
+    c.ok = true;
+    return c;
+}
+
 int AudioEngine::roundTripLatency() const
 {
     // The guitar goes through the rack and then each plugin in turn, so their delays simply add up.
@@ -1251,6 +1340,25 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 void AudioEngine::processChunk (const float* const* in, int numIn, float* const* out, int numOut, int off, int n)
 {
     juce::ScopedNoDenormals nd;
+    if (calActive.load())
+    {   // latency calibration: only the clicks go out, and the input (as it arrives, before any gain) is kept
+        const int ch = inputChannel.load();
+        const float* a = numIn > 0 ? in[juce::jlimit (0, numIn - 1, ch < 0 ? 0 : ch)] : nullptr;
+        const int len = calBuf.getNumSamples();
+        float* rec = calBuf.getWritePointer (0);
+        for (int i = 0; i < n; ++i)
+        {
+            const juce::int64 at = calPos + i;
+            float v = 0.0f;
+            for (int k : calAt)
+                if (at >= k && at < k + (juce::int64) calClick.size()) v = calClick[(size_t) (at - k)];
+            for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) out[c][off + i] = v;
+            if (at < len) rec[at] = a != nullptr ? a[off + i] : 0.0f;
+        }
+        calPos += n;
+        if (calPos >= len) { calActive.store (false); calDone.store (true); }
+        return;
+    }
     float* f0 = fx.getWritePointer (0);
     float* f1 = fx.getWritePointer (1);
 
