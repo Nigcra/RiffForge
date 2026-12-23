@@ -170,6 +170,13 @@ using RenderProgress = std::function<bool (double)>;
 bool renderOffline (const Project&, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out,
                     juce::AudioPluginInstance* drumPlugin = nullptr, const RenderProgress& progress = {});
 
+// 2.4.5: BOUNCE: the layers of a riff mixed into one stereo take, exactly as they play in it: each with its volume,
+// pan, volume envelope and layer FX (mute and solo don't count; the layers are the ones chosen). Not the riff's
+// LAYER FX, RIFF GAIN, FX4ALL, drums or bass: the bounced layer still goes through those, so with the layers it
+// came from muted the riff sounds the same. The riff's length, as it plays looping: tails from the end (echoes,
+// reverb) come round into the start. At the rate of the song's takes.
+bool bounceLayers (const Project&, const juce::String& riffId, const std::vector<int>& layers, Take& out, juce::String& error);
+
 class AudioEngine : public juce::AudioIODeviceCallback, private juce::Timer
 {
 public:

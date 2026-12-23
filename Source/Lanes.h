@@ -30,6 +30,9 @@ public:
     // layer of the selected riff (-1: its first empty layer, or a new one), with undo.
     void chooseAudioFor (int layer);
     void importAudio (const juce::File&, int layer);
+    // 2.4.5: BOUNCE: mixes the chosen layers of the selected riff (starting with `layer` ticked) into a new layer,
+    // and mutes them, with undo (bounceLayers in Engine.h)
+    void bounce (int layer);
     std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
 
 private:
@@ -47,5 +50,6 @@ private:
     Overlay overlay;
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::Component> bounceList;   // the BOUNCE window's list, while it's open
     void setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff);
 };
