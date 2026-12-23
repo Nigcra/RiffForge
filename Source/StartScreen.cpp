@@ -20,18 +20,22 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     setUpdateState (UpdateState::idle);
     addAndMakeVisible (newBtn);
     addAndMakeVisible (openBtn);
+    riffWorksBtn.getProperties().set ("bold", true);
     addAndMakeVisible (riffWorksBtn);
     addAndMakeVisible (list);
-    setSize (620, 230 + 36 + list.preferredHeight() + 40);
+    setSize (620, 230 + 48 + list.preferredHeight() + 40);
 }
 
 void StartScreen::showRiffWorksMenu()
 {
     juce::PopupMenu m;
+    menuLook.refresh();   // pick up the current theme's colours
+    m.setLookAndFeel (&menuLook);
     m.addSectionHeader ("IMPORT FROM RIFFWORKS");
     m.addItem (1, "A song or riff... (.rws, .rwr)");
     m.addItem (2, "A folder of songs...  (each becomes a RiffForge song)");
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&riffWorksBtn).withMinimumWidth (riffWorksBtn.getWidth()),
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&riffWorksBtn).withMinimumWidth (riffWorksBtn.getWidth())
+                                               .withStandardItemHeight (38),
                      [sp = juce::Component::SafePointer<StartScreen> (this)] (int r)
     {
         if (sp == nullptr) return;
@@ -112,7 +116,7 @@ void StartScreen::resized()
     buttons.removeFromLeft (12);
     openBtn.setBounds (buttons);
     r.removeFromTop (8);
-    riffWorksBtn.setBounds (r.removeFromTop (28));
+    riffWorksBtn.setBounds (r.removeFromTop (40));
     r.removeFromTop (40);
     list.setBounds (r);
 }

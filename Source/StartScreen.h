@@ -43,4 +43,16 @@ private:
     juce::TextButton updateBtn;
     juce::TextButton newBtn { "NEW PROJECT" }, openBtn { "OPEN PROJECT..." };
     juce::TextButton riffWorksBtn { "IMPORT FROM RIFFWORKS..." };
+
+    // The RiffWorks menu: bigger text and rows, so it matches the big buttons above it
+    struct BigMenuLook : RFLook
+    {
+        juce::Font getPopupMenuFont() override { return juce::FontOptions (17.0f); }
+        void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& text) override
+        {
+            g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+            g.setColour (findColour (juce::PopupMenu::headerTextColourId));
+            g.drawFittedText (text, area.reduced (14, 0), juce::Justification::centredLeft, 1);
+        }
+    } menuLook;
 };

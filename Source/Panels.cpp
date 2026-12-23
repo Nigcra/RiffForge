@@ -2470,7 +2470,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     selector->setSize (520, 360);
     selView.setViewedComponent (selector.get(), false);
     selView.setScrollBarsShown (true, false);
-    addAndMakeVisible (selView);
+    hookDeviceTypeBox();
     styleHeading (inHead, "Guitar input"); styleHeading (latHead, "Latency compensation");
     chanLabel.setText ("Input channel", juce::dontSendNotification);
     gain = std::make_unique<Knob> ("Input gain", 0.0, 4.0, 0.05, 1.0, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; });
@@ -2578,11 +2578,47 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     settingsView.setScrollBarsShown (true, false);
     addAndMakeVisible (settingsView);
     updateDiagnostics();     // after addAndMakeVisible: SHOW LOG FILE only appears once there's a file
+    // 2.4.4: design B
+    settingsBody.addAndMakeVisible (selView);
+    styleHeading (liveLabel, "Live level");
+    liveLabel.setText ("Live level", juce::dontSendNotification);
+    settingsBody.addAndMakeVisible (liveLabel);
+    settingsBody.addAndMakeVisible (liveLevel);
+    for (auto* h : { &inHead, &latHead, &updHead, &communityHead, &footHead, &diagHead, &folderHead }) h->setVisible (false);   // the cards have titles
+    communityText.setVisible (false);
+    selector->setItemHeight (22);   // beta 3: a little tighter, so the whole page fits the default window
     st.engine.deviceManager.addChangeListener (this);
     rebuild();
 }
 
-SetupPanel::~SetupPanel() { st.engine.deviceManager.removeChangeListener (this); }
+void SetupPanel::hookDeviceTypeBox()
+{
+    // JUCE's selector switches the device type as soon as its box changes, on the message thread, and the
+    // window stops answering until the new driver is open. Put a note up first, then switch once it's drawn.
+    const auto& types = st.engine.deviceManager.getAvailableDeviceTypes();
+    for (auto* c : selector->getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (c); box != nullptr && box->getNumItems() == types.size() && types.size() > 1
+                                                          && box->getItemText (0) == types[0]->getTypeName())
+        {
+            auto switchType = box->onChange;
+            box->onChange = [this, box, switchType]
+            {
+                if (box->getText() == st.engine.deviceManager.getCurrentAudioDeviceType()) { if (switchType) switchType(); return; }
+                busy.show (*this, "Changing device type to " + box->getText() + "...");
+                if (Diagnostics::isOn()) Diagnostics::log ("Changing the audio device type to " + box->getText());
+                juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<SetupPanel> (this), switchType]
+                {
+                    if (sp == nullptr) return;
+                    if (switchType) switchType();
+                    sp->busy.setVisible (false);
+                    sp->resized();
+                });
+            };
+            return;
+        }
+}
+
+SetupPanel::~SetupPanel() { stopTimer(); st.engine.deviceManager.removeChangeListener (this); }
 
 void SetupPanel::updateDiagnostics()
 {
@@ -2671,70 +2707,142 @@ void SetupPanel::rebuild()
 
 void SetupPanel::paint (juce::Graphics& g)
 {
-    g.setColour (Theme::line);
-    g.fillRect (selView.getRight() + 12, 12, 1, getHeight() - 24);
+    g.setColour (Theme::accent);
+    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    g.drawText ("SETTINGS", 14, 4, 130, 26, juce::Justification::centredLeft, false);
+    g.setColour (Theme::muted);
+    g.setFont (juce::FontOptions (11.5f));
+    g.drawText ("Changes save automatically", getLocalBounds().reduced (14, 0).withY (4).withHeight (26), juce::Justification::centredRight, false);
 }
+
+// The cards are drawn on the scrolling body, behind their controls
+struct SetupCardsPainter : juce::Component
+{
+    std::function<void (juce::Graphics&)> draw;
+    void paint (juce::Graphics& g) override { if (draw) draw (g); }
+};
 
 void SetupPanel::resized()
 {
-    auto r = getLocalBounds().reduced (14, 10);
-    auto left = r.removeFromLeft (juce::jmin (560, r.getWidth() / 2));
-    selView.setBounds (left);
-    selector->setSize (left.getWidth() - 12, juce::jmax (360, selector->getHeight()));
-    r.removeFromLeft (28);
+    // beta 3: no search box; everything fits at the default window size, and scrolls (wheel too) when smaller
+    auto r = getLocalBounds().reduced (10, 0).withTrimmedTop (34).withTrimmedBottom (6);
     settingsView.setBounds (r);
-    const bool scrolls = r.getHeight() < settingsHeight;
-    settingsBody.setSize (r.getWidth() - (scrolls ? settingsView.getScrollBarThickness() + 4 : 0), juce::jmax (r.getHeight(), settingsHeight));
-    r = settingsBody.getLocalBounds();
-    auto col1 = r.removeFromLeft (r.getWidth() / 2 - 10);
-    inHead.setBounds (col1.removeFromTop (22));
-    auto row = col1.removeFromTop (30);
-    chanLabel.setBounds (row.removeFromLeft (110));
-    channel.setBounds (row.removeFromLeft (220).reduced (0, 2));
-    col1.removeFromTop (6);
-    gain->setBounds (col1.removeFromTop (76).removeFromLeft (80));
-    monitor.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (18);
-    updHead.setBounds (col1.removeFromTop (22));
-    auto urow = col1.removeFromTop (28);
-    checkNow.setBounds (urow.removeFromRight (120).reduced (0, 1));
-    updVersion.setBounds (urow);
-    autoUpdate.setBounds (col1.removeFromTop (28));
-    col1.removeFromTop (14);
-    communityHead.setBounds (col1.removeFromTop (22));
-    discord.setBounds (col1.removeFromTop (28).removeFromLeft (170));
-    col1.removeFromTop (14);
-    footHead.setBounds (col1.removeFromTop (22));
-    auto frow = col1.removeFromTop (28);
-    footSetup.setBounds (frow.removeFromRight (100).reduced (0, 1));
-    footStatus.setBounds (frow);
-    r.removeFromLeft (20);
-    latHead.setBounds (r.removeFromTop (22));
-    latInfo.setBounds (r.removeFromTop (76));
-    auto orow = r.removeFromTop (30);
-    offsetLabel.setBounds (orow.removeFromLeft (90));
-    offset.setBounds (orow.removeFromLeft (260));
-    r.removeFromTop (8);
-    help.setBounds (r.removeFromTop (130));
-    r.removeFromTop (14);
-    diagHead.setBounds (r.removeFromTop (22));
-    diagToggle.setBounds (r.removeFromTop (28).removeFromLeft (200));
-    diagInfo.setBounds (r.removeFromTop (48));
-    diagShow.setBounds (r.removeFromTop (28).removeFromLeft (150));
-    r.removeFromTop (14);
-    folderHead.setBounds (r.removeFromTop (22));
-    for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
-                                            std::tuple { &recName, &recPath, &recChoose, &recDefault } })
+    const bool scrollsY = r.getHeight() < settingsHeight, scrollsX = r.getWidth() < settingsMinWidth;
+    settingsView.setScrollBarsShown (scrollsY, scrollsX);
+    settingsBody.setSize (juce::jmax (settingsMinWidth, r.getWidth() - (scrollsY ? settingsView.getScrollBarThickness() + 4 : 0)),
+                          juce::jmax (r.getHeight() - (scrollsX ? settingsView.getScrollBarThickness() + 4 : 0), settingsHeight));
+    // three columns, two rows; AUDIO DEVICE is the whole first column
+    auto b = settingsBody.getLocalBounds().reduced (2);
+    const int gap = 8, colW = (b.getWidth() - 2 * gap) / 3;
+    const int inputH = 162, foldersH = juce::jmax (190, (b.getHeight() - gap) / 2);
+    auto c1 = b.removeFromLeft (colW); b.removeFromLeft (gap);
+    auto c2 = b.removeFromLeft (colW); b.removeFromLeft (gap);
+    auto c3 = b;
+    cards.clear();
+    const auto amber = juce::Colour (0xfff5c542), green = juce::Colour (0xff3ddc84), blue = juce::Colour (0xff7aa7ff), purple = juce::Colour (0xffc08bff), orange = juce::Colour (0xffff9f5a);
+    cards.push_back ({ c1, "AUDIO DEVICE", "output input device driver test channels sample rate buffer size asio wasapi coreaudio alsa interface", amber });
+    cards.push_back ({ c2.removeFromTop (inputH), "GUITAR INPUT", "input channel gain level meter monitor amp", green });
+    c2.removeFromTop (gap);
+    cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
+    c3.removeFromTop (gap);
+    cards.push_back ({ c2, "LATENCY", "latency compensation round trip offset delay late early memory", blue });
+    cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help", orange });
+    auto inner = [] (juce::Rectangle<int> box) { return box.reduced (12, 8).withTrimmedTop (26); };
+
+    // AUDIO DEVICE: JUCE's device selector
     {
-        auto row = r.removeFromTop (28);
-        def->setBounds (row.removeFromRight (62).reduced (0, 1));
-        row.removeFromRight (6);
-        choose->setBounds (row.removeFromRight (74).reduced (0, 1));
-        name->setBounds (row);
-        path->setBounds (r.removeFromTop (20));   // the folder, on its own line
-        r.removeFromTop (6);
+        auto a = inner (cards[0].box);
+        selView.setBounds (a);
+        selector->setSize (a.getWidth() - (selector->getHeight() > a.getHeight() ? selView.getScrollBarThickness() : 0), juce::jmax (100, selector->getHeight()));
     }
-    recNote.setBounds (r.removeFromTop (48));
+    // GUITAR INPUT
+    {
+        auto a = inner (cards[1].box);
+        auto row = a.removeFromTop (56);
+        gain->setBounds (row.removeFromLeft (64));
+        row.removeFromLeft (8);
+        chanLabel.setBounds (row.removeFromTop (20));
+        channel.setBounds (row.removeFromTop (28).reduced (0, 2));
+        a.removeFromTop (4);
+        liveLabel.setBounds (a.removeFromTop (16));
+        liveLevel.setBounds (a.removeFromTop (14));
+        a.removeFromTop (6);
+        monitor.setBounds (a.removeFromTop (24));
+    }
+    // LATENCY
+    {
+        auto a = inner (cards[3].box);
+        latInfo.setBounds (a.removeFromTop (36));
+        auto orow = a.removeFromTop (28);
+        offsetLabel.setBounds (orow.removeFromLeft (86));
+        offset.setBounds (orow);
+        a.removeFromTop (4);
+        help.setBounds (a);
+    }
+    // FOLDERS
+    {
+        auto a = inner (cards[2].box);
+        for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
+                                                std::tuple { &recName, &recPath, &recChoose, &recDefault } })
+        {
+            auto row = a.removeFromTop (24);
+            def->setBounds (row.removeFromRight (58).reduced (0, 1));
+            row.removeFromRight (6);
+            choose->setBounds (row.removeFromRight (70).reduced (0, 1));
+            name->setBounds (row);
+            path->setBounds (a.removeFromTop (16));
+            a.removeFromTop (2);
+        }
+        recNote.setBounds (a);
+    }
+    // APP & HELP: version and CHECK NOW; updates at start; diagnostic log right under it; then FOOT SWITCH and DISCORD
+    {
+        auto a = inner (cards[4].box);
+        auto urow = a.removeFromTop (28);
+        checkNow.setBounds (urow.removeFromRight (110).reduced (0, 1));
+        updVersion.setBounds (urow);
+        autoUpdate.setBounds (a.removeFromTop (24));
+        auto drow = a.removeFromTop (24);
+        diagShow.setBounds (drow.removeFromRight (120).reduced (0, 1));
+        diagToggle.setBounds (drow);
+        diagInfo.setBounds (a.removeFromTop (30));
+        a.removeFromTop (4);
+        auto brow = a.removeFromTop (28);
+        footSetup.setBounds (brow.removeFromLeft ((brow.getWidth() - 8) / 2));
+        brow.removeFromLeft (8);
+        discord.setBounds (brow);
+        footStatus.setVisible (false);
+        communityText.setVisible (false);
+    }
+    // the cards behind the controls
+    if (cardsPainter == nullptr)
+    {
+        cardsPainter = std::make_unique<SetupCardsPainter>();
+        cardsPainter->setInterceptsMouseClicks (false, false);
+        settingsBody.addAndMakeVisible (*cardsPainter);
+        cardsPainter->toBack();
+    }
+    cardsPainter->setBounds (settingsBody.getLocalBounds());
+    static_cast<SetupCardsPainter*> (cardsPainter.get())->draw = [this] (juce::Graphics& g)
+    {
+        for (auto& c : cards)
+        {
+            auto box = c.box.toFloat().reduced (0.5f);
+            const float rad = Theme::corner (10.0f, 40.0f);
+            g.setColour (Theme::panel2); g.fillRoundedRectangle (box, rad);
+            g.setColour (Theme::line2); g.drawRoundedRectangle (box, rad, 1.0f);
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                juce::Path clip; clip.addRoundedRectangle (box, rad);
+                g.reduceClipRegion (clip);
+                g.setColour (c.colour); g.fillRect (box.withHeight (3.0f));
+            }
+            g.setColour (Theme::text);
+            g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+            g.drawText (c.title, c.box.reduced (12, 8).withHeight (24), juce::Justification::centredLeft, false);
+        }
+    };
+    cardsPainter->repaint();
     updateFolders();   // (the paths are shortened to fit)
 }
 
@@ -2790,5 +2898,6 @@ void SetupPanel::updateFootStatus()
     int set = 0;
     for (int a = 0; a < (int) FootSwitch::Action::count; ++a) set += fs->binding ((FootSwitch::Action) a).type != FootSwitch::Binding::none;
     footStatus.setText (fs->input().isEmpty() ? juce::String ("Off") : juce::String (set) + (set == 1 ? " pedal set" : " pedals set"), juce::dontSendNotification);
+    footSetup.setButtonText (fs->input().isEmpty() ? juce::String ("FOOT SWITCH") : "FOOT SWITCH (" + juce::String (set) + ")");
     footStatus.setTooltip (fs->input().isEmpty() ? juce::String ("Not listening to any MIDI input") : "Listening to: " + fs->inputName());
 }

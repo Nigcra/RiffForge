@@ -294,29 +294,42 @@ void RigPart::paint (juce::Graphics& g)
 int RigView::layout (int width, int height)
 {
     scale = 1.0f;
+    auto fits = [&] (float t, Arrangement a)
+    {
+        const int need = place ((int) std::floor ((float) width / t), a);
+        return need > 0 && (float) need * t <= (float) height;
+    };
+    // The arrangement that can be drawn biggest, from kMinScale up to kMaxScale (in steps of 2%).
+    // beta 3: it may also be drawn bigger than full size, so the rig fills the tab instead of leaving a
+    // wide gap under it; and the biggest wins, not the first that fits.
+    auto biggest = [&] (float from, float to, float& s, Arrangement& best)
+    {
+        bool found = false;
+        for (auto a : { Arrangement::rows, Arrangement::fxBeside, Arrangement::inLine })
+            for (float t = from; t > to - 0.001f; t -= 0.02f)
+                if (fits (t, a))
+                {
+                    if (! found || t > s + 0.001f) { s = t; best = a; found = true; }
+                    break;
+                }
+        return found;
+    };
     int h = place (width, Arrangement::rows);
+    float s = 1.0f;
+    Arrangement best = Arrangement::rows;
     if (height > 0 && h > height)
     {
-        // too tall: a more compact arrangement, at the largest size (in steps of 2%) at which one fits.
-        // Below kMinScale it stays at that and scrolls.
-        auto fits = [&] (float t, Arrangement a)
-        {
-            const int need = place ((int) std::floor ((float) width / t), a);
-            return need > 0 && (float) need * t <= (float) height;
-        };
-        float s = kMinScale;
-        Arrangement best = Arrangement::rows;
-        bool found = false;
-        for (float t = 1.0f; t > kMinScale - 0.001f && ! found; t -= 0.02f)
-            for (auto a : { Arrangement::inLine, Arrangement::fxBeside, Arrangement::rows })
-                if (fits (t, a)) { s = t; best = a; found = true; break; }
-        if (! found)   // nothing fits: the smallest size, in the most compact arrangement there's room for
+        // too tall: a more compact arrangement, drawn smaller if need be. Below kMinScale it stays at that and scrolls.
+        s = kMinScale;
+        if (! biggest (1.0f, kMinScale, s, best))   // nothing fits: the smallest size, in the most compact arrangement there's room for
             for (auto a : { Arrangement::inLine, Arrangement::fxBeside, Arrangement::rows })
                 if (place ((int) std::floor ((float) width / kMinScale), a) > 0) { best = a; break; }
-        scale = s;
-        h = place ((int) std::floor ((float) width / s), best);
     }
-    for (auto* p : parts) p->setTransform (scale < 1.0f ? juce::AffineTransform::scale (scale) : juce::AffineTransform());
+    if (height > 0 && s >= 1.0f)
+        biggest (kMaxScale, 1.0f, s, best);   // room to spare: as big as fits
+    scale = s;
+    h = place ((int) std::floor ((float) width / s), best);
+    for (auto* p : parts) p->setTransform (scale != 1.0f ? juce::AffineTransform::scale (scale) : juce::AffineTransform());
     repaint();
     return (int) std::ceil ((float) h * scale);
 }
@@ -438,7 +451,7 @@ int RigView::place (int width, Arrangement arrangement)
 
 void RigView::paint (juce::Graphics& g)
 {
-    if (scale < 1.0f) g.addTransform (juce::AffineTransform::scale (scale));   // (layout() is in full-size coordinates)
+    if (scale != 1.0f) g.addTransform (juce::AffineTransform::scale (scale));   // (layout() is in full-size coordinates)
     for (auto& [r, t] : labels)
     {
         g.setColour (Theme::accent);
