@@ -39,8 +39,8 @@ static juce::String quoted (const juce::String& s)
     return "\"" + s.replace ("\\", "\\\\").replace ("\"", "\\\"").replace ("\n", "\\n").replace ("\r", "\\r") + "\"";
 }
 
-Response send (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
-               const juce::String& body, int timeoutSec, juce::int64 maxBytes)
+static Response run (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
+                     const juce::String& body, const juce::File& bodyFile, int timeoutSec, juce::int64 maxBytes)
 {
     Response r;
     const auto curl = findCurl();
@@ -54,7 +54,8 @@ Response send (const juce::String& method, const juce::String& url, const juce::
         c << "request = " << quoted (method) << "\n";
         c << "user-agent = " << quoted (kAgent) << "\n";
         for (auto& h : headers) c << "header = " << quoted (h) << "\n";
-        if (method == "POST") c << "data-binary = " << quoted (body) << "\n";
+        if (bodyFile != juce::File()) c << "upload-file = " << quoted (bodyFile.getFullPathName()) << "\n";
+        else if (method != "GET") c << "data-binary = " << quoted (body) << "\n";
         c << "output = " << quoted (out.getFile().getFullPathName()) << "\n";
         c << "max-filesize = " << juce::String (maxBytes) << "\n";
         cfg.getFile().replaceWithText (c);
@@ -73,13 +74,19 @@ Response send (const juce::String& method, const juce::String& url, const juce::
     return r;
 }
 #else
-Response send (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
-               const juce::String& body, int timeoutSec, juce::int64 maxBytes)
+static Response run (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
+                     const juce::String& body, const juce::File& bodyFile, int timeoutSec, juce::int64 maxBytes)
 {
     Response r;
     juce::URL u (url);
-    const bool post = method == "POST";
-    if (post) u = u.withPOSTData (body);
+    const bool post = method != "GET";
+    if (bodyFile != juce::File())
+    {
+        juce::MemoryBlock data;
+        if (! bodyFile.loadFileAsData (data)) { r.error = "Couldn't read " + bodyFile.getFileName(); return r; }
+        u = u.withPOSTData (data);
+    }
+    else if (post) u = u.withPOSTData (body);
     auto opts = juce::URL::InputStreamOptions (post ? juce::URL::ParameterHandling::inPostData : juce::URL::ParameterHandling::inAddress)
                     .withExtraHeaders ("User-Agent: " + juce::String (kAgent) + "\r\n" + headers.joinIntoString ("\r\n"))
                     .withConnectionTimeoutMs (timeoutSec * 1000)
@@ -97,4 +104,16 @@ Response send (const juce::String& method, const juce::String& url, const juce::
     return r;
 }
 #endif
+
+Response send (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
+               const juce::String& body, int timeoutSec, juce::int64 maxBytes)
+{
+    return run (method, url, headers, body, {}, timeoutSec, maxBytes);
+}
+
+Response sendFile (const juce::String& method, const juce::String& url, const juce::StringArray& headers,
+                   const juce::File& body, int timeoutSec)
+{
+    return run (method, url, headers, {}, body, timeoutSec, 1024 * 1024);
+}
 }

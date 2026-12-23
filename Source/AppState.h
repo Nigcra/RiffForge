@@ -41,6 +41,7 @@ struct AppState
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
+    Take editClip; juce::String editClipLabel;   // 2.4.5: part of a layer, cut or copied (LayerEdit.h)
 
     // wired up by MainComponent
     std::function<void()> onDirty;
@@ -53,6 +54,7 @@ struct AppState
     std::function<void (const juce::String&)> showTab;
     std::function<void (const juce::String&)> switchOn;   // "drums" or "bass": the Virtual Drummer or Bassist on in the selected riff (+ DRUMMER, + BASSIST)
     std::function<void (const juce::File&, int)> importAudio;   // an audio file or REX loop into a layer of the selected riff (-1: the first empty one)
+    std::function<void (int)> openLayerEditor;   // 2.4.5: the LAYER EDITOR window, showing that layer of the selected riff
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
 
     // Undo and redo. An edit needs nothing more than changed(): what changed becomes a step, named after it.

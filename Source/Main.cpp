@@ -8,6 +8,7 @@
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
+#include "LookPanels.h"
 #include "PluginScanner.h"
 #include "SampleKit.h"
 #include "MicAccess.h"
@@ -440,6 +441,19 @@ public:
                 o.flush();
             };
             save (up, "update.png");
+            {   // the LOOK window with each LEVELS meter style, its preview after three seconds of the test riff
+                const auto style = Theme::meterStyle;
+                for (int i = 0; i < 6; ++i)
+                {
+                    Theme::meterStyle = (Theme::MeterStyle) i;
+                    LookPanels::LookPanel lp;
+                    lp.setLookAndFeel (&window->main->getLookAndFeel());
+                    lp.playForTesting (90);
+                    save (lp, ("look_meter" + juce::String (i) + ".png").toRawUTF8());
+                    lp.setLookAndFeel (nullptr);
+                }
+                Theme::meterStyle = style;
+            }
             {
                 auto pp = MainComponent::panelPickerForTesting();
                 pp->setLookAndFeel (&window->main->getLookAndFeel());
@@ -475,6 +489,20 @@ public:
                 save (*box, "foot_switch.png");
                 box->setLookAndFeel (nullptr);
             }
+            if (window->main->stateForTesting().riff().numLayers() > 1)
+            {
+                // 2.4.5: the LAYER EDITOR: the whole riff with part of a layer selected, then zoomed in with an envelope
+                const auto& rf = window->main->stateForTesting().riff();
+                const double bpb = rf.beatsPerBar;
+                window->main->layerEditorForTesting (0, bpb, bpb * 2.5, 0, false);
+                save (*window->main, "layer_editor.png");
+                window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
+                save (*window->main, "layer_editor_zoom.png");
+                window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+                // 2.4.5: the Share to CloudForge window (hidden in releases for now)
+                auto share = window->main->shareCloudForgeForTesting();
+                save (*share, "share_cloudforge.png");
+            }
             if (auto summary = window->main->importSummaryForTesting())
                 save (*summary, "import_summary.png");   // after --import-rws
             {
@@ -485,6 +513,19 @@ public:
                 { if (dynamic_cast<RiffProgress*> (&c)) c.repaint(); for (auto* ch : c.getChildren()) redraw (*ch); };
                 redraw (*window->main);
                 save (*window->main, "punch.png");
+                {   // the messages: a note, a note with a key, an error, the busy note with and without a bar, and a question
+                    const char* names[] { "msg_note.png", "msg_undo.png", "msg_error.png", "msg_loading.png", "msg_busy.png" };
+                    for (int i = 0; i < 5; ++i) { window->main->showMessageForTesting (i); save (*window->main, names[i]); }
+                    window->main->showMessageForTesting (-1);
+                    std::unique_ptr<juce::AlertWindow> ask (window->main->getLookAndFeel().createAlertWindow ("Delete layer", "Delete the layer \"Lead\" and its recording in Verse?",
+                                                                                                             "Delete", "Cancel", {}, juce::MessageBoxIconType::WarningIcon, 2, nullptr));
+                    ask->setLookAndFeel (&window->main->getLookAndFeel());
+                    save (*ask, "msg_ask.png");
+                    std::unique_ptr<juce::AlertWindow> ask2 (window->main->getLookAndFeel().createAlertWindow ("Unsaved changes", "Save the changes to My Song before opening another?",
+                                                                                                              "Save", "Don't save", "Cancel", juce::MessageBoxIconType::QuestionIcon, 3, nullptr));
+                    ask2->setLookAndFeel (&window->main->getLookAndFeel());
+                    save (*ask2, "msg_ask3.png");
+                }
                 st.punch = {};
             }
             {

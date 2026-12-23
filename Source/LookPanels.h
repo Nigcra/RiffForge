@@ -118,13 +118,14 @@ namespace LookPanels
     };
 
     // ------------------------------------------------------------------------------------------- LOOK
-    // Theme, panels, corners and the riff bank.
-    class LookPanel : public juce::Component
+    // Theme, panels, corners, the riff bank and the LEVELS meter.
+    class LookPanel : public juce::Component, private juce::Timer
     {
     public:
         std::function<void (Theme::Style)> onTheme;
         std::function<void (Theme::PanelStyle)> onPanels;
         std::function<void()> onChange;   // corners or the riff bank changed (save, lay out, repaint)
+        std::function<void()> onMeter;    // the LEVELS meter's style or speeds changed (save, repaint the meter)
 
         LookPanel()
             : panels ({ "Solid", "Glass", "Frosted" }, (int) Theme::panelStyle, 94),
@@ -132,8 +133,28 @@ namespace LookPanels
               corners ({ "Squared", "Soft", "Rounded", "Pill" }, (int) Theme::corners, 96),
               fill ({ "Stripe", "Outline", "Full fill" }, (int) Theme::riffFill, 97),
               label ({ "Name", "Name + bars", "Name + time" }, (int) Theme::riffLabel, 98),
-              scrolling ({ "Dial (smooth scroll)", "Arrows (page by page)" }, Theme::riffArrows ? 1 : 0, 99)
+              scrolling ({ "Dial (smooth scroll)", "Arrows (page by page)" }, Theme::riffArrows ? 1 : 0, 99),
+              meter ({ "Classic", "Fine", "Desk", "Thin", "Peak + RMS", "Smooth" }, (int) Theme::meterStyle, 100)
         {
+            const char* meterTips[] = { "As it always was: 18 LEDs of 3.3 dB that fall fast, no peak mark",
+                                        "36 LEDs of 1.7 dB",
+                                        "48 LEDs on a mixing desk's scale: the top 20 dB get half the meter, in 0.8 dB steps. With the peak in dB and a limit lamp",
+                                        "Thin LEDs of about half a dB each",
+                                        "Bright up to the loudness (RMS over 300 ms), dimmed from there up to the peaks. Mixing desk scale, the peak in dB",
+                                        "24 LEDs, and the top one lights only as far as the level reaches, so it moves without steps" };
+            for (int i = 0; i < meter.buttons.size(); ++i) meter.buttons[i]->setTooltip (meterTips[i]);
+            meter.onPick = [this] (int i) { Theme::meterStyle = (Theme::MeterStyle) i; meterChanged(); };
+            addAndMakeVisible (meter);
+            setUpSlider (fall, 6, 70, 1, Theme::meterFall, " dB/s", "How fast the level falls when the sound gets quieter",
+                         [] (float v) { Theme::meterFall = v; });
+            setUpSlider (hold, 0, 4, 0.1, Theme::meterHold, " s", "How long the last peak stays lit (0: no peak mark)",
+                         [] (float v) { Theme::meterHold = v; });
+            setUpSlider (peakFall, 3, 60, 1, Theme::meterPeakFall, " dB/s", "How fast the peak mark falls after that",
+                         [] (float v) { Theme::meterPeakFall = v; });
+            preview.followsLook = true;
+            preview.setInterceptsMouseClicks (false, false);
+            addAndMakeVisible (preview);
+            startTimerHz (30);
             for (auto s : Theme::allStyles()) theme.addItem (Theme::nameOf (s), (int) s);
             theme.setSelectedId ((int) Theme::style, juce::dontSendNotification);
             theme.onChange = [this] { if (onTheme) onTheme ((Theme::Style) theme.getSelectedId()); refreshEnabled(); };
@@ -146,7 +167,7 @@ namespace LookPanels
             scrolling.onPick = [this] (int i) { Theme::riffArrows = i == 1; changed(); };
             for (auto* c : std::initializer_list<juce::Component*> { &panels, &slots, &corners, &fill, &label, &scrolling }) addAndMakeVisible (c);
             refreshEnabled();
-            setSize (620, 470);
+            setSize (620, 600);
         }
         void paint (juce::Graphics& g) override
         {
@@ -175,8 +196,63 @@ namespace LookPanels
             row ("RIFF COLOUR", fill);
             row ("RIFF LABEL", label);
             row ("RIFF SCROLLING", scrolling);
+            row ("LEVELS METER (THE PREVIEW PLAYS A TEST RIFF)", meter);
+            preview.setBounds (r.removeFromTop (26));
+            r.removeFromTop (12);
+            auto speeds = r.removeFromTop (44);
+            const int w = (speeds.getWidth() - 2 * 16) / 3;
+            const char* names[] = { "LEVEL FALLS", "PEAK STAYS", "PEAK FALLS" };
+            juce::Slider* sliders[] = { &fall, &hold, &peakFall };
+            for (int i = 0; i < 3; ++i)
+            {
+                auto col = speeds.removeFromLeft (w);
+                speeds.removeFromLeft (16);
+                heads.push_back ({ col.removeFromTop (16), names[i] });
+                sliders[i]->setBounds (col.removeFromTop (28));
+            }
         }
+        void playForTesting (int frames) { for (int i = 0; i < frames; ++i) timerCallback(); }   // (screenshots: the preview's test riff, run ahead)
     private:
+        void setUpSlider (juce::Slider& s, double lo, double hi, double step, float value, const char* suffix, const char* tip, std::function<void (float)> set)
+        {
+            s.setSliderStyle (juce::Slider::LinearHorizontal);
+            s.setRange (lo, hi, step);
+            s.setValue (value, juce::dontSendNotification);
+            s.setTextValueSuffix (suffix);
+            s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 66, 22);
+            s.setTooltip (tip);
+            s.onValueChange = [this, &s, set] { set ((float) s.getValue()); meterChanged(); };
+            addAndMakeVisible (s);
+        }
+        void meterChanged()
+        {
+            if (onMeter) onMeter();
+            refreshEnabled();
+            preview.repaint();
+        }
+        // The preview's test riff, 30 frames a second: chugging guitars around -15 dB, a drum hit every 13 frames,
+        // a crash into the limiter at the start of every 8 bars, and the 8th bar silent so the level can be seen falling.
+        void timerCallback() override
+        {
+            const int bar = tick / 52;
+            for (int c = 0; c < 2; ++c)
+            {
+                float db = -100.0f;
+                if (bar % 8 != 7)
+                {
+                    float guitar = -15.0f + 2.5f * std::sin ((float) tick * 0.05f + (float) c * 1.3f) + (random.nextFloat() * 2.0f - 1.0f) * 1.2f;
+                    if (tick % 6 == 0) guitar += 3.5f;
+                    float drums = -100.0f;
+                    if (tick % 13 == 0) drums = -5.5f + random.nextFloat() * 2.5f - (float) c * 0.8f;
+                    else if (tick % 13 == 1) drums = -11.0f;
+                    if (bar % 8 == 0 && tick % 52 == 0) drums = -0.4f;
+                    db = juce::jmax (guitar, drums);
+                }
+                preview.push (juce::Decibels::decibelsToGain (db, -100.0f), c, std::pow (10.0f, (db - 7.0f) / 10.0f));
+            }
+            ++tick;
+        }
+
         static int slotIndex() { return Theme::riffSlots == 6 ? 0 : Theme::riffSlots == 8 ? 1 : Theme::riffSlots == 12 ? 2 : 3; }
         void changed() { if (onChange) onChange(); repaint(); }
         void refreshEnabled()
@@ -186,9 +262,18 @@ namespace LookPanels
             panels.setTooltip (Theme::modern() ? "Panel style: solid, glass or frosted glass"
                                                : "THE OG THEME is modelled on real hardware, so its panels stay solid. Glass works with every other theme.");
             panels.select ((int) Theme::panelStyle);
+            // Bloom in the Window draws its own fine bars; Classic keeps its own fixed speeds
+            const bool led = ! Theme::soft(), speeds = led && Theme::meterStyle != Theme::MeterStyle::classic;
+            meter.setEnabled (led);
+            meter.setAlpha (led ? 1.0f : 0.5f);
+            for (auto* s : { &fall, &hold, &peakFall }) { s->setEnabled (speeds); s->setAlpha (speeds ? 1.0f : 0.5f); }
         }
         juce::ComboBox theme;
-        Choice panels, slots, corners, fill, label, scrolling;
+        Choice panels, slots, corners, fill, label, scrolling, meter;
+        juce::Slider fall, hold, peakFall;
+        LedMeter preview { 2, 18 };
+        juce::Random random;
+        int tick = 0;
         std::vector<std::pair<juce::Rectangle<int>, juce::String>> heads;
     };
 }

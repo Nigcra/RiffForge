@@ -11,7 +11,7 @@ bool History::State::sameAs (const State& o) const
     if (riffs.size() != o.riffs.size()) return false;
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
-    return song == o.song && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
+    return song == o.song && versionName == o.versionName && versions == o.versions && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
         && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
@@ -23,6 +23,7 @@ void History::State::applyTo (Project& p) const
     for (auto& r : riffs) rs.push_back (*r);
     p.riffs = std::move (rs);
     p.song = song;
+    p.versionName = versionName; p.versions = versions;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
     p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
@@ -44,6 +45,7 @@ History::State History::capture (AppState& st) const
         s.riffs.push_back (was != nullptr && *was == r ? was : std::make_shared<const Riff> (r));
     }
     s.song = p.song;
+    s.versionName = p.versionName; s.versions = p.versions;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
     s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
@@ -58,7 +60,7 @@ History::State History::capture (AppState& st) const
 juce::String History::settingsOf (const Project& p)
 {
     return juce::StringArray { juce::String ((int) p.metronome), juce::String (p.countInBars), juce::String ((int) p.loopTakes),
-                               juce::String ((int) p.loopMuteTakes), juce::String (p.latencyOffsetMs) }.joinIntoString (" ");
+                               juce::String ((int) p.loopMuteTakes), juce::String (p.latencyOffsetMs), p.referenceFile }.joinIntoString (" ");
 }
 
 // ---------------------------------------------------------------- steps
@@ -226,9 +228,10 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
 
     // ---- the riff itself (a new length or time signature also changes the drum pattern)
     if (a.name != b.name) return what ("Rename " + a.name);
-    if (a.beatsPerBar != b.beatsPerBar) return what ("Time signature of " + b.name, true);
+    if (a.beatsPerBar != b.beatsPerBar || a.beatUnit != b.beatUnit) return what ("Time signature of " + b.name, true);
     if (a.bars != b.bars) return what ("Length of " + b.name, true);
     if (a.bpm != b.bpm) return what ("Tempo of " + b.name, true);
+    if (a.gain != b.gain) return what ("RIFF GAIN of " + b.name, true);
 
     // ---- the Virtual Drummer and the Virtual Bassist
     if (! (a.drums == b.drums))
@@ -258,6 +261,8 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
         if (changed == 1) return what (fxStep ("FX " + b.names[(size_t) at], a.mix[(size_t) at].fx, b.mix[(size_t) at].fx), true);
         if (changed > 1) return what ("Layer FX" + in);
     }
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.5
+        if (! (a.mix[i].env == b.mix[i].env)) return what ("Volume envelope of " + b.names[i], true);
 
     // ---- the mix
     struct Moved { juce::String label; bool run; };
@@ -303,6 +308,14 @@ History::What History::describe (const State& a, const State& b)
     if (edited.size() == 1) return describeRiff (*edited[0].first, *edited[0].second);
     if (edited.size() > 1) return { "Edit " + juce::String (edited.size()) + " riffs", {} };
 
+    // ---- song versions (2.4.5)
+    if (a.versionName != b.versionName || ! (a.versions == b.versions))
+    {
+        if (b.versions.size() > a.versions.size()) return { "New version " + b.versionName, {} };
+        if (b.versions.size() < a.versions.size()) return { "Delete version " + a.versionName, {} };
+        if (a.song == b.song) return { "Rename version " + b.versionName, {} };
+        return { "Switch to version " + b.versionName, {} };
+    }
     // ---- the song
     if (! (a.song == b.song))
     {

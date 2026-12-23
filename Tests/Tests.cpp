@@ -33,6 +33,12 @@
 #include "FootSwitch.h"
 #include "RiffWorks.h"
 #include "DrumTranscriber.h"
+#include "MidiLearn.h"
+#include "LayerEdit.h"
+#include "CloudShare.h"
+#include "TimeStretch.h"
+#include "TakeStretch.h"
+#include "Loudness.h"
 #include "RecentList.h"
 #include "Recovery.h"
 #include "Folders.h"
@@ -644,6 +650,39 @@ int main (int argc, char** argv)
         eng.play (PlayMode::song, proj.riffs[0].id);
         eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
         CHECK (eng.getPosition().segIndex == 0 && eng.getPosition().samples == 256, "pause: playing from the start still starts at the start");
+        eng.stop();
+    }
+
+    // ---- 2.4.5: the reference track: A/B plays it instead of the song, from the same place, at its gain
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 0; proj.metronome = false;
+        for (auto& r : proj.riffs) { r.bars = 1; r.drums.enabled = false; }
+        proj.song = { { proj.riffs[0].id, 1 }, { proj.riffs[1].id, 1 } };
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.setMasterGain (1.0f);
+        // a ramp at 24 kHz (half the device's rate): sample k is k / 1e6
+        auto ref = std::make_shared<juce::AudioBuffer<float>> (2, 240000);
+        for (int k = 0; k < 240000; ++k) { ref->setSample (0, k, k / 1.0e6f); ref->setSample (1, k, -k / 1.0e6f); }
+        eng.setReference (ref, 24000);
+        eng.setReferenceOn (true);
+        eng.setReferenceGain (0.5f);
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        inBuf.clear();
+        const int seg1 = (int) std::llround (proj.riffSeconds (proj.riffs[0]) * 48000);
+        eng.play (PlayMode::song, proj.riffs[0].id, 1);   // from the second riff: the reference from there too
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        const float expect = (seg1 / 2 + 100 / 2.0f) / 1.0e6f * 0.5f;   // sample 100 of the block, at half rate, at half gain
+        CHECK (std::abs (outBuf.getSample (0, 100) - expect) < 2e-6f && std::abs (outBuf.getSample (1, 100) + expect) < 2e-6f,
+               "reference: plays from where the song is, at its own rate, at its gain (" + juce::String (outBuf.getSample (0, 100), 6) + " / " + juce::String (expect, 6) + ")");
+        eng.setReferenceOn (false);
+        eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+        CHECK (std::abs (outBuf.getSample (0, 100) - (seg1 / 2 + (256 + 100) / 2.0f) / 1.0e6f * 0.5f) > 1e-5f, "reference: off, the song plays again");
+        eng.setReference (nullptr, 0);
+        CHECK (! eng.hasReference() && ! eng.referenceOn(), "reference: removed, and A/B is off");
         eng.stop();
     }
 
@@ -2155,6 +2194,115 @@ int main (int argc, char** argv)
         eng.shutdown();
     }
 
+    // ---- 2.4.5: editing part of a layer: cut/copy/paste, silence, volume, fades; crossfades; dry guitar along
+    {
+        const double sr = 48000;
+        auto make = [&] (int n, float level, bool withDry)
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) a->setSample (ch, i, level);
+            t.audio = a;
+            if (withDry) { auto d = std::make_shared<juce::AudioBuffer<float>> (1, n); for (int i = 0; i < n; ++i) d->setSample (0, i, level * 0.5f); t.dry = d; }
+            return t;
+        };
+        const auto base = make (48000, 0.5f, true);
+        const int edge = LayerEdit::edgeSamples (sr);
+        {
+            const auto c = LayerEdit::copy (base, 1000, 3000);
+            CHECK (c.audio->getNumSamples() == 2000 && c.dry != nullptr && c.dry->getNumSamples() == 2000 && c.sampleRate == sr, "layer edit: copy takes the part, dry guitar too");
+            const auto s = LayerEdit::silence (base, 10000, 20000);
+            CHECK (s.audio->getSample (0, 15000) == 0.0f && s.dry->getSample (0, 15000) == 0.0f && s.audio->getSample (1, 9999) == 0.5f && s.audio->getSample (0, 20000) == 0.5f
+                   && s.audio->getSample (0, 10000 + edge / 2) > 0.1f && s.audio->getSample (0, 10000 + edge / 2) < 0.4f,
+                   "layer edit: silence is silent inside, untouched outside, and ramps at its edges (no clicks)");
+            CHECK (base.audio->getSample (0, 15000) == 0.5f, "layer edit: the original take is left as it was (for undo)");
+            const auto g = LayerEdit::gain (base, 10000, 20000, 6.0f);
+            CHECK (std::abs (g.audio->getSample (0, 15000) - 0.5f * juce::Decibels::decibelsToGain (6.0f)) < 1e-5 && g.audio->getSample (0, 5000) == 0.5f,
+                   "layer edit: +6 dB on the part only");
+            const auto fi = LayerEdit::fade (base, 0, 10000, true), fo = LayerEdit::fade (base, 0, 10000, false);
+            CHECK (fi.audio->getSample (0, 0) == 0.0f && std::abs (fi.audio->getSample (0, 9999) - 0.5f) < 1e-4 && fo.audio->getSample (0, 9999) < 1e-4
+                   && std::abs (fo.audio->getSample (0, 0) - 0.5f) < 1e-6 && fi.audio->getSample (0, 20000) == 0.5f, "layer edit: fade in and fade out");
+        }
+        {
+            const auto clip = make (4800, -0.25f, true);
+            Take out; juce::String err;
+            const int xf = 480;
+            CHECK (LayerEdit::paste (base, clip, 24000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000
+                   && out.audio->getSample (0, 24000 + 2400) == -0.25f && out.audio->getSample (0, 23999) == 0.5f && out.audio->getSample (0, 24000 + 4800) == 0.5f
+                   && out.dry != nullptr && out.dry->getSample (0, 26400) == -0.125f, "layer edit: paste lays the part over the take, dry guitar too");
+            // equal power: in the middle of the crossfade both are at cos/sin(45 degrees)
+            const float mid = out.audio->getSample (0, 24000 + xf / 2), want = (0.5f - 0.25f) * std::sqrt (0.5f);
+            CHECK (std::abs (mid - want) < 0.01f && std::abs (out.audio->getSample (0, 24000 + 4800 - xf / 2) - want) < 0.01f, "layer edit: equal-power crossfades at both ends of a paste");
+            CHECK (LayerEdit::paste (base, clip, 46000, xf, 48000, out, err) && out.audio->getNumSamples() == 48000 && out.audio->getSample (0, 47999) == -0.25f,
+                   "layer edit: a paste past the end of the riff is cut off there");
+            const auto shortTake = make (10000, 0.5f, false);
+            CHECK (LayerEdit::paste (shortTake, clip, 20000, xf, 48000, out, err) && out.audio->getNumSamples() == 24800 && out.audio->getSample (0, 15000) == 0.0f
+                   && out.audio->getSample (0, 20000) == -0.25f && out.dry == nullptr, "layer edit: pasting past a short take's end makes it longer (no dry: the take had none)");
+            CHECK (LayerEdit::paste (Take(), clip, 4800, xf, 48000, out, err) && out.audio->getNumSamples() == 9600 && out.audio->getSample (0, 4800) == -0.25f,
+                   "layer edit: pasting into an empty layer");
+            auto other = clip; other.sampleRate = 44100;
+            CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
+        }
+    }
+
+    // ---- 2.4.5: MIDI learn: a controller's CC moves a knob or fader; learned, saved, one control per CC; the foot switch passes CCs on
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-midilearn-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        juce::PropertiesFile::Options po; po.applicationName = "rf-ml"; po.folderName = dir.getFullPathName(); po.filenameSuffix = ".xml";
+        juce::PropertiesFile props (dir.getChildFile ("settings.xml"), po);
+        auto& ml = MidiLearn::get();
+        ml.setSettings (&props);
+        juce::String said;
+        ml.onMessage = [&] (const juce::String& m) { said = m; };
+        juce::Slider master, fader;
+        master.setRange (0.0, 1.6, 0.001);
+        fader.setRange (0.0, 1.2, 0.01);
+        double heard = -1;
+        fader.onValueChange = [&] { heard = fader.getValue(); };
+        ml.add (master, "master", "MASTER gain");
+        ml.add (fader, "layer1.vol", "Volume of layer 1");
+        auto cc = [] (int ch, int n, int v) { return juce::MidiMessage::controllerEvent (ch, n, v); };
+        CHECK (! ml.handle (cc (1, 7, 100)) && master.getValue() == 0.0, "midi learn: a CC nothing learned does nothing");
+        ml.learn ("layer1.vol");
+        CHECK (ml.handle (cc (2, 11, 0)) && ml.bindingFor ("layer1.vol").cc == 11 && ml.bindingFor ("layer1.vol").channel == 2 && ml.learningKey().isEmpty()
+               && said.contains ("learned CC 11"), "midi learn: the next CC is learned, and it says so");
+        CHECK (ml.handle (cc (2, 11, 127)) && std::abs (fader.getValue() - 1.2) < 1e-9 && std::abs (heard - 1.2) < 1e-9
+               && ml.handle (cc (2, 11, 0)) && fader.getValue() == 0.0, "midi learn: the CC moves the fader end to end, as if it were dragged");
+        CHECK (! ml.handle (cc (3, 11, 64)) && fader.getValue() == 0.0, "midi learn: the same CC on another channel isn't it");
+        ml.learn ("master");
+        ml.handle (cc (2, 11, 5));
+        CHECK (ml.bindingFor ("master").cc == 11 && ml.bindingFor ("layer1.vol").cc == -1, "midi learn: a CC moves one control; learning it again moves it over");
+        {   // saved: another start of the app has it
+            ml.setSettings (&props);
+            CHECK (ml.bindingFor ("master").cc == 11 && ml.bindingFor ("master").channel == 2, "midi learn: saved in the app's settings");
+        }
+        {   // a newer fader for the same key (the lanes are made again for each riff) is the one that moves
+            juce::Slider newer; newer.setRange (0.0, 1.6, 0.001);
+            ml.add (newer, "master", "MASTER gain");
+            ml.handle (cc (2, 11, 127));
+            CHECK (std::abs (newer.getValue() - 1.6) < 1e-9, "midi learn: the newest control for a name is the one that moves");
+            ml.add (master, "master", "MASTER gain");
+        }
+        {   // through the foot switch: a learned CC isn't a pedal press; others still are
+            juce::AudioDeviceManager dm;
+            FootSwitch fs (dm, &props);
+            int presses = 0;
+            fs.onAction = [&] (FootSwitch::Action) { ++presses; };
+            fs.onControl = [&] (const juce::MidiMessage& m) { return ml.handle (m); };
+            fs.setBinding (FootSwitch::Action::stop, { FootSwitch::Binding::cc, 11 });
+            fs.handle (cc (2, 11, 0)); fs.handle (cc (2, 11, 127));
+            const bool learnedWins = presses == 0 && std::abs (master.getValue() - 1.6) < 1e-9;
+            fs.handle (cc (1, 64, 0)); fs.handle (cc (1, 64, 127));   // the sustain pedal: record
+            CHECK (learnedWins && presses == 1, "midi learn: the foot switch hands it learned CCs; its own pedals still work");
+        }
+        ml.forget ("master");
+        CHECK (ml.bindingFor ("master").cc == -1 && ! ml.handle (cc (2, 11, 3)), "midi learn: forgotten");
+        ml.onMessage = nullptr;
+        ml.setSettings (nullptr);
+        dir.deleteRecursively();
+    }
+
     // ---- foot switch (MIDI pedals)
     {
         using A = FootSwitch::Action;
@@ -3186,6 +3334,328 @@ int main (int argc, char** argv)
             CHECK (! q.riffs[1].mix[0].fx.active(), "fx: MIX TO ALL RIFFS doesn't copy FX");
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
+        }
+        // 2.4.5: FX presets: built-in ones, and your own (saved, replaced by name, deleted)
+        {
+            bool allOn = true; juce::StringArray names;
+            for (auto& p : FxPresets::builtIn()) { allOn = allOn && p.fx.active() && p.fx == FxStrip::fromVar (p.fx.toVar()); names.addIfNotAlreadyThere (p.name); }
+            CHECK (FxPresets::builtIn().size() >= 10 && allOn && names.size() == (int) FxPresets::builtIn().size(),
+                   "fx presets: RiffForge's own all do something, have their own names, and survive saving");
+            juce::PropertySet ps;
+            CHECK (FxPresets::mine (ps).empty(), "fx presets: none of your own to start with");
+            FxStrip a; a.reverb.on = true; a.reverb.size = 77;
+            FxStrip b; b.delay.on = true; b.delay.sync = "1/8";
+            FxPresets::save (ps, "Verb", a); FxPresets::save (ps, "Echo", b); FxPresets::save (ps, "verb", b);
+            const auto got = FxPresets::mine (ps);
+            CHECK (got.size() == 2 && got[0].name == "Echo" && got[1].name == "verb" && got[1].fx == b && got[0].fx == b,
+                   "fx presets: saved, in name order; the same name again replaces it");
+            FxPresets::remove (ps, "Echo");
+            CHECK (FxPresets::mine (ps).size() == 1 && FxPresets::mine (ps)[0].name == "verb", "fx presets: deleted");
+        }
+        // 2.4.5: time-stretching takes: the same pitch, the new length; a riff's takes follow its tempo, always from the original
+        {
+            const double ssr = 48000;
+            auto tone = [&] (int len)
+            {
+                auto b = std::make_shared<juce::AudioBuffer<float>> (2, len);
+                for (int i = 0; i < len; ++i) b->setSample (0, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * i / ssr));
+                b->copyFrom (1, 0, *b, 0, 0, len);
+                return b;
+            };
+            // frequency from the zero crossings over the middle half
+            auto freq = [&] (const juce::AudioBuffer<float>& b)
+            {
+                const int n = b.getNumSamples(), a = n / 4, z = 3 * n / 4;
+                int cross = 0;
+                for (int i = a + 1; i < z; ++i) cross += (b.getSample (0, i - 1) < 0) != (b.getSample (0, i) < 0);
+                return cross / 2.0 / ((z - a) / ssr);
+            };
+            auto src = tone (96000);
+            std::vector<const float*> ch { src->getReadPointer (0), src->getReadPointer (1) };
+            auto out = TimeStretch::stretch (ch, 96000, 120000, ssr, true);
+            juce::AudioBuffer<float> ob (2, 120000);
+            if (out.size() == 2) for (int c = 0; c < 2; ++c) ob.copyFrom (c, 0, out[(size_t) c].data(), 120000);
+            const double f = freq (ob);
+            const float rmsIn = src->getRMSLevel (0, 0, 96000), rmsOut = ob.getRMSLevel (0, 24000, 72000);
+            CHECK (out.size() == 2 && std::abs (f - 440.0) < 4.0 && std::abs (juce::Decibels::gainToDecibels (rmsOut / rmsIn)) < 1.5f,
+                   "time-stretch: 25% longer, still 440 Hz, as loud (" + juce::String (f, 1) + " Hz)");
+
+            Project sp;
+            Riff r = sp.makeRiff ("Stretch test");
+            r.bpm = 120; r.bars = 2; r.beatsPerBar = 4; r.beatUnit = 4;
+            while (r.numLayers() < 2) Project::addLayer (r);
+            const int len = (int) std::llround (sp.riffSeconds (r) * ssr);   // 4 s
+            Take t; t.audio = tone (len); t.sampleRate = ssr;
+            auto dry = std::make_shared<juce::AudioBuffer<float>> (1, len); dry->copyFrom (0, 0, *t.audio, 0, 0, len); t.dry = dry;
+            sp.takes["orig"] = t;
+            r.takes[0] = "orig";
+            sp.riffs = { r }; sp.song = { { r.id, 1 } };
+            auto stretchTo = [&] (double to)
+            {
+                auto& rr = sp.riffs[0];
+                auto plan = TakeStretch::plan (sp, rr.id, rr.bpm, to);
+                juce::String err;
+                rr.bpm = to;
+                return TakeStretch::render (plan, err) ? TakeStretch::apply (sp, plan) : -1;
+            };
+            const int n1 = stretchTo (100);
+            const auto id1 = sp.riffs[0].takes[0];
+            const auto& t1 = sp.takes[id1];
+            CHECK (n1 == 1 && id1 != "orig" && t1.audio->getNumSamples() == (int) std::llround (len * 1.2) && t1.dry != nullptr && t1.dry->getNumSamples() == t1.audio->getNumSamples()
+                   && sp.stretches[id1].from == "orig" && std::abs (sp.stretches[id1].ratio - 1.2) < 1e-9 && sp.riffs[0].takes[1].isEmpty(),
+                   "time-stretch: 120 to 100 BPM makes the take (and its dry guitar) 20% longer; the original is kept");
+            stretchTo (150);
+            const auto id2 = sp.riffs[0].takes[0];
+            CHECK (sp.stretches[id2].from == "orig" && std::abs (sp.stretches[id2].ratio - 0.8) < 1e-9 && sp.takes[id2].audio->getNumSamples() == (int) std::llround (len * 0.8),
+                   "time-stretch: stretching again starts from the original recording");
+            {   // saved and opened: the stretched take, where it came from, and the original
+                const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_stretch_test.riffforge");
+                juce::String err; Project back;
+                const bool ok = saveProjectFile (sp, file, err) && loadProjectFile (back, file, err);
+                file.deleteFile();
+                CHECK (ok && back.stretches.count (id2) && back.stretches[id2].from == "orig" && back.takes.count ("orig") && back.takes.count (id2),
+                       "time-stretch: saved with the song, original included " + err);
+            }
+            CHECK (stretchTo (120) == 1 && sp.riffs[0].takes[0] == "orig", "time-stretch: back at the tempo it was recorded at, it plays the original again");
+            auto stale = TakeStretch::plan (sp, sp.riffs[0].id, 120, 90);
+            juce::String err;
+            TakeStretch::render (stale, err);
+            sp.riffs[0].bpm = 95;   // (the tempo moved on meanwhile)
+            CHECK (TakeStretch::apply (sp, stale) == 0 && sp.riffs[0].takes[0] == "orig", "time-stretch: a stretch for a tempo that's since changed isn't used");
+        }
+        // 2.4.5: loudness (EBU R128 / BS.1770): the EBU's own test (a 1 kHz sine at -23 dBFS is -23 LUFS), and normalising
+        {
+            auto sine = [] (double sr, float dbfs, double secs)
+            {
+                juce::AudioBuffer<float> b (2, (int) (sr * secs));
+                const float a = juce::Decibels::decibelsToGain (dbfs);
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (0, i, a * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * i / sr));
+                b.copyFrom (1, 0, b, 0, 0, b.getNumSamples());
+                return b;
+            };
+            auto s48 = sine (48000, -23.0f, 10), s44 = sine (44100, -23.0f, 10);
+            const double l48 = Loudness::integrated (s48, 48000), l44 = Loudness::integrated (s44, 44100);
+            CHECK (std::abs (l48 + 23.0) < 0.1 && std::abs (l44 + 23.0) < 0.1,
+                   "loudness: a 1 kHz sine at -23 dBFS measures -23 LUFS, at 48k and 44.1k (" + juce::String (l48, 2) + ", " + juce::String (l44, 2) + ")");
+            juce::AudioBuffer<float> quiet (2, 48000 * 5); quiet.clear();
+            CHECK (! std::isfinite (Loudness::integrated (quiet, 48000)) && ! std::isfinite (Loudness::normalise (quiet, 48000, -14).after)
+                   && quiet.getMagnitude (0, quiet.getNumSamples()) == 0.0f, "loudness: silence is silent, and normalising leaves it alone");
+            // a quiet passage doesn't drag the measurement down (the relative gate)
+            auto gated = sine (48000, -23.0f, 20);
+            gated.applyGain (0, 48000 * 10, juce::Decibels::decibelsToGain (-30.0f));
+            CHECK (std::abs (Loudness::integrated (gated, 48000) + 23.0) < 0.2, "loudness: a much quieter passage is gated out");
+            auto up = sine (48000, -23.0f, 10);
+            const auto r1 = Loudness::normalise (up, 48000, -14);
+            CHECK (std::abs (r1.after + 14.0) < 0.1 && std::abs (r1.gainDb - 9.0f) < 0.1f && ! r1.limited, "loudness: normalised up to -14 LUFS");
+            auto down = sine (48000, -3.0f, 10);
+            const auto r2 = Loudness::normalise (down, 48000, -16);
+            CHECK (std::abs (r2.after + 16.0) < 0.1 && r2.gainDb < 0 && ! r2.limited, "loudness: normalised down to -16 LUFS");
+            auto loud = sine (48000, -23.0f, 10);
+            const auto r3 = Loudness::normalise (loud, 48000, 3);   // (a sine peaks about at its loudness: +3 dB peaks)
+            CHECK (r3.limited && loud.getMagnitude (0, loud.getNumSamples()) <= juce::Decibels::decibelsToGain (-1.0f) * 1.001f,
+                   "loudness: turned up past -1 dB peaks, the limiter holds them");
+            CHECK (Loudness::targets()[0].lufs == 0 && Loudness::targets()[1].lufs == -14.0, "loudness: export choices start with as mixed, then -14");
+        }
+        // 2.4.5: BOUNCE: chosen layers mixed into one take with their volume and pan, the riff's length, not the riff's own gain or FX
+        {
+            Project bp;
+            Riff r = bp.makeRiff ("Bounce test");
+            while (r.numLayers() < 3) Project::addLayer (r);
+            const double bsr = 48000;
+            const int len = (int) std::llround (bp.riffSeconds (r) * bsr);
+            for (int i = 0; i < 3; ++i)
+            {
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, len);
+                for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (a->getWritePointer (c), 0.5f, len);
+                Take t; t.audio = a; t.sampleRate = bsr;
+                bp.takes["bt" + juce::String (i)] = t;
+                r.takes[(size_t) i] = "bt" + juce::String (i);
+            }
+            r.mix[0].volume = 0.8f; r.mix[0].pan = 0.0f;
+            r.mix[1].volume = 0.5f; r.mix[1].pan = -1.0f; r.mix[1].mute = true;   // (muted: still bounced when chosen)
+            r.mix[2].volume = 1.0f;                                               // (not chosen)
+            r.gain = 0.25f;                                                       // RIFF GAIN: not in the bounce
+            r.fx.reverb.on = true;                                                // RIFF FX: not in the bounce
+            bp.riffs = { r };
+            bp.song = { { r.id, 1 } };
+            Take out; juce::String err;
+            const bool ok = bounceLayers (bp, r.id, { 0, 1 }, out, err);
+            const int mid = len / 2;
+            CHECK (ok && out.audio != nullptr && out.audio->getNumSamples() == len && out.sampleRate == bsr
+                   && std::abs (out.audio->getSample (0, mid) - 0.65f) < 0.01f && std::abs (out.audio->getSample (1, mid) - 0.4f) < 0.01f,
+                   "bounce: the layers chosen, with their volume and pan, the riff's length (" + err + " "
+                   + (out.audio ? juce::String (out.audio->getSample (0, mid), 3) + " " + juce::String (out.audio->getSample (1, mid), 3) : juce::String()) + ")");
+            Take none;
+            CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
+        }
+        // 2.4.5: tuner extras: tunings (which string, how far off), A4 calibration, low notes for bass and 7-string
+        {
+            auto hz = [] (int midi, double a4 = 440.0) { return a4 * std::pow (2.0, (midi - 69) / 12.0); };
+            const auto& all = Tuner::tunings();
+            auto find = [&] (const char* start) -> const Tuner::Tuning& { for (auto& t : all) if (juce::String (t.name).startsWith (start)) return t; return all[0]; };
+            const auto& dropD = find ("Drop D");
+            const auto m1 = Tuner::matchString (dropD, hz (38) * std::pow (2.0, 10 / 1200.0));   // low D, 10 cents sharp
+            const auto m2 = Tuner::matchString (find ("Standard"), hz (38));                      // low D in standard: the E string, 200 cents flat
+            CHECK (m1.string == 0 && m1.target == 38 && std::abs (m1.cents - 10.0) < 0.01 && m2.string == 0 && std::abs (m2.cents + 200.0) < 0.01,
+                   "tuner: a tuning says which string a note is for and how far off it is");
+            CHECK (Tuner::matchString (all[0], 440.0).string == -1 && Tuner::noteFor (442.0f, 442.0).cents == 0 && Tuner::noteFor (442.0f).cents == 8
+                   && Tuner::noteFor (442.0f, 442.0).name == "A", "tuner: chromatic is any note; A4 = 442 Hz makes 442 Hz in tune");
+            bool namesOk = true;
+            for (auto& t : all) for (size_t k = 1; k < t.strings.size(); ++k) namesOk = namesOk && t.strings[k] > t.strings[k - 1];
+            CHECK (all.size() >= 12 && namesOk && find ("Bass").strings.size() == 4 && find ("7-string").strings.size() == 7, "tuner: the tunings, low string first");
+            // a bass's low E (41.2 Hz), read at half of 48 kHz as the tuner does for low tunings
+            const double f0 = hz (28), sr = 24000;
+            const double lowest = Tuner::lowestHz (find ("Bass"));
+            std::vector<float> buf ((size_t) juce::jmax (4096, (int) (48000 / lowest * 5)) / 2);
+            for (size_t i = 0; i < buf.size(); ++i)
+                buf[i] = 0.3f * (float) (std::sin (2 * juce::MathConstants<double>::pi * f0 * i / sr) + 0.5 * std::sin (4 * juce::MathConstants<double>::pi * f0 * i / sr));
+            const float got = Tuner::detect (buf.data(), (int) buf.size(), sr, lowest);
+            CHECK (lowest < 41.0 && std::abs (got - f0) < 0.5, "tuner: hears a bass's low E (" + juce::String (got, 2) + " Hz)");
+        }
+        // 2.4.5: the reference track is saved with the song (its path), and a song without one is as before
+        {
+            Project rp = Project::createDemo();
+            rp.referenceFile = "/home/someone/Music/A finished song.flac";
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_reference_test.riffforge");
+            juce::String err; Project back, back2;
+            const bool ok = saveProjectFile (rp, file, err) && loadProjectFile (back, file, err);
+            rp.referenceFile.clear();
+            const bool ok2 = saveProjectFile (rp, file, err) && loadProjectFile (back2, file, err) && ! file.loadFileAsString().contains ("\"reference\"");
+            file.deleteFile();
+            CHECK (ok && ok2 && back.referenceFile == "/home/someone/Music/A finished song.flac" && back2.referenceFile.isEmpty(), "reference track: saved with the song " + err);
+        }
+        // 2.4.5: song versions: other arrangements of the same riffs; switching, deleting a riff, saving, undo's names
+        {
+            Project vp = Project::createDemo();
+            const auto a = vp.riffs[0].id, b = vp.riffs[1].id;
+            vp.song = { { a, 2 }, { b, 1 } };
+            vp.versions = { { "Radio edit", { { b, 1 } } }, { "Live", { { a, 4 }, { b, 2 }, { a, 1 } } } };
+            CHECK (vp.versionName == "Main" && vp.switchVersion (1) && vp.versionName == "Live" && vp.song.size() == 3 && vp.versions[1].name == "Main"
+                   && vp.versions[1].song.size() == 2 && ! vp.switchVersion (5), "song versions: switching puts the one playing in the list");
+            vp.removeFromSongs (b);
+            CHECK (vp.song.size() == 2 && vp.versions[0].song.empty() && vp.versions[1].song.size() == 1, "song versions: a deleted riff leaves every version");
+            vp.versions[0].song = { { a, 3 } };
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_versions_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (vp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.versionName == "Live" && back.song == vp.song && back.versions == vp.versions, "song versions: saved and opened " + err);
+            Project plain = Project::createDemo(); Project plainBack;
+            const bool ok2 = saveProjectFile (plain, file, err) && loadProjectFile (plainBack, file, err);
+            file.deleteFile();
+            CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
+        }
+        // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
+        {
+            const double csr = 48000;
+            const auto click = AudioEngine::calibrationClick (csr);
+            std::vector<int> at; for (int k = 0; k < AudioEngine::calClicks; ++k) at.push_back (14400 + k * 19200);
+            const int len = at.back() + 19200 + 14400;
+            juce::Random rnd (3);
+            auto make = [&] (const std::function<int (int)>& delay, float gain, float noise)
+            {
+                std::vector<float> rec ((size_t) len);
+                for (auto& v : rec) v = (rnd.nextFloat() * 2 - 1) * noise;
+                for (int k = 0; k < (int) at.size(); ++k)
+                {
+                    const int d = delay (k);
+                    if (d < 0) continue;
+                    for (int i = 0; i < (int) click.size(); ++i) rec[(size_t) (at[(size_t) k] + d + i)] += click[(size_t) i] * gain;
+                }
+                return rec;
+            };
+            auto r1 = make ([] (int) { return 517; }, 0.3f, 0.002f);
+            auto c1 = AudioEngine::analyseCalibration (r1.data(), len, at, click, csr, 400);
+            CHECK (c1.ok && c1.measured == 517 && c1.heard == AudioEngine::calClicks && c1.offsetMs == 2,
+                   "calibration: finds the delay exactly, and the extra offset is what the driver didn't report (" + juce::String (c1.measured) + ", " + juce::String (c1.offsetMs) + " ms)");
+            auto r2 = make ([] (int k) { return k == 3 ? 2400 : 300; }, -0.05f, 0.002f);   // upside down, quiet, one stray
+            auto c2 = AudioEngine::analyseCalibration (r2.data(), len, at, click, csr, 300);
+            CHECK (c2.ok && c2.measured == 300 && c2.heard == AudioEngine::calClicks - 1 && c2.offsetMs == 0, "calibration: clicks upside down and quiet still count; one stray is left out");
+            auto r3 = make ([] (int) { return -1; }, 0.3f, 0.002f);
+            CHECK (! AudioEngine::analyseCalibration (r3.data(), len, at, click, csr, 300).ok, "calibration: nothing came back: it says so");
+            auto r4 = make ([] (int k) { return 200 + k * 300; }, 0.3f, 0.002f);
+            CHECK (! AudioEngine::analyseCalibration (r4.data(), len, at, click, csr, 300).ok, "calibration: clicks that don't agree: it says so");
+        }
+        // 2.4.5: volume envelopes: straight lines between points, before the layer's FX, saved, not copied by MIX TO ALL RIFFS
+        {
+            Envelope e;
+            CHECK (! e.active() && e.at (3.0) == 1.0f, "envelope: none is full level");
+            e.add (2.0, 0.0f); e.add (0.0, 1.0f); e.add (2.0, 0.5f);
+            CHECK (e.points.size() == 2 && e.points[0].beat == 0.0 && std::abs (e.at (1.0) - 0.75f) < 1e-6f && e.at (9.0) == 0.5f,
+                   "envelope: points stay in order, one per beat, straight lines between them, the last level holds");
+            Envelope q; q.silence (4.0, 8.0, 0.25);
+            CHECK (q.at (3.0) == 1.0f && q.at (4.0) == 0.0f && q.at (6.0) == 0.0f && q.at (8.0) == 0.0f && q.at (8.5) == 1.0f && q.at (3.875) > 0.0f,
+                   "envelope: Silence makes a section silent with short fades, and the rest stays as it was");
+
+            Project g = song; g.songFx = {};
+            auto& gr = g.riffs[0];
+            gr.fx = {}; gr.mix[0].fx = {};
+            {   // a steady take: a line from full to silent over the riff's four beats is half way at beat 2
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, (int) sr * 2);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < a->getNumSamples(); ++i) a->setSample (c, i, 0.5f);
+                g.takes["steady"].sampleRate = sr; g.takes["steady"].audio = a;
+                gr.takes[0] = "steady";
+                gr.mix[0].env.add (0.0, 1.0f); gr.mix[0].env.add (4.0, 0.0f);
+                juce::AudioBuffer<float> out;
+                renderOffline (g, g.songSegments(), -1, sr, out);
+                const float mid = out.getSample (0, (int) sr), start = out.getSample (0, 100), end = out.getSample (0, (int) (sr * 2) - 10);
+                CHECK (std::abs (mid - 0.5f * start) < 0.01f * start && start > 0.1f && std::abs (end) < 0.01f * start,
+                       "envelope: the take follows the line (" + juce::String (start, 3) + ", " + juce::String (mid, 3) + ", " + juce::String (end, 4) + ")");
+                juce::AudioBuffer<float> stem;
+                renderOffline (g, g.songSegments(), 0, sr, stem);
+                CHECK (std::abs (stem.getSample (0, (int) sr) - mid) < 0.01f * start, "envelope: stems follow it too");
+            }
+            {   // before the layer's FX: a click, then silence from half a beat on; its echo still rings
+                gr.takes[0] = "click";
+                gr.mix[0].env = {}; gr.mix[0].env.silence (0.5, 4.0, 0.05);
+                gr.mix[0].fx.delay = { true, 250, "off", 0, 50, false };
+                juce::AudioBuffer<float> out;
+                renderOffline (g, g.songSegments(), -1, sr, out);
+                CHECK (out.getMagnitude (0, 11000, 300) > 0.05f, "envelope: it comes before the layer's FX, so an echo rings on after it closes");
+            }
+            // saved and read back; undone with its own name; MIX TO ALL RIFFS leaves each riff's own
+            Project q2 = g;
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_env_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q2, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs[0].mix[0].env == q2.riffs[0].mix[0].env && loaded.riffs[0].mix[0].env.points.size() == q2.riffs[0].mix[0].env.points.size(),
+                   "envelope: saved with the song " + err);
+            Riff other = q2.makeRiff ("Chorus"); other.names = { "Gtr" }; other.takes = { "" }; other.mix.assign (1, LayerMix());
+            Project::copyMixByName (q2.riffs[0], other);
+            CHECK (! other.mix[0].env.active(), "envelope: MIX TO ALL RIFFS doesn't copy it");
+        }
+        // 2.4.5: RIFF GAIN: the whole riff, after its RIFF FX, drums and bass too; saved with the song
+        {
+            Project g = song; g.songFx = {};
+            auto& gr = g.riffs[0];
+            gr.fx = {}; gr.mix[0].fx = {};
+            gr.fx.drive.on = true; gr.fx.drive.amount = 8;   // (a drive: before or after it isn't the same thing)
+            juce::AudioBuffer<float> at0, half;
+            renderOffline (g, g.songSegments(), -1, sr, at0);
+            gr.gain = 0.5f;
+            renderOffline (g, g.songSegments(), -1, sr, half);
+            const float a = at0.getMagnitude (0, 0, 200), b = half.getMagnitude (0, 0, 200);
+            CHECK (a > 0.01f && std::abs (b - 0.5f * a) < 0.01f * a, "riff gain: half the riff, after its FX (" + juce::String (a, 4) + " -> " + juce::String (b, 4) + ")");
+            // the drums, whether they go through the riff's FX or not
+            gr.fx = {}; gr.mix[0].mute = true; gr.drums = song.makeRiff ("x").drums; gr.drums.enabled = true;
+            for (bool through : { true, false })
+            {
+                gr.fxDrumsBass = through;
+                gr.gain = 1.0f; renderOffline (g, g.songSegments(), -1, sr, at0);
+                gr.gain = 0.25f; renderOffline (g, g.songSegments(), -1, sr, half);
+                const float x = at0.getRMSLevel (0, 0, at0.getNumSamples()), y = half.getRMSLevel (0, 0, half.getNumSamples());
+                CHECK (x > 1e-3f && std::abs (y - 0.25f * x) < 0.02f * x, juce::String ("riff gain: the drums too, ") + (through ? "through" : "not through") + " the riff's FX");
+            }
+            // saved and read back (left out at 0 dB), and kept in range
+            Project q = song; q.riffs[0].gain = 0.7f;
+            Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr" }; other.takes = { "" }; other.mix.assign (1, LayerMix()); q.riffs.push_back (other);
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_gain_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            CHECK (ok && loaded.riffs.size() == 2 && std::abs (loaded.riffs[0].gain - 0.7f) < 1e-6f && loaded.riffs[1].gain == 1.0f, "riff gain: saved with the song " + err);
         }
     }
 
@@ -4701,6 +5171,33 @@ int main (int argc, char** argv)
             for (auto& n : names) got.add (n);
             CHECK (names == expected, "riffworks: layers keep their RiffWorks names, in slot order (" + got.joinIntoString (", ") + ")");
         }
+        // 2.4.5: RiffWorks' riff gain comes across as RIFF GAIN, and the riff sounds the same as before
+        {
+            RwSong s;
+            const int len = (int) std::llround (1 * 4 * 60.0 / 120.0 * sr);
+            s.data["riffs/riffG/g0.psi"] = int16Stereo ([] (int i, int) { return 0.9f * std::sin (i * 0.02f); }, len);
+            s.text["riffs/riffG/riffG.rif"] = riffText ("riffG", 120, 1, 4, "@recorder.layer0.fullpath\":\"riffs/riffG/g0.psi\"\r\n@layer0.gain.gain\":0.800000\r\n")
+                                                  .replace ("riffgain\":1.000000", "riffgain\":0.500000");
+            s.text["song.sng"] = "\".app.currentsongname\":\"Gain\"\r\n\".app.lb.rs.edit0.riff\":\"riffG\"\r\n\".app.lb.rs.edit0.start\":0\r\n\".app.lb.rs.edit0.length\":"
+                + juce::String (len) + "\r\n\".app.lb.rs.edit0.offset\":0\r\n";
+            const auto mb = s.zip();
+            juce::MemoryInputStream in (mb, false);
+            juce::String err;
+            auto im = RiffWorks::importSong (in, "Gain.rws", err);
+            CHECK (im && im->project.riffs.size() == 1, "riffworks: a riff with a riff gain imports (" + err + ")");
+            if (im && im->project.riffs.size() == 1)
+            {
+                const auto& r = im->project.riffs[0];
+                const float level = r.gain * r.mix[0].volume;   // what plays, whatever the balancing did
+                juce::AudioBuffer<float> out, flat;
+                renderOffline (im->project, im->project.songSegments(), -1, sr, out);
+                auto q = im->project; q.riffs[0].mix[0].volume = level; q.riffs[0].gain = 1.0f;
+                renderOffline (q, q.songSegments(), -1, sr, flat);
+                CHECK (std::abs (r.gain - 0.5f) < 1e-4f, "riffworks: the riff gain comes across as RIFF GAIN (" + juce::String (r.gain, 3) + ")");
+                CHECK (std::abs (out.getRMSLevel (0, 0, len) - flat.getRMSLevel (0, 0, len)) < 1e-4f * juce::jmax (1e-3f, flat.getRMSLevel (0, 0, len)),
+                       "riffworks: with RIFF GAIN the riff plays as loud as with it folded into its layers");
+            }
+        }
         // 2.4.0: a fractional tempo comes across exactly, so the riff loops as long as its audio
         {
             RwSong s;
@@ -4988,11 +5485,12 @@ int main (int argc, char** argv)
                            "riffworks: 9/4 and 1/4 riffs come across as they are");
                     CHECK (d && d->beatsPerBar == 4 && d->bars == 2 && d->bpm == 200 && d->notes.contains ("4/16"),
                            "riffworks: 8 bars of 4/16 are 2 bars of 4/4 (RiffWorks' tempo is in quarter notes)");
-                    CHECK (o && o->beatsPerBar == 7 && o->bpm == 240 && o->bars == 2, "riffworks: 7/8 is 7/4 at double the tempo (the same length)");
+                    CHECK (o && o->beatsPerBar == 7 && o->beatUnit == 8 && o->bpm == 120 && o->bars == 2 && ! o->notes.contains ("7/8"),
+                           "riffworks: 7/8 stays 7/8 at its own tempo (2.4.5: real x/8 riffs)");
                     {   // the import summary's details
                         const RiffWorks::Import::RiffInfo* oi = nullptr; const RiffWorks::Import::RiffInfo* di = nullptr;
                         for (auto& ri : tim->riffInfo) { if (ri.name == "Odd") oi = &ri; if (ri.name == "D Main") di = &ri; }
-                        CHECK (tim->riffInfo.size() == tp.riffs.size() && oi && oi->rwMeter == "7/8" && oi->rwBpm == 120 && oi->bpm == 240 && oi->beats == 7
+                        CHECK (tim->riffInfo.size() == tp.riffs.size() && oi && oi->rwMeter == "7/8" && oi->rwBpm == 120 && oi->bpm == 120 && oi->beats == 7 && oi->unit == 8
                                && di && di->rwMeter == "4/16" && di->beats == 4,
                                "import summary: each riff's time signature and tempo, as RiffWorks had them and as they are here");
                         CHECK (tim->songMap.size() == 4 && std::abs (tim->songMap[3].second * 44100 - oddLen) < 2,
@@ -5003,6 +5501,25 @@ int main (int argc, char** argv)
                         if (r) lengths = lengths && std::abs (tp.riffSeconds (*r) * 44100 - len) < 2 && r->numTakes() == 1
                                          && std::abs (tp.takes[r->takes[0]].audio->getNumSamples() - len) < 2;
                     CHECK (lengths, "riffworks: every riff is as long as in RiffWorks, its take read as stereo");
+                    if (o)
+                    {   // 2.4.5: saved and read back as 7/8; a MIDI export says 7/8, with the riff as long as it plays
+                        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_meter_test.riffforge");
+                        juce::String e; Project back;
+                        const bool ok = saveProjectFile (tp, file, e) && loadProjectFile (back, file, e);
+                        file.deleteFile();
+                        const Riff* ob = nullptr; for (auto& r : back.riffs) if (r.name == "Odd") ob = &r;
+                        CHECK (ok && ob && ob->beatUnit == 8 && ob->beatsPerBar == 7 && ob->meterText() == "7/8", "time signatures: a 7/8 riff is saved as 7/8 " + e);
+                        auto mf = SongMidi::drums (tp, { o->id }, SongMidi::Mapping::generalMidi);
+                        bool sig = false; double end = 0;
+                        if (auto* tr = mf.getTrack (0))
+                            for (int i = 0; i < tr->getNumEvents(); ++i)
+                            {
+                                const auto& m = tr->getEventPointer (i)->message;
+                                if (m.isTimeSignatureMetaEvent()) { int nn = 0, dd = 0; m.getTimeSignatureInfo (nn, dd); sig = nn == 7 && dd == 8; }
+                                end = juce::jmax (end, m.getTimeStamp());
+                            }
+                        CHECK (sig && std::abs (end - 2 * 7 * SongMidi::ticksPerQuarter / 2.0) < 1.0, "time signatures: the MIDI export is in 7/8, two bars of seven eighths (" + juce::String (end) + " ticks)");
+                    }
                     CHECK (std::abs (tp.songSeconds() * 44100 - (double) at) < 8, "riffworks: the song is as long as in RiffWorks");
                     // and they stay that way when saved
                     auto sf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_meters.riffforge");
@@ -5234,7 +5751,7 @@ int main (int argc, char** argv)
         auto go = [&] (bool redo) { auto s = h.step (st, redo); if (s) { s->state.applyTo (p); h.restored (st); } return s; };
         auto same = [] (const Project& a, const Project& b)
         {
-            return a.riffs == b.riffs && a.song == b.song && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
+            return a.riffs == b.riffs && a.song == b.song && a.versionName == b.versionName && a.versions == b.versions && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
                 && a.drumRoomLevel == b.drumRoomLevel && a.drumNotes == b.drumNotes && a.drumMidiChannel == b.drumMidiChannel;
         };
 
@@ -5252,8 +5769,12 @@ int main (int argc, char** argv)
             { "Change the take of Rhythm", [&] { p.riffs[0].takes[0] = "another"; } },
             { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
+            { "RIFF GAIN of Verse",        [&] { p.riffs[0].gain = 0.5f; } },
+            { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
+            { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
+            { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },
             { "Notes of Verse",            [&] { p.riffs[0].notes = "palm-mute"; } },
             { "Edit the drums in Verse",   [&] { auto& v = p.riffs[0].drums.pattern[Lane::snare][3]; v = v == Step::off ? Step::hit : Step::off; p.riffs[0].drums.style = "Custom"; } },
             { "Drum intensity in Verse",   [&] { p.riffs[0].drums.intensity = 0.9f; } },
@@ -5285,9 +5806,9 @@ int main (int argc, char** argv)
 
         // ---- what isn't the song's music isn't a step
         fresh();
-        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; });
+        edit ([&] { p.metronome = ! p.metronome; p.countInBars = 3; p.loopTakes = ! p.loopTakes; p.latencyOffsetMs = 12; p.referenceFile = "/music/ref.wav"; });
         edit ([&] { p.riffs[0].name = "Verse"; });   // (the name field says changed() whenever it's left)
-        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES and latency aren't steps, nor is no change");
+        CHECK (h.position() == 0, "history: the metronome, count-in, TAKES, latency and the reference track aren't steps, nor is no change");
 
         // ---- a deleted riff comes back with its blocks in the song, and is the riff to show
         fresh();
@@ -5711,6 +6232,38 @@ int main (int argc, char** argv)
                "file keys: the Discord mark is whole and filled (" << d.toString() << ")");
         CHECK (! Skin::keyIcon ("save").filled && Skin::keyIcon ("nope").path.isEmpty(), "file keys: the others are lines, and an unknown name draws nothing");
     }
+    {   // messages: one look for all of them (Skin::Message); what a note is comes from its words, and an error stays until it is answered
+        CHECK (Toast::kindOf ("Couldn't save: the disk is full") == Skin::Message::error && Toast::kindOf ("RiffForge couldn't reopen your audio device") == Skin::Message::error
+               && Toast::kindOf ("Export failed: check the folder is writable") == Skin::Message::error
+               && Toast::kindOf ("Microphone access is off, so RiffForge can't hear your guitar") == Skin::Message::error
+               && Toast::kindOf ("Added Guitar Rig 5") == Skin::Message::done && Toast::kindOf ("Deleted layer Lead") == Skin::Message::done,
+               "messages: a note that something couldn't be done or failed is an error, the others aren't");
+        bool icons = true;
+        for (auto m : { Skin::Message::done, Skin::Message::working, Skin::Message::ask, Skin::Message::error, Skin::Message::info })
+        {
+            const auto b = Skin::messageIcon (m).getBounds();
+            icons = icons && ! Skin::messageIcon (m).isEmpty() && b.getX() >= 0 && b.getY() >= 0 && b.getRight() <= 24.5f && b.getBottom() <= 24.5f && b.getHeight() >= 9.0f;
+        }
+        CHECK (icons, "messages: every kind has its badge icon, inside its grid");
+        CHECK (! Brand::wave().isEmpty() && Brand::pick().getBounds().contains (Brand::wave().getBounds()) && Brand::wave().getLength() > 400.0f,
+               "messages: the busy note's badge is the pick with its wave inside");
+        juce::Component window;
+        window.setSize (1200, 800);
+        Toast toast;
+        window.addChildComponent (toast);
+        toast.show ("Couldn't save: the disk is full");
+        const bool errorStays = toast.kind() == Skin::Message::error && toast.staysUntilAnswered();
+        toast.show ("Added Guitar Rig 5");
+        CHECK (errorStays && toast.kind() == Skin::Message::done && toast.isVisible() && ! toast.staysUntilAnswered(), "messages: an error stays until it is answered, a note goes by itself");
+        CHECK (RFLook::takesAway ("Delete") && RFLook::takesAway ("Don't save") && RFLook::takesAway ("Replace") && ! RFLook::takesAway ("Save") && ! RFLook::takesAway ("OK"),
+               "messages: a key that takes something away is red in a question, the others aren't");
+        BusyNote note;
+        note.show (window, "Loading plugins", "Guitar Rig 5", 0.25f, "3 of 23");
+        const auto withBar = note.card();
+        note.show (window, "Opening My Song...");
+        CHECK (note.isVisible() && note.getBounds() == window.getLocalBounds() && withBar.getHeight() > note.card().getHeight() && note.card().getBottom() < 800.0f && note.card().getCentreX() == 600.0f,
+               "messages: the busy note is a card at the foot of the window, taller when it has a bar");
+    }
     {   // the app icon in the header: made smaller without leaving pixels out (that gave it jagged edges)
         juce::Image board (juce::Image::ARGB, 1024, 1024, true);
         {
@@ -5733,6 +6286,51 @@ int main (int argc, char** argv)
         }
         const auto mark = Brand::projectMark().bold.getBounds().getUnion (Brand::projectMark().light.getBounds());
         CHECK (mark.getX() >= 0 && mark.getY() >= 0 && mark.getRight() <= 220 && mark.getRight() > 215 && mark.getBottom() <= 34, "header: the project lettering fits above the transport keys");
+    }
+
+    // 2.4.5: Share to CloudForge (hidden for now): the waveform file, the song details, the account
+    {
+        const double sr = 1000;
+        juce::AudioBuffer<float> b (2, 2000);
+        b.clear();
+        b.setSample (0, 10, 0.5f);       // first slice
+        b.setSample (1, 1999, -0.8f);    // last slice, right channel, negative
+        b.setSample (0, 1000, 1.7f);     // over full scale: shown as 1
+        const auto j = juce::JSON::parse (CloudShare::peaksJson (b, sr, 4));
+        const auto* peaks = j.getProperty ("peaks", {}).getArray();
+        CHECK ((int) j.getProperty ("version", 0) == 1 && std::abs ((double) j.getProperty ("duration", 0) - 2.0) < 1e-6,
+               "cloudforge: the waveform file has its version and the song's length");
+        CHECK (peaks != nullptr && peaks->size() == 4 && std::abs ((double) (*peaks)[0] - 0.5) < 1e-3 && (double) (*peaks)[1] == 0.0
+                   && std::abs ((double) (*peaks)[2] - 1.0) < 1e-3 && std::abs ((double) (*peaks)[3] - 0.8) < 1e-3,
+               "cloudforge: each peak is the loudest sample of its slice, either channel, 0 to 1");
+        const auto big = juce::JSON::parse (CloudShare::peaksJson (juce::AudioBuffer<float> (2, 44100 * 600), 44100.0));
+        CHECK (big.getProperty ("peaks", {}).size() == CloudShare::peakCount
+                   && juce::JSON::toString (big, true).getNumBytesAsUTF8() < (size_t) CloudShare::maxPeaksBytes,
+               "cloudforge: a 10-minute song's waveform fits the site's limit");
+
+        CloudShare::Song song;
+        song.title = "  My Song  ";
+        song.genre = "Metal";
+        song.tempoBpm = 120.456;
+        song.durationSec = 184.23;
+        const auto withProject = juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 9000));
+        const auto without = juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 0));
+        CHECK (withProject.getProperty ("title", {}).toString() == "My Song" && withProject.getProperty ("genre", {}).toString() == "Metal"
+                   && std::abs ((double) withProject.getProperty ("tempo_bpm", 0) - 120.46) < 1e-9
+                   && ! withProject.hasProperty ("description") && ! withProject.hasProperty ("musical_key"),
+               "cloudforge: the song details are trimmed and empty ones left out");
+        CHECK ((int) withProject.getProperty ("files", {}).getProperty ("project", 0) == 9000 && (int) without.getProperty ("files", {}).getProperty ("ogg", 0) == 4000
+                   && ! without.getProperty ("files", {}).hasProperty ("project"),
+               "cloudforge: the project is only declared when it's shared");
+
+        juce::PropertySet settings;
+        CHECK (! CloudShare::loadAccount (settings).connected(), "cloudforge: not connected to start with");
+        CloudShare::saveAccount (settings, { "rfk_abc", "marcus", "Marcus" });
+        const auto acc = CloudShare::loadAccount (settings);
+        CHECK (acc.connected() && acc.username == "marcus" && acc.shownName() == "Marcus (@marcus)", "cloudforge: the connection is remembered");
+        CloudShare::saveAccount (settings, {});
+        CHECK (! CloudShare::loadAccount (settings).connected() && ! settings.containsKey ("cloudForgeUser"), "cloudforge: disconnecting forgets the key");
+        CHECK (! CloudShare::enabled() && CloudShare::siteUrl() == "https://thecloudforge.io", "cloudforge: hidden unless switched on, and points at the live site");
     }
 
     // 1.9.7: quitting crashed on macOS because the TONE3000 threads were only stopped by exit()
