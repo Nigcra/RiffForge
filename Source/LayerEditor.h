@@ -1,0 +1,68 @@
+// RiffForge - a riff-based guitar recorder
+// Copyright (C) 2026 Marcus Elliott
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+#include "AppState.h"
+#include "Lanes.h"
+#include "SongViews.h"
+#include "FxEditor.h"
+
+// 2.4.5: the LAYER EDITOR, over the main window (right-click a layer: Open the layer editor). The riff bank stands
+// down its left side (the same pads, two wide), the selected riff's layers fill the middle, taller and zoomable,
+// with the editing buttons above them: cut, copy, paste, silence, volume, fades, crossfade, snap, undo and zoom.
+// LAYER FX, FX4ALL and each layer's FX and VOL (volume envelope) are there too. Below: the song, to jump between
+// riffs. Edits go into the song as they're made, with undo, like everything else.
+class LayerEditor : public juce::Component, private juce::ScrollBar::Listener
+{
+public:
+    explicit LayerEditor (AppState&);
+    ~LayerEditor() override;
+    LanesComponent lanes;
+    RiffGrid bank;
+    std::function<void()> onClose;
+
+    void refresh (int flags);                   // after st.changed / refresh (R_EDITOR, R_RIFFS, R_SONG)
+    void setPlayhead (double progress, bool recording) { lanes.setPlayhead (progress, recording); }
+    void showLayer (int layer);                 // scrolled so that layer shows
+    void zoomBy (double factor, double aroundBeat = -1);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    struct Ruler : juce::Component
+    {
+        explicit Ruler (LayerEditor& e) : ed (e) {}
+        LayerEditor& ed;
+        void paint (juce::Graphics&) override;
+    };
+    struct SongStrip : juce::Component, juce::SettableTooltipClient
+    {
+        explicit SongStrip (LayerEditor& e) : ed (e) {}
+        LayerEditor& ed;
+        std::vector<std::pair<juce::Rectangle<float>, juce::String>> blocks;   // (as last painted)
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+    };
+
+private:
+    AppState& st;
+    juce::Rectangle<int> frame;   // the window, inside the dimmed main screen
+    juce::TextButton close { "X" }, cut { "CUT" }, copy { "COPY" }, paste { "PASTE" }, silence { "SILENCE" }, volume { "VOLUME" },
+                     fadeIn { "FADE IN" }, fadeOut { "FADE OUT" }, xfade, snap, undo { "UNDO" }, fit { "FIT RIFF" },
+                     zoomOut { "-" }, zoomIn { "+" }, create { "CREATE" }, prev, next;
+    FxButton layerFx { "LAYER FX" }, fx4all { "FX4ALL" };
+    juce::Slider zoom;
+    juce::Label title, zoomLabel, fxLabel, saveNote, riffsLabel, songLabel, status, layersLabel;
+    juce::Viewport view;
+    juce::ScrollBar hbar { false };
+    Ruler ruler { *this };
+    SongStrip song { *this };
+    juce::String lastRiff;
+    void scrollBarMoved (juce::ScrollBar*, double) override;
+    void syncView();      // the scroll bar, zoom slider and ruler from lanes.viewFrom / viewBeats
+    void setZoom (double beats, double keepBeat);
+    void updateStatus();
+    void updateButtons();
+    void stepRiff (int by);
+};

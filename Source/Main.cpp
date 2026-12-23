@@ -489,6 +489,17 @@ public:
                 save (*box, "foot_switch.png");
                 box->setLookAndFeel (nullptr);
             }
+            if (window->main->stateForTesting().riff().numLayers() > 1)
+            {
+                // 2.4.5: the LAYER EDITOR: the whole riff with part of a layer selected, then zoomed in with an envelope
+                const auto& rf = window->main->stateForTesting().riff();
+                const double bpb = rf.beatsPerBar;
+                window->main->layerEditorForTesting (0, bpb, bpb * 2.5, 0, false);
+                save (*window->main, "layer_editor.png");
+                window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
+                save (*window->main, "layer_editor_zoom.png");
+                window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+            }
             if (auto summary = window->main->importSummaryForTesting())
                 save (*summary, "import_summary.png");   // after --import-rws
             {
