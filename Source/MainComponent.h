@@ -188,6 +188,8 @@ private:
     RoundButton rStop { RoundButton::stop, Theme::lcd }, rPlay { RoundButton::play }, rRec { RoundButton::record, Theme::rec };
     juce::TextEditor riffName;
     LcdNumber tempo { 40, 300, 1, [] (double v) { return Project::bpmText (v); }, 0.01, 0.1 }, length { 1, 32, 1 }, signature { 1, 16, 1, [] (double v) { return juce::String ((int) v) + " / 4"; } };
+    // 2.4.5: RIFF GAIN in dB (Riff::gain), the whole riff louder or softer without changing its mix
+    LcdNumber riffGain { Riff::minGainDb, Riff::maxGainDb, 0.5, [] (double v) { return (v > 0.04 ? "+" : "") + juce::String (v, 1) + " dB"; }, 0.1, 0.1 };
     juce::ComboBox leadIn, armSel, takesSel;
     // loop recording: the layers this session made
     struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;

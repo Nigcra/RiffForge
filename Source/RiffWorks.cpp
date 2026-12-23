@@ -1397,6 +1397,33 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             }
         }
     }
+    // 2.4.5: RiffWorks' riff gain comes across as RIFF GAIN. Everything above was worked out with it folded
+    // into the layers, drums and bass (that's how they're balanced), so it's taken back out of them here:
+    // the riff sounds the same, and its RIFF GAIN knob shows what RiffWorks had. Where taking it out would
+    // push a lane past its range, only as much as fits moves to the knob.
+    for (auto& [rwId, ids] : riffIds)
+    {
+        const float minG = juce::Decibels::decibelsToGain (Riff::minGainDb), maxG = juce::Decibels::decibelsToGain (Riff::maxGainDb);
+        for (auto& rid : ids)
+        {
+            auto* r = p.findRiff (rid);
+            if (r == nullptr) continue;
+            float g = juce::jlimit (minG, maxG, riffs[rwId].riffGain);
+            if (std::abs (g - 1.0f) < 1.0e-4f) continue;
+            if (g < 1.0f)   // (the lanes get louder: they mustn't go past their tops)
+            {
+                float need = r->drumVolume / Riff::maxDrumVolume;
+                need = juce::jmax (need, r->bassVolume / 1.2f);
+                for (auto& m : r->mix) need = juce::jmax (need, m.volume / 1.2f);
+                g = juce::jmax (g, juce::jmin (1.0f, need));
+            }
+            if (std::abs (g - 1.0f) < 1.0e-4f) continue;
+            r->gain = g;
+            r->drumVolume /= g; r->bassVolume /= g;
+            for (auto& m : r->mix) m.volume /= g;
+            log ("RIFF GAIN in " + r->name + ": " + juce::String (juce::Decibels::gainToDecibels (g), 1) + " dB (RiffWorks' riff gain " + juce::String (riffs[rwId].riffGain, 3) + ")");
+        }
+    }
     {
         for (auto& r : p.riffs) log ("Layers in " + r.name + ": " + juce::StringArray (r.names.data(), (int) r.names.size()).joinIntoString (", "));
         juce::StringArray blocks;

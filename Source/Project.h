@@ -75,6 +75,10 @@ struct Riff
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
     int beatsPerBar = 4;   // and time signature
+    // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
+    // LAYER FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
+    float gain = 1.0f;
+    static constexpr float minGainDb = -24.0f, maxGainDb = 6.0f;
     juce::String notes;
     DrumPart drums;
     // The riff's own layers (2.4.0: each riff has its own, like RiffWorks). These three always
