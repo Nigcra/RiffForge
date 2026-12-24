@@ -129,7 +129,7 @@ juce::var FxStrip::toVar() const
                                                                    ts.add (juce::var (o2));
                                                                }
                                                                s.setProperty ("taps", ts); });
-    if (! (reverb == def.reverb)) slot ("reverb", [&] (auto& s) { s.setProperty ("on", reverb.on); s.setProperty ("type", reverb.type); s.setProperty ("size", reverb.size); s.setProperty ("damping", reverb.damping); s.setProperty ("mix", reverb.mix); });
+    if (! (reverb == def.reverb)) slot ("reverb", [&] (auto& s) { s.setProperty ("on", reverb.on); s.setProperty ("type", reverb.type); s.setProperty ("size", reverb.size); s.setProperty ("damping", reverb.damping); s.setProperty ("mix", reverb.mix); s.setProperty ("legacyDry", reverb.legacyDry); });
     return juce::var (o);
 }
 
@@ -233,6 +233,7 @@ FxStrip FxStrip::fromVar (const juce::var& v)
         f.reverb.size = num (s, "size", 50, 0, 100);
         f.reverb.damping = num (s, "damping", 50, 0, 100);
         f.reverb.mix = num (s, "mix", 25, 0, 100);
+        f.reverb.legacyDry = flag (s, "legacyDry", true);   // saved before Beta 3 (no key): keep its old, louder dry
     }
     return f;
 }
@@ -831,7 +832,9 @@ void FxProcessor::reverbBlock (const FxStrip::Reverb& r, float* L, float* R, int
         else if (r.type == "hall")  { revA.highPass (sr, 60, 0.7); revB.highShelf (sr, juce::jmin (5000.0, sr * 0.4), -3); revC = Biquad(); }
         else                        { revA = Biquad(); revB = Biquad(); revC = Biquad(); }   // room: as it comes
     }
-    const float dry = 2.0f * (1.0f - m * 0.35f);   // (the dry level as before 2.4.5, when JUCE's reverb mixed it: it doubles its dry level)
+    // the dry: at its real level, a little lower as the mix goes up. Reverbs saved before 2.4.5 Beta 3 keep the
+    // level they always had (JUCE's reverb doubled its dry level, about +5 dB at a 25% mix)
+    const float dry = (r.legacyDry ? 2.0f : 1.0f) * (1.0f - m * 0.35f);
     for (int start = 0; start < n; start += juce::jmax (1, maxBlock))
     {
         const int len = juce::jmin (juce::jmax (1, maxBlock), n - start, (int) revL.size());

@@ -118,6 +118,9 @@ struct FxStrip
         float size = 50;                // %
         float damping = 50;             // %
         float mix = 25;                 // %
+        // 2.4.5 Beta 3: before, turning the reverb on also raised the dry sound by about 5 dB (JUCE's reverb
+        // doubles its dry level). New reverbs don't; reverbs saved before keep it, so old mixes sound the same.
+        bool legacyDry = false;
         bool operator== (const Reverb&) const = default;
     } reverb;
 
