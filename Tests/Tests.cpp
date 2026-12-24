@@ -43,6 +43,7 @@
 #include "Loudness.h"
 #include "RecentList.h"
 #include "Recovery.h"
+#include "FxFrame.h"
 #include "Folders.h"
 #include "SongMidi.h"
 #include "ImportSummary.h"
@@ -834,6 +835,32 @@ int main (int argc, char** argv)
            && ValueSlider::volumeText (0.0) == "-inf dB" && ValueSlider::panText (0.0) == "C" && ValueSlider::panText (-0.3) == "L 30"
            && ValueSlider::panText (1.0) == "R 100" && ValueSlider::panLabel (0.0) == "PAN C" && ValueSlider::panLabel (0.45) == "PAN R45",
            "lanes: volume shows in dB and pan as L/C/R (" + ValueSlider::volumeText (0.8) + ", " + ValueSlider::panText (-0.3) + ")");
+    // 2.4.5: FX FRAME. Halo at 5 of 10 by default; only what's on (and chosen) lights it; every style draws
+    {
+        CHECK (Theme::frameStyle == Theme::FrameStyle::halo && Theme::frameStrength == 5 && Theme::frameRiff && Theme::frameMaster && Theme::framePulse,
+               "FX FRAME: Halo, strength 5, both colours and the tempo pulse by default");
+        FxFrame::Frame f;
+        const bool none = ! f.any();
+        f.master = true;
+        const bool master = f.any();
+        f.style = Theme::FrameStyle::off;
+        CHECK (none && master && ! f.any(), "FX FRAME: shows only while RIFF FX or MASTER FX is on, and not when set to Off");
+        const float onBeat = FxFrame::pulse (true, true, 0.0, 0.0), late = FxFrame::pulse (true, true, 0.9, 0.0), steady = FxFrame::pulse (false, true, 0.5, 3.0);
+        CHECK (onBeat > late && onBeat <= 1.0f && late > 0.5f && steady == 1.0f, "FX FRAME: pulses on the beat, steady when the pulse is off");
+        juce::Image img (juce::Image::ARGB, 200, 120, true);
+        int lit[5] = {};
+        for (int st = 0; st <= 4; ++st)
+        {
+            img.clear (img.getBounds());
+            juce::Graphics g (img);
+            FxFrame::Frame d; d.style = (Theme::FrameStyle) st; d.riff = d.master = true; d.seconds = 1.3;
+            FxFrame::paint (g, { 30.0f, 30.0f, 140.0f, 60.0f }, 6.0f, d);
+            for (int y = 0; y < 120; y += 2) for (int x = 0; x < 200; x += 2) if (img.getPixelAt (x, y).getAlpha() > 40) ++lit[st];
+        }
+        CHECK (lit[0] == 0 && lit[1] > 50 && lit[2] > 50 && lit[3] > 50 && lit[4] > 5,
+               "FX FRAME: each style draws round the box, Off draws nothing (" + juce::String (lit[1]) + ", " + juce::String (lit[2]) + ", "
+               + juce::String (lit[3]) + ", " + juce::String (lit[4]) + ")");
+    }
     // beta 4: the device clock check only counts a clear match with another standard rate
     CHECK (AudioEngine::nearestStandardRate (44090.0) == 44100.0 && AudioEngine::nearestStandardRate (48000.0) == 48000.0
            && AudioEngine::nearestStandardRate (46000.0) == 0.0 && AudioEngine::nearestStandardRate (30000.0) == 0.0,

@@ -11,6 +11,7 @@
 #include "SongViews.h"
 #include "UpdateWindow.h"
 #include "Ambient.h"
+#include "FxFrame.h"
 #include "KitLibrary.h"
 #include "StartScreen.h"
 #include "ToneLibrary.h"
@@ -334,6 +335,12 @@ private:
     void styleEditors();   // the riff name's and notes' font, for the theme
     void updateTabLights();
     void repaintGlowAreas();
+    FxFrame::Frame fxFrameNow();
+    void paintFxFrame (juce::Graphics&);
+    void repaintFxFrame();
+    FxFrame::Edge frameEdge;
+    juce::Rectangle<int> frameEdgeFor;
+    bool frameShown = false;
     void paintGlow (juce::Graphics&);
 
     // layout + decoration

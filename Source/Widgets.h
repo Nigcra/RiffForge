@@ -112,6 +112,12 @@ namespace Theme
     inline float meterFall = 20.0f;       // dB per second the level falls
     inline float meterHold = 1.5f;        // seconds the peak mark stays up (0 = no peak mark)
     inline float meterPeakFall = 15.0f;   // dB per second the peak mark falls after that
+    // 2.4.5: FX FRAME (LOOK window): a light around the layers while RIFF FX and/or MASTER FX are on (FxFrame.h)
+    enum class FrameStyle { off = 0, halo = 1, rails = 2, electric = 3, patrol = 4 };
+    inline FrameStyle frameStyle = FrameStyle::halo;
+    inline bool frameRiff = true, frameMaster = true;   // which of the two it shows
+    inline bool framePulse = true;                      // pulse to the tempo while playing
+    inline int frameStrength = 5;                       // 1 .. 10
     // For the diagnostic log: the theme, panels and glow, e.g. "Modern Dark, frosted panels (55% see-through), glow 5"
     inline juce::String nameOf (Style s);
     inline juce::String describe()

@@ -135,6 +135,7 @@ public:
             if (arg == "--forge") forgeForScreenshots = true;   // the AMP RACK shot in AMP FORGE, with a chain of its own
             if (arg.startsWith ("--bass=")) bassForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // writes a bass line in this style for every riff
             if (arg.startsWith ("--ai-drummer=")) aiDrummerForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // the model folder: shows the AI DRUMMER and its part
+            if (arg.startsWith ("--fx-frame=")) fxFrameForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // STYLE:riff|master|both (FX FRAME)
             if (arg.startsWith ("--add-layers=")) addLayersForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // presses "add layer" N times
             if (arg.startsWith ("--drum-pattern=")) drumPatternForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);
             if (arg.startsWith ("--drum-room=")) drumRoomForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);
@@ -669,6 +670,15 @@ public:
             }
             st.changed (R_ALL);
         }
+        if (tab == 0 && fxFrameForScreenshots.isNotEmpty())
+        {   // FX FRAME: that style, with RIFF FX and/or MASTER FX on (a delay)
+            auto& st = window->main->stateForTesting();
+            Theme::frameStyle = (Theme::FrameStyle) juce::jlimit (0, 4, fxFrameForScreenshots.upToFirstOccurrenceOf (":", false, false).getIntValue());
+            const auto which = fxFrameForScreenshots.fromFirstOccurrenceOf (":", false, false);
+            if (which != "master") { st.riff().fx.delay.on = true; st.riff().fxOff = false; }
+            if (which != "riff") st.project.songFx.delay.on = true;
+            st.changed (R_ALL);
+        }
         if (tab == 0 && addLayersForScreenshots > 0)
         {
             for (int i = 0; i < addLayersForScreenshots; ++i) window->main->stateForTesting().addLayer();
@@ -860,6 +870,7 @@ private:
     std::unique_ptr<LinkPoller> linkPoller;
     bool toneExampleForScreenshots = false, forgeForScreenshots = false;
     int addLayersForScreenshots = 0;
+    juce::String fxFrameForScreenshots;
     juce::String aiDrummerForScreenshots, bassForScreenshots;
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
     std::unique_ptr<AudioEngine> engine;
