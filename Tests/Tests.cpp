@@ -852,9 +852,11 @@ int main (int argc, char** argv)
         for (int st = 0; st <= 4; ++st)
         {
             img.clear (img.getBounds());
-            juce::Graphics g (img);
-            FxFrame::Frame d; d.style = (Theme::FrameStyle) st; d.riff = d.master = true; d.seconds = 1.3;
-            FxFrame::paint (g, { 30.0f, 30.0f, 140.0f, 60.0f }, 6.0f, d);
+            {   // (the Graphics must be gone before the pixels are read: on Windows, Direct2D only draws into the image then)
+                juce::Graphics g (img);
+                FxFrame::Frame d; d.style = (Theme::FrameStyle) st; d.riff = d.master = true; d.seconds = 1.3;
+                FxFrame::paint (g, { 30.0f, 30.0f, 140.0f, 60.0f }, 6.0f, d);
+            }
             for (int y = 0; y < 120; y += 2) for (int x = 0; x < 200; x += 2) if (img.getPixelAt (x, y).getAlpha() > 40) ++lit[st];
         }
         CHECK (lit[0] == 0 && lit[1] > 50 && lit[2] > 50 && lit[3] > 50 && lit[4] > 5,
