@@ -2706,12 +2706,13 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     projName.setText ("Projects", juce::dontSendNotification);
     expName.setText ("Exports", juce::dontSendNotification);
     recName.setText ("Crash recovery", juce::dontSendNotification);
+    takName.setText ("Recordings", juce::dontSendNotification);
     recNote.setText ("Keep it on an internal drive. On a USB or network drive that isn't connected when RiffForge closes unexpectedly, "
                      "there's no copy to bring back (RiffForge uses the default folder while the chosen one is missing).", juce::dontSendNotification);
     recNote.setColour (juce::Label::textColourId, Theme::muted);
     recNote.setFont (juce::FontOptions (11.5f));
     recNote.setJustificationType (juce::Justification::topLeft);
-    for (auto* l : { &projPath, &expPath, &recPath })
+    for (auto* l : { &projPath, &expPath, &recPath, &takPath })
     {
         l->setColour (juce::Label::textColourId, Theme::muted);
         l->setFont (juce::FontOptions (12.5f));
@@ -2721,7 +2722,8 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
     expChoose.setTooltip ("Choose where audio, stem and MIDI exports start");
     projDefault.setTooltip ("Go back to the default: Documents/RiffForge");
     expDefault.setTooltip ("Go back to the default: exports start in the projects folder");
-    recChoose.setTooltip ("Choose where RiffForge keeps the copy of unsaved work it offers back after a crash (best on an internal drive)");
+    recChoose.setTooltip ("Choose where RiffForge keeps the copy of unsaved work it offers back after a crash. Keep it on an internal drive: "
+                          "on a USB or network drive that isn't connected after a crash, there's no copy to bring back");
     recDefault.setTooltip ("Go back to the default: RiffForge's own folder on this computer");
     recChoose.onClick = [this] { chooseFolder (Folders::recoveryKey); };
     recDefault.onClick = [this]
@@ -2732,6 +2734,11 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
         Diagnostics::log ("Crash recovery folder: back to the default");
         updateFolders();
     };
+    takChoose.setTooltip ("Choose a folder (an external drive is fine) where every take is also written as a WAV while you record it, "
+                          "with its dry guitar beside it. The take still goes into the song as always");
+    takDefault.setTooltip ("Stop writing takes to a folder (they're kept in the song only, as before)");
+    takChoose.onClick = [this] { chooseFolder (Folders::recordingsKey); };
+    takDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::recordingsKey, {}); Diagnostics::log ("Recordings folder: off"); updateFolders(); };
     projChoose.onClick = [this] { chooseFolder (Folders::projectsKey); };
     expChoose.onClick = [this] { chooseFolder (Folders::exportsKey); };
     projDefault.onClick = [this] { Folders::choose (st.props.getUserSettings(), Folders::projectsKey, {}); Diagnostics::log ("Projects folder: back to the default"); updateFolders(); };
@@ -2741,7 +2748,7 @@ SetupPanel::SetupPanel (AppState& s) : st (s)
                                                              &updHead, &updVersion, &autoUpdate, &checkNow, &communityHead, &discord, &feedbackBtn, &footHead, &footStatus, &footSetup,
                                                              &diagHead, &diagToggle, &diagInfo, &diagShow,
                                                              &folderHead, &projName, &projPath, &projChoose, &projDefault, &expName, &expPath, &expChoose, &expDefault,
-                                                             &recName, &recPath, &recChoose, &recDefault, &recNote })
+                                                             &recName, &recPath, &recChoose, &recDefault, &recNote, &takName, &takPath, &takChoose, &takDefault })
         settingsBody.addAndMakeVisible (c);
     settingsView.setViewedComponent (&settingsBody, false);
     settingsView.setScrollBarsShown (true, false);
@@ -2964,7 +2971,7 @@ void SetupPanel::resized()
     // three columns, two rows; AUDIO DEVICE is the whole first column
     auto b = settingsBody.getLocalBounds().reduced (2);
     const int gap = 8, colW = (b.getWidth() - 2 * gap) / 3;
-    const int inputH = 162, foldersH = juce::jmax (190, (b.getHeight() - gap) / 2);
+    const int inputH = 162, foldersH = juce::jmax (210, (b.getHeight() - gap) / 2);
     auto c1 = b.removeFromLeft (colW); b.removeFromLeft (gap);
     auto c2 = b.removeFromLeft (colW); b.removeFromLeft (gap);
     auto c3 = b;
@@ -2973,7 +2980,7 @@ void SetupPanel::resized()
     cards.push_back ({ c1, "AUDIO DEVICE", "output input device driver test channels sample rate buffer size asio wasapi coreaudio alsa interface", amber });
     cards.push_back ({ c2.removeFromTop (inputH), "GUITAR INPUT", "input channel gain level meter monitor amp", green });
     c2.removeFromTop (gap);
-    cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery save open choose reset", purple });
+    cards.push_back ({ c3.removeFromTop (foldersH), "FOLDERS", "folders projects exports crash recovery recordings scratch disk takes external drive save open choose reset", purple });
     c3.removeFromTop (gap);
     cards.push_back ({ c2, "LATENCY", "latency compensation round trip offset delay late early memory", blue });
     cards.push_back ({ c3, "APP & HELP", "version updates check now diagnostic log troubleshooting foot switch pedal midi discord community help feedback bug report idea", orange });
@@ -3018,7 +3025,7 @@ void SetupPanel::resized()
     {
         auto a = inner (cards[2].box);
         for (auto [name, path, choose, def] : { std::tuple { &projName, &projPath, &projChoose, &projDefault }, std::tuple { &expName, &expPath, &expChoose, &expDefault },
-                                                std::tuple { &recName, &recPath, &recChoose, &recDefault } })
+                                                std::tuple { &takName, &takPath, &takChoose, &takDefault }, std::tuple { &recName, &recPath, &recChoose, &recDefault } })
         {
             auto row = a.removeFromTop (24);
             def->setBounds (row.removeFromRight (58).reduced (0, 1));
@@ -3028,7 +3035,8 @@ void SetupPanel::resized()
             path->setBounds (a.removeFromTop (16));
             a.removeFromTop (2);
         }
-        recNote.setBounds (a);
+        recNote.setBounds (a);   // (under crash recovery, the last row: it's about that one; shown only when there's room)
+        recNote.setVisible (a.getHeight() >= 28);
     }
     // APP & HELP: version and CHECK NOW; updates at start; diagnostic log right under it; then FOOT SWITCH and DISCORD
     {
@@ -3036,12 +3044,12 @@ void SetupPanel::resized()
         auto urow = a.removeFromTop (28);
         checkNow.setBounds (urow.removeFromRight (110).reduced (0, 1));
         updVersion.setBounds (urow);
-        autoUpdate.setBounds (a.removeFromTop (24));
-        auto drow = a.removeFromTop (24);
+        autoUpdate.setBounds (a.removeFromTop (22));
+        auto drow = a.removeFromTop (22);
         diagShow.setBounds (drow.removeFromRight (120).reduced (0, 1));
         diagToggle.setBounds (drow);
-        diagInfo.setBounds (a.removeFromTop (30));
-        a.removeFromTop (4);
+        diagInfo.setBounds (a.removeFromTop (18));   // (one line: room for FOLDERS' RECORDINGS row)
+        a.removeFromTop (2);
         auto brow = a.removeFromTop (28);
         const int third = (brow.getWidth() - 12) / 3;
         footSetup.setBounds (brow.removeFromLeft (third));
@@ -3093,7 +3101,9 @@ void SetupPanel::updateFolders()
         const int chars = juce::jmax (16, path.getWidth() / 7);
         juce::String text, tip;
         if (chosen == juce::File())               { text = defaultText; tip = juce::String (key) == Folders::projectsKey ? Folders::defaultProjects().getFullPathName()
-                                                                         : juce::String (key) == Folders::recoveryKey ? Folders::defaultRecovery().getFullPathName() : "The projects folder"; }
+                                                                         : juce::String (key) == Folders::recoveryKey ? Folders::defaultRecovery().getFullPathName()
+                                                                         : juce::String (key) == Folders::recordingsKey ? juce::String ("Choose a folder to have every take written there as a WAV while you record")
+                                                                         : "The projects folder"; }
         else if (Folders::isMissing (s, key))     { text = "Not found: " + Folders::shortPath (chosen, chars - 11); tip = chosen.getFullPathName() + " can't be found (an unplugged drive?), so the default is used until it's back"; }
         else                                      { text = Folders::shortPath (chosen, chars); tip = chosen.getFullPathName(); }
         path.setText (text, juce::dontSendNotification);
@@ -3104,17 +3114,20 @@ void SetupPanel::updateFolders()
     show (projPath, projDefault, Folders::projectsKey, Folders::shortPath (Folders::defaultProjects(), 40) + "  (default)");
     show (expPath, expDefault, Folders::exportsKey, "Same as projects  (default)");
     show (recPath, recDefault, Folders::recoveryKey, "RiffForge's own folder  (default)");
+    show (takPath, takDefault, Folders::recordingsKey, "Off: takes are kept in the song  (default)");
 }
 
 void SetupPanel::chooseFolder (const char* key)
 {
-    const bool projects = juce::String (key) == Folders::projectsKey, recovery = juce::String (key) == Folders::recoveryKey;
+    const bool projects = juce::String (key) == Folders::projectsKey, recovery = juce::String (key) == Folders::recoveryKey,
+               recordings = juce::String (key) == Folders::recordingsKey;
     auto* s = st.props.getUserSettings();
-    folderChooser = std::make_unique<juce::FileChooser> (recovery ? "Choose where crash recovery keeps its copy (an internal drive is best)"
+    folderChooser = std::make_unique<juce::FileChooser> (recordings ? "Choose where your takes are written while you record (an external drive is fine)"
+                                                         : recovery ? "Choose where crash recovery keeps its copy (an internal drive is best)"
                                                          : projects ? "Choose the folder for your projects" : "Choose the folder for your exports",
                                                          recovery ? juce::File::getSpecialLocation (juce::File::userDocumentsDirectory) : projects ? Folders::projects (s) : Folders::exports (s));
     folderChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-        [safe = juce::Component::SafePointer<SetupPanel> (this), key, projects, recovery] (const juce::FileChooser& fc)
+        [safe = juce::Component::SafePointer<SetupPanel> (this), key, projects, recovery, recordings] (const juce::FileChooser& fc)
         {
             const auto f = fc.getResult();
             if (safe == nullptr || f == juce::File() || ! f.isDirectory()) return;
@@ -3122,8 +3135,9 @@ void SetupPanel::chooseFolder (const char* key)
             if (recovery) Recovery::clear();   // (the next copy goes to the new folder)
             Folders::choose (settings, key, f);
             if (recovery) Recovery::setChosenFolder (f);
-            Diagnostics::log (juce::String (recovery ? "Crash recovery" : projects ? "Projects" : "Exports") + " folder: " + f.getFullPathName());
+            Diagnostics::log (juce::String (recordings ? "Recordings" : recovery ? "Crash recovery" : projects ? "Projects" : "Exports") + " folder: " + f.getFullPathName());
             safe->updateFolders();
+            if (recordings) { safe->st.say ("Takes are now also written to " + Folders::shortPath (f, 60) + " while you record"); return; }
             if (recovery) { safe->st.say ("Crash recovery now keeps its copy in " + Folders::shortPath (f.getChildFile ("RiffForge Recovery"), 60)); return; }
             safe->st.say (juce::String (projects ? "Projects" : "Exports") + " now start in " + Folders::shortPath (f, 60));
         });

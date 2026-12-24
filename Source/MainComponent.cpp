@@ -1868,6 +1868,8 @@ void MainComponent::toggleRecord()
     const bool loopTakes = st.project.loopTakes && ! punching;
     if (punching && st.project.loopTakes) st.say ("Punch-in records one pass (TAKES: LOOP is for whole takes)");
     const bool ok = engine.record (st.armed, st.selRiff, err, loopTakes, ! st.project.loopMuteTakes, punchFrom, punchTo);
+    if (ok && engine.recordingsProblem.isNotEmpty()) { st.say (engine.recordingsProblem); Diagnostics::log (engine.recordingsProblem); }
+    if (ok && engine.lastRecordingFile != juce::File()) Diagnostics::log ("Recording to " + engine.lastRecordingFile.getFullPathName());
     Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)

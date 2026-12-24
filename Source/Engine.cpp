@@ -7,6 +7,7 @@
 #include <optional>
 #include "PowerThrottling.h"
 #include "KitLibrary.h"
+#include "Folders.h"
 
 using Graph = juce::AudioProcessorGraph;
 
@@ -876,6 +877,7 @@ void AudioEngine::shutdown()
     if (! graph) return;
     stopTimer();
     deviceManager.removeAudioCallback (this);
+    closeRecordingFiles();
     if (settings)
     {
         if (audioOpened) if (auto xml = deviceManager.createStateXml()) settings->setValue ("audioDevice", xml.get());
@@ -1240,6 +1242,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
     reampTrack.store (-1);   // recording ends HEAR IT
     recLoop = loop; recLat = lat; recLoopPasses = 0; recWritten.store (0);
     recHearTakes = loop && hearTakes; recMuted.store (track);
+    if (auto* r = project->findRiff (riffId)) openRecordingFiles (r->name, r->layerName (track));
     loopRiffId = riffId;
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
@@ -1322,6 +1325,7 @@ void AudioEngine::timerCallback()
     rackProc->collectGarbage();
     rackLatencyNow.store (processingLatency());
     if (recLoop && recActive.load()) harvestLoop (false);
+    if (! recActive.load() && diskWet != nullptr) closeRecordingFiles();   // (the take's done: its files are finished)
     if (recDone.load())
     {
         juce::AudioBuffer<float> copy, dry;
@@ -1691,11 +1695,13 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 recBuffer.copyFrom (2, 0, d + first, n - first);
             }
             recWritten.store (at + n);
+            writeRecordingFiles (f0, f1, d, n);
         }
         else if (recActive.load())
         {
             const int m = (int) std::min<juce::int64> (n, recBuffer.getNumSamples() - recPos);
             if (m > 0) { recBuffer.copyFrom (0, (int) recPos, f0, m); recBuffer.copyFrom (1, (int) recPos, f1, m); recBuffer.copyFrom (2, (int) recPos, d, m); }
+            writeRecordingFiles (f0, f1, d, n);
             recPos += n;
             if (recPos >= recTarget) { recActive.store (false); recDone.store (true); playing.store (false); transportEnded.store (true); }
         }
@@ -2313,4 +2319,68 @@ bool AudioEngine::reamp (const Take& in, const RackSettings& rack, double bpm, c
     out.sampleRate = sr;
     out.dry = in.dry;
     return true;
+}
+
+// ---- 2.4.5: the RECORDINGS folder
+void AudioEngine::openRecordingFiles (const juce::String& riffName, const juce::String& layerName)
+{
+    closeRecordingFiles();
+    lastRecordingFile = juce::File(); recordingsProblem = {};
+    const auto folder = Folders::chosen (settings, Folders::recordingsKey);
+    if (folder == juce::File()) return;   // (off: the take is kept in the song only)
+    if (! folder.isDirectory()) { recordingsProblem = "The recordings folder can't be found (" + folder.getFullPathName() + "): this take is only in the song"; return; }
+    const double sr = sampleRate.load();
+    const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S");
+    const auto song = project != nullptr ? project->name : juce::String();
+    const auto base = juce::File::createLegalFileName (stamp + " " + song + " - " + riffName + " - " + layerName);
+    auto open = [&] (const juce::String& fileName, int channels) -> std::unique_ptr<juce::AudioFormatWriter>
+    {
+        const auto f = folder.getNonexistentChildFile (fileName, ".wav", false);
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (f);
+        if (! static_cast<juce::FileOutputStream*> (os.get())->openedOk()) return nullptr;
+        auto opts = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (channels).withBitsPerSample (24);
+        auto w = juce::WavAudioFormat().createWriterFor (os, opts);
+        if (w != nullptr && channels == 2) lastRecordingFile = f;
+        return w;
+    };
+    auto wet = open (base, 2), dry = open (base + " (dry)", 1);
+    if (wet == nullptr || dry == nullptr) { recordingsProblem = "Couldn't write to the recordings folder (" + folder.getFullPathName() + "): this take is only in the song"; lastRecordingFile = juce::File(); return; }
+    if (diskThread == nullptr) { diskThread = std::make_unique<juce::TimeSliceThread> ("RiffForge recordings"); diskThread->startThread(); }
+    const int fifo = juce::jmax (65536, (int) (sr * 4.0));   // (4 seconds in hand while the disk catches up)
+    auto w1 = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (wet.release(), *diskThread, fifo);
+    auto w2 = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (dry.release(), *diskThread, fifo);
+    const juce::SpinLock::ScopedLockType tl (transportLock);
+    diskWet = std::move (w1); diskDry = std::move (w2);
+    diskWetSkip = recOffset; diskDrySkip = recDryOffset;   // (the count-in, and the latency the take leaves out)
+    diskWetLeft = diskDryLeft = recLoop ? -1 : recLength;
+}
+
+void AudioEngine::writeRecordingFiles (const float* l, const float* r, const float* dry, int n)
+{
+    if (diskWet == nullptr) return;
+    auto put = [n] (juce::AudioFormatWriter::ThreadedWriter& w, juce::int64& skip, juce::int64& left, std::initializer_list<const float*> chans)
+    {
+        const int from = (int) std::min<juce::int64> (skip, n);
+        skip -= from;
+        int count = n - from;
+        if (left >= 0) count = (int) std::min<juce::int64> (count, left);
+        if (count <= 0) return;
+        const float* p[2] {};
+        int i = 0;
+        for (auto* c : chans) p[i++] = c + from;
+        w.write (p, count);   // (a lock-free FIFO: if the disk falls 4 seconds behind, the rest is dropped from the file, never from the take)
+        if (left >= 0) left -= count;
+    };
+    put (*diskWet, diskWetSkip, diskWetLeft, { l, r });
+    put (*diskDry, diskDrySkip, diskDryLeft, { dry });
+}
+
+void AudioEngine::closeRecordingFiles()
+{
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> a, b;
+    {
+        const juce::SpinLock::ScopedLockType tl (transportLock);
+        a = std::move (diskWet); b = std::move (diskDry);
+    }
+    // (deleting a ThreadedWriter writes what's left in its FIFO and finishes the file)
 }
