@@ -557,6 +557,21 @@ private:
     std::atomic<int> recMuted { -1 };              // the layer kept silent while recording (-1: none)
     void harvestLoop (bool final);
 
+    // 2.4.5: the RECORDINGS folder (SETTINGS > FOLDERS): while recording, the take (after the rack, stereo) and the dry
+    // guitar (mono) also go to WAV files there as they come in, written by a background thread so the audio thread
+    // never waits for the disk. The audio thread uses the writers only under transportLock; the timer closes them.
+    std::unique_ptr<juce::TimeSliceThread> diskThread;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> diskWet, diskDry;
+    juce::int64 diskWetSkip = 0, diskDrySkip = 0;   // audio thread: count-in and latency still to leave out
+    juce::int64 diskWetLeft = -1, diskDryLeft = -1; // audio thread: samples still to write (-1: until recording stops)
+    void openRecordingFiles (const juce::String& riffName, const juce::String& layerName);
+    void writeRecordingFiles (const float* l, const float* r, const float* dry, int n);   // audio thread, transportLock held
+    void closeRecordingFiles();
+public:
+    juce::File lastRecordingFile;     // message thread: the WAV of the last take started (empty: none)
+    juce::String recordingsProblem;   // message thread: why the last take couldn't be written to the folder (empty: fine)
+private:
+
     // audio state
     std::atomic<double> sampleRate { 48000.0 };
     int maxBlock = 512;

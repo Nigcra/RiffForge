@@ -273,8 +273,9 @@ private:
     juce::TextButton footSetup { "FOOT SWITCH" };
     void updateFootStatus();
     // folders: where save and export dialogs start (see Folders.h)
-    juce::Label folderHead, projName, projPath, expName, expPath, recName, recPath, recNote;
-    juce::TextButton projChoose { "CHOOSE" }, projDefault { "RESET" }, expChoose { "CHOOSE" }, expDefault { "RESET" }, recChoose { "CHOOSE" }, recDefault { "RESET" };
+    juce::Label folderHead, projName, projPath, expName, expPath, recName, recPath, recNote, takName, takPath;
+    juce::TextButton projChoose { "CHOOSE" }, projDefault { "RESET" }, expChoose { "CHOOSE" }, expDefault { "RESET" }, recChoose { "CHOOSE" }, recDefault { "RESET" },
+                     takChoose { "CHOOSE" }, takDefault { "OFF" };
     std::unique_ptr<juce::FileChooser> folderChooser;
     void updateFolders();
     void chooseFolder (const char* key);

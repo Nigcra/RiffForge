@@ -2286,6 +2286,75 @@ int main (int argc, char** argv)
         eng.shutdown();
     }
 
+    // ---- 2.4.5: the RECORDINGS folder: every take also goes to a WAV there while it's recorded (and its dry guitar)
+    {
+        auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_recordings_test");
+        folder.deleteRecursively(); folder.createDirectory();
+        juce::PropertiesFile::Options po; po.applicationName = "rf_rec_test"; po.filenameSuffix = ".settings";
+        po.folderName = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_rec_settings").getFullPathName();
+        juce::PropertiesFile props (juce::File (po.folderName).getChildFile ("rf_rec_test.settings"), po);
+        props.setValue (Folders::recordingsKey, folder.getFullPathName());
+        AudioEngine eng;
+        eng.loadSettings (&props);
+        FakeDevice dev;
+        Project proj = Project::createDemo();
+        proj.countInBars = 1; proj.metronome = false;
+        proj.riffs[0].bars = 1;
+        proj.riffs[0].drums.enabled = false;
+        for (auto& r : proj.riffs) r.rack = factoryPresets().back().second;   // DI
+        eng.setProject (&proj);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        eng.setInputEnabled (true);
+        eng.setMonitor (false);
+        int recTrack = -1;
+        eng.onTakeRecorded = [&] (juce::String, int t, juce::String, juce::String) { recTrack = t; };
+        juce::String err;
+        CHECK (eng.record (0, proj.riffs[0].id, err) && eng.recordingsProblem.isEmpty() && eng.lastRecordingFile.getParentDirectory() == folder,
+               "recordings folder: recording starts a WAV in the chosen folder (" + eng.lastRecordingFile.getFileName() + ")");
+        const auto wav = eng.lastRecordingFile;
+        const juce::int64 lat = dev.getInputLatencyInSamples() + dev.getOutputLatencyInSamples();
+        const juce::int64 hitAt = 96000 + 24000 + lat;   // (after the 1-bar count-in: beat 2 of the take)
+        juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+        juce::int64 clock = 0;
+        for (int blk = 0; blk < 3000 && recTrack < 0; ++blk)
+        {
+            inBuf.clear();
+            if (hitAt >= clock && hitAt < clock + 256) for (int ch = 0; ch < 2; ++ch) inBuf.setSample (ch, (int) (hitAt - clock), 0.9f);
+            eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            clock += 256;
+            if (! eng.isRecording()) eng.tickForTesting();
+        }
+        eng.tickForTesting();   // (closes the files)
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto readAll = [&] (const juce::File& f)
+        {
+            juce::AudioBuffer<float> b;
+            if (std::unique_ptr<juce::AudioFormatReader> r { fm.createReaderFor (f) })
+            {
+                b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            }
+            return b;
+        };
+        const auto w = readAll (wav), d = readAll (wav.getSiblingFile (wav.getFileNameWithoutExtension() + " (dry).wav"));
+        int peakIdx = -1; float pk = 0;
+        for (int i = 0; i < w.getNumSamples(); ++i) if (std::abs (w.getSample (0, i)) > pk) { pk = std::abs (w.getSample (0, i)); peakIdx = i; }
+        CHECK (recTrack == 0 && w.getNumChannels() == 2 && w.getNumSamples() == 96000 && std::abs (peakIdx - 24000) <= 2 && pk > 0.8f,
+               "recordings folder: the WAV is the take itself: one riff long, no count-in, latency compensated (" + juce::String (w.getNumSamples())
+               + " samples, hit at " + juce::String (peakIdx) + ")");
+        CHECK (d.getNumChannels() == 1 && d.getNumSamples() == 96000, "recordings folder: the dry guitar is beside it, mono, the same length");
+        // a folder that's gone (an unplugged drive): the take still records, into the song, and says why there's no file
+        folder.deleteRecursively();
+        recTrack = -1;
+        CHECK (eng.record (0, proj.riffs[0].id, err) && eng.recordingsProblem.contains ("can't be found") && eng.lastRecordingFile == juce::File(),
+               "recordings folder: a missing folder doesn't stop recording, and says so");
+        eng.stop();
+        eng.audioDeviceStopped();
+        eng.shutdown();
+        props.setValue (Folders::recordingsKey, juce::String());
+    }
+
     // ---- loop recording: pass after pass until stop, each a take; and a longer lead-in
     for (const int leadBars : { 0, 2 })
     {
