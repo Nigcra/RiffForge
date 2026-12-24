@@ -1083,11 +1083,20 @@ int main (int argc, char** argv)
             for (int i = 0; i < 16; ++i) once = once && ran[(size_t) i] == (i < n ? 1 : 0);
         }
         CHECK (once && wrongThread == 0 && pool.numThreads() == 3, "lane workers: in 3000 batches every job ran, and ran once");
-        auto slow = [] (int, int) { juce::Thread::sleep (20); };
+        // (not a stopwatch: shared build machines can be slow to wake a thread. Whether the jobs overlapped is what counts.)
+        std::atomic<int> busy { 0 }, most { 0 };
+        auto slow = [&] (int, int)
+        {
+            const int now = ++busy;
+            for (int m = most.load(); now > m && ! most.compare_exchange_weak (m, now);) {}
+            juce::Thread::sleep (20);
+            --busy;
+        };
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         pool.run (4, slow);
         const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        CHECK (ms < 60.0, "lane workers: four jobs of 20 ms each are done in " + juce::String (juce::roundToInt (ms)) + " ms (one after another: 80)");
+        CHECK (most.load() >= 2, "lane workers: four jobs of 20 ms each overlap (" + juce::String (most.load()) + " at once, done in "
+                                     + juce::String (juce::roundToInt (ms)) + " ms; one after another: 80)");
     }
 
     // ---- layers with plugins play at the same time, and sound exactly as they do one after another
