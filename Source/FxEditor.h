@@ -42,7 +42,7 @@ private:
     juce::ToggleButton drumsBass { "Drums and bass too" };
     juce::ToggleButton songDrums { "Virtual Drummer" }, songBass { "Virtual Bassist" };   // MASTER FX
     juce::String subtitle;
-    static constexpr int cardW = 132, cardH = 280, gap = 8;
+    static constexpr int cardW = 132, cardH = 330, gap = 8;
 };
 
 // An FX button (2.4.4). While MASTER FX (the song's FX) has anything on, every FX button glows in

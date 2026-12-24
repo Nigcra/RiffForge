@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "LayerDrawer.h"
+#include "FxChoices.h"
 #include "FxEditor.h"
 
 namespace
@@ -22,29 +23,8 @@ juce::String pct (double v) { return juce::String (juce::roundToInt (v)) + "%"; 
 juce::String ms (double v) { return v >= 1000 ? juce::String (v / 1000.0, 2) + " s" : juce::String (juce::roundToInt (v)) + " ms"; }
 juce::String tenth (double v) { return juce::String (v, 1); }
 
-struct Choice { const char* id; const char* label; };
-const std::vector<Choice>& choicesFor (const juce::String& slot)
-{
-    static const std::vector<Choice> filter { { "low", "Low-pass" }, { "high", "High-pass" }, { "band", "Band-pass" } };
-    static const std::vector<Choice> drive { { "soft", "Soft" }, { "hard", "Hard clip" }, { "fuzz", "Fuzz" }, { "crush", "Bit crush" } };
-    static const std::vector<Choice> mod { { "chorus", "Chorus" }, { "flanger", "Flanger" }, { "tremolo", "Tremolo" }, { "vibrato", "Vibrato" } };
-    static const std::vector<Choice> sync { { "off", "Free (ms)" }, { "1/4", "1/4" }, { "1/8", "1/8" }, { "1/8d", "Dotted 1/8" }, { "1/16", "1/16" }, { "1/4t", "1/4 triplet" } };
-    static const std::vector<Choice> none;
-    if (slot == "filter") return filter;
-    if (slot == "drive") return drive;
-    if (slot == "mod") return mod;
-    if (slot == "delay") return sync;
-    return none;
-}
-
-juce::String* typeOf (FxStrip& s, const juce::String& slot)
-{
-    if (slot == "filter") return &s.filter.type;
-    if (slot == "drive") return &s.drive.type;
-    if (slot == "mod") return &s.mod.type;
-    if (slot == "delay") return &s.delay.sync;
-    return nullptr;
-}
+using FxUi::choicesFor;
+using FxUi::typeOf;
 
 struct KnobSpec
 {
@@ -57,14 +37,23 @@ struct KnobSpec
 std::vector<KnobSpec> knobsFor (const juce::String& slot)
 {
     if (slot == "filter") return { { "Cutoff", 40, 18000, 1, 4000, hz, [] (FxStrip& s) -> float& { return s.filter.cutoff; }, 1000 },
-                                   { "Reso", 0, 10, 0.1, 1, tenth, [] (FxStrip& s) -> float& { return s.filter.resonance; } } };
+                                   { "Reso", 0, 10, 0.1, 1, tenth, [] (FxStrip& s) -> float& { return s.filter.resonance; } },
+                                   { "Sense", 0, 10, 0.1, 5, tenth, [] (FxStrip& s) -> float& { return s.filter.sensitivity; } } };
     if (slot == "drive") return { { "Amount", 0, 10, 0.1, 4, tenth, [] (FxStrip& s) -> float& { return s.drive.amount; } },
                                   { "Tone", 0, 10, 0.1, 6, tenth, [] (FxStrip& s) -> float& { return s.drive.tone; } },
+                                  // 2.4.5: 3 bands: the band picked in the menu
+                                  { "Level", -24, 12, 0.5, 0, db, [] (FxStrip& s) -> float& { return s.drive.bands[(size_t) juce::jlimit (0, 2, s.drive.editBand)].level; } },
+                                  { "Drive", 0, 36, 0.5, 12, db, [] (FxStrip& s) -> float& { return s.drive.bands[(size_t) juce::jlimit (0, 2, s.drive.editBand)].drive; } },
+                                  { "Comp", 0, 10, 0.1, 0, tenth, [] (FxStrip& s) -> float& { return s.drive.bands[(size_t) juce::jlimit (0, 2, s.drive.editBand)].comp; } },
+                                  { "Lo X", 60, 2000, 1, 400, hz, [] (FxStrip& s) -> float& { return s.drive.lowX; }, 400 },
+                                  { "Hi X", 800, 12000, 1, 4000, hz, [] (FxStrip& s) -> float& { return s.drive.highX; }, 3000 },
                                   { "Mix", 0, 100, 1, 100, pct, [] (FxStrip& s) -> float& { return s.drive.mix; } } };
     if (slot == "eq") return { { "Low", -15, 15, 0.5, 0, db, [] (FxStrip& s) -> float& { return s.eq.low; } },
+                               { "Lo freq", 40, 500, 1, 120, hz, [] (FxStrip& s) -> float& { return s.eq.lowFreq; }, 120 },
                                { "Mid", -15, 15, 0.5, 0, db, [] (FxStrip& s) -> float& { return s.eq.mid; } },
                                { "Freq", 200, 5000, 1, 1000, hz, [] (FxStrip& s) -> float& { return s.eq.midFreq; }, 1000 },
-                               { "High", -15, 15, 0.5, 0, db, [] (FxStrip& s) -> float& { return s.eq.high; } } };
+                               { "High", -15, 15, 0.5, 0, db, [] (FxStrip& s) -> float& { return s.eq.high; } },
+                               { "Hi freq", 1500, 12000, 1, 6000, hz, [] (FxStrip& s) -> float& { return s.eq.highFreq; }, 4000 } };
     if (slot == "comp") return { { "Thresh", -50, 0, 0.5, -18, db, [] (FxStrip& s) -> float& { return s.comp.threshold; } },
                                  { "Ratio", 1, 20, 0.1, 4, [] (double v) { return juce::String (v, 1) + ":1"; }, [] (FxStrip& s) -> float& { return s.comp.ratio; }, 4 },
                                  { "Attack", 0.5, 100, 0.1, 10, ms, [] (FxStrip& s) -> float& { return s.comp.attack; }, 10 },
@@ -75,6 +64,7 @@ std::vector<KnobSpec> knobsFor (const juce::String& slot)
                                 { "Mix", 0, 100, 1, 50, pct, [] (FxStrip& s) -> float& { return s.mod.mix; } } };
     if (slot == "delay") return { { "Time", 20, 2000, 1, 375, ms, [] (FxStrip& s) -> float& { return s.delay.time; }, 400 },
                                   { "Feedback", 0, 95, 1, 35, pct, [] (FxStrip& s) -> float& { return s.delay.feedback; } },
+                                  { "Damping", 0, 100, 1, 48, pct, [] (FxStrip& s) -> float& { return s.delay.damping; } },
                                   { "Mix", 0, 100, 1, 25, pct, [] (FxStrip& s) -> float& { return s.delay.mix; } } };
     if (slot == "reverb") return { { "Size", 0, 100, 1, 50, pct, [] (FxStrip& s) -> float& { return s.reverb.size; } },
                                    { "Damping", 0, 100, 1, 50, pct, [] (FxStrip& s) -> float& { return s.reverb.damping; } },
@@ -85,13 +75,13 @@ std::vector<KnobSpec> knobsFor (const juce::String& slot)
 struct Look { juce::uint32 a, b, ink; const char* about; };
 Look lookOf (const juce::String& slot)
 {
-    if (slot == "filter") return { 0xff2f9c95, 0xff14524e, 0xff7ff5ec, "Takes away the lows (high-pass), the highs (low-pass) or both (band-pass); resonance adds a peak at the cutoff." };
+    if (slot == "filter") return { 0xff2f9c95, 0xff14524e, 0xff7ff5ec, "Takes away the lows (high-pass), the highs (low-pass) or both (band-pass); resonance adds a peak at the cutoff. Envelope makes it an auto-wah." };
     if (slot == "drive")  return { 0xffb8352a, 0xff5e130e, 0xffff8f7a, "Adds grit: warm saturation, hard clipping, a buzzy fuzz, or a lo-fi bit crusher." };
-    if (slot == "eq")     return { 0xffb59a3a, 0xff62500f, 0xffffe27a, "Low shelf (120 Hz), a mid band you can move, and a high shelf (6 kHz)." };
+    if (slot == "eq")     return { 0xffb59a3a, 0xff62500f, 0xffffe27a, "Low and high shelves and a mid band, each at a frequency you set, and a low cut and a high cut." };
     if (slot == "comp")   return { 0xffb0623a, 0xff5c2a12, 0xffffb38a, "Evens out the level: louder than the threshold is turned down by the ratio." };
-    if (slot == "mod")    return { 0xff2b8ab0, 0xff134c64, 0xff4fd0ff, "Chorus, flanger and vibrato move the pitch a little; tremolo moves the volume." };
+    if (slot == "mod")    return { 0xff2b8ab0, 0xff134c64, 0xff4fd0ff, "Chorus, flanger, phaser and vibrato move the pitch a little; tremolo moves the volume, auto-pan the side, and the sweeps a filter. Free, or in time with the riff." };
     if (slot == "delay")  return { 0xffc97f2a, 0xff75440d, 0xffffc56b, "Echoes, free or in time with the riff; ping-pong bounces them left and right." };
-    return { 0xff7c69bf, 0xff3f3174, 0xffc3b6ff, "A room around the sound." };
+    return { 0xff7c69bf, 0xff3f3174, 0xffc3b6ff, "A space around the sound: a room, a hall, a plate, a spring, or shiny." };
 }
 
 juce::String shortName (const juce::String& slot)
@@ -202,8 +192,11 @@ void paintPicture (juce::Graphics& g, juce::Rectangle<float> r, const juce::Stri
         const auto l2 = [] (float f) { return std::log2 (f); };
         curve ([&] (float f)
         {
-            return s.eq.low / (1 + std::exp ((l2 (f) - l2 (120)) * 2.2f)) + s.eq.mid * std::exp (-std::pow (l2 (f) - l2 (s.eq.midFreq), 2.0f) / 0.9f)
-                 + s.eq.high / (1 + std::exp (-(l2 (f) - l2 (6000)) * 2.2f));
+            float db = s.eq.low / (1 + std::exp ((l2 (f) - l2 (s.eq.lowFreq)) * 2.2f)) + s.eq.mid * std::exp (-std::pow (l2 (f) - l2 (s.eq.midFreq), 2.0f) / 0.9f)
+                     + s.eq.high / (1 + std::exp (-(l2 (f) - l2 (s.eq.highFreq)) * 2.2f));
+            if (s.eq.lowCut >= 20 && f < s.eq.lowCut) db -= 12.0f * (l2 (s.eq.lowCut) - l2 (f));     // 12 dB an octave
+            if (s.eq.highCut >= 1000 && f > s.eq.highCut) db -= 12.0f * (l2 (f) - l2 (s.eq.highCut));
+            return juce::jmax (-15.0f, db);
         }, y0 + h * 0.5f, h * 0.026f);
     }
     else if (id == "drive")
@@ -252,14 +245,25 @@ void paintPicture (juce::Graphics& g, juce::Rectangle<float> r, const juce::Stri
     }
     else if (id == "mod")
     {
-        const float cycles = 1.0f + s.mod.rate * 0.6f, depth = s.mod.depth / 100.0f, mixAmt = s.mod.mix / 100.0f;
+        const float cycles = 1.0f + juce::jmin (10.0f, FxStrip::modHz (s.mod, bpm)) * 0.6f, depth = s.mod.depth / 100.0f, mixAmt = s.mod.mix / 100.0f;
+        // the sweep's shape (2.4.5), drawn as the sound has it: x in radians
+        const auto wave = [shape = s.mod.shape] (float x)
+        {
+            const float two = juce::MathConstants<float>::twoPi;
+            const float t = x / two - std::floor (x / two);
+            if (shape == "triangle") return t < 0.5f ? 4 * t - 1 : 3 - 4 * t;
+            if (shape == "square") return std::tanh (std::sin (x) * 6.0f) / std::tanh (6.0f);
+            if (shape == "saw") return 2 * t - 1;
+            if (shape == "random") { const int k = (int) std::floor (x / two); return std::sin ((float) k * 12.9898f) * 0.9f; }
+            return std::sin (x);
+        };
         if (s.mod.type == "tremolo")
         {
             juce::Path p;
             for (int i = 0; i <= steps * 2; ++i)
             {
                 const float t = (float) i / (float) (steps * 2);
-                const float env = 1.0f - depth * (0.5f + 0.5f * std::sin (t * juce::MathConstants<float>::twoPi * cycles));
+                const float env = 1.0f - depth * (0.5f + 0.5f * wave (t * juce::MathConstants<float>::twoPi * cycles));
                 const float y = y0 + h * 0.5f - std::sin (t * juce::MathConstants<float>::twoPi * 22.0f) * env * h * 0.4f;
                 if (i == 0) p.startNewSubPath (x0 + t * w, y); else p.lineTo (x0 + t * w, y);
             }
@@ -274,7 +278,7 @@ void paintPicture (juce::Graphics& g, juce::Rectangle<float> r, const juce::Stri
                 for (int i = 0; i <= steps; ++i)
                 {
                     const float t = (float) i / (float) steps;
-                    const float y = y0 + h * 0.5f + (float) (j - 1) * depth * h * 0.12f - std::sin (t * juce::MathConstants<float>::twoPi * cycles + (float) j * 1.1f) * h * 0.24f;
+                    const float y = y0 + h * 0.5f + (float) (j - 1) * depth * h * 0.12f - wave (t * juce::MathConstants<float>::twoPi * cycles + (float) j * 1.1f) * h * 0.24f;
                     if (i == 0) p.startNewSubPath (x0 + t * w, y); else p.lineTo (x0 + t * w, y);
                 }
                 g.setColour (cols[j].withAlpha (j == 1 ? 1.0f : 0.25f + mixAmt * 0.75f));
@@ -332,6 +336,18 @@ struct Module : juce::Component
     Look look;
     Switch power;
     juce::ComboBox choice;
+    juce::OwnedArray<juce::ComboBox> extras;   // 2.4.5: the EQ's cuts, the modulation's shape and sync, the filter's mode...
+    FxUi::StepPad stepPad;                     // 2.4.5: the sequence's steps and the four taps, over the picture
+    FxUi::TapPad tapPad;
+    juce::StringArray names;                   // the knobs'
+    float lastWeight = 0;
+    int shownKnobs() const { int n = 0; for (auto* k : knobs) n += k->isVisible() ? 1 : 0; return n; }
+    float weight() const   // its share of the drawer's width: its knobs, or its menus when there are a lot of them
+    {
+        int boxes = choice.getNumItems() > 0 ? 1 : 0;
+        for (auto* x : extras) boxes += x->isVisible() ? 1 : 0;
+        return juce::jmax ((float) shownKnobs(), boxes * 1.4f, 1.7f);
+    }
     juce::ToggleButton pingPong { "Ping-pong" };
     juce::OwnedArray<Knob> knobs;
     std::vector<std::function<float& (FxStrip&)>> fields;
@@ -523,11 +539,11 @@ public:
         allOff.setBounds (col.removeFromTop (28));
         unit = r.withHeight (juce::jmin (r.getHeight(), 240));
         float total = 0;
-        for (auto* m : modules) total += juce::jmax ((float) m->knobs.size(), 1.7f);
+        for (auto* m : modules) total += m->weight();
         auto u = unit;
         for (int i = 0; i < modules.size(); ++i)
         {
-            const float wgt = juce::jmax ((float) modules[i]->knobs.size(), 1.7f);
+            const float wgt = modules[i]->weight();
             const int w = i == modules.size() - 1 ? u.getWidth() : juce::roundToInt ((float) unit.getWidth() * wgt / total);
             modules[i]->setBounds (u.removeFromLeft (w));
         }
@@ -647,6 +663,29 @@ Module::Module (FxDrawer& o, const juce::String& slotId) : owner (o), id (slotId
         };
         addAndMakeVisible (choice);
     }
+    for (auto& x : FxUi::extrasFor (id))
+    {
+        auto* box = extras.add (new juce::ComboBox());
+        for (size_t i = 0; i < x.items.size(); ++i) box->addItem (x.items[i].label, (int) i + 1);
+        box->setTooltip (x.tip);
+        const int which = extras.size() - 1;
+        box->onChange = [this, which, box]
+        {
+            auto* s = owner.strip();
+            const auto& ex = FxUi::extrasFor (id)[(size_t) which];
+            const int i = box->getSelectedId() - 1;
+            if (s == nullptr || i < 0 || i >= (int) ex.items.size()) return;
+            ex.set (*s, ex.items[(size_t) i].id);
+            if (! ex.view)
+            {
+                const bool switched = ! s->isOn (id);
+                if (switched) s->setOn (id, true);
+                owner.edited (switched);
+            }
+            refresh();
+        };
+        addAndMakeVisible (box);
+    }
     for (auto& k : knobsFor (id))
     {
         auto* kn = knobs.add (new Knob (k.name, k.lo, k.hi, k.step, k.def, k.fmt));
@@ -666,7 +705,24 @@ Module::Module (FxDrawer& o, const juce::String& slotId) : owner (o), id (slotId
             repaint();
         };
         fields.push_back (field);
+        names.add (k.name);
         addAndMakeVisible (kn);
+    }
+    if (id == "filter" || id == "delay")
+    {
+        stepPad.strip = tapPad.strip = [this] { return owner.strip(); };
+        tapPad.bpm = [this] { return owner.bpm(); };
+        stepPad.onEdit = tapPad.onEdit = [this]
+        {
+            if (auto* s = owner.strip())
+            {
+                const bool switched = ! s->isOn (id);
+                if (switched) { s->setOn (id, true); power.setToggleState (true, juce::dontSendNotification); }
+                owner.edited (switched);
+            }
+        };
+        stepPad.ink = juce::Colour (look.ink);
+        addChildComponent (id == "filter" ? (juce::Component&) stepPad : (juce::Component&) tapPad);
     }
     if (id == "delay")
     {
@@ -685,6 +741,9 @@ void Module::refresh()
     choice.setColour (juce::ComboBox::textColourId, og ? juce::Colour (0xff1f1b02) : Theme::text);
     choice.setColour (juce::ComboBox::outlineColourId, og ? juce::Colours::black : Theme::line2);
     choice.setColour (juce::ComboBox::arrowColourId, og ? juce::Colour (0xff1f1b02) : Theme::muted);
+    for (auto* x : extras)
+        for (auto cid : { juce::ComboBox::backgroundColourId, juce::ComboBox::textColourId, juce::ComboBox::outlineColourId, juce::ComboBox::arrowColourId })
+            x->setColour (cid, choice.findColour (cid));
     pingPong.setColour (juce::ToggleButton::textColourId, og ? juce::Colours::white : Theme::text);
     pingPong.setColour (juce::ToggleButton::tickColourId, og ? juce::Colours::white : Theme::text);
     for (auto* k : knobs) k->setOnDark (! (flat() && Theme::isLight));
@@ -699,6 +758,30 @@ void Module::refresh()
         for (size_t i = 0; i < cs.size(); ++i) if (*t == cs[i].id) choice.setSelectedId ((int) i + 1, juce::dontSendNotification);
     }
     pingPong.setToggleState (s->delay.pingPong, juce::dontSendNotification);
+    for (int e = 0; e < extras.size(); ++e)
+    {
+        const auto& ex = FxUi::extrasFor (id)[(size_t) e];
+        const auto v = ex.get (*s);
+        for (size_t i = 0; i < ex.items.size(); ++i) if (v == ex.items[i].id) extras[e]->setSelectedId ((int) i + 1, juce::dontSendNotification);
+        extras[e]->setAlpha (on ? 1.0f : 0.6f);
+        extras[e]->setVisible (FxUi::extraShown (ex, *s));
+    }
+    {
+        const int before = shownKnobs();
+        for (int i = 0; i < knobs.size(); ++i) knobs[i]->setVisible (FxUi::knobShown (id, names[i], *s));
+        stepPad.setVisible (id == "filter" && s->filter.mode == "sequence");
+        tapPad.setVisible (id == "delay" && s->delay.mode == "taps");
+        pingPong.setVisible (id == "delay" && s->delay.mode != "taps");
+        stepPad.repaint(); tapPad.repaint();
+        if (before != shownKnobs() || lastWeight != weight()) if (auto* p = getParentComponent()) p->resized();   // (a module's width goes by its knobs and menus)
+        lastWeight = weight();
+        resized();
+    }
+    if (id == "mod" && ! knobs.isEmpty())   // a synced modulation: the rate comes from the riff's tempo
+    {
+        knobs[0]->setEnabled (s->mod.sync == "off");
+        knobs[0]->slider.setTooltip (s->mod.sync == "off" ? juce::String() : "In time with the riff (pick Free to set the rate yourself)");
+    }
     for (auto* k : knobs) k->setAlpha (on ? 1.0f : 0.55f);
     choice.setAlpha (on ? 1.0f : 0.6f);
     pingPong.setAlpha (on ? 1.0f : 0.6f);
@@ -723,7 +806,7 @@ void Module::paint (juce::Graphics& g)
         g.setColour (Theme::text);
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold | juce::Font::italic));
         g.drawText (shortName (id), getLocalBounds().reduced (16, 12).removeFromTop (28), juce::Justification::centredLeft);
-        if (auto* s = owner.strip()) paintPicture (g, pic, id, *s, owner.bpm(), juce::Colour (look.ink), s->isOn (id));
+        if (auto* s = owner.strip(); s != nullptr && ! stepPad.isVisible() && ! tapPad.isVisible()) paintPicture (g, pic, id, *s, owner.bpm(), juce::Colour (look.ink), s->isOn (id));
         g.setColour (Theme::line2); g.drawRoundedRectangle (pic.expanded (1.0f), 6.0f, 1.0f);
         return;
     }
@@ -737,7 +820,7 @@ void Module::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold | juce::Font::italic));
     g.drawText (shortName (id), getLocalBounds().reduced (16, 12).removeFromTop (28), juce::Justification::centredLeft);
     auto* s = owner.strip();
-    if (s != nullptr) paintPicture (g, pic, id, *s, owner.bpm(), juce::Colour (look.ink), s->isOn (id));
+    if (s != nullptr && ! stepPad.isVisible() && ! tapPad.isVisible()) paintPicture (g, pic, id, *s, owner.bpm(), juce::Colour (look.ink), s->isOn (id));
     g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (pic.expanded (1.0f), 6.0f, 1.5f);
 }
 
@@ -748,14 +831,24 @@ void Module::resized()
     power.setBounds (head.removeFromRight (42));
     r.removeFromTop (8);
     auto row = r.removeFromTop (26);
-    if (id == "delay") { pingPong.setBounds (row.removeFromRight (96)); row.removeFromRight (6); }
-    if (choice.getNumItems() > 0) choice.setBounds (row);
+    if (pingPong.isVisible()) { pingPong.setBounds (row.removeFromRight (96)); row.removeFromRight (6); }
+    juce::Array<juce::ComboBox*> boxes;
+    if (choice.getNumItems() > 0) boxes.add (&choice);
+    for (auto* x : extras) if (x->isVisible()) boxes.add (x);
+    if (! boxes.isEmpty())
+    {
+        const int bw = (row.getWidth() - 6 * (boxes.size() - 1)) / boxes.size();
+        for (auto* b : boxes) { b->setBounds (row.removeFromLeft (bw)); row.removeFromLeft (6); }
+    }
     r.removeFromTop (8);
     pic = r.removeFromTop (68).toFloat();
+    stepPad.setBounds (pic.toNearestInt());
+    tapPad.setBounds (pic.toNearestInt());
     r.removeFromTop (6);
-    if (knobs.isEmpty()) return;
-    const int kw = r.getWidth() / knobs.size();
-    for (auto* k : knobs) k->setBounds (r.removeFromLeft (kw).withSizeKeepingCentre (juce::jmin (kw, 76), juce::jmin (r.getHeight(), 76)));
+    const int n = shownKnobs();
+    if (n == 0) return;
+    const int kw = r.getWidth() / n;
+    for (auto* k : knobs) if (k->isVisible()) k->setBounds (r.removeFromLeft (kw).withSizeKeepingCentre (juce::jmin (kw, 76), juce::jmin (r.getHeight(), 76)));
 }
 }
 

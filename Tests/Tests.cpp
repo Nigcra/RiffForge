@@ -3831,6 +3831,141 @@ int main (int argc, char** argv)
                 }
             CHECK (ok, "fx: every slot on, flat out, on loud noise: stays finite and bounded");
         }
+        // ---- 2.4.5: RiffWorks' effects in RIFF FX
+        {
+            FxStrip x;
+            x.filter.mode = "sequence"; x.filter.numSteps = 6; x.filter.steps[2] = 0.33f; x.eq.lowCut = 80; x.eq.highFreq = 3000;
+            x.mod.type = "phaser"; x.mod.shape = "random"; x.mod.sync = "1/2"; x.reverb.type = "spring";
+            x.drive.type = "bands"; x.drive.bands[2].shape = "fuzz"; x.drive.bands[0].level = -6; x.drive.lowX = 250;
+            x.delay.mode = "taps"; x.delay.taps[2].level = 40; x.delay.taps[3].steps = 7; x.delay.damping = 20; x.delay.sync = "1/16";
+            const auto back2 = FxStrip::fromVar (juce::JSON::parse (juce::JSON::toString (x.toVar())));
+            CHECK (back2 == x, "fx 2.4.5: the new settings (sequence, cuts, shapes, sync, reverb type, 3 bands, 4 taps) save and read back the same");
+            CHECK (std::abs (FxStrip::modHz (x.mod, 120) - 1.0f) < 1e-4f && std::abs (FxStrip::tapMs (x.delay, 3, 120) - 875.0f) < 0.5f,
+                   "fx 2.4.5: synced modulation and taps follow the tempo (a half note at 120 is 1 Hz; 7 sixteenths are 875 ms)");
+        }
+        {   // EQ cuts
+            FxStrip x; x.eq.on = true; x.eq.lowCut = 200; x.eq.highCut = 2500;
+            juce::AudioBuffer<float> lo (2, 16384), mid (2, 16384), hi (2, 16384); sine (lo, 50, 0.1f); sine (mid, 800, 0.1f); sine (hi, 8000, 0.1f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, mid); p.reset(); run (p, x, hi);
+            const double ref = 0.1 / std::sqrt (2.0);
+            const double gLo = juce::Decibels::gainToDecibels (rmsOf (lo, 8192, 8192) / ref), gMid = juce::Decibels::gainToDecibels (rmsOf (mid, 8192, 8192) / ref),
+                         gHi = juce::Decibels::gainToDecibels (rmsOf (hi, 8192, 8192) / ref);
+            CHECK (gLo < -18 && gHi < -15 && std::abs (gMid) < 1.5, "fx 2.4.5: the EQ's low and high cuts (50 Hz " + juce::String (gLo, 1) + " dB, 800 Hz " + juce::String (gMid, 1) + ", 8 kHz " + juce::String (gHi, 1) + ")");
+        }
+        {   // envelope wah: played hard, the filter opens (more of a 3 kHz tone gets through, for its level)
+            FxStrip x; x.filter.on = true; x.filter.type = "low"; x.filter.cutoff = 300; x.filter.resonance = 0; x.filter.mode = "envelope"; x.filter.sensitivity = 10;
+            juce::AudioBuffer<float> soft (2, 8192), hard (2, 8192); sine (soft, 3000, 0.01f); sine (hard, 3000, 0.8f);
+            p.reset(); run (p, x, soft); p.reset(); run (p, x, hard);
+            const double gs = rmsOf (soft, 4096, 4096) / (0.01 / std::sqrt (2.0)), gh = rmsOf (hard, 4096, 4096) / (0.8 / std::sqrt (2.0));
+            CHECK (gh > gs * 4, "fx 2.4.5: the envelope wah opens up on a hard note (" + juce::String (gs, 3) + " soft, " + juce::String (gh, 3) + " hard)");
+            // sequence: the steps take turns, in time (a step up lets the tone through, a step down doesn't)
+            x.filter.mode = "sequence"; x.filter.numSteps = 4; x.filter.stepLength = "1/8"; x.filter.steps = { 1, 0, 1, 0, 0, 0, 0, 0 };
+            juce::AudioBuffer<float> b (2, 44100); sine (b, 3000, 0.3f);
+            p.reset(); run (p, x, b, 120);   // a step: an eighth at 120 BPM, 11025 samples
+            const double up = rmsOf (b, 3000, 6000), down = rmsOf (b, 11025 + 3000, 6000);
+            CHECK (up > down * 4, "fx 2.4.5: the sequence wah steps in time with the riff (" + juce::String (up, 3) + " on, " + juce::String (down, 3) + " off)");
+        }
+        {   // tremolo on a square, in time: it dips nearly to nothing; auto-pan moves the sound from side to side
+            FxStrip x; x.mod.on = true; x.mod.type = "tremolo"; x.mod.shape = "square"; x.mod.sync = "1/4"; x.mod.depth = 100; x.mod.mix = 100;
+            juce::AudioBuffer<float> b (2, 44100); sine (b, 440, 0.5f);
+            p.reset(); run (p, x, b, 120);
+            float lowest = 1;
+            for (int at = 0; at + 441 < 44100; at += 441) lowest = juce::jmin (lowest, b.getMagnitude (0, at, 441));
+            CHECK (lowest < 0.05f, "fx 2.4.5: a square-wave tremolo in time dips to almost nothing (" + juce::String (lowest, 3) + ")");
+            x.mod.type = "autopan"; x.mod.shape = "sine"; sine (b, 440, 0.5f);
+            p.reset(); run (p, x, b, 120);
+            float most = 0;
+            for (int at = 0; at + 441 < 44100; at += 441) most = juce::jmax (most, std::abs (b.getMagnitude (0, at, 441) - b.getMagnitude (1, at, 441)));
+            CHECK (most > 0.3f, "fx 2.4.5: auto-pan moves the sound between left and right");
+        }
+        {   // reverb types: each rings on, a spring has little low end in its tail
+            bool all = true;
+            for (auto type : { "room", "hall", "plate", "spring", "shiny" })
+            {
+                FxStrip x; x.reverb.on = true; x.reverb.mix = 50; x.reverb.type = type;
+                juce::AudioBuffer<float> b (2, 44100); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+                p.reset(); run (p, x, b);
+                all = all && rmsOf (b, 4410, 8820) > 1e-4 && finite (b);
+            }
+            CHECK (all, "fx 2.4.5: every reverb type rings on after the sound");
+            // the level of the dry sound: the same with any type (and a room's as before)
+            double lv[2]; int k = 0;
+            for (auto type : { "room", "plate" })
+            {
+                FxStrip x; x.reverb.on = true; x.reverb.mix = 25; x.reverb.type = type;
+                juce::AudioBuffer<float> b (2, 4096); b.clear(); b.setSample (0, 3000, 1.0f);   // (before its echoes come back)
+                p.reset(); run (p, x, b);
+                lv[k++] = b.getSample (0, 3000);
+            }
+            CHECK (std::abs (lv[0] - lv[1]) < 1e-3, "fx 2.4.5: a reverb type keeps the dry sound at the room's level (" + juce::String (lv[0], 3) + ", " + juce::String (lv[1], 3) + ")");
+        }
+        {   // 4 taps: tap 1 echoes on the left only; tap 3 starts on the right and bounces to the left at tap 2's time
+            FxStrip x; x.delay.on = true; x.delay.mode = "taps"; x.delay.feedback = 60; x.delay.mix = 100;
+            for (auto& t : x.delay.taps) t.level = 0;
+            x.delay.taps[0] = { 100, 100, 2 };
+            juce::AudioBuffer<float> b (2, 22050); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b);
+            CHECK (b.getMagnitude (0, 4400, 200) > 0.2f && b.getMagnitude (1, 1, 22049) < 1e-4f, "fx 2.4.5: tap 1 echoes on the left only");
+            x.delay.taps[0].level = 0; x.delay.taps[2] = { 100, 100, 2 }; x.delay.taps[1].time = 150;
+            b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+            p.reset(); run (p, x, b);
+            CHECK (b.getMagnitude (1, 4400, 200) > 0.2f && b.getMagnitude (0, 4400, 200) < 1e-3f && b.getMagnitude (0, 11025, 200) > 0.05f && b.getMagnitude (0, 2000, 8000) < 1e-3f,
+                   "fx 2.4.5: tap 3 starts on the right and bounces to the left after tap 2's time");
+        }
+        {   // 3 bands: flat, it's the sound as it was; the mid band down cuts 1 kHz and not 100 Hz
+            FxStrip x; x.drive.on = true; x.drive.type = "bands";
+            juce::AudioBuffer<float> lo (2, 16384), mid (2, 16384); sine (lo, 100, 0.1f); sine (mid, 1000, 0.1f);
+            p.reset(); run (p, x, mid);
+            const double ref = 0.1 / std::sqrt (2.0), flat = juce::Decibels::gainToDecibels (rmsOf (mid, 8192, 8192) / ref);
+            x.drive.bands[1].level = -24; sine (mid, 1000, 0.1f);
+            p.reset(); run (p, x, lo); p.reset(); run (p, x, mid);
+            const double gLo = juce::Decibels::gainToDecibels (rmsOf (lo, 8192, 8192) / ref), gMid = juce::Decibels::gainToDecibels (rmsOf (mid, 8192, 8192) / ref);
+            CHECK (std::abs (flat) < 1.0 && std::abs (gLo) < 1.5 && gMid < -15, "fx 2.4.5: 3 bands: flat " + juce::String (flat, 1) + " dB; mid band down: 100 Hz " + juce::String (gLo, 1) + ", 1 kHz " + juce::String (gMid, 1));
+        }
+        {   // everything new on, flat out, on noise
+            FxStrip x;
+            for (auto& id : FxStrip::slotIds()) x.setOn (id, true);
+            x.filter.resonance = 10; x.filter.sensitivity = 10; x.delay.feedback = 95; x.drive.type = "bands";
+            for (auto& b : x.drive.bands) { b.drive = 36; b.comp = 10; b.level = 12; b.shape = "fuzz"; }
+            for (auto& t : x.delay.taps) t.level = 100;
+            x.eq.lowCut = 300; x.eq.highCut = 2500; x.delay.mode = "taps";
+            juce::Random rnd (11);
+            bool ok = true;
+            for (auto mode : { "envelope", "sequence" })
+                for (auto mt : { "phaser", "autopan", "lowpass", "bandpass", "highpass", "chorus" })
+                    for (auto shape : { "sine", "square", "random" })
+                    {
+                        x.filter.mode = mode; x.mod.type = mt; x.mod.shape = shape; x.reverb.type = juce::String (mt) == "phaser" ? "shiny" : "spring";
+                        juce::AudioBuffer<float> b (2, 11025);
+                        for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, rnd.nextFloat() * 2 - 1);
+                        p.reset(); run (p, x, b);
+                        ok = ok && finite (b) && b.getMagnitude (0, b.getNumSamples()) < 200.0f;
+                    }
+            CHECK (ok, "fx 2.4.5: every new option on, flat out, on loud noise: stays finite and bounded");
+        }
+        {   // RiffWorks' effects (keys as in real songs: a compressor and EQ on a layer, a "Shiny" reverb, TripWire)
+            juce::StringArray why;
+            const std::map<juce::String, juce::String> layer {
+                { "Compressor.bypass", "on" }, { "Compressor.threshold", "15.000000" }, { "Compressor.ratio", "4.000000" }, { "Compressor.attack", "10.000000" }, { "Compressor.release", "100.000000" },
+                { "Eq.bypass", "on" }, { "Eq.LowCutFreq", "50" }, { "Eq.LowShelfFreq", "60" }, { "Eq.LowShelfGain", "4.500000" }, { "Eq.PeakFreq", "off" }, { "Eq.PeakGain", "1.800000" },
+                { "Eq.HighShelfFreq", "off" }, { "Eq.HighCutFreq", "off" },
+                { "Reverb.bypass", "on" }, { "Reverb.reverbtype", "Shiny" }, { "Reverb.size", "0.950000" }, { "Reverb.damping", "0.475000" }, { "Reverb.mix", "0.085000" },
+                { "Echo.bypass", "off" }, { "Modulator.bypass", "off" } };
+            const auto f1 = RiffWorks::effectsFrom (layer, why);
+            CHECK (f1.comp.on && f1.comp.threshold == -15 && f1.comp.ratio == 4 && f1.comp.makeup > 0
+                   && f1.eq.on && f1.eq.lowCut == 50 && f1.eq.lowFreq == 60 && f1.eq.low == 4.5f && f1.eq.mid == 0 && f1.eq.highCut == 0
+                   && f1.reverb.on && f1.reverb.type == "shiny" && std::abs (f1.reverb.size - 95) < 0.01f && std::abs (f1.reverb.mix - 8.5f) < 0.01f
+                   && ! f1.delay.on && ! f1.mod.on && ! f1.filter.on, "riffworks 2.4.5: a layer's compressor, EQ and reverb come across as its FX");
+            const std::map<juce::String, juce::String> trip {
+                { "Overdrive.bypass", "on" }, { "Overdrive.LowCrossoverFreq", "400.000000" }, { "Overdrive.HighCrossoverFreq", "4000.000000" },
+                { "Overdrive.MidLevel.MidLevel", "0.547565" }, { "Overdrive.MidDrive.MidDrive", "17.782795" }, { "Overdrive.HighCompression", "4.649998" },
+                { "Overdrive.HighDistortionOn", "on" }, { "Overdrive.HighDistortionShape", "Fuzz" }, { "Overdrive.LowDistortionOn", "off" } };
+            const auto f2 = RiffWorks::effectsFrom (trip, why);
+            CHECK (f2.drive.on && f2.drive.type == "bands" && std::abs (f2.drive.bands[1].level + 5.23f) < 0.05f && std::abs (f2.drive.bands[1].drive - 25.0f) < 0.05f
+                   && f2.drive.bands[2].shape == "fuzz" && f2.drive.bands[0].shape == "off" && std::abs (f2.drive.bands[2].comp - 4.65f) < 0.01f,
+                   "riffworks 2.4.5: TripWire comes across as the 3-band drive");
+            CHECK (! RiffWorks::effectsFrom ({ { "Compressor.bypass", "off" }, { "Compressor.threshold", "15" } }, why).active(), "riffworks 2.4.5: an effect that's off in RiffWorks stays off");
+        }
         // ---- in the song: a riff with one layer (a click at the start)
         Project song;
         Riff r = song.makeRiff ("Verse");
@@ -5923,12 +6058,15 @@ int main (int argc, char** argv)
                     add (D::pattern, "7/8", 240, 120, 7); add (D::off, "4/4", 120, 120, 4);
                     g.takesMissing = 2;
                     const auto gr = g.grade();
-                    // takes 80, drums (1 + 1 + 0.5) / 3 = 83, timing (1 + 1 + 0.9 + 1) / 4 = 98: 0.4*80 + 0.4*83 + 0.2*98 = 85
-                    CHECK (gr.takes == 80 && gr.drums == 83 && gr.timing == 98 && gr.percent == 85 && gr.letter == "B",
+                    // takes 80, drums (1 + 1 + 0.5) / 3 = 83, timing (1 + 1 + 0.9 + 1) / 4 = 98, no effects (100):
+                    // 0.35*80 + 0.35*83 + 0.15*98 + 0.15*100 = 87
+                    CHECK (gr.takes == 80 && gr.drums == 83 && gr.timing == 98 && gr.fx == 100 && gr.percent == 87 && gr.letter == "B",
                            "import grade: missing takes, a stand-in pattern and a 7/8 riff (" + juce::String (gr.percent) + "% " + gr.letter + ")");
                     RiffWorks::Import none; none.takesTotal = 4;
                     RiffWorks::Import::RiffInfo off; off.drums = D::off; none.riffInfo.push_back (off);
                     CHECK (none.grade().drums == 100, "import grade: a song with InstantDrummer off loses nothing for its drums");
+                    none.fxEffects = 4; none.fxPoints = 3.4;   // (2.4.5: e.g. a delay read by the manual's names and a clamped setting)
+                    CHECK (none.grade().fx == 85 && none.grade().percent == 98, "import grade: effects that didn't come across exactly cost a little (" + juce::String (none.grade().percent) + "%)");
                 }
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");
