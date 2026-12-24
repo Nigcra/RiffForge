@@ -165,7 +165,12 @@ void History::forgetUnusedPlugins()
 {
     if (parkedPlugins.empty()) return;
     std::set<juce::String> used;
-    auto add = [&used] (const State& s) { for (auto& p : s.plugins) used.insert (p.uid); used.insert (s.drumPluginUid); };
+    auto add = [&used] (const State& s)
+    {
+        for (auto& p : s.plugins) used.insert (p.uid);
+        used.insert (s.drumPluginUid);
+        for (auto& r : s.riffs) r->forEachPluginList ([&used] (const std::vector<PluginSlotState>& list) { for (auto& p : list) used.insert (p.uid); });   // (the lanes' own)
+    };
     add (base);
     for (auto* steps : { &undoSteps, &redoSteps }) for (auto& s : *steps) add (s.state);
     for (auto it = parkedPlugins.begin(); it != parkedPlugins.end();)
@@ -253,13 +258,39 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
     }
     if (! (a.rack == b.rack)) return what ("Tone of " + b.name, true);
     // ---- FX (2.4.4)
-    if (! (a.fx == b.fx) || a.fxDrumsBass != b.fxDrumsBass) return what (fxStep ("Riff FX of " + b.name, a.fx, b.fx), true);
+    if (a.fxOff != b.fxOff) return what ("RIFF FX " + juce::String (b.fxOff ? "off" : "on") + in);
+    if (a.fxMute != b.fxMute) return what ("RIFF FX " + juce::String (b.fxMute ? "muted" : "unmuted") + in);
+    if (a.drumFxOff != b.drumFxOff) return what ("Drum FX " + juce::String (b.drumFxOff ? "off" : "on") + in);
+    if (a.bassFxOff != b.bassFxOff) return what ("Bass FX " + juce::String (b.bassFxOff ? "off" : "on") + in);
+    if (! (a.drumFx == b.drumFx)) return what (fxStep ("Drum FX of " + b.name, a.drumFx, b.drumFx), true);
+    if (! (a.bassFx == b.bassFx)) return what (fxStep ("Bass FX of " + b.name, a.bassFx, b.bassFx), true);
+    if (a.drumPlugins != b.drumPlugins) return what ("Drum plugins" + in);
+    if (a.bassPlugins != b.bassPlugins) return what ("Bass plugins" + in);
+    if (a.fxPlugins != b.fxPlugins) return what ("RIFF FX plugins" + in);
+    if (a.fxDrums != b.fxDrums) return what ("Drums " + juce::String (b.fxDrums ? "through" : "out of") + " RIFF FX" + in);
+    if (a.fxBass != b.fxBass) return what ("Bass " + juce::String (b.fxBass ? "through" : "out of") + " RIFF FX" + in);
+    if (! (a.fx == b.fx)) return what (fxStep ("Riff FX of " + b.name, a.fx, b.fx), true);
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)
+        if (a.mix[i].fxOff != b.mix[i].fxOff) return what ("FX " + juce::String (b.mix[i].fxOff ? "off" : "on") + " on " + b.names[i]);
     {
         int changed = 0, at = 0;
         for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)
             if (! (a.mix[i].fx == b.mix[i].fx)) { ++changed; at = (int) i; }
         if (changed == 1) return what (fxStep ("FX " + b.names[(size_t) at], a.mix[(size_t) at].fx, b.mix[(size_t) at].fx), true);
         if (changed > 1) return what ("Layer FX" + in);
+    }
+    // ---- a layer's own plugins
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)
+    {
+        const auto &x = a.mix[i].plugins, &y = b.mix[i].plugins;
+        if (std::equal (x.begin(), x.end(), y.begin(), y.end(), [] (auto& p, auto& q) { return p.sameSlot (q); })) continue;
+        const auto layer = " on " + b.names[i];
+        auto has = [] (const std::vector<PluginSlotState>& v, const juce::String& uid) { return std::any_of (v.begin(), v.end(), [&] (auto& p) { return p.uid == uid; }); };
+        for (auto& p : y) if (! has (x, p.uid)) return what ("Add plugin " + p.name + layer);
+        for (auto& p : x) if (! has (y, p.uid)) return what ("Remove plugin " + p.name + layer);
+        for (size_t k = 0; k < y.size() && k < x.size(); ++k) if (x[k].uid != y[k].uid) return what ("Move plugin " + y[k].name + layer);
+        for (size_t k = 0; k < y.size() && k < x.size(); ++k) if (x[k].bypassed != y[k].bypassed) return what (y[k].name + (y[k].bypassed ? " off" : " on") + layer);
+        return what ("Plugins" + layer);
     }
     for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.5
         if (! (a.mix[i].env == b.mix[i].env)) return what ("Volume envelope of " + b.names[i], true);

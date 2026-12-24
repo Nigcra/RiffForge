@@ -159,6 +159,41 @@ static std::vector<TestNote> testPowerChords()
     return { {0,pc(40)}, {4,pc(43)}, {8,pc(45)}, {12,pc(48)}, {16,pc(50)}, {20,pc(47)}, {24,pc(42)}, {28,pc(40)} };
 }
 
+// A plugin for the lanes' tests: a gain that remembers a little of what it played (so each lane's own one matters),
+// and can take its time like a real one
+struct TestLanePlugin : juce::AudioPluginInstance
+{
+    TestLanePlugin (float g, int waitMs)
+        : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())), gain (g), wait (waitMs) {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        if (wait > 0) juce::Thread::sleep (wait);
+        for (int c = 0; c < juce::jmin (2, b.getNumChannels()); ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, last[c] = last[c] * 0.5f + b.getSample (c, i) * gain);
+        ++blocks;
+    }
+    using juce::AudioPluginInstance::processBlock;
+    const juce::String getName() const override { return "Test"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Test"; }
+    float gain, last[2] {};
+    int wait;
+    std::atomic<int> blocks { 0 };
+};
+
 // ---- plugin menus: plugins with the same name say what tells them apart
 static void testPluginMenuNames()
 {
@@ -1030,6 +1065,119 @@ int main (int argc, char** argv)
         juce::String err; saveProjectFile (p, f, err);
         Project q; loadProjectFile (q, f, err);
         CHECK (std::abs (q.riffs[0].drums.variation - 0.7f) < 1e-4f && q.riffs[0].drums.part == "Chorus", "variation and part: saved with the song");
+        f.deleteFile();
+    }
+
+    // ---- lanes at the same time (LaneWorkers.h): every job runs once, and they don't wait for each other
+    {
+        LaneWorkers pool (3);
+        std::array<std::atomic<int>, 16> ran {};
+        std::atomic<int> wrongThread { 0 };
+        bool once = true;
+        for (int round = 0; round < 3000 && once; ++round)
+        {
+            const int n = 1 + round % 16;
+            for (auto& r : ran) r = 0;
+            auto job = [&] (int index, int thread) { ++ran[(size_t) index]; if (thread < 0 || thread > 3) ++wrongThread; };
+            pool.run (n, job);
+            for (int i = 0; i < 16; ++i) once = once && ran[(size_t) i] == (i < n ? 1 : 0);
+        }
+        CHECK (once && wrongThread == 0 && pool.numThreads() == 3, "lane workers: in 3000 batches every job ran, and ran once");
+        auto slow = [] (int, int) { juce::Thread::sleep (20); };
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        pool.run (4, slow);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        CHECK (ms < 60.0, "lane workers: four jobs of 20 ms each are done in " + juce::String (juce::roundToInt (ms)) + " ms (one after another: 80)");
+    }
+
+    // ---- layers with plugins play at the same time, and sound exactly as they do one after another
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        juce::Random rnd (7);
+        for (int i = 0; i < 4; ++i)
+        {
+            auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, rnd.nextFloat() * 0.4f - 0.2f);
+            p.takes["lane" + juce::String (i)] = Take { audio, sr, {} };
+            r.takes[(size_t) i] = "lane" + juce::String (i);
+            r.mix[(size_t) i].pan = (float) i * 0.2f - 0.3f;
+            r.mix[(size_t) i].plugins = { { "<PLUGIN/>", "Test", {}, false, "p" + juce::String (i) } };
+        }
+        r.mix[1].fx.drive.on = true;                 // (a layer with FX and a plugin)
+        r.mix[2].env.add (0.0, 1.0f); r.mix[2].env.add (2.0, 0.2f);   // (2.4.5: and one with a volume envelope, before its plugin)
+        r.mix[4].fx.delay.on = true;                 // (and FX on a layer without a take: nothing to play)
+        r.drums.enabled = false;
+        std::vector<std::shared_ptr<TestLanePlugin>> made;
+        // plays the riff for 40 blocks with new plugins: threads 0 = one after another, as an offline render does
+        auto play = [&] (int threads, int waitMs, double& ms, int& workers)
+        {
+            LayerPluginMap map;
+            made.clear();
+            for (int i = 0; i < 4; ++i) { made.push_back (std::make_shared<TestLanePlugin> (0.5f + 0.1f * (float) i, waitMs)); map["p" + juce::String (i)] = made.back(); }
+            const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, &map, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+            if (threads > 0) ren.ensureWorkers (juce::jmax (s->fxLayers, s->plugLayers), threads);
+            workers = ren.numWorkers();
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            juce::AudioBuffer<float> out (2, 512 * 40);
+            out.clear();
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int b = 0; b < 40; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+            ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            if (! s->parallel || s->plugLayers != 4) out.clear();   // (the snapshot must say that lanes can play at once)
+            return out;
+        };
+        double ms = 0; int workers = 0;
+        const auto inTurn = play (0, 0, ms, workers);
+        CHECK (workers == 0 && inTurn.getMagnitude (0, 512 * 40) > 0.05f && made[3]->blocks == 40, "lanes: without threads the layers play one after another, through their plugins");
+        const auto atOnce = play (3, 0, ms, workers);
+        bool same = true;
+        for (int c = 0; c < 2 && same; ++c) for (int k = 0; k < 512 * 40 && same; ++k) same = inTurn.getSample (c, k) == atOnce.getSample (c, k);
+        CHECK (workers == 3 && same && made[0]->blocks == 40 && made[3]->blocks == 40, "lanes: at the same time they sound exactly the same, sample for sample");
+        double slowInTurn = 0, slowAtOnce = 0;
+        play (0, 2, slowInTurn, workers);
+        play (3, 2, slowAtOnce, workers);
+        CHECK (slowAtOnce < slowInTurn * 0.6, "lanes: four layers with plugins that take their time: " + juce::String (juce::roundToInt (slowAtOnce)) + " ms at the same time, "
+                                             + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
+    }
+
+    // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
+    {
+        AudioEngine eng;
+        Project p = Project::createDemo();
+        juce::PluginDescription d;
+        d.name = "Nowhere"; d.pluginFormatName = "VST3"; d.fileOrIdentifier = "C:\\nowhere\\Nowhere.vst3";
+        const auto xml = d.createXml()->toString();
+        for (int i = 0; i < 3; ++i) p.riffs[0].mix[(size_t) i].plugins = { { xml, "Nowhere " + juce::String (i + 1), {}, false, "load" + juce::String (i) } };
+        juce::StringArray said;
+        eng.onLayerPluginLoad = [&] { const auto l = eng.layerPluginLoad(); said.add (juce::String (l.done) + "/" + juce::String (l.total) + " " + l.name); };
+        FakeDevice dev;
+        eng.setProject (&p);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        CHECK (eng.isLayerPluginLoading ("load0") && eng.isLayerPluginLoading ("load2") && said.isEmpty(), "plugin loading: nothing loads while the song is still being opened");
+        for (int i = 0; i < 200 && (said.isEmpty() || ! said[said.size() - 1].startsWith ("0/0")); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        CHECK (said.joinIntoString (", ") == "0/3 Nowhere 1, 1/3 Nowhere 2, 2/3 Nowhere 3, 0/0 ", "plugin loading: one at a time, saying which and how far (" + said.joinIntoString (", ") + ")");
+        CHECK (! eng.isLayerPluginLoading ("load1") && eng.layerPluginProblem ("load1").startsWith ("Couldn't load Nowhere 2"), "plugin loading: one that can't be loaded says so, and the next one loads");
+        eng.onLayerPluginLoad = nullptr;
+    }
+
+    // ---- RIFF FX's own plugins: saved with the song, and counted among the riff's plugin lists
+    {
+        Project p = Project::createDemo();
+        p.riffs[0].fxPlugins = { { "<PLUGIN name=\"Shimmer\"/>", "Shimmer", "c2hpbQ==", true, "s1" } };
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_rifffxplugins.riffforge");
+        juce::String err; saveProjectFile (p, f, err);
+        Project q; loadProjectFile (q, f, err);
+        const auto& back = q.riffs[0].fxPlugins;
+        CHECK (back.size() == 1 && back[0].name == "Shimmer" && back[0].stateBase64 == "c2hpbQ==" && back[0].bypassed && q.riffs[1].fxPlugins.empty(),
+               "RIFF FX plugins: saved with the song (" + err + ")");
+        int lists = 0, found = 0;
+        p.riffs[0].forEachPluginList ([&] (const std::vector<PluginSlotState>& l) { ++lists; for (auto& ps : l) found += ps.name == "Shimmer"; });
+        CHECK (found == 1 && lists == (int) p.riffs[0].mix.size() + 3, "RIFF FX plugins: one of the riff's plugin lists (so they load, undo and save like the others)");
         f.deleteFile();
     }
 
@@ -3569,6 +3717,8 @@ int main (int argc, char** argv)
         // ---- in the song: a riff with one layer (a click at the start)
         Project song;
         Riff r = song.makeRiff ("Verse");
+        CHECK (r.fxOff, "fx: a new riff starts with RIFF FX off");
+        r.fxOff = false;   // (RIFF FX on: these tests are about it)
         r.bpm = 120; r.bars = 1; r.beatsPerBar = 4; r.drums.enabled = false; r.bass.enabled = false;
         r.names = { "Gtr" }; r.takes = { "click" }; r.mix.assign (1, LayerMix()); r.mix[0].volume = 1.0f;
         {
@@ -3602,7 +3752,7 @@ int main (int argc, char** argv)
             renderOffline (d, d.songSegments(), -1, sr, without);
             dr.fx.filter = { true, "low", 150, 0 };
             renderOffline (d, d.songSegments(), -1, sr, through);
-            dr.fxDrumsBass = false;
+            dr.fxDrums = dr.fxBass = false;
             renderOffline (d, d.songSegments(), -1, sr, layersOnly);
             auto bright = [] (const juce::AudioBuffer<float>& b) { double e = 0; for (int i = 1; i < b.getNumSamples(); ++i) { const double v = b.getSample (0, i) - b.getSample (0, i - 1); e += v * v; } return e; };
             CHECK (bright (without) > 0 && bright (through) < bright (without) * 0.05 && std::abs (bright (layersOnly) - bright (without)) < bright (without) * 0.01,
@@ -3611,19 +3761,42 @@ int main (int argc, char** argv)
         // saved with the song and read back; MIX TO ALL RIFFS leaves FX, COPY TO ALL RIFFS copies them
         {
             Project q = song;
-            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrumsBass = false;
+            q.riffs[0].mix[0].fx.reverb.on = true; q.riffs[0].fx.eq.on = true; q.riffs[0].fxDrums = false; q.riffs[0].fxOff = true; q.riffs[0].mix[0].fxOff = true;
             Riff other = q.makeRiff ("Chorus"); other.names = { "Gtr", "Lead" }; other.takes = { "", "" }; other.mix.assign (2, LayerMix());
             q.riffs.push_back (other);
             auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fx_test.riffforge");
             juce::String err; Project loaded;
             const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
             file.deleteFile();
-            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrumsBass
+            CHECK (ok && loaded.riffs[0].mix[0].fx == q.riffs[0].mix[0].fx && loaded.riffs[0].fx == q.riffs[0].fx && ! loaded.riffs[0].fxDrums && loaded.riffs[0].fxBass && loaded.riffs[0].fxOff && loaded.riffs[0].mix[0].fxOff
                    && loaded.songFx == q.songFx && ! loaded.riffs[1].mix[0].fx.active(), "fx: layer, riff and song FX are saved with the song " + err);
             Project::copyMixByName (q.riffs[0], q.riffs[1]);
             CHECK (! q.riffs[1].mix[0].fx.active(), "fx: MIX TO ALL RIFFS doesn't copy FX");
             CHECK (Project::copyFxByName (q.riffs[0], 0, q.riffs[1]) == 1 && q.riffs[1].mix[0].fx == q.riffs[0].mix[0].fx && ! q.riffs[1].mix[1].fx.active(),
                    "fx: COPY TO ALL RIFFS gives the FX to the layers with that name");
+        }
+        // a layer's own plugins (PLUGINS drawer): saved with the song, each back with an id of its own;
+        // their settings aren't an undo step, and MIX TO ALL RIFFS leaves them where they are
+        {
+            Project q = song;
+            q.riffs[0].mix[0].plugins = { { "<PLUGIN name=\"Echo\"/>", "Echo", "c3RhdGU=", false, "a" }, { "<PLUGIN name=\"Comp\"/>", "Comp", "", true, "b" } };
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_layer_plugins_test.riffforge");
+            juce::String err; Project loaded;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (loaded, file, err);
+            file.deleteFile();
+            const auto& lp = ok ? loaded.riffs[0].mix[0].plugins : std::vector<PluginSlotState>();
+            CHECK (lp.size() == 2 && lp[0].name == "Echo" && lp[0].stateBase64 == "c3RhdGU=" && ! lp[0].bypassed && lp[1].bypassed
+                   && lp[0].uid.isNotEmpty() && lp[0].uid != lp[1].uid,
+                   "plugins: a layer's own plugins are saved with the song " + err);
+            auto a = q.riffs[0].mix[0], b = a;
+            b.plugins[0].stateBase64 = "b3RoZXI=";
+            CHECK (a == b, "plugins: a plugin's settings changing isn't a change to the layer's mix (no undo step)");
+            b.plugins[1].bypassed = false;
+            CHECK (! (a == b), "plugins: switching one on or off is");
+            Riff other = q.riffs[0];
+            other.id = "other"; other.mix[0].plugins.clear();
+            Project::copyMixByName (q.riffs[0], other);
+            CHECK (other.mix[0].plugins.empty(), "plugins: MIX TO ALL RIFFS doesn't copy a layer's plugins");
         }
         // 2.4.5: FX presets: built-in ones, and your own (saved, replaced by name, deleted)
         {
@@ -3776,6 +3949,15 @@ int main (int argc, char** argv)
                    && std::abs (out.audio->getSample (0, mid) - 0.65f) < 0.01f && std::abs (out.audio->getSample (1, mid) - 0.4f) < 0.01f,
                    "bounce: the layers chosen, with their volume and pan, the riff's length (" + err + " "
                    + (out.audio ? juce::String (out.audio->getSample (0, mid), 3) + " " + juce::String (out.audio->getSample (1, mid), 3) : juce::String()) + ")");
+            Take hooked; int renders = 0;
+            const bool viaHook = bounceLayers (bp, r.id, { 0, 1 }, hooked, err, [&renders] (const Project& p, const std::vector<juce::String>& segs, int only, double rate, juce::AudioBuffer<float>& b)
+            {
+                ++renders;
+                return renderOffline (p, segs, only, rate, b);
+            });
+            CHECK (viaHook && renders == 1 && hooked.audio != nullptr && out.audio != nullptr && hooked.audio->getNumSamples() == len
+                   && std::abs (hooked.audio->getSample (0, mid) - out.audio->getSample (0, mid)) < 1e-6f,
+                   "bounce: played by the caller's render when there is one (the engine's has the layers' plugins)");
             Take none;
             CHECK (! bounceLayers (bp, r.id, {}, none, err) && ! bounceLayers (bp, "nope", { 0 }, none, err), "bounce: nothing chosen, or no such riff: it says so");
         }
@@ -3932,7 +4114,7 @@ int main (int argc, char** argv)
             gr.fx = {}; gr.mix[0].mute = true; gr.drums = song.makeRiff ("x").drums; gr.drums.enabled = true;
             for (bool through : { true, false })
             {
-                gr.fxDrumsBass = through;
+                gr.fxDrums = gr.fxBass = through;
                 gr.gain = 1.0f; renderOffline (g, g.songSegments(), -1, sr, at0);
                 gr.gain = 0.25f; renderOffline (g, g.songSegments(), -1, sr, half);
                 const float x = at0.getRMSLevel (0, 0, at0.getNumSamples()), y = half.getRMSLevel (0, 0, half.getNumSamples());
@@ -6240,6 +6422,57 @@ int main (int argc, char** argv)
             CHECK (s && s->state.drumPluginUid == "d1" && s->state.drumKit == Kits::pluginKit, "history: ...and says which");
         }
 
+        // ---- a layer's FX and plugins alone, onto another layer (its menu: Copy / Paste FX and plugins)
+        fresh();
+        {
+            auto& r = st.riff();
+            r.mix[0].fx.drive.on = true; r.mix[0].fx.drive.amount = 7;
+            r.mix[0].plugins = { { "<PLUGIN name=\"Echo\"/>", "Echo", "c3RhdGU=", false, "a" }, { "<PLUGIN name=\"Comp\"/>", "Comp", "", true, "b" } };
+            r.mix[1].plugins = { { "<PLUGIN name=\"Amp\"/>", "Amp", "YW1w", false, "c" } };
+            const auto take1 = r.takes[1];
+            const float vol1 = r.mix[1].volume;
+            h.reset (st);
+            st.copyLaneFx (0);
+            r.mix[0].fx.drive.amount = 2;   // (copied as it was: later changes don't come along)
+            st.pasteLaneFx (1, true, false);
+            h.settle (st);
+            CHECK (r.mix[1].fx.drive.on && r.mix[1].fx.drive.amount == 7 && r.mix[1].plugins.size() == 1 && r.mix[1].plugins[0].name == "Amp",
+                   "copy FX: FX only leaves the plugins as they were");
+            CHECK (r.takes[1] == take1 && r.mix[1].volume == vol1 && h.undoLabel() == "Paste FX onto " + r.names[1], "copy FX: ...not the recording or the mix, one step (" + h.undoLabel() + ")");
+            st.pasteLaneFx (1, false, true);
+            h.settle (st);
+            const auto& lp = r.mix[1].plugins;
+            CHECK (lp.size() == 2 && lp[0].name == "Echo" && lp[0].stateBase64 == "c3RhdGU=" && lp[1].bypassed
+                   && lp[0].uid.isNotEmpty() && lp[0].uid != "a" && lp[1].uid != "b" && lp[0].uid != lp[1].uid,
+                   "copy FX: plugins with their settings and on or off, each a plugin of its own");
+            CHECK (h.parked ("c") != nullptr && h.parked ("c")->stateBase64 == "YW1w", "copy FX: the plugin it replaces can come back with undo");
+            go (false);
+            const auto& back = st.riff().mix[1];
+            CHECK (back.plugins.size() == 1 && back.plugins[0].uid == "c" && back.fx.drive.amount == 7, "copy FX: undo brings the old plugins back");
+            go (false);
+            CHECK (! st.riff().mix[1].fx.drive.on, "copy FX: ...and the old FX");
+
+            // the drums' and the bass's own FX and plugins: from a layer, onto one another, onto a layer
+            auto& v = st.riff();
+            const auto notes = v.bass.notes.size();
+            st.pasteLaneFx (AppState::laneBass, true, true);
+            h.settle (st);
+            CHECK (v.bassFx.drive.on && v.bassFx.drive.amount == 7 && v.bassPlugins.size() == 2 && v.bassPlugins[0].name == "Echo"
+                   && v.bassPlugins[0].uid != "a" && v.bass.notes.size() == notes && h.undoLabel() == "Paste FX and plugins onto Bass",
+                   "copy FX: a layer's onto the bass, not its notes (" + h.undoLabel() + ")");
+            v.drumFx.reverb.on = true; v.drumFxOff = true;
+            v.drumPlugins = { { "<PLUGIN name=\"Gate\"/>", "Gate", "Z2F0ZQ==", false, "g" } };
+            CHECK (st.laneHasFx (AppState::laneDrums) && ! st.laneHasFx (2) && ! st.laneHasFx (99), "copy FX: knows which lanes have something to copy");
+            st.copyLaneFx (AppState::laneDrums);
+            st.pasteLaneFx (AppState::laneBass, false, true);
+            h.settle (st);
+            CHECK (v.bassPlugins.size() == 1 && v.bassPlugins[0].stateBase64 == "Z2F0ZQ==" && v.bassFx.drive.on && ! v.bassFxOff,
+                   "copy FX: the drums' plugins onto the bass, its FX stay");
+            st.pasteLaneFx (0, true, false);
+            h.settle (st);
+            CHECK (v.mix[0].fx.reverb.on && ! v.mix[0].fx.drive.on && v.mix[0].fxOff && v.mix[0].plugins.size() == 2,
+                   "copy FX: the drums' FX onto a layer, switched off as they were");
+        }
         // ---- moving a riff in the bank: to any slot, free or not; the colours go with the riffs, the song stays,
         // one undo step, saved
         fresh();

@@ -57,6 +57,13 @@ juce::Rectangle<float> drawClip (juce::Graphics& g, juce::Rectangle<int> body, j
 struct VirtualBadge : juce::Button
 {
     VirtualBadge() : juce::Button ("Virtual") {}
+    // a right-click is for the lane (its menu), not a click on the badge
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu()) { juce::Button::mouseDown (e); return; }
+        if (auto* lane = getParentComponent()) lane->mouseDown (e.getEventRelativeTo (lane));
+    }
+    void mouseUp (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::Button::mouseUp (e); }
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         const auto r = getLocalBounds().toFloat().withSizeKeepingCentre (24.0f, 24.0f);
@@ -76,6 +83,50 @@ struct VirtualBadge : juce::Button
     juce::Colour spark;
 };
 
+// A layer's head, in one line (and the RIFF FX lane's, so its keys stand under the layers'): REC, the icon,
+// the name, M and S, FX and PLUGINS, volume, pan and the layer's menu.
+struct HeadSlots { juce::Rectangle<int> arm, icon, name, m, s, fx, plugins, vol, pan, more; };
+// An FX or PLUGINS key's face sits under its badge, so in a box centred on the lane it hangs lower than M and S:
+// lifted by this much, its middle is level with theirs
+constexpr int iconKeyLift = 2;
+HeadSlots headSlots (int height)
+{
+    HeadSlots o;
+    auto r = juce::Rectangle<int> (0, 0, LanesComponent::mainHeadW, height).reduced (8, 0);
+    auto left = [&] (int w, int h) { return r.removeFromLeft (w).withSizeKeepingCentre (w, h); };
+    auto right = [&] (int w, int h) { return r.removeFromRight (w).withSizeKeepingCentre (w, h); };
+    o.arm = left (48, 28); r.removeFromLeft (10);
+    o.icon = left (32, 32); r.removeFromLeft (8);
+    o.more = right (18, 24); r.removeFromRight (4);
+    // (volume and pan take the row's height: their values show under them, as ValueSlider draws them)
+    o.pan = right (34, height - 6); r.removeFromRight (2);
+    o.vol = right (52, height - 6); r.removeFromRight (6);
+    o.plugins = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (2);
+    o.fx = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (6);
+    o.s = right (24, 24); r.removeFromRight (4);
+    o.m = right (24, 24); r.removeFromRight (8);
+    o.name = r.withSizeKeepingCentre (r.getWidth(), 24);
+    return o;
+}
+
+// A layer's pan: a knob, with its value under it in ValueSlider's words ("L 30", "C", "R 45")
+struct PanKnob : juce::Slider
+{
+    void paint (juce::Graphics& g) override
+    {
+        const bool value = getHeight() >= 36;   // (room under the knob)
+        const auto knob = juce::Rectangle<int> (26, 26).withCentre ({ getWidth() / 2, getHeight() / 2 - (value ? 5 : 0) });
+        const auto angles = getRotaryParameters();
+        getLookAndFeel().drawRotarySlider (g, knob.getX(), knob.getY(), knob.getWidth(), knob.getHeight(), (float) valueToProportionOfLength (getValue()),
+                                           angles.startAngleRadians, angles.endAngleRadians, *this);
+        if (! value) return;
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.setColour (Theme::muted.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+        g.drawText (ValueSlider::panText (getValue()), getLocalBounds().removeFromBottom (11), juce::Justification::centred, false);
+    }
+    void valueChanged() override { juce::Slider::valueChanged(); repaint(); }
+};
+
 struct RowBase : juce::Component, juce::SettableTooltipClient
 {
     RowBase (AppState& s) : st (s) {}
@@ -88,9 +139,9 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
         {
             g.setColour (Theme::line); g.fillRect (0, getHeight() - 1, getWidth(), 1);
             g.setColour (accent.isOpaque() ? accent : Theme::line2);
-            g.fillRoundedRectangle (36.0f, (float) getHeight() * 0.5f - 14.0f, 4.0f, 28.0f, 2.0f);
+            g.fillRoundedRectangle (barX, (float) getHeight() * 0.5f - 14.0f, 4.0f, 28.0f, 2.0f);
             if (sign.isNotEmpty())   // the drums' and bass's instrument, where layers have theirs
-                LayerIcons::draw (g, juce::Rectangle<float> (40.0f, (float) (getHeight() - 28) * 0.5f, 28.0f, 28.0f).reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
+                LayerIcons::draw (g, headSlots (getHeight()).icon.toFloat().reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
             const auto area = bodyArea();
             g.reduceClipRegion (realBody());   // (zoomed: the riff runs past the lane both ways)
             if (! hasClip())
@@ -104,6 +155,7 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
                 drawBeatGrid (g, area, st.riff().bars, st.riff().beatsPerBar);
             }
             paintBody (g, area);
+            paintOpen (g);
             return;
         }
         auto head = getLocalBounds().removeFromLeft (hw());
@@ -112,12 +164,24 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
         g.fillRect (head.getRight() - 1, 0, 1, getHeight());
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
         if (accent.isOpaque()) { g.setColour (accent); g.fillRect (0, 0, 3, getHeight() - 1); }
-        if (sign.isNotEmpty()) LayerIcons::draw (g, juce::Rectangle<float> (40.0f, (float) (getHeight() - 28) * 0.5f, 28.0f, 28.0f).reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
+        if (sign.isNotEmpty()) LayerIcons::draw (g, headSlots (getHeight()).icon.toFloat().reduced (3), sign, Theme::muted, Theme::panel.withAlpha (1.0f));
         auto body = bodyArea();
         g.reduceClipRegion (realBody());
         if (tint.getAlpha() > 0) { g.setColour (tint); g.fillRect (realBody()); }
         drawBeatGrid (g, body, st.riff().bars, st.riff().beatsPerBar);
         paintBody (g, body);
+        paintOpen (g);
+    }
+    // A lane whose drawer is open is lit a little: a line in its colour along the top, its head tinted
+    void paintOpen (juce::Graphics& g)
+    {
+        if (! open) return;
+        const auto c = accent.isOpaque() ? accent : Theme::accent;
+        const auto head = getLocalBounds().removeFromLeft (hw()).toFloat();
+        g.setGradientFill (juce::ColourGradient (c.withAlpha (0.2f), head.getX(), 0, c.withAlpha (0.0f), head.getRight(), 0, false));
+        g.fillRect (head);
+        g.setColour (c.withAlpha (0.07f)); g.fillRect (bodyArea());
+        g.setColour (c.withAlpha (0.85f)); g.fillRect (0, 0, getWidth(), 2);
     }
     // The lane as shown, and (2.4.5, zoomed in the editor) the whole riff's lane, which may run past it both ways:
     // everything is drawn and placed on bodyArea(), and clipped to realBody()
@@ -127,17 +191,178 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     virtual bool hasClip() const { return false; }   // something to show on the lane
     AppState& st; juce::Colour accent { 0x00000000 }, tint { 0x00000000 };
     juce::String sign;   // the icon of a lane that isn't a layer (drums, bass)
+    bool open = false;   // its drawer is open (FX or PLUGINS)
+    float barX = 36.0f;  // Bloom in the Window: where its colour bar stands
 };
+
+juce::String slotShort (const juce::String& id)
+{
+    return id == "mod" ? juce::String ("MOD") : id == "comp" ? juce::String ("COMP") : FxStrip::slotName (id).toUpperCase();
+}
+
+// FX and PLUGINS on a lane: a small dark key with a sign, and a badge in the lane's colour with how many are on.
+// Yellow while its drawer is open.
+struct IconKey : juce::Button
+{
+    enum class Glyph { fx, plug };
+    explicit IconKey (Glyph g) : juce::Button (g == Glyph::fx ? "FX" : "PLUGINS"), glyph (g) {}
+    Glyph glyph;
+    int count = 0;
+    juce::Colour badge;
+    bool open = false, riffLamp = false, masterRing = false;
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto r = getLocalBounds().toFloat().withTrimmedTop (5.0f).withTrimmedRight (5.0f).reduced (2.0f);
+        const float rad = 4.5f;
+        g.setColour (juce::Colour (0xff0c0908)); g.fillRoundedRectangle (r.expanded (1.5f), rad + 1.5f);
+        if (open) g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffffbc0), 0, r.getY(), juce::Colour (0xffc4ab00), 0, r.getBottom(), false));
+        else g.setGradientFill (juce::ColourGradient (juce::Colour (over ? 0xff6e665f : 0xff5a524c), 0, r.getY(), juce::Colour (0xff221d1a), 0, r.getBottom(), false));
+        g.fillRoundedRectangle (r, rad);
+        g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, rad, 1.0f);
+        const auto ink = open ? juce::Colour (0xff241f02) : juce::Colour (0xfff4eee2);
+        g.setColour (ink);
+        if (glyph == Glyph::fx)
+        {
+            g.setFont (juce::FontOptions ("Georgia", 15.0f, juce::Font::bold | juce::Font::italic));
+            g.drawText ("fx", r.translated (0, -1.0f), juce::Justification::centred);
+        }
+        else
+        {   // a plug
+            const auto c = r.getCentre();
+            juce::Path p;
+            p.startNewSubPath (c.x - 2.5f, c.y - 7.0f); p.lineTo (c.x - 2.5f, c.y - 3.5f);
+            p.startNewSubPath (c.x + 2.5f, c.y - 7.0f); p.lineTo (c.x + 2.5f, c.y - 3.5f);
+            p.addRoundedRectangle (c.x - 5.0f, c.y - 3.5f, 10.0f, 6.5f, 2.5f);
+            p.startNewSubPath (c.x, c.y + 3.0f); p.lineTo (c.x, c.y + 7.0f);
+            g.strokePath (p, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (riffLamp)
+        {   // RIFF FX is on this layer too (cyan, as in 2.4.4)
+            const auto dot = juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ r.getX() + 5.0f, r.getBottom() - 5.0f });
+            g.setColour (Theme::layerFx.withAlpha (0.35f)); g.fillEllipse (dot.expanded (2.0f));
+            g.setColour (Theme::layerFx); g.fillEllipse (dot);
+        }
+        if (masterRing && Theme::fx4allOn)
+        {   // MASTER FX is on too
+            g.setColour (Theme::fx4all); g.drawRoundedRectangle (r.expanded (1.0f), rad + 1.0f, 2.0f);
+        }
+        if (count > 0)
+        {
+            const auto b = juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ (float) getWidth() - 8.5f, 8.5f });
+            g.setColour (Theme::panel); g.fillEllipse (b.expanded (1.5f));
+            g.setColour (badge); g.fillEllipse (b);
+            g.setColour (Theme::textOn (badge));
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.drawText (juce::String (count), b, juce::Justification::centred);
+        }
+    }
+};
+
+// A lane's menu: three dots (the same menu as a right-click)
+struct MoreKey : juce::Button
+{
+    MoreKey() : juce::Button ("More") {}
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const auto c = getLocalBounds().toFloat().getCentre();
+        g.setColour (over ? Theme::text : Theme::muted);
+        for (int i = -1; i <= 1; ++i) g.fillEllipse (juce::Rectangle<float> (3.4f, 3.4f).withCentre ({ c.x + (float) i * 5.0f, c.y }));
+    }
+};
+
+static_assert (AppState::laneDrums == LayerDrawer::drums && AppState::laneBass == LayerDrawer::bass);
+
+// A lane's menu items for its FX and plugins alone (no recording, no notes): copy them, paste all of them or one
+// of the two. lane: a layer, LayerDrawer::drums or ::bass. Their ids are 9 to 12 (fxItemChosen).
+void addFxItems (AppState& st, juce::PopupMenu& m, int lane)
+{
+    const auto& c = st.fxClipboard;
+    juce::StringArray plugNames;
+    for (auto& ps : c.plugins) plugNames.add (ps.name + (ps.bypassed ? " (off)" : ""));
+    juce::PopupMenu paste;
+    paste.addItem (10, "FX and plugins");
+    paste.addItem (11, "FX only  (" + (c.fxOff ? juce::String ("switched off") : c.fx.active() ? c.fx.summary() : juce::String ("none")) + ")");
+    paste.addItem (12, "Plugins only  (" + (plugNames.isEmpty() ? juce::String ("none") : plugNames.joinIntoString (", ")) + ")");
+    m.addItem (9, "Copy FX and plugins", st.laneHasFx (lane));
+    m.addSubMenu (c.full ? "Paste FX and plugins here  (" + c.label + ")" : juce::String ("Paste FX and plugins here"), paste, c.full);
+}
+
+bool fxItemChosen (AppState& st, int lane, int item)
+{
+    if (item == 9) st.copyLaneFx (lane);
+    else if (item >= 10 && item <= 12) st.pasteLaneFx (lane, item != 12, item != 11);
+    else return false;
+    return true;
+}
+
+// The Virtual Drummer's or Bassist's lane menu (its three dots, or a right-click on its head)
+void showVirtualLaneMenu (AppState& st, juce::Component& row, int lane)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (lane == LayerDrawer::drums ? "Virtual Drummer" : "Virtual Bassist");
+    addFxItems (st, m, lane);
+    m.addSeparator();
+    m.addItem (1, lane == LayerDrawer::drums ? "Open the Virtual Drummer" : "Open the Virtual Bassist");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&row).withMousePosition(), [&st, lane] (int r)
+    {
+        if (r == 1) { if (st.showTab) st.showTab (lane == LayerDrawer::drums ? "VIRTUAL DRUMMER" : "VIRTUAL BASSIST"); }
+        else fxItemChosen (st, lane, r);
+    });
+}
+
+// FX and PLUGINS on the Virtual Drummer's or Bassist's lane (lane: LayerDrawer::drums or ::bass)
+void setUpLaneKeys (AppState& st, LanesComponent& owner, int lane, IconKey& fx, IconKey& plugins, juce::Colour colour)
+{
+    const auto& r = st.riff();
+    const bool drums = lane == LayerDrawer::drums;
+    const auto& strip = drums ? r.drumFx : r.bassFx;
+    const bool off = drums ? r.drumFxOff : r.bassFxOff;
+    const auto& list = drums ? r.drumPlugins : r.bassPlugins;
+    const juce::String who = drums ? "the drums" : "the bass";
+    fx.count = strip.numOn();
+    fx.badge = off ? Theme::muted : colour;
+    fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, lane);
+    fx.riffLamp = (r.fx.active() || LayerDrawer::pluginsOn (r.fxPlugins) > 0) && ! r.fxOff && ! r.fxMute && (drums ? r.fxDrums : r.fxBass);   // RIFF FX on them too
+    fx.masterRing = true;
+    fx.setTooltip (off ? "FX on " + who + ": off (click to change)" : strip.active() ? "FX on " + who + ": " + strip.summary() + " (click to change)"
+                                                                     : "FX on " + who + ": none yet (click to add some)");
+    fx.onClick = [&owner, lane] { owner.toggleDrawer (LayerDrawer::Kind::fx, lane); };
+    juce::StringArray names;
+    for (auto& p : list) names.add (p.name + (p.bypassed ? " (off)" : ""));
+    plugins.count = LayerDrawer::pluginsOn (list);
+    plugins.badge = colour;
+    plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, lane);
+    plugins.setTooltip (names.isEmpty() ? "Plugins on " + who + ": none yet (click to add some)" : "Plugins on " + who + ": " + names.joinIntoString (", ") + " (click to change)");
+    plugins.onClick = [&owner, lane] { owner.toggleDrawer (LayerDrawer::Kind::plugins, lane); };
+}
+
+// the drum and bass lanes' heads, like a layer's: the spark where layers have REC, the name with the style under it,
+// M and S, FX and PLUGINS, the volume
+void layOutVirtualHead (juce::Component& row, juce::Component& badge, juce::Component& name, juce::Component& style, juce::Component& m, juce::Component& s,
+                        juce::Component& fx, juce::Component& plugins, juce::Component& vol, juce::Component& more)
+{
+    const auto o = headSlots (row.getHeight());
+    badge.setBounds (o.arm.withSizeKeepingCentre (28, 28));
+    auto nm = o.name.withSizeKeepingCentre (o.name.getWidth(), 34);
+    name.setBounds (nm.removeFromTop (18));
+    style.setBounds (nm);
+    m.setBounds (o.m); s.setBounds (o.s);
+    fx.setBounds (o.fx); plugins.setBounds (o.plugins);
+    vol.setBounds (o.vol); more.setBounds (o.more);
+}
 
 struct DrumRow : RowBase
 {
-    DrumRow (AppState& s) : RowBase (s)
+    DrumRow (AppState& s, LanesComponent& o) : RowBase (s), owner (o)
     {
         sign = "drums";
+        barX = 57.0f;
         name.setText ("Drums", juce::dontSendNotification);
+        for (auto* l : { &name, &styleLbl }) l->setInterceptsMouseClicks (false, false);   // (a right-click on them is the lane's: its menu)
         name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute drums"); miniButton (so, "S", "Solo drums");
+        for (auto* b : { &m, &so }) b->getProperties().set ("round", true);
         m.setToggleState (st.riff().drumMute, juce::dontSendNotification);
         so.setToggleState (st.riff().drumSolo, juce::dontSendNotification);
         m.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
@@ -153,23 +378,23 @@ struct DrumRow : RowBase
         MidiLearn::get().add (vol, "drums.vol", "Drum volume");
         styleLbl.setText (st.riff().drums.style, juce::dontSendNotification);   // (the lane is only there while the drummer is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
-        styleLbl.setFont (juce::FontOptions (12.0f));
+        styleLbl.setFont (juce::FontOptions (10.5f));
+        styleLbl.setBorderSize ({ 0, 4, 0, 0 });
+        name.setBorderSize ({ 0, 4, 0, 0 });
         badge.spark = Theme::accent;
         badge.setTitle ("Virtual Drummer");
         badge.setTooltip ("Played by the Virtual Drummer, not recorded. Click to open it (switch it off there).");
         badge.onClick = [this] { if (st.showTab) st.showTab ("VIRTUAL DRUMMER"); };
-        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
+        open = owner.isDrawerOpen (LayerDrawer::Kind::fx, LayerDrawer::drums) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, LayerDrawer::drums);
+        setUpLaneKeys (st, owner, LayerDrawer::drums, fx, plugins, Theme::accent);
+        more.setTooltip ("The drums: copy or paste their FX and plugins...");
+        more.onClick = [this] { showVirtualLaneMenu (st, *this, LayerDrawer::drums); };
+        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &fx, &plugins, &vol, &styleLbl, &more }) addAndMakeVisible (c);
         setTooltip ("Click the lane to open the Virtual Drummer");
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (hw()).reduced (8, (getHeight() - 26) / 2);
-        badge.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);   // (where layers have R)
-        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
-        m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
-        styleLbl.setBounds (r);
+        layOutVirtualHead (*this, badge, name, styleLbl, m, so, fx, plugins, vol, more);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
     {
@@ -206,20 +431,29 @@ struct DrumRow : RowBase
             }
     }
     bool hasClip() const override { return st.riff().drums.enabled; }
-    void mouseDown (const juce::MouseEvent& e) override { if (e.x > hw() && st.showTab) st.showTab ("VIRTUAL DRUMMER"); }
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) showVirtualLaneMenu (st, *this, LayerDrawer::drums);
+        else if (e.x > hw() && st.showTab) st.showTab ("VIRTUAL DRUMMER");
+    }
+    LanesComponent& owner;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol; MoreKey more;
+    IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
 };
 
 // The Virtual Bassist's lane: its notes, higher notes drawn higher.
 struct BassRow : RowBase
 {
-    BassRow (AppState& s) : RowBase (s)
+    BassRow (AppState& s, LanesComponent& o) : RowBase (s), owner (o)
     {
         sign = "bass";
+        barX = 57.0f;
         name.setText ("Bass", juce::dontSendNotification);
+        for (auto* l : { &name, &styleLbl }) l->setInterceptsMouseClicks (false, false);   // (a right-click on them is the lane's: its menu)
         name.setFont (juce::FontOptions (14.0f, Theme::soft() ? juce::Font::plain : juce::Font::bold));
         name.setColour (juce::Label::textColourId, Theme::soft() ? Theme::text : Theme::muted);
         miniButton (m, "M", "Mute bass"); miniButton (so, "S", "Solo bass");
+        for (auto* b : { &m, &so }) b->getProperties().set ("round", true);
         m.setToggleState (st.riff().bassMute, juce::dontSendNotification);
         so.setToggleState (st.riff().bassSolo, juce::dontSendNotification);
         m.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
@@ -236,23 +470,23 @@ struct BassRow : RowBase
         const auto& b = st.riff().bass;
         styleLbl.setText (b.style.isNotEmpty() ? b.style : juce::String ("on"), juce::dontSendNotification);   // (only there while the bassist is on)
         styleLbl.setColour (juce::Label::textColourId, Theme::muted);
-        styleLbl.setFont (juce::FontOptions (12.0f));
+        styleLbl.setFont (juce::FontOptions (10.5f));
+        styleLbl.setBorderSize ({ 0, 4, 0, 0 });
+        name.setBorderSize ({ 0, 4, 0, 0 });
         badge.spark = Theme::soft() ? Theme::trackColour (6) : juce::Colour (0xff4fc3f7);   // (its notes' colour)
         badge.setTitle ("Virtual Bassist");
         badge.setTooltip ("Played by the Virtual Bassist, not recorded. Click to open it (switch it off there).");
         badge.onClick = [this] { if (st.showTab) st.showTab ("VIRTUAL BASSIST"); };
-        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &vol, &styleLbl }) addAndMakeVisible (c);
+        open = owner.isDrawerOpen (LayerDrawer::Kind::fx, LayerDrawer::bass) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, LayerDrawer::bass);
+        setUpLaneKeys (st, owner, LayerDrawer::bass, fx, plugins, badge.spark);
+        more.setTooltip ("The bass: copy or paste its FX and plugins...");
+        more.onClick = [this] { showVirtualLaneMenu (st, *this, LayerDrawer::bass); };
+        for (auto* c : std::initializer_list<juce::Component*> { &badge, &name, &m, &so, &fx, &plugins, &vol, &styleLbl, &more }) addAndMakeVisible (c);
         setTooltip ("Click the lane to open the Virtual Bassist");
     }
     void resized() override
     {
-        auto r = getLocalBounds().removeFromLeft (hw()).reduced (8, (getHeight() - 26) / 2);
-        badge.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);   // (where layers have R)
-        name.setBounds (r.removeFromLeft (80).withTrimmedLeft (30));   // (the icon's column: see sign)
-        m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        vol.setBounds (r.removeFromLeft (96).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (8);   // (its value shows under the track)
-        styleLbl.setBounds (r);
+        layOutVirtualHead (*this, badge, name, styleLbl, m, so, fx, plugins, vol, more);
     }
     void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
     {
@@ -282,8 +516,14 @@ struct BassRow : RowBase
         const auto& b = st.riff().bass;
         return b.enabled && ! b.notes.empty() && b.length() > 0 && b.stepsPerBar * st.riff().bars > 0 && b.stepsPerBar == st.riff().beatsPerBar * 4;
     }
-    void mouseDown (const juce::MouseEvent& e) override { if (e.x > hw() && st.showTab) st.showTab ("VIRTUAL BASSIST"); }
-    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) showVirtualLaneMenu (st, *this, LayerDrawer::bass);
+        else if (e.x > hw() && st.showTab) st.showTab ("VIRTUAL BASSIST");
+    }
+    LanesComponent& owner;
+    VirtualBadge badge; juce::Label name, styleLbl; juce::TextButton m, so; ValueSlider vol; MoreKey more;
+    IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
 };
 
 struct TrackRow : RowBase
@@ -295,16 +535,15 @@ struct TrackRow : RowBase
         accent = Theme::trackColour (i);
         takeId = st.riff().takes[(size_t) i];
         if (st.armed == i) tint = Theme::rec.withAlpha (0.05f);
-        miniButton (arm, "R", "Arm this layer for recording (or press 1-9). Click again to disarm it.");
-        arm.getProperties().set ("round", true);
-        arm.getProperties().set ("onColour", (juce::int64) Theme::rec.getARGB());
-        arm.getProperties().set ("textColour", (juce::int64) Theme::rec.getARGB());
+        barX = 57.0f;
+        open = owner.isDrawerOpen (LayerDrawer::Kind::fx, i) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, i);
+        arm.setTooltip ("Arm this layer for recording (or press 1-9). Click again to disarm it.");
         arm.setToggleState (st.armed == i, juce::dontSendNotification);
         arm.onClick = [this] { st.armed = st.armed == index ? -1 : index; st.refresh (R_EDITOR); };   // click again to disarm
         {
             // long names ("Rhythm Take 2") get smaller to fit the box rather than being cut off
             const float w = (float) juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (14.0f, juce::Font::bold), layerName);
-            const float size = juce::jlimit (10.5f, 14.0f, 14.0f * 76.0f / juce::jmax (1.0f, w));
+            const float size = juce::jlimit (10.5f, 14.0f, 14.0f * 78.0f / juce::jmax (1.0f, w));
             name.setFont (Theme::soft() ? Skin::ui (size, true) : juce::Font (juce::FontOptions (size, juce::Font::bold)));
         }
         icon.set (LayerIcons::shown (mx.icon, layerName));
@@ -322,29 +561,42 @@ struct TrackRow : RowBase
         setTooltip (rowTip());
         name.onFocusLost = name.onReturnKey = [this] { auto& r = st.riff(); if (index < r.numLayers()) r.names[(size_t) index] = name.getText(); st.changed (0, false); };
         miniButton (m, "M", "Mute"); miniButton (so, "S", "Solo");
+        for (auto* b : { &m, &so }) b->getProperties().set ("round", true);
         m.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
         m.setToggleState (mx.mute, juce::dontSendNotification);
         so.setToggleState (mx.solo, juce::dontSendNotification);
         m.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.mute = ! x.mute; st.changed (R_EDITOR); };
         so.onClick = [this] { auto& x = st.riff().mix[(size_t) index]; x.solo = ! x.solo; st.changed (R_EDITOR); };
-        miniButton (fx, "FX", "");
-        FxStripEditor::styleButton (fx, mx.fx, "Layer FX");
-        fx.layerFxOn = st.riff().fx.active();   // beta 3: shows when this riff's RIFF FX covers this layer too
-        fx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::layer, st.selRiff, index, fx); };
-        for (auto* sl : { &vol, &pan })
+        // FX and PLUGINS: each opens a drawer under the lane; the badge says how many are on
+        fx.count = mx.fx.numOn();
+        fx.badge = mx.fxOff ? Theme::muted : accent;
+        fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, i);
+        fx.riffLamp = (st.riff().fx.active() || LayerDrawer::pluginsOn (st.riff().fxPlugins) > 0) && ! st.riff().fxOff;   // RIFF FX covers this layer too
+        fx.masterRing = true;
+        fx.setTooltip (mx.fxOff ? "Layer FX: off (click to change)" : mx.fx.active() ? "Layer FX: " + mx.fx.summary() + " (click to change)" : juce::String ("Layer FX: none yet (click to add some)"));
+        fx.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::fx, index); };
         {
-            sl->setSliderStyle (juce::Slider::LinearHorizontal);
-            sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            juce::StringArray names;
+            for (auto& p : mx.plugins) names.add (p.name + (p.bypassed ? " (off)" : ""));
+            plugins.count = LayerDrawer::pluginsOn (mx);
+            plugins.badge = accent;
+            plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, i);
+            plugins.setTooltip (names.isEmpty() ? juce::String ("Plugins on this layer: none yet (click to add some)") : "Plugins on this layer: " + names.joinIntoString (", ") + " (click to change)");
+            plugins.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::plugins, index); };
         }
+        vol.setSliderStyle (juce::Slider::LinearHorizontal);
+        pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        pan.getProperties().set ("knob", "black");
+        for (auto* sl : std::initializer_list<juce::Slider*> { &vol, &pan }) sl->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         vol.setRange (0, 1.2, 0.01); vol.setValue (mx.volume, juce::dontSendNotification); vol.setDoubleClickReturnValue (true, 0.8); vol.setTooltip ("Volume in this riff (double-click for the default)");
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
+        more.setTooltip ("This layer: copy, paste, comp, import, icon, delete...");
+        more.onClick = [this] { showLayerMenu(); };
         // 2.4.5: MIDI learn, by the layer's number (so it follows the layer in every riff)
         MidiLearn::get().add (vol, "layer" + juce::String (index + 1) + ".vol", "Volume of layer " + juce::String (index + 1));
         MidiLearn::get().add (pan, "layer" + juce::String (index + 1) + ".pan", "Pan of layer " + juce::String (index + 1));
-        miniButton (del, "X", "Delete this layer (or select it and press Delete)");
-        del.getProperties().set ("flat", true);   // (Bloom in the Window: a plain cross)
         // COMP: on a layer with takes to comp (after recording with TAKES: LOOP)
         if (CompEditor::hasTakes (st, st.selRiff, i))
         {
@@ -355,7 +607,6 @@ struct TrackRow : RowBase
             comp.onClick = [this] { if (st.openComp) st.openComp (index); };
             addAndMakeVisible (comp);
         }
-        del.onClick = [this] { st.deleteLayer (index); };
         clear.setButtonText ("Clear"); clear.getProperties().set ("ghost", true);
         clear.setTooltip ("Delete this take");
         clear.onClick = [this]
@@ -365,16 +616,7 @@ struct TrackRow : RowBase
             st.changed (R_EDITOR | R_RIFFS);
             st.sayWithUndo ("Cleared " + r.layerName (index));
         };
-        for (auto* lbl : { &panL, &panR })
-        {
-            lbl->setFont (juce::FontOptions (10.0f, juce::Font::bold));
-            lbl->setColour (juce::Label::textColourId, Theme::muted);
-            lbl->setJustificationType (juce::Justification::centred);
-            lbl->setInterceptsMouseClicks (false, false);
-            lbl->setBorderSize ({});
-        }
-        panL.setText ("L", juce::dontSendNotification); panR.setText ("R", juce::dontSendNotification);
-        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &vol, &panL, &pan, &panR, &del }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &plugins, &vol, &pan, &more }) addAndMakeVisible (c);
         addChildComponent (clear);
         // 2.4.5: VOL opens the layer's volume envelope on its lane
         miniButton (envBtn, "VOL", "Volume envelope: click the lane to add points, drag them, double-click one to delete it, right-click for Silence, fades and Reset");
@@ -384,8 +626,9 @@ struct TrackRow : RowBase
         addChildComponent (envBtn);
         envBtn.setVisible (owner.editor && takeId.isNotEmpty());   // (on the main screen: right-click the layer, Volume envelope)
         if (owner.editor)
-        {   // 2.4.5: the LAYER EDITOR's lanes: name, M, S, FX and VOL
-            for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &vol, &pan, &panL, &panR, &del, &comp }) c->setVisible (false);
+        {   // 2.4.5: the LAYER EDITOR's lanes: name, M, S, FX, PLUGINS and VOL (the layer's menu: a right-click)
+            for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &vol, &pan, &more, &comp }) c->setVisible (false);
+            barX = 36.0f;
             envBtn.setButtonText ("VOL");
             envBtn.setTooltip ("Show this layer's volume envelope on its lane: click to add points, drag them, double-click one to delete it, right-click for Silence, fades and Reset");
         }
@@ -395,31 +638,23 @@ struct TrackRow : RowBase
     void resized() override
     {
         if (owner.editor)
-        {
-            auto r = getLocalBounds().removeFromLeft (hw()).reduced (12, 0).withTrimmedLeft (34);
-            r = r.withSizeKeepingCentre (r.getWidth(), 58);
-            name.setBounds (r.removeFromTop (26));
-            r.removeFromTop (6);
-            for (auto* b : std::initializer_list<juce::Component*> { &m, &so, &fx, &envBtn })
-            {
-                b->setBounds (r.removeFromLeft (b == &envBtn ? 42 : 30).withHeight (26));
-                r.removeFromLeft (6);
-            }
+        {   // 2.4.5, the LAYER EDITOR: the name, with M, S, FX, PLUGINS and VOL under it
+            auto r = getLocalBounds().removeFromLeft (hw()).withTrimmedLeft (46).withTrimmedRight (4);
+            r = r.withSizeKeepingCentre (r.getWidth(), 62);
+            name.setBounds (r.removeFromTop (26).withTrimmedRight (8));
+            r.removeFromTop (4);
+            m.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 24)); r.removeFromLeft (4);
+            so.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 24)); r.removeFromLeft (6);
+            fx.setBounds (r.removeFromLeft (38).translated (0, -iconKeyLift)); r.removeFromLeft (2);
+            plugins.setBounds (r.removeFromLeft (38).translated (0, -iconKeyLift)); r.removeFromLeft (6);
+            envBtn.setBounds (r.removeFromLeft (40).withSizeKeepingCentre (40, 24));
             clear.setBounds (getWidth() - 70, 6, 60, 22);
             return;
         }
-        auto r = getLocalBounds().removeFromLeft (hw()).reduced (8, (getHeight() - 26) / 2);
-        arm.setBounds (r.removeFromLeft (26)); r.removeFromLeft (6);
-        icon.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28)); r.removeFromLeft (2);
-        name.setBounds (r.removeFromLeft (84).expanded (0, 2)); r.removeFromLeft (4);
-        m.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        so.setBounds (r.removeFromLeft (26)); r.removeFromLeft (4);
-        fx.setBounds (r.removeFromLeft (30)); r.removeFromLeft (6);
-        del.setBounds (r.removeFromRight (22).withSizeKeepingCentre (22, 22)); r.removeFromRight (8);
-        vol.setBounds (r.removeFromLeft (64).withY (3).withBottom (getHeight() - 3)); r.removeFromLeft (10);   // (values show under the tracks)
-        panL.setBounds (r.removeFromLeft (10));
-        panR.setBounds (r.removeFromRight (10));
-        pan.setBounds (r.expanded (4, 0).withY (3).withBottom (getHeight() - 3));
+        const auto o = headSlots (getHeight());
+        arm.setBounds (o.arm); icon.setBounds (o.icon); name.setBounds (o.name.expanded (0, 2));
+        m.setBounds (o.m); so.setBounds (o.s); fx.setBounds (o.fx); plugins.setBounds (o.plugins);
+        vol.setBounds (o.vol); pan.setBounds (o.pan); more.setBounds (o.more);
         clear.setBounds (getWidth() - 70, 6, 60, 22);
         envBtn.setBounds (hw() + 6, 6, 40, 20);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
@@ -626,6 +861,8 @@ struct TrackRow : RowBase
         m.addSubMenu ("Copy to layer", toLayer, has);
         m.addSubMenu ("Copy to riff", toRiff, has && st.project.riffs.size() > 1);
         m.addSeparator();
+        addFxItems (st, m, index);
+        m.addSeparator();
         const bool canComp = has && CompEditor::candidateCount (st, st.selRiff, index) >= 2;
         m.addItem (6, canComp ? juce::String ("Comp takes...") : juce::String ("Comp takes...  (record more takes with TAKES: LOOP)"), canComp);
         m.addSeparator();
@@ -652,6 +889,7 @@ struct TrackRow : RowBase
                 st.toast ("Copied " + st.layerClipboardLabel + " - right-click another layer to paste", {}, {});
             }
             else if (r == 2) placeTake (riffId, index, st.layerClipboard, "Pasted " + st.layerClipboardLabel + " into " + tracks[(size_t) index]);
+            else if (fxItemChosen (st, index, r)) {}
             else if (r == 3) clear.triggerClick();
             else if (r == 6) { if (st.openComp) st.openComp (index); }
             else if (r == 7) owner.chooseAudioFor (index);
@@ -739,7 +977,12 @@ struct TrackRow : RowBase
     }
     LanesComponent& owner; int index; juce::String takeId; bool dim = false;
     LayerIconButton icon;
-    juce::TextButton arm, m, so, clear, del, comp, envBtn; FxButton fx; juce::TextEditor name; ValueSlider vol, pan { ValueSlider::pan }; juce::Label panL, panR;
+    LampKey arm { "REC", juce::Colour (0xffff4a2e) };
+    juce::TextButton m, so, clear, comp;
+    IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
+    MoreKey more;
+    juce::TextEditor name; ValueSlider vol; PanKnob pan;
+    juce::TextButton envBtn;   // 2.4.5: VOL, the volume envelope (the LAYER EDITOR)
 
     // ---- 2.4.5: the volume envelope (VOL): a line over the take, points to add, drag and delete
     int dragging = -1;   // the point being dragged
@@ -832,6 +1075,108 @@ struct TrackRow : RowBase
         });
     }
 };
+
+// RIFF FX as a lane of its own, after the layers and built like theirs: ON where they have REC, a sum sign for
+// the icon, D and B (the drums and the bass through it too) where they have M and S, and its FX key.
+struct RiffFxRow : RowBase
+{
+    RiffFxRow (AppState& s, LanesComponent& o) : RowBase (s), owner (o)
+    {
+        const auto& r = st.riff();
+        accent = Theme::layerFx;
+        barX = 57.0f;
+        open = owner.isDrawerOpen (LayerDrawer::Kind::fx, -1) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, -1);
+        on.setToggleState (! r.fxOff, juce::dontSendNotification);
+        on.setTooltip ("RIFF FX on or off. Off, the riff plays without them, they keep their settings, and this lane goes (RIFF FX at the top brings it back)");
+        on.onClick = [this] { auto& x = st.riff(); x.fxOff = ! x.fxOff; st.changed (R_EDITOR); };
+        miniButton (mute, "M", "Mute RIFF FX for a moment, to hear the riff without them");
+        mute.getProperties().set ("round", true);
+        mute.getProperties().set ("onColour", (juce::int64) Theme::mute.getARGB());
+        mute.setToggleState (r.fxMute, juce::dontSendNotification);
+        mute.onClick = [this] { auto& x = st.riff(); x.fxMute = ! x.fxMute; st.changed (R_EDITOR); };
+        fx.count = r.fx.numOn();
+        fx.badge = r.fxOff || r.fxMute ? Theme::muted : Theme::layerFx;
+        fx.open = open;
+        fx.masterRing = true;
+        fx.setTooltip (r.fx.active() ? "RIFF FX: " + r.fx.summary() + " (click to change)" : juce::String ("RIFF FX: none yet (click to add some)"));
+        fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, -1);
+        fx.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::fx, -1); };
+        // its own plugins (VST and the like), after its FX, like a layer's PLUGINS
+        juce::StringArray names;
+        for (auto& p : r.fxPlugins) names.add (p.name + (p.bypassed ? " (off)" : ""));
+        plugins.count = LayerDrawer::pluginsOn (r.fxPlugins);
+        plugins.badge = r.fxOff || r.fxMute ? Theme::muted : Theme::layerFx;
+        plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, -1);
+        plugins.setTooltip (names.isEmpty() ? juce::String ("Plugins on RIFF FX: none yet (click to add some)")
+                                            : "Plugins on RIFF FX: " + names.joinIntoString (", ") + " (click to change)");
+        plugins.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::plugins, -1); };
+        for (auto* c : std::initializer_list<juce::Component*> { &on, &mute, &fx, &plugins }) addAndMakeVisible (c);
+        setTooltip ("RIFF FX: effects on every layer of this riff (and its drums and bass: DRUMS and BASS in its drawer)");
+    }
+    void resized() override
+    {
+        const auto o = headSlots (getHeight());
+        on.setBounds (o.arm); mute.setBounds (o.m); fx.setBounds (o.fx); plugins.setBounds (o.plugins);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        RowBase::paint (g);
+        const auto o = headSlots (getHeight());
+        const auto ic = o.icon.toFloat();
+        const auto ink = Theme::isLight ? Theme::layerFx.darker (0.9f) : Theme::layerFx;   // (cyan is too faint on a light theme)
+        g.setColour (Theme::layerFx.withAlpha (0.16f)); g.fillRoundedRectangle (ic, 7.0f);
+        g.setColour (ink); g.drawRoundedRectangle (ic.reduced (0.5f), 7.0f, 1.0f);
+        g.setFont (juce::FontOptions ("Georgia", 18.0f, juce::Font::bold));
+        g.drawText (juce::CharPointer_UTF8 ("\xce\xa3"), ic, juce::Justification::centred);   // a sum sign
+        g.setFont (Skin::font (13.0f, true));
+        g.drawText (Theme::label ("RIFF FX"), o.name.withTrimmedLeft (4), juce::Justification::centredLeft);
+    }
+    void paintBody (juce::Graphics& g, juce::Rectangle<int> body) override
+    {
+        const auto& r = st.riff();
+        const bool off = r.fxOff || r.fxMute;
+        g.setGradientFill (juce::ColourGradient (Theme::layerFx.withAlpha (off ? 0.05f : 0.14f), (float) body.getX(), 0,
+                                                 Theme::layerFx.withAlpha (0.0f), (float) body.getX() + (float) body.getWidth() * 0.75f, 0, false));
+        g.fillRect (body);
+        auto x = (float) body.getX() + 14.0f;
+        const float cy = (float) body.getCentreY();
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        for (auto& id : FxStrip::slotIds())
+        {
+            if (! r.fx.isOn (id)) continue;
+            const auto text = slotShort (id);
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 16.0f;
+            const auto chip = juce::Rectangle<float> (x, cy - 9.0f, w, 18.0f);
+            g.setColour ((off ? Theme::muted : Theme::layerFx).withAlpha (0.2f)); g.fillRoundedRectangle (chip, 9.0f);
+            g.setColour (off ? Theme::muted : Theme::isLight ? Theme::layerFx.darker (1.0f) : Theme::mix (Theme::layerFx, Theme::text, 0.55f));
+            g.drawText (text, chip, juce::Justification::centred);
+            x += w + 6.0f;
+        }
+        for (auto& p : r.fxPlugins)   // its plugins, after the effects (as they play)
+        {
+            if (p.bypassed) continue;
+            const auto text = p.name.length() > 18 ? p.name.substring (0, 17) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6")) : p.name;
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), text) + 16.0f;
+            const auto chip = juce::Rectangle<float> (x, cy - 9.0f, w, 18.0f);
+            g.setColour ((off ? Theme::muted : Theme::layerFx).withAlpha (0.2f)); g.drawRoundedRectangle (chip.reduced (0.5f), 9.0f, 1.0f);
+            g.setColour (off ? Theme::muted : Theme::isLight ? Theme::layerFx.darker (1.0f) : Theme::mix (Theme::layerFx, Theme::text, 0.55f));
+            g.drawText (text, chip, juce::Justification::centred);
+            x += w + 6.0f;
+        }
+        juce::String say;
+        if (r.fxMute) say = "Muted: the riff plays without them for now";
+        else if (off) say = "Off: the riff plays without them (they keep their settings)";
+        else if (! r.fx.active() && LayerDrawer::pluginsOn (r.fxPlugins) == 0) say = "No effects yet: click fx or PLUGINS to add some";
+        else say = juce::String ("On every layer of this riff") + (r.fxDrums && r.fxBass ? ", with the drums and bass" : r.fxDrums ? ", with the drums" : r.fxBass ? ", with the bass" : "");
+        g.setColour (Theme::muted);
+        g.setFont (Skin::font (11.5f));
+        g.drawText (say, body.withLeft ((int) x + 8).withTrimmedRight (10), juce::Justification::centredLeft, true);
+    }
+    LanesComponent& owner;
+    LampKey on { "ON", juce::Colour (0xff3fe05a) };
+    juce::TextButton mute;
+    IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
+};
 }
 
 void LanesComponent::pickIcon (int layer)
@@ -847,7 +1192,7 @@ void LanesComponent::pickIcon (int layer)
     {
         if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
     };
-    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (38, 8, 30, rowH() - 16)), nullptr);
+    juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (68, 8, 34, rowH() - 16)), nullptr);
 }
 
 // ---- 2.4.5: editing part of a layer (LayerEdit.h)
@@ -1012,7 +1357,7 @@ void LanesComponent::bounce (int layer)
     auto* list = new BounceList (riff, layer);
     bounceList.reset (list);
     auto* aw = new juce::AlertWindow ("Bounce layers",
-        "Mixes the layers you tick into one new layer in " + riff.name + ", as they sound now: their volume, pan, volume envelope and FX. "
+        "Mixes the layers you tick into one new layer in " + riff.name + ", as they sound now: their volume, pan, volume envelope, FX and plugins. "
         "RIFF FX, RIFF GAIN and MASTER FX still play on top.", juce::MessageBoxIconType::NoIcon, this);
     aw->addCustomComponent (list);
     aw->addButton ("Bounce", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1025,7 +1370,11 @@ void LanesComponent::bounce (int layer)
         if (result != 1) return;
         if (chosen.empty()) { st.say ("Tick at least one layer to bounce"); return; }
         Take t; juce::String err;
-        if (! bounceLayers (st.project, riffId, chosen, t, err)) { st.say ("Couldn't bounce: " + err); return; }
+        const auto render = [this] (const Project& p, const std::vector<juce::String>& segs, int only, double sr, juce::AudioBuffer<float>& out)
+        {   // (through the engine: it has the layers' plugins)
+            return st.engine.renderSong (p, segs, only, sr, out);
+        };
+        if (! bounceLayers (st.project, riffId, chosen, t, err, render)) { st.say ("Couldn't bounce: " + err); return; }
         auto* r = st.project.findRiff (riffId);
         if (r == nullptr) return;
         const int at = Project::addLayer (*r, "Bounce");
@@ -1121,14 +1470,15 @@ void LanesComponent::Overlay::paint (juce::Graphics& g)
     const float x = (float) body.getX() + (float) progress * (float) body.getWidth();
     if (x < (float) owner.headW - 1.0f || x > (float) getWidth() + 1.0f) return;   // (zoomed: off to one side)
     const auto c = rec ? Theme::rec : Theme::accent;
+    if (! hole.isEmpty()) g.excludeClipRegion (hole);   // (not over an open drawer)
     if (Theme::soft())
     {
-        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight() - 46.0f);   // down to the last lane, not past the add button
+        g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) bottom);   // down to the last lane, not past the add button
         g.fillEllipse (x - 4.5f, 0.0f, 9.0f, 9.0f);
         return;
     }
-    g.setColour (c.withAlpha (0.25f)); g.fillRect (x - 3, 0.0f, 6.0f, (float) getHeight());
-    g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) getHeight());
+    g.setColour (c.withAlpha (0.25f)); g.fillRect (x - 3, 0.0f, 6.0f, (float) bottom);
+    g.setColour (c); g.fillRect (x - 1, 0.0f, 2.0f, (float) bottom);
 }
 
 LanesComponent::LanesComponent (AppState& s, bool ed) : editor (ed), headW (ed ? 236 : mainHeadW), st (s)
@@ -1136,18 +1486,7 @@ LanesComponent::LanesComponent (AppState& s, bool ed) : editor (ed), headW (ed ?
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
-    riffFxBtn.setButtonText ("RIFF FX");
-    riffFxBtn.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, riffFxBtn); };
-    riffFxBtn.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());   // beta 3: its own colour (cyan)
-    addAndMakeVisible (riffFxBtn);
-    // The drum and bass lanes are there only while the Virtual Drummer or Bassist is on in the riff; these switch them on
-    addDrumsBtn.setTooltip ("Switch the Virtual Drummer on in this riff: its lane comes back");
-    addDrumsBtn.onClick = [this] { if (st.switchOn) st.switchOn ("drums"); };
-    addBassBtn.setTooltip ("Switch the Virtual Bassist on in this riff: it writes a bass line to your layers and its lane comes back");
-    addBassBtn.onClick = [this] { if (st.switchOn) st.switchOn ("bass"); };
-    addChildComponent (addDrumsBtn);
-    addChildComponent (addBassBtn);
-    if (editor) { addLayerBtn.setVisible (false); riffFxBtn.setVisible (false); }   // (the editor has its own)
+    if (editor) addLayerBtn.setVisible (false);   // (2.4.5, the LAYER EDITOR: layers only)
     overlay.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (overlay);
     overlay.setAlwaysOnTop (true);
@@ -1182,19 +1521,60 @@ void LanesComponent::rebuild()
     rows.clear();
     const auto& r = st.riff();
     if (sel.riffId != st.selRiff || sel.layer >= r.numLayers()) sel = {};   // (another riff, or the layer's gone)
-    if (r.drums.enabled && ! editor) addAndMakeVisible (rows.add (new DrumRow (st)));
-    if (r.bass.enabled && ! editor) addAndMakeVisible (rows.add (new BassRow (st)));
-    virtualRows = rows.size();
-    addDrumsBtn.setVisible (! r.drums.enabled && ! editor);
-    addBassBtn.setVisible (! r.bass.enabled && ! editor);
+    drumRow = bassRow = -1;
+    if (r.drums.enabled && ! editor) { drumRow = rows.size(); addAndMakeVisible (rows.add (new DrumRow (st, *this))); }
+    if (r.bass.enabled && ! editor) { bassRow = rows.size(); addAndMakeVisible (rows.add (new BassRow (st, *this))); }
+    virtualRows = rows.size();   // (the Virtual Drummer and Bassist are switched on in their tabs)
+    // an open drawer stays open while its riff is on show and its layer is still there (it's shown as the song is now)
+    if (drawer != nullptr && (drawer->riffId != st.selRiff || ! drawer->stillThere() || (drawer->layer == LayerDrawer::riffFx && r.fxOff))) drawer = nullptr;
+    if (drawer != nullptr) drawer->refresh();
     for (int i = 0; i < r.numLayers(); ++i) addAndMakeVisible (rows.add (new TrackRow (st, *this, i)));
+    busRow = nullptr;
+    if (! r.fxOff && ! editor) { busRow = std::make_unique<RiffFxRow> (st, *this); addAndMakeVisible (*busRow); }   // (RIFF FX on: its lane)
     for (auto* c : rows) if (auto* rb = dynamic_cast<RowBase*> (c)) rb->lanes = this;
+    if (auto* rb = dynamic_cast<RowBase*> (busRow.get())) rb->lanes = this;
     if (editor) viewFrom = juce::jlimit (0.0, juce::jmax (0.0, totalBeats() - (viewBeats > 0 ? viewBeats : totalBeats())), viewFrom);
     addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
-    FxStripEditor::styleButton (riffFxBtn, st.riff().fx, "RIFF FX");
-    riffFxBtn.repaint();
+    addLayerBtn.hint = r.numLayers() == 0 ? "or press Record (R): your first take makes one" : juce::String();
+    addLayerBtn.repaint();
     overlay.toFront (false);
     resized();
+}
+
+void LanesComponent::toggleDrawer (LayerDrawer::Kind kind, int layer)
+{
+    if (isDrawerOpen (kind, layer)) drawer = nullptr;
+    else
+    {
+        drawer = LayerDrawer::make (st, kind, st.selRiff, layer, fxDevice);
+        drawer->onHeightChanged = [this] { resized(); if (onHeightChanged) onHeightChanged(); };
+        addAndMakeVisible (*drawer);
+    }
+    rebuild();   // (the keys show which drawer is open, and its lane is lit)
+    if (drawer != nullptr && onShowArea)
+    {   // the lane and its drawer
+        const int row = rowOf (layer);
+        auto area = drawer->getBounds();
+        if (row >= 0 && row < rows.size()) area = area.getUnion (rows[row]->getBounds());
+        else if (busRow != nullptr) area = area.getUnion (busRow->getBounds());
+        onShowArea (area);
+    }
+    else if (onHeightChanged) onHeightChanged();
+}
+
+int LanesComponent::rowOf (int lane) const
+{
+    if (lane == LayerDrawer::drums) return drumRow;
+    if (lane == LayerDrawer::bass) return bassRow;
+    return lane >= 0 ? rows.size() - st.riff().numLayers() + lane : -1;   // (RIFF FX: its own lane, after the rows)
+}
+
+int LanesComponent::layerTop (int layer) const
+{
+    const int first = rows.size() - st.riff().numLayers();   // (the drum and bass lanes come first)
+    int y = laneH() * (first + layer);
+    if (drawer != nullptr && drawer->layer != LayerDrawer::riffFx && drawer->layer < layer) y += drawer->preferredHeight();   // (the drums' and bass's come first)
+    return y;
 }
 
 void LanesComponent::setPlayhead (double progress, bool recording)
@@ -1206,24 +1586,54 @@ void LanesComponent::setPlayhead (double progress, bool recording)
 
 void LanesComponent::paint (juce::Graphics& g)
 {
-    if (st.riff().numLayers() > 0) return;
+    if (! editor || st.riff().numLayers() > 0) return;
     g.setColour (Theme::muted);
     g.setFont (Skin::font (13.0f));
-    if (editor) { g.drawText ("No layers in this riff yet.", getLocalBounds().reduced (16), juce::Justification::centredLeft, true); return; }
-    int x = riffFxBtn.getRight();   // (after the last button)
-    for (auto* b : { &addDrumsBtn, &addBassBtn }) if (b->isVisible()) x = b->getRight();
-    g.drawText ("No layers yet: press Record (R) and your first take makes one, or add a layer and name it first.",
-                addLayerBtn.getBounds().withX (x + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
+    g.drawText ("No layers in this riff yet.", getLocalBounds().reduced (16), juce::Justification::centredLeft, true);
+}
+
+void LanesComponent::GhostLane::paintButton (juce::Graphics& g, bool over, bool)
+{
+    const auto r = getLocalBounds().toFloat().reduced (1.0f);
+    juce::Path outline, dashes;
+    outline.addRoundedRectangle (r, 6.0f);
+    const float dash[] = { 6.0f, 4.0f };
+    juce::PathStrokeType (1.5f).createDashedStroke (dashes, outline, dash, 2);
+    const auto c = (over && isEnabled() ? Theme::text : Theme::muted).withAlpha (isEnabled() ? 0.85f : 0.35f);
+    g.setColour (c); g.fillPath (dashes);
+    g.setFont (Skin::font (12.5f, true));
+    g.drawText (Theme::label ("+ ADD LAYER"), r, hint.isEmpty() ? juce::Justification::centred : juce::Justification::centredLeft);
+    if (hint.isNotEmpty())
+    {
+        g.setFont (Skin::font (12.0f));
+        g.drawText (hint, r.withTrimmedLeft (130.0f), juce::Justification::centredLeft, true);
+    }
 }
 
 void LanesComponent::resized()
 {
     int y = 0;
-    for (auto* r : rows) { r->setBounds (0, y, getWidth(), laneH()); y += laneH(); }
-    addLayerBtn.setBounds (12, y + 10, 140, 26);
-    riffFxBtn.setBounds (addLayerBtn.getRight() + 10, y + 10, 104, 26);
-    int x = riffFxBtn.getRight() + 10;
-    for (auto* b : { &addDrumsBtn, &addBassBtn })
-        if (b->isVisible()) { b->setBounds (x, y + 10, 118, 26); x = b->getRight() + 10; }
+    const int first = rows.size() - st.riff().numLayers();   // (the drum and bass lanes come first)
+    overlay.hole = {};
+    juce::ignoreUnused (first);
+    const int drawerRow = drawer != nullptr ? rowOf (drawer->layer) : -1;
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        rows[i]->setBounds (0, y, getWidth(), laneH()); y += laneH();
+        if (drawer != nullptr && i == drawerRow)
+        {   // its drawer, under the layer's lane
+            drawer->setBounds (0, y, getWidth(), drawer->preferredHeight());
+            overlay.hole = drawer->getBounds();
+            y += drawer->getHeight();
+        }
+    }
+    overlay.bottom = y;
+    if (busRow != nullptr) { busRow->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
+    if (drawer != nullptr && drawer->layer == LayerDrawer::riffFx)   // RIFF FX: under its lane
+    {
+        drawer->setBounds (0, y, getWidth(), drawer->preferredHeight());
+        y += drawer->getHeight();
+    }
+    addLayerBtn.setBounds (12, y + 8, getWidth() - 24, 36);
     overlay.setBounds (getLocalBounds());
 }

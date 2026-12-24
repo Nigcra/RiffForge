@@ -58,6 +58,18 @@ struct BassPart
     bool operator== (const BassPart&) const = default;
 };
 
+struct PluginSlotState
+{
+    juce::String descriptionXml;   // PluginDescription as XML
+    juce::String name;
+    juce::String stateBase64;
+    bool bypassed = false;
+    juce::String uid;              // which plugin this is while the song is open (not saved), so undo can bring it back
+    // The same plugin in the same place, on or off alike (its settings aside: see LayerMix::plugins)
+    bool sameSlot (const PluginSlotState& o) const { return uid == o.uid && name == o.name && bypassed == o.bypassed && descriptionXml == o.descriptionXml; }
+    bool operator== (const PluginSlotState& o) const { return sameSlot (o); }
+};
+
 // 2.4.5: a point on a layer's volume envelope: where (in the riff's beats, from its start) and how loud
 // (0 = silent, 1 = as the take is). Between points the level glides in a straight line; before the first
 // and after the last it holds. No points: no envelope.
@@ -87,7 +99,16 @@ struct LayerMix
     bool mute = false, solo = false;
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
     Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
-    bool operator== (const LayerMix&) const = default;
+    bool fxOff = false;  // its FX switched off as a whole (each effect keeps its settings and whether it's on)
+    // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
+    // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
+    // a plugin leaves, so it isn't compared: an edit inside a plugin isn't an undo step.
+    std::vector<PluginSlotState> plugins;
+    bool operator== (const LayerMix& o) const
+    {
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff
+            && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
+    }
 };
 
 struct Riff
@@ -130,7 +151,19 @@ struct Riff
     bool bassMute = false, bassSolo = false;
     RackSettings rack;                 // AMP RACK: the guitar tone for this riff
     FxStrip fx;                        // 2.4.4: Riff FX, on the riff's mix
-    bool fxDrumsBass = true;           // ...with the drums and bass in it too (else just the layers)
+    bool fxDrums = true, fxBass = true;  // ...with the drums, and the bass, in it too (D and B on the RIFF FX lane)
+    bool fxOff = false;                // RIFF FX switched off as a whole (ON on its lane): the effects keep their settings
+    bool fxMute = false;               // ...or muted for a moment (M on its lane), to hear the riff without them
+    // RIFF FX's own plugins (PLUGINS on its lane): after its FX, on the same mix; ON and M switch them too
+    std::vector<PluginSlotState> fxPlugins;
+    // The Virtual Drummer's and Bassist's own FX and plugins in this riff (FX and PLUGINS on their lanes), on
+    // their sound before it joins the riff's (and RIFF FX)
+    FxStrip drumFx, bassFx;
+    bool drumFxOff = false, bassFxOff = false;
+    std::vector<PluginSlotState> drumPlugins, bassPlugins;
+    // every list of plugins in the riff: each layer's, the drums', the bass's and RIFF FX's
+    template <typename F> void forEachPluginList (F&& f) { for (auto& m : mix) f (m.plugins); f (drumPlugins); f (bassPlugins); f (fxPlugins); }
+    template <typename F> void forEachPluginList (F&& f) const { for (auto& m : mix) f (m.plugins); f (drumPlugins); f (bassPlugins); f (fxPlugins); }
     int numTakes() const { int n = 0; for (auto& t : takes) n += t.isNotEmpty(); return n; }
     // Is anything in this riff soloed? The drum and bass lanes' solo counts only while the Virtual Drummer or
     // Bassist is on: switched off, its lane isn't shown, so nothing would tell why the layers went quiet.
@@ -173,15 +206,6 @@ struct CompPiece
     juce::String take;
     juce::int64 start = 0, end = 0;
     bool operator== (const CompPiece& o) const { return take == o.take && start == o.start && end == o.end; }
-};
-
-struct PluginSlotState
-{
-    juce::String descriptionXml;   // PluginDescription as XML
-    juce::String name;
-    juce::String stateBase64;
-    bool bypassed = false;
-    juce::String uid;              // which plugin this is while the song is open (not saved), so undo can bring it back
 };
 
 // A plugin in the PLUGINS chain, as undo sees it (History.h)

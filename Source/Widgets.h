@@ -963,7 +963,7 @@ public:
         g.setColour (b.isEnabled() ? col : col.withAlpha (0.4f));
         g.setFont (tab ? Skin::ui (14.0f, on) : Skin::ui (juce::jmin (13.0f, (float) b.getHeight() * 0.62f), p["bold"]));
         auto area = b.getLocalBounds().reduced (4, 0);
-        if (tab) area.removeFromRight (16);
+        if (tab || p["lamp"]) area.removeFromRight (16);   // (a tab, or a key with a tab light: MASTER FX, RIFF FX)
         if (p.contains ("icon")) { iconAndText (g, b, area, Theme::label (b.getButtonText()), b.isEnabled() ? col : col.withAlpha (0.4f)); return; }
         g.drawFittedText (Theme::label (b.getButtonText(), tab), area, juce::Justification::centred, 1);
     }
@@ -985,7 +985,7 @@ public:
             g.setColour (col);
             g.setFont (juce::FontOptions (tab ? 14.0f : (float) juce::jmin (13, b.getHeight() - 8), juce::Font::bold));
             if (p.contains ("icon")) { iconAndText (g, b, b.getLocalBounds().reduced (4, 0), b.getButtonText(), col); return; }
-            g.drawFittedText (b.getButtonText(), tab ? b.getLocalBounds().reduced (4, 0).withTrimmedRight (16) : b.getLocalBounds().reduced (4, 0), juce::Justification::centred, 1);
+            g.drawFittedText (b.getButtonText(), tab || p["lamp"] ? b.getLocalBounds().reduced (4, 0).withTrimmedRight (16) : b.getLocalBounds().reduced (4, 0), juce::Justification::centred, 1);
             return;
         }
         if (p.contains ("textColour") && ! b.getToggleState()) col = juce::Colour ((juce::uint32) (juce::int64) p["textColour"]);
@@ -1134,11 +1134,39 @@ public:
         g.drawFittedText (Theme::label (b.getButtonText()), b.getLocalBounds().withTrimmedLeft (22), juce::Justification::centredLeft, 1);
     }
 
-    // Knob styles via slider property "knob": chrome (default), red, black
+    // Knob styles via slider property "knob": chrome (default), red, black, satin
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
     {
         const auto style = s.getProperties()["knob"].toString();
         auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+        if (style == "satin")
+        {   // The layers' FX devices, on every theme: light, smooth aluminium with a ring of light for the value
+            const float size = juce::jmin (area.getWidth(), area.getHeight()) - 2.0f, ang = a0 + pos * (a1 - a0);
+            const auto ring = area.withSizeKeepingCentre (size, size);
+            const auto c = ring.getCentre();
+            const float rr = size * 0.5f - 2.0f;
+            const juce::PathStrokeType stroke (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+            juce::Path track, val;
+            track.addCentredArc (c.x, c.y, rr, rr, 0, a0, a1, true);
+            g.setColour (juce::Colours::black.withAlpha (0.38f)); g.strokePath (track, stroke);
+            if (pos > 0.001f)
+            {
+                val.addCentredArc (c.x, c.y, rr, rr, 0, a0, ang, true);
+                g.setColour (juce::Colours::white.withAlpha (s.isEnabled() ? 0.95f : 0.4f)); g.strokePath (val, stroke);
+            }
+            const float kr = rr * 0.72f;
+            const auto cap = juce::Rectangle<float> (kr * 2, kr * 2).withCentre (c);
+            g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillEllipse (cap.translated (0, kr * 0.22f).expanded (1.0f));   // its shadow
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white, c.x, cap.getY(), juce::Colour (0xff868b96), c.x, cap.getBottom(), false));
+            g.fillEllipse (cap);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff7f8fa), cap.getX(), cap.getY(), juce::Colour (0xffb4b9c2), cap.getRight(), cap.getBottom(), false));
+            g.fillEllipse (cap.reduced (2.0f));
+            juce::Path pointer;
+            pointer.addRoundedRectangle (-1.3f, -kr + 4.0f, 2.6f, kr * 0.5f, 1.3f);
+            g.setColour (juce::Colour (0xff1a1c21));
+            g.fillPath (pointer, juce::AffineTransform::rotation (ang).translated (c.x, c.y));
+            return;
+        }
         if (Theme::soft())
         {
             const float size = juce::jmin (area.getWidth(), area.getHeight()) - 6.0f, ang = a0 + pos * (a1 - a0);

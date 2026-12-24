@@ -97,7 +97,11 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
 
     layerFx.setTooltip ("RIFF FX: effects on every layer of this riff");
     layerFx.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());
-    layerFx.onClick = [this] { FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, layerFx); };
+    layerFx.onClick = [this]
+    {   // (RIFF FX can be off as a whole: opening them here switches them on, as their key on the main screen does)
+        if (st.riff().fxOff) { st.riff().fxOff = false; st.changed (R_EDITOR); }
+        FxStripEditor::open (st, FxStripEditor::Kind::riff, st.selRiff, -1, layerFx);
+    };
     fx4all.isFx4All = true;
     fx4all.setTooltip ("MASTER FX: effects on the whole song");
     fx4all.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
@@ -134,6 +138,16 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
         addAndMakeVisible (b);
     }
     lanes.onSelection = [this] { updateStatus(); };
+    // a layer's FX or PLUGINS drawer opened, closed or grew: the lanes are that much taller, and it scrolls into view
+    lanes.onHeightChanged = [this] { resized(); };
+    lanes.onShowArea = [this] (juce::Rectangle<int> a)
+    {
+        resized();
+        int y = view.getViewPositionY();
+        if (a.getHeight() >= view.getHeight() || a.getY() < y) y = a.getY();
+        else if (a.getBottom() > y + view.getHeight()) y = a.getBottom() - view.getHeight();
+        view.setViewPosition (0, juce::jlimit (0, juce::jmax (0, lanes.getHeight() - view.getHeight()), y));
+    };
     refresh (R_EDITOR | R_RIFFS);
 }
 
@@ -158,7 +172,7 @@ void LayerEditor::refresh (int flags)
     {
         if (lastRiff != st.selRiff) { lanes.viewFrom = 0; lanes.viewBeats = 0; lanes.sel = {}; lastRiff = st.selRiff; }
         lanes.rebuild();
-        FxStripEditor::styleButton (layerFx, st.riff().fx, "RIFF FX");
+        FxStripEditor::styleButton (layerFx, st.riff().fxOff ? FxStrip() : st.riff().fx, "RIFF FX");   // (off as a whole: not lit)
         FxStripEditor::styleButton (fx4all, st.project.songFx, "MASTER FX");
         layerFx.repaint(); fx4all.repaint();
     }

@@ -498,6 +498,11 @@ public:
                 save (*window->main, "layer_editor.png");
                 window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
                 save (*window->main, "layer_editor_zoom.png");
+                // a layer's FX in its drawer, in the editor as on the main screen
+                window->main->layerEditorForTesting (0, 0, 0, 0, false);
+                window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
+                save (*window->main, "layer_editor_fx.png");
+                window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
                 window->main->layerEditorForTesting (-1, 0, 0, 0, false);
                 // 2.4.5: the Share to CloudForge window (hidden in releases for now)
                 auto share = window->main->shareCloudForgeForTesting();
@@ -574,6 +579,36 @@ public:
                     }
                     for (auto it = added.rbegin(); it != added.rend(); ++it) Project::removeLayer (*r, *it);
                     st.changed (R_EDITOR | R_RIFFS);
+                }
+            }
+            {
+                // the drawers under a lane: a layer's FX and PLUGINS, and RIFF FX under + ADD LAYER
+                auto& st = window->main->stateForTesting();
+                auto& lanes = window->main->lanesForTesting();
+                if (st.riff().numLayers() > 0)
+                {
+                    const auto before = st.riff().mix[0].fx;
+                    auto& fx = st.riff().mix[0].fx;
+                    fx.mod.on = fx.delay.on = fx.reverb.on = true;
+                    st.changed (R_EDITOR);
+                    window->main->showTab ("LAYERS");
+                    window->main->flushRefreshForTesting();
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, 0);
+                    save (*window->main, "drawer_plugins.png");
+                    st.riff().fxOff = false;   // (its lane shows while it's on)
+                    st.changed (R_EDITOR);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, -1);
+                    save (*window->main, "drawer_riff.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, -1);   // RIFF FX's own plugins
+                    save (*window->main, "drawer_riff_plugins.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::plugins, -1);   // (closed again)
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, LayerDrawer::drums);
+                    save (*window->main, "drawer_drums.png");
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, LayerDrawer::drums);
+                    st.riff().mix[0].fx = before;
+                    st.changed (R_EDITOR);
                 }
             }
             if (aiDrummerForScreenshots.isNotEmpty())

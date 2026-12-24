@@ -80,6 +80,7 @@ double Project::songSeconds() const
 Riff Project::makeRiff (const juce::String& n, const Riff* like) const
 {
     Riff r; r.id = newId(); r.name = n; r.bars = 4; r.bpm = bpm; r.beatsPerBar = beatsPerBar; r.drums = defaultDrums (beatsPerBar);
+    r.fxOff = true;   // RIFF FX off until it's switched on (its lane shows then)
     if (like != nullptr)
     {
         // like RiffWorks, a new riff starts empty (its layers aren't copied)
@@ -253,9 +254,15 @@ void Project::copyMixByName (const Riff& from, Riff& to)
         const int nth = seen[to.names[(size_t) i]]++;
         const auto icon = to.mix[(size_t) i].icon;
         const auto fx = to.mix[(size_t) i].fx;   // (FX have their own COPY TO ALL RIFFS: copyFxByName)
+        const auto plugins = to.mix[(size_t) i].plugins;   // (and a layer's plugins stay its own)
         const auto env = to.mix[(size_t) i].env;   // (an envelope belongs to its riff: the parts differ)
         for (int k = 0, n = 0; k < from.numLayers(); ++k)
-            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth) { to.mix[(size_t) i] = from.mix[(size_t) k]; to.mix[(size_t) i].icon = icon; to.mix[(size_t) i].fx = fx; to.mix[(size_t) i].env = env; break; }
+            if (from.names[(size_t) k] == to.names[(size_t) i] && n++ == nth)
+            {
+                to.mix[(size_t) i] = from.mix[(size_t) k];
+                to.mix[(size_t) i].icon = icon; to.mix[(size_t) i].fx = fx; to.mix[(size_t) i].plugins = plugins; to.mix[(size_t) i].env = env;
+                break;
+            }
     }
 }
 
@@ -435,6 +442,28 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     return d;
 }
 
+// a list of plugins (a layer's, the drums', the bass's) in the file, and back (each gets an id for this session)
+static juce::var pluginsVar (const std::vector<PluginSlotState>& list)
+{
+    juce::Array<juce::var> a;
+    for (auto& s : list)
+    {
+        auto* so = new juce::DynamicObject();
+        so->setProperty ("description", s.descriptionXml); so->setProperty ("name", s.name);
+        so->setProperty ("state", s.stateBase64); so->setProperty ("bypassed", s.bypassed);
+        a.add (so);
+    }
+    return a;
+}
+
+static std::vector<PluginSlotState> pluginsFrom (const juce::var& v)
+{
+    std::vector<PluginSlotState> out;
+    if (auto* a = v.getArray())
+        for (auto& sv : *a) out.push_back ({ sv["description"].toString(), sv["name"].toString(), sv["state"].toString(), (bool) sv["bypassed"], newId() });
+    return out;
+}
+
 static juce::var projectToVar (const Project& p, const juce::StringArray* only)
 {
     auto* o = new juce::DynamicObject();
@@ -528,6 +557,19 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
             if (const auto& icon = r.mix[(size_t) i].icon; icon.isNotEmpty()) lv.getDynamicObject()->setProperty ("icon", icon);
             if (! (r.mix[(size_t) i].fx == FxStrip())) lv.getDynamicObject()->setProperty ("fx", r.mix[(size_t) i].fx.toVar());
+            if (r.mix[(size_t) i].fxOff) lv.getDynamicObject()->setProperty ("fxOff", true);
+            if (! r.mix[(size_t) i].plugins.empty())
+            {   // the layer's own plugins (older versions ignore them)
+                juce::Array<juce::var> lp;
+                for (auto& s : r.mix[(size_t) i].plugins)
+                {
+                    auto* so = new juce::DynamicObject();
+                    so->setProperty ("description", s.descriptionXml); so->setProperty ("name", s.name);
+                    so->setProperty ("state", s.stateBase64); so->setProperty ("bypassed", s.bypassed);
+                    lp.add (so);
+                }
+                lv.getDynamicObject()->setProperty ("plugins", lp);
+            }
             if (const auto& env = r.mix[(size_t) i].env; env.active())
             {   // 2.4.5: [[beat, level], ...] (older versions ignore it)
                 juce::Array<juce::var> pts;
@@ -554,7 +596,17 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         ro->setProperty ("bass", bassToVar (r));
         ro->setProperty ("rack", r.rack.toVar());
         if (! (r.fx == FxStrip())) ro->setProperty ("fx", r.fx.toVar());
-        if (! r.fxDrumsBass) ro->setProperty ("fxDrumsBass", false);
+        if (r.fxMute) ro->setProperty ("fxMute", true);
+        if (! (r.drumFx == FxStrip())) ro->setProperty ("drumFx", r.drumFx.toVar());
+        if (! (r.bassFx == FxStrip())) ro->setProperty ("bassFx", r.bassFx.toVar());
+        if (r.drumFxOff) ro->setProperty ("drumFxOff", true);
+        if (r.bassFxOff) ro->setProperty ("bassFxOff", true);
+        if (! r.drumPlugins.empty()) ro->setProperty ("drumPlugins", pluginsVar (r.drumPlugins));
+        if (! r.bassPlugins.empty()) ro->setProperty ("bassPlugins", pluginsVar (r.bassPlugins));
+        if (! r.fxPlugins.empty()) ro->setProperty ("fxPlugins", pluginsVar (r.fxPlugins));
+        if (! r.fxDrums || ! r.fxBass) ro->setProperty ("fxDrumsBass", r.fxDrums && r.fxBass);   // (versions before D and B: both, or neither)
+        if (! r.fxDrums || ! r.fxBass) { ro->setProperty ("fxDrums", r.fxDrums); ro->setProperty ("fxBass", r.fxBass); }
+        if (r.fxOff) ro->setProperty ("fxOff", true);
         riffs.add (ro);
     }
     o->setProperty ("riffs", riffs);
@@ -703,6 +755,10 @@ static void projectFromVar (Project& p, const juce::var& v)
                     r.mix.push_back (mixFrom (lv));
                     r.mix.back().icon = lv.getProperty ("icon", "").toString();
                     r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
+                    r.mix.back().fxOff = (bool) lv.getProperty ("fxOff", false);
+                    if (auto* lp = lv["plugins"].getArray())
+                        for (auto& sv : *lp)   // each gets an id for this session (undo, the engine's instance)
+                            r.mix.back().plugins.push_back ({ sv["description"].toString(), sv["name"].toString(), sv["state"].toString(), (bool) sv["bypassed"], newId() });
                     if (auto* pts = lv["env"].getArray())
                         for (auto& pt : *pts)
                             if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
@@ -732,7 +788,17 @@ static void projectFromVar (Project& p, const juce::var& v)
             drumBusInto (r, rv.hasProperty ("drumBus") ? rv["drumBus"] : v["drumBus"]);
             r.rack = rv.hasProperty ("rack") ? RackSettings::fromVar (rv["rack"]) : songRack;
             r.fx = FxStrip::fromVar (rv["fx"]);
-            r.fxDrumsBass = (bool) rv.getProperty ("fxDrumsBass", true);
+            r.fxMute = (bool) rv.getProperty ("fxMute", false);
+            r.drumFx = FxStrip::fromVar (rv["drumFx"]); r.bassFx = FxStrip::fromVar (rv["bassFx"]);
+            r.drumFxOff = (bool) rv.getProperty ("drumFxOff", false); r.bassFxOff = (bool) rv.getProperty ("bassFxOff", false);
+            r.drumPlugins = pluginsFrom (rv["drumPlugins"]); r.bassPlugins = pluginsFrom (rv["bassPlugins"]);
+            r.fxPlugins = pluginsFrom (rv["fxPlugins"]);
+            {   // D and B; songs from before them had one switch for both
+                const bool both = (bool) rv.getProperty ("fxDrumsBass", true);
+                r.fxDrums = (bool) rv.getProperty ("fxDrums", both);
+                r.fxBass = (bool) rv.getProperty ("fxBass", both);
+                r.fxOff = (bool) rv.getProperty ("fxOff", ! FxStrip::fromVar (rv["fx"]).active());   // (before ON: on where it had effects)
+            }
             p.riffs.push_back (r);
         }
     if (auto* a = v["song"].getArray())

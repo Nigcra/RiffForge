@@ -41,6 +41,16 @@ struct AppState
 
     // Layer clipboard (holds a take id; takes are immutable, so slots can share one)
     juce::String layerClipboard, layerClipboardLabel;
+    // FX clipboard: a layer's FX and plugins without its recording, the plugins with their settings as they
+    // were when it was copied (each paste gets plugins of its own)
+    struct FxClipboard
+    {
+        bool full = false;   // anything copied yet
+        juce::String label;
+        FxStrip fx;
+        bool fxOff = false;
+        std::vector<PluginSlotState> plugins;
+    } fxClipboard;
     Take editClip; juce::String editClipLabel;   // 2.4.5: part of a layer, cut or copied (LayerEdit.h)
 
     // wired up by MainComponent
@@ -60,6 +70,11 @@ struct AppState
     enum Transport { songPlayPause, songBack, songNext, riffPlayStop };
     std::function<void (Transport)> transport;   // 2.4.5: the LAYER EDITOR window, showing that layer of the selected riff
     std::function<void (int)> openComp;   // COMP TAKES for a layer of the selected riff (the lane's COMP, C, the loop toast)
+    // A plugin's own window (the PLUGINS tab keeps them), closing it, and the plugin scanner (layers' PLUGINS drawer)
+    std::function<void (juce::AudioProcessor*)> openPluginEditor, closePluginEditor;
+    std::function<void()> scanPlugins;
+    // The PLUGINS tab's menu of effects (by maker, and where a plugin is when two have the same name), at anchor
+    std::function<void (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> picked)> choosePlugin;
 
     // Undo and redo. An edit needs nothing more than changed(): what changed becomes a step, named after it.
     // history.name ("Record Lead") says it better where the change alone can't.
@@ -136,6 +151,63 @@ struct AppState
         if (armed >= 0) armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
         sayWithUndo ("Deleted layer " + name);
+    }
+
+    // ---- a lane's own FX and plugins, without its recording or notes: copied from one lane, pasted onto others
+    // lane: a layer of the selected riff (0, 1, ...), or the Virtual Drummer's or Bassist's (as LayerDrawer::drums, ::bass)
+    static constexpr int laneDrums = -2, laneBass = -3;
+    struct LaneFx { FxStrip* fx = nullptr; bool* off = nullptr; std::vector<PluginSlotState>* plugins = nullptr; juce::String name; };
+    LaneFx laneFx (int lane)
+    {
+        auto& r = riff();
+        if (lane == laneDrums) return { &r.drumFx, &r.drumFxOff, &r.drumPlugins, "Drums" };
+        if (lane == laneBass) return { &r.bassFx, &r.bassFxOff, &r.bassPlugins, "Bass" };
+        if (lane < 0 || lane >= r.numLayers()) return {};
+        auto& mx = r.mix[(size_t) lane];
+        return { &mx.fx, &mx.fxOff, &mx.plugins, r.names[(size_t) lane] };
+    }
+    bool laneHasFx (int lane)   // anything to copy
+    {
+        const auto l = laneFx (lane);
+        return l.fx != nullptr && (! (*l.fx == FxStrip()) || *l.off || ! l.plugins->empty());
+    }
+
+    // A lane's FX and plugins onto the FX clipboard, the plugins as they sound now
+    void copyLaneFx (int lane)
+    {
+        const auto l = laneFx (lane);
+        if (l.fx == nullptr) return;
+        auto& c = fxClipboard;
+        c.full = true;
+        c.label = riff().name + " / " + l.name;
+        c.fx = *l.fx;
+        c.fxOff = *l.off;
+        c.plugins.clear();
+        for (auto& ps : *l.plugins) c.plugins.push_back (engine.layerPluginState (ps));
+        say ("Copied the FX and plugins of " + c.label + " - right-click another lane to paste");
+    }
+
+    // The FX clipboard's FX, its plugins, or both, in place of a lane's own (one undo step)
+    void pasteLaneFx (int lane, bool fx, bool plugins)
+    {
+        const auto l = laneFx (lane);
+        const auto& c = fxClipboard;
+        if (! c.full || l.fx == nullptr || ! (fx || plugins)) return;
+        if (fx) { *l.fx = c.fx; *l.off = c.fxOff; }
+        if (plugins)
+        {
+            for (auto& ps : *l.plugins)   // the ones it had leave, as REMOVE does
+            {
+                if (auto* p = engine.layerPlugin (ps.uid)) if (closePluginEditor) closePluginEditor (p);
+                history.park (engine.layerPluginState (ps));   // (so undo can load them again as they were)
+            }
+            *l.plugins = c.plugins;
+            for (auto& ps : *l.plugins) ps.uid = newId();   // plugins of its own, loaded with the copied settings
+        }
+        const auto what = juce::String (fx && plugins ? "Paste FX and plugins" : fx ? "Paste FX" : "Paste plugins") + " onto " + l.name;
+        history.name (what);
+        changed (R_EDITOR);
+        sayWithUndo (what + " (from " + c.label + ")");
     }
 };
 

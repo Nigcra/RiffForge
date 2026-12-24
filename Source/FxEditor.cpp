@@ -255,8 +255,8 @@ FxStripEditor::FxStripEditor (AppState& s, Kind k, const juce::String& rid, int 
     else if (kind == Kind::riff)
     {
         drumsBass.setTooltip ("These RIFF FX on this riff's drums and bass too, not only its recorded layers");
-        drumsBass.setToggleState (st.project.findRiff (riffId) == nullptr || st.project.findRiff (riffId)->fxDrumsBass, juce::dontSendNotification);
-        drumsBass.onClick = [this] { if (auto* r = st.project.findRiff (riffId)) { r->fxDrumsBass = drumsBass.getToggleState(); edited (false); } };
+        drumsBass.setToggleState (st.project.findRiff (riffId) == nullptr || (st.project.findRiff (riffId)->fxDrums && st.project.findRiff (riffId)->fxBass), juce::dontSendNotification);
+        drumsBass.onClick = [this] { if (auto* r = st.project.findRiff (riffId)) { r->fxDrums = r->fxBass = drumsBass.getToggleState(); edited (false); } };
         addAndMakeVisible (drumsBass);
         subtitle = "On every layer in this riff (after each layer's own FX). Only this riff: MASTER FX is for the whole song";
     }
@@ -347,6 +347,11 @@ void FxStripEditor::applyPreset (const FxPresets::Preset& p)
 
 void FxStripEditor::showPresets()
 {
+    presetMenu (st, presets, [this] { return strip(); }, [this] (const FxPresets::Preset& p) { applyPreset (p); });
+}
+
+void FxStripEditor::presetMenu (AppState& st, juce::Component& anchor, std::function<FxStrip* ()> strip, std::function<void (const FxPresets::Preset&)> apply)
+{
     auto* settings = st.props.getUserSettings();
     const auto& factory = FxPresets::builtIn();
     const auto own = FxPresets::mine (*settings);
@@ -360,32 +365,31 @@ void FxStripEditor::showPresets()
     const bool any = strip() != nullptr && strip()->active();
     m.addItem (1, "Save these FX as a preset...", any);
     m.addSubMenu ("Delete a preset", del, ! own.empty());
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presets), [safe = juce::Component::SafePointer<FxStripEditor> (this), own] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor), [safe = juce::Component::SafePointer<juce::Component> (&anchor), &st, own, strip, apply] (int r)
     {
         if (safe == nullptr || r <= 0) return;
-        auto& st = safe->st;
         auto* settings = st.props.getUserSettings();
         const auto& factory = FxPresets::builtIn();
-        if (r >= 100 && r < 100 + (int) factory.size()) safe->applyPreset (factory[(size_t) (r - 100)]);
-        else if (r >= 1000 && r < 1000 + (int) own.size()) safe->applyPreset (own[(size_t) (r - 1000)]);
+        if (r >= 100 && r < 100 + (int) factory.size()) apply (factory[(size_t) (r - 100)]);
+        else if (r >= 1000 && r < 1000 + (int) own.size()) apply (own[(size_t) (r - 1000)]);
         else if (r >= 2000 && r < 2000 + (int) own.size())
         {
             FxPresets::remove (*settings, own[(size_t) (r - 2000)].name);
             st.say ("Deleted the FX preset " + own[(size_t) (r - 2000)].name);
         }
-        else if (r == 1 && safe->strip() != nullptr)
+        else if (r == 1 && strip() != nullptr)
         {
-            auto* aw = new juce::AlertWindow ("Save FX preset", "A name for these FX (" + safe->strip()->summary() + "):", juce::MessageBoxIconType::NoIcon);
+            auto* aw = new juce::AlertWindow ("Save FX preset", "A name for these FX (" + strip()->summary() + "):", juce::MessageBoxIconType::NoIcon);
             aw->addTextEditor ("name", "", "Name");
             aw->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
             aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe, aw] (int ok)
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe, aw, &st, strip] (int ok)
             {
-                if (safe == nullptr || ok != 1 || safe->strip() == nullptr) return;
+                if (safe == nullptr || ok != 1 || strip() == nullptr) return;
                 const auto name = aw->getTextEditorContents ("name").trim();
                 if (name.isEmpty()) return;
-                FxPresets::save (*safe->st.props.getUserSettings(), name, *safe->strip());
-                safe->st.say ("Saved the FX preset " + name);
+                FxPresets::save (*st.props.getUserSettings(), name, *strip());
+                st.say ("Saved the FX preset " + name);
             }), true);
         }
     });
