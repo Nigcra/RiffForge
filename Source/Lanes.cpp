@@ -97,9 +97,9 @@ HeadSlots headSlots (int height)
     auto right = [&] (int w, int h) { return r.removeFromRight (w).withSizeKeepingCentre (w, h); };
     o.arm = left (48, 28); r.removeFromLeft (10);
     o.icon = left (32, 32); r.removeFromLeft (8);
-    o.more = right (18, 24); r.removeFromRight (4);
+    o.more = right (20, 24); r.removeFromRight (4);
     // (volume and pan take the row's height: their values show under them, as ValueSlider draws them)
-    o.pan = right (34, height - 6); r.removeFromRight (2);
+    o.pan = right (42, height - 6); r.removeFromRight (2);
     o.vol = right (52, height - 6); r.removeFromRight (6);
     o.plugins = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (2);
     o.fx = right (38, 32).translated (0, -iconKeyLift); r.removeFromRight (6);
@@ -109,7 +109,7 @@ HeadSlots headSlots (int height)
     return o;
 }
 
-// A layer's pan: a knob, with its value under it in ValueSlider's words ("L 30", "C", "R 45")
+// A layer's pan: a knob, with what it is and its value under it ("PAN C", "PAN L30", "PAN R45")
 struct PanKnob : juce::Slider
 {
     void paint (juce::Graphics& g) override
@@ -122,7 +122,7 @@ struct PanKnob : juce::Slider
         if (! value) return;
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
         g.setColour (Theme::muted.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
-        g.drawText (ValueSlider::panText (getValue()), getLocalBounds().removeFromBottom (11), juce::Justification::centred, false);
+        g.drawFittedText (ValueSlider::panLabel (getValue()), getLocalBounds().removeFromBottom (11), juce::Justification::centred, 1, 0.8f);
     }
     void valueChanged() override { juce::Slider::valueChanged(); repaint(); }
 };
@@ -324,7 +324,7 @@ void setUpLaneKeys (AppState& st, LanesComponent& owner, int lane, IconKey& fx, 
     fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, lane);
     fx.riffLamp = (r.fx.active() || LayerDrawer::pluginsOn (r.fxPlugins) > 0) && ! r.fxOff && ! r.fxMute && (drums ? r.fxDrums : r.fxBass);   // RIFF FX on them too
     fx.masterRing = true;
-    fx.setTooltip (off ? "FX on " + who + ": off (click to change)" : strip.active() ? "FX on " + who + ": " + strip.summary() + " (click to change)"
+    fx.setTooltip (off ? "FX on " + who + ": off (click to open or close its drawer)" : strip.active() ? "FX on " + who + ": " + strip.summary() + " (click to open or close its drawer)"
                                                                      : "FX on " + who + ": none yet (click to add some)");
     fx.onClick = [&owner, lane] { owner.toggleDrawer (LayerDrawer::Kind::fx, lane); };
     juce::StringArray names;
@@ -332,7 +332,7 @@ void setUpLaneKeys (AppState& st, LanesComponent& owner, int lane, IconKey& fx, 
     plugins.count = LayerDrawer::pluginsOn (list);
     plugins.badge = colour;
     plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, lane);
-    plugins.setTooltip (names.isEmpty() ? "Plugins on " + who + ": none yet (click to add some)" : "Plugins on " + who + ": " + names.joinIntoString (", ") + " (click to change)");
+    plugins.setTooltip (names.isEmpty() ? "Plugins on " + who + ": none yet (click to add some)" : "Plugins on " + who + ": " + names.joinIntoString (", ") + " (click to open or close its drawer)");
     plugins.onClick = [&owner, lane] { owner.toggleDrawer (LayerDrawer::Kind::plugins, lane); };
 }
 
@@ -573,7 +573,7 @@ struct TrackRow : RowBase
         fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, i);
         fx.riffLamp = (st.riff().fx.active() || LayerDrawer::pluginsOn (st.riff().fxPlugins) > 0) && ! st.riff().fxOff;   // RIFF FX covers this layer too
         fx.masterRing = true;
-        fx.setTooltip (mx.fxOff ? "Layer FX: off (click to change)" : mx.fx.active() ? "Layer FX: " + mx.fx.summary() + " (click to change)" : juce::String ("Layer FX: none yet (click to add some)"));
+        fx.setTooltip (mx.fxOff ? "Layer FX: off (click to open or close its drawer)" : mx.fx.active() ? "Layer FX: " + mx.fx.summary() + " (click to open or close its drawer)" : juce::String ("Layer FX: none yet (click to add some)"));
         fx.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::fx, index); };
         {
             juce::StringArray names;
@@ -581,7 +581,7 @@ struct TrackRow : RowBase
             plugins.count = LayerDrawer::pluginsOn (mx);
             plugins.badge = accent;
             plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, i);
-            plugins.setTooltip (names.isEmpty() ? juce::String ("Plugins on this layer: none yet (click to add some)") : "Plugins on this layer: " + names.joinIntoString (", ") + " (click to change)");
+            plugins.setTooltip (names.isEmpty() ? juce::String ("Plugins on this layer: none yet (click to add some)") : "Plugins on this layer: " + names.joinIntoString (", ") + " (click to open or close its drawer)");
             plugins.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::plugins, index); };
         }
         vol.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -592,8 +592,10 @@ struct TrackRow : RowBase
         pan.setRange (-1, 1, 0.05); pan.setValue (mx.pan, juce::dontSendNotification); pan.setDoubleClickReturnValue (true, 0); pan.setTooltip ("Pan in this riff (double-click to centre)");
         vol.onValueChange = [this] { st.riff().mix[(size_t) index].volume = (float) vol.getValue(); st.changed (0); };
         pan.onValueChange = [this] { st.riff().mix[(size_t) index].pan = (float) pan.getValue(); st.changed (0); };
-        more.setTooltip ("This layer: copy, paste, comp, import, icon, delete...");
-        more.onClick = [this] { showLayerMenu(); };
+        // X deletes the layer, as before 2.4.5 (everything else is on its right-click menu)
+        miniButton (del, "X", "Delete this layer (or select it and press Delete). Right-click the layer for everything else");
+        del.getProperties().set ("flat", true);   // (Bloom in the Window: a plain cross)
+        del.onClick = [this] { st.deleteLayer (index); };
         // 2.4.5: MIDI learn, by the layer's number (so it follows the layer in every riff)
         MidiLearn::get().add (vol, "layer" + juce::String (index + 1) + ".vol", "Volume of layer " + juce::String (index + 1));
         MidiLearn::get().add (pan, "layer" + juce::String (index + 1) + ".pan", "Pan of layer " + juce::String (index + 1));
@@ -616,7 +618,7 @@ struct TrackRow : RowBase
             st.changed (R_EDITOR | R_RIFFS);
             st.sayWithUndo ("Cleared " + r.layerName (index));
         };
-        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &plugins, &vol, &pan, &more }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &name, &m, &so, &fx, &plugins, &vol, &pan, &del }) addAndMakeVisible (c);
         addChildComponent (clear);
         // 2.4.5: VOL opens the layer's volume envelope on its lane
         miniButton (envBtn, "VOL", "Volume envelope: click the lane to add points, drag them, double-click one to delete it, right-click for Silence, fades and Reset");
@@ -627,7 +629,7 @@ struct TrackRow : RowBase
         envBtn.setVisible (owner.editor && takeId.isNotEmpty());   // (on the main screen: right-click the layer, Volume envelope)
         if (owner.editor)
         {   // 2.4.5: the LAYER EDITOR's lanes: name, M, S, FX, PLUGINS and VOL (the layer's menu: a right-click)
-            for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &vol, &pan, &more, &comp }) c->setVisible (false);
+            for (auto* c : std::initializer_list<juce::Component*> { &arm, &icon, &vol, &pan, &del, &comp }) c->setVisible (false);
             barX = 36.0f;
             envBtn.setButtonText ("VOL");
             envBtn.setTooltip ("Show this layer's volume envelope on its lane: click to add points, drag them, double-click one to delete it, right-click for Silence, fades and Reset");
@@ -654,7 +656,7 @@ struct TrackRow : RowBase
         const auto o = headSlots (getHeight());
         arm.setBounds (o.arm); icon.setBounds (o.icon); name.setBounds (o.name.expanded (0, 2));
         m.setBounds (o.m); so.setBounds (o.s); fx.setBounds (o.fx); plugins.setBounds (o.plugins);
-        vol.setBounds (o.vol); pan.setBounds (o.pan); more.setBounds (o.more);
+        vol.setBounds (o.vol); pan.setBounds (o.pan); del.setBounds (o.more.withSizeKeepingCentre (20, 20));
         clear.setBounds (getWidth() - 70, 6, 60, 22);
         envBtn.setBounds (hw() + 6, 6, 40, 20);
         comp.setBounds (getWidth() - 140, 6, 62, 22);
@@ -758,7 +760,11 @@ struct TrackRow : RowBase
         st.sayWithUndo (what);
     }
 
-    static juce::String rowTip() { return "Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu"; }
+    juce::String rowTip() const
+    {
+        return owner.editor ? juce::String ("Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu")
+                            : juce::String ("Right-click for this layer's menu, and Edit in the layer editor... to cut, copy, paste, fade or change its volume envelope");
+    }
 
     // 2.4.5: the selected part of this layer (or where a paste goes)
     void paintSelection (juce::Graphics& g)
@@ -980,7 +986,7 @@ struct TrackRow : RowBase
     LampKey arm { "REC", juce::Colour (0xffff4a2e) };
     juce::TextButton m, so, clear, comp;
     IconKey fx { IconKey::Glyph::fx }, plugins { IconKey::Glyph::plug };
-    MoreKey more;
+    juce::TextButton del;   // X: delete the layer
     juce::TextEditor name; ValueSlider vol; PanKnob pan;
     juce::TextButton envBtn;   // 2.4.5: VOL, the volume envelope (the LAYER EDITOR)
 
@@ -1101,7 +1107,7 @@ struct RiffFxRow : RowBase
         barX = 57.0f;
         open = owner.isDrawerOpen (LayerDrawer::Kind::fx, -1) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, -1);
         on.setToggleState (! r.fxOff, juce::dontSendNotification);
-        on.setTooltip ("RIFF FX on or off. Off, the riff plays without them, they keep their settings, and this lane goes (RIFF FX at the top brings it back)");
+        on.setTooltip ("RIFF FX on or off. Off, the riff plays without them, they keep their settings, and this lane goes (RIFF FX beside + ADD LAYER brings it back)");
         on.onClick = [this] { auto& x = st.riff(); x.fxOff = ! x.fxOff; st.changed (R_EDITOR); };
         miniButton (mute, "M", "Mute RIFF FX for a moment, to hear the riff without them");
         mute.getProperties().set ("round", true);
@@ -1112,7 +1118,7 @@ struct RiffFxRow : RowBase
         fx.badge = r.fxOff || r.fxMute ? Theme::muted : Theme::layerFx;
         fx.open = open;
         fx.masterRing = true;
-        fx.setTooltip (r.fx.active() ? "RIFF FX: " + r.fx.summary() + " (click to change)" : juce::String ("RIFF FX: none yet (click to add some)"));
+        fx.setTooltip (r.fx.active() ? "RIFF FX: " + r.fx.summary() + " (click to open or close its drawer)" : juce::String ("RIFF FX: none yet (click to add some)"));
         fx.open = owner.isDrawerOpen (LayerDrawer::Kind::fx, -1);
         fx.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::fx, -1); };
         // its own plugins (VST and the like), after its FX, like a layer's PLUGINS
@@ -1122,7 +1128,7 @@ struct RiffFxRow : RowBase
         plugins.badge = r.fxOff || r.fxMute ? Theme::muted : Theme::layerFx;
         plugins.open = owner.isDrawerOpen (LayerDrawer::Kind::plugins, -1);
         plugins.setTooltip (names.isEmpty() ? juce::String ("Plugins on RIFF FX: none yet (click to add some)")
-                                            : "Plugins on RIFF FX: " + names.joinIntoString (", ") + " (click to change)");
+                                            : "Plugins on RIFF FX: " + names.joinIntoString (", ") + " (click to open or close its drawer)");
         plugins.onClick = [this] { owner.toggleDrawer (LayerDrawer::Kind::plugins, -1); };
         for (auto* c : std::initializer_list<juce::Component*> { &on, &mute, &fx, &plugins }) addAndMakeVisible (c);
         setTooltip ("RIFF FX: effects on every layer of this riff (and its drums and bass: DRUMS and BASS in its drawer)");
@@ -1500,7 +1506,13 @@ LanesComponent::LanesComponent (AppState& s, bool ed) : editor (ed), headW (ed ?
     addAndMakeVisible (addLayerBtn);
     addLayerBtn.setTooltip ("Add another layer (up to 16)");
     addLayerBtn.onClick = [this] { st.addLayer(); };
-    if (editor) addLayerBtn.setVisible (false);   // (2.4.5, the LAYER EDITOR: layers only)
+    addAndMakeVisible (riffFxKey);
+    closeDrawerKey.setButtonText ("CLOSE");
+    closeDrawerKey.setTooltip ("Close this drawer (its effects stay as they are). The key that opened it closes it too");
+    closeDrawerKey.onClick = [this] { if (drawer != nullptr) toggleDrawer (drawer->kind, drawer->layer); };
+    addChildComponent (closeDrawerKey);
+    riffFxKey.onClick = [this] { auto& r = st.riff(); r.fxOff = ! r.fxOff; st.changed (R_EDITOR); };
+    if (editor) { addLayerBtn.setVisible (false); riffFxKey.setVisible (false); }   // (2.4.5, the LAYER EDITOR: layers only)
     overlay.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (overlay);
     overlay.setAlwaysOnTop (true);
@@ -1549,8 +1561,12 @@ void LanesComponent::rebuild()
     if (auto* rb = dynamic_cast<RowBase*> (busRow.get())) rb->lanes = this;
     if (editor) viewFrom = juce::jlimit (0.0, juce::jmax (0.0, totalBeats() - (viewBeats > 0 ? viewBeats : totalBeats())), viewFrom);
     addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
-    addLayerBtn.hint = r.numLayers() == 0 ? "or press Record (R): your first take makes one" : juce::String();
+    startHint = r.numLayers() == 0 ? "No layers yet: press Record (R) and your first take makes one, or add a layer and name it first." : juce::String();
     addLayerBtn.repaint();
+    riffFxKey.setToggleState (! r.fxOff, juce::dontSendNotification);
+    riffFxKey.setTooltip (r.fxOff ? "RIFF FX: off in " + r.name + " (click to switch them on: their lane comes after the layers)"
+                                  : "RIFF FX: on in " + r.name + (r.fx.active() ? ": " + r.fx.summary() : juce::String()) + " (click to switch them off; they keep their settings)");
+    repaint();
     overlay.toFront (false);
     resized();
 }
@@ -1600,6 +1616,12 @@ void LanesComponent::setPlayhead (double progress, bool recording)
 
 void LanesComponent::paint (juce::Graphics& g)
 {
+    if (! editor && startHint.isNotEmpty())
+    {
+        g.setColour (Theme::muted);
+        g.setFont (Skin::font (13.0f));
+        g.drawText (startHint, addLayerBtn.getBounds().withX (riffFxKey.getRight() + 14).withRight (getWidth() - 12), juce::Justification::centredLeft, true);
+    }
     if (! editor || st.riff().numLayers() > 0) return;
     g.setColour (Theme::muted);
     g.setFont (Skin::font (13.0f));
@@ -1616,12 +1638,7 @@ void LanesComponent::GhostLane::paintButton (juce::Graphics& g, bool over, bool)
     const auto c = (over && isEnabled() ? Theme::text : Theme::muted).withAlpha (isEnabled() ? 0.85f : 0.35f);
     g.setColour (c); g.fillPath (dashes);
     g.setFont (Skin::font (12.5f, true));
-    g.drawText (Theme::label ("+ ADD LAYER"), r, hint.isEmpty() ? juce::Justification::centred : juce::Justification::centredLeft);
-    if (hint.isNotEmpty())
-    {
-        g.setFont (Skin::font (12.0f));
-        g.drawText (hint, r.withTrimmedLeft (130.0f), juce::Justification::centredLeft, true);
-    }
+    g.drawText (Theme::label ("+ ADD LAYER"), r, juce::Justification::centred);
 }
 
 void LanesComponent::resized()
@@ -1642,12 +1659,21 @@ void LanesComponent::resized()
         }
     }
     overlay.bottom = y;
+    closeDrawerKey.setVisible (false);
     if (busRow != nullptr) { busRow->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
     if (drawer != nullptr && drawer->layer == LayerDrawer::riffFx)   // RIFF FX: under its lane
     {
         drawer->setBounds (0, y, getWidth(), drawer->preferredHeight());
         y += drawer->getHeight();
     }
-    addLayerBtn.setBounds (12, y + 8, getWidth() - 24, 36);
+    if (drawer != nullptr)
+    {   // CLOSE, at its top right
+        closeDrawerKey.setBounds (drawer->closeArea() + drawer->getPosition());
+        closeDrawerKey.setVisible (true);
+        closeDrawerKey.toFront (false);
+    }
+    // + ADD LAYER and RIFF FX side by side, as before 2.4.5 (the hint for an empty riff after them)
+    addLayerBtn.setBounds (12, y + 10, 140, 28);
+    riffFxKey.setBounds (addLayerBtn.getRight() + 10, y + 10, 104, 28);
     overlay.setBounds (getLocalBounds());
 }

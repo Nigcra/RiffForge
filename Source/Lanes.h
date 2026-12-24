@@ -83,14 +83,15 @@ private:
     };
     AppState& st;
     juce::OwnedArray<juce::Component> rows;
-    // + ADD LAYER: an empty lane after the others, drawn as a dashed outline
+    // + ADD LAYER: a key drawn as a dashed outline (as an empty lane), after the lanes, with RIFF FX beside it
     struct GhostLane : juce::Button
     {
         GhostLane() : juce::Button ("+ ADD LAYER") {}
-        juce::String hint;   // a riff with no layers yet says how to start
         void paintButton (juce::Graphics&, bool over, bool down) override;
     };
     GhostLane addLayerBtn;
+    LampKey riffFxKey { "RIFF FX", Theme::layerFx };   // RIFF FX on or off in this riff (on: its lane comes after the layers)
+    juce::String startHint;   // a riff with no layers yet says how to start (after the keys)
     std::unique_ptr<juce::Component> busRow;   // RIFF FX, as a lane of its own after the layers
     int virtualRows = 0;   // the drum and bass lanes shown (they come first)
     int drumRow = -1, bassRow = -1;   // which rows they are (-1: not shown)
@@ -99,6 +100,7 @@ private:
     std::map<juce::String, std::vector<std::pair<float, float>>> peakCache;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<LayerDrawer> drawer;
+    juce::TextButton closeDrawerKey;   // CLOSE, at the top right of an open drawer (its key on the lane closes it too)
     int fxDevice = 2;   // the FX drawer's device on show (MOD + DELAY + REVERB first)
     std::unique_ptr<juce::Component> bounceList;   // the BOUNCE window's list, while it's open
     void setIcon (const juce::String& riffId, int layer, const juce::String& icon, bool everyRiff);

@@ -37,6 +37,7 @@ public:
     LayerDrawer (AppState& s, Kind k, const juce::String& rid, int l) : st (s), kind (k), riffId (rid), layer (l) {}
     virtual void refresh() = 0;              // show the song as it is now
     virtual int preferredHeight() const = 0;
+    virtual juce::Rectangle<int> closeArea() const = 0;   // where the lanes put CLOSE (in the drawer's own coordinates)
     bool shows (Kind k, const juce::String& rid, int l) const { return kind == k && riffId == rid && layer == l; }
     bool stillThere() const;                 // its riff and layer still exist
     juce::Colour colour() const;             // the layer's (cyan for RIFF FX)

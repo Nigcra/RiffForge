@@ -702,15 +702,6 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
                                "Settings - audio device, guitar input, latency and app updates; light is on when an audio device is open" };
         for (int i = 0; i < tabButtons.size(); ++i) tabButtons[i]->setTooltip (tips[i]);
     }
-    // RIFF FX, before MASTER FX: on in the shown riff, its lane comes (like the drummer's and the bassist's); off, it goes,
-    // and its effects keep their settings
-    bRiffFx.isFx4All = true;
-    bRiffFx.masterRing = false;
-    bRiffFx.tabColour = Theme::layerFx;
-    bRiffFx.getProperties().set ("onColour", (juce::int64) Theme::layerFx.getARGB());
-    bRiffFx.setClickingTogglesState (false);
-    bRiffFx.onClick = [this] { auto& r = st.riff(); r.fxOff = ! r.fxOff; st.changed (R_EDITOR); };
-    addAndMakeVisible (bRiffFx);
     // 2.4.4: MASTER FX, between TUNER and the SETTINGS cog: FX on every riff in the song
     bFx4All.isFx4All = true;
     bFx4All.getProperties().set ("onColour", (juce::int64) Theme::fx4all.getARGB());
@@ -893,9 +884,6 @@ void MainComponent::applyRefresh (int f)
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
     FxStripEditor::styleButton (bFx4All, p.songFx, "MASTER FX");
-    bRiffFx.setToggleState (! st.riff().fxOff, juce::dontSendNotification);
-    bRiffFx.setTooltip (st.riff().fxOff ? "RIFF FX: off in " + st.riff().name + " (click to switch them on: their lane comes after the layers)"
-                                        : "RIFF FX: on in " + st.riff().name + (st.riff().fx.active() ? ": " + st.riff().fx.summary() : juce::String()) + " (click to switch them off)");
     if (Theme::fx4allOn != p.songFx.active())
     {   // every FX button glows in MASTER FX's colour while it's on
         Theme::fx4allOn = p.songFx.active();
@@ -1257,13 +1245,12 @@ void MainComponent::resized()
         tabsRow.removeFromRight (8);
         std::vector<juce::Component*> row;
         for (int i = 0; i < tabButtons.size() - 1; ++i) row.push_back (tabButtons[i]);
-        row.push_back (&bRiffFx);
         row.push_back (&bFx4All);
         std::vector<int> widths;
         int total = 0;
         for (auto* c : row)
         {
-            const bool fxTab = c == &bFx4All || c == &bRiffFx;
+            const bool fxTab = c == &bFx4All;
             const auto text = static_cast<juce::TextButton*> (c)->getButtonText();
             const int w = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)), text) + (fxTab ? 36 : 52);
             widths.push_back (juce::jmax (fxTab ? 90 : 110, w)); total += widths.back();
