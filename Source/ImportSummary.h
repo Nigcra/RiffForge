@@ -60,6 +60,8 @@ private:
     std::unique_ptr<Table> table;
     juce::Viewport tableView;
     juce::TextEditor notes;
+    juce::TextEditor effects;        // 2.4.5: the effects that came across from RiffWorks, riff by riff
+    juce::Rectangle<int> effectsArea;
     juce::ToggleButton drumsAi { "AI Drummer: write drums for every riff" };
     juce::ToggleButton bassAi { "Virtual Bassist: write a bass line for every riff" };
     juce::TooltipWindow tips { this, 500 };   // (the main window's don't reach a dialog)

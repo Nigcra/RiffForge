@@ -200,6 +200,31 @@ ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::Strin
     tableView.setScrollBarsShown (true, false);
     body->addAndMakeVisible (tableView);
 
+    // 2.4.5: the effects from RiffWorks, riff by riff: its RIFF FX and each layer's
+    {
+        juce::String t;
+        for (auto& r : im.riffInfo)
+            if (! r.fxDetails.isEmpty())
+            {
+                t << r.name << "\n";
+                for (auto& d : r.fxDetails) t << "    " << d << "\n";
+            }
+        if (t.isNotEmpty())
+        {
+            effects.setMultiLine (true);
+            effects.setReadOnly (true);
+            effects.setScrollbarsShown (true);
+            effects.setCaretVisible (false);
+            effects.setWantsKeyboardFocus (false);
+            effects.setMouseClickGrabsKeyboardFocus (false);
+            effects.setFont (juce::FontOptions (12.5f));
+            effects.setColour (juce::TextEditor::backgroundColourId, Theme::screen);
+            effects.setColour (juce::TextEditor::textColourId, Theme::text);
+            effects.setColour (juce::TextEditor::outlineColourId, Theme::line);
+            effects.setText (t.trimEnd(), false);
+            body->addAndMakeVisible (effects);
+        }
+    }
     if (! im.notes.isEmpty())
     {
         juce::String t;
@@ -249,7 +274,7 @@ ImportSummary::ImportSummary (const RiffWorks::Import& import, const juce::Strin
     saveBtn.addShortcut (juce::KeyPress (juce::KeyPress::returnKey));
 
     const int rows = juce::jlimit (1, kMaxRows, (int) im.riffInfo.size());
-    bodyHeight = 76 + 84 + 80 + 244 + (30 + rows * kRowH + 18) + (im.notes.isEmpty() ? 0 : 92);
+    bodyHeight = 76 + 84 + 80 + 244 + (30 + rows * kRowH + 18) + (effects.isVisible() ? 150 : 0) + (im.notes.isEmpty() ? 0 : 92);
     viewHeight = maxHeight > 0 ? juce::jlimit (200, bodyHeight, maxHeight - footerHeight) : bodyHeight;
     setSize (kWidth, viewHeight + footerHeight);
 }
@@ -314,6 +339,11 @@ void ImportSummary::layoutBody (int width)
     tableArea = r.removeFromTop (30 + rows * kRowH + 18).withTrimmedBottom (12);
     tableView.setBounds (tableArea.withTrimmedTop (30).reduced (4, 0));
     table->setSize (tableView.getWidth() - (rows < (int) im.riffInfo.size() ? tableView.getScrollBarThickness() : 0), table->getHeight());
+    if (effects.isVisible())
+    {
+        effectsArea = r.removeFromTop (150).withTrimmedBottom (12);
+        effects.setBounds (effectsArea.withTrimmedTop (26).reduced (8, 0).withTrimmedBottom (8));
+    }
     if (! im.notes.isEmpty())
     {
         notesArea = r.removeFromTop (92).withTrimmedBottom (12);
@@ -702,6 +732,17 @@ void ImportSummary::paintBody (juce::Graphics& g)
             g.drawText (heads[i], tableView.getX() + cols[i].first, tableArea.getY(), cols[i].second, 30, juce::Justification::centredLeft);
     }
 
+    // ---- 2.4.5: the effects from RiffWorks
+    if (effects.isVisible())
+    {
+        panelBox (g, effectsArea, {});
+        auto h = effectsArea.reduced (12, 0).withHeight (26);
+        g.setColour (Theme::muted);
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.14f));
+        g.drawText ("EFFECTS FROM RIFFWORKS", h, juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText ("now RIFF FX and each layer's FX", h, juce::Justification::centredRight);
+    }
     // ---- what didn't come across exactly
     if (! im.notes.isEmpty())
     {

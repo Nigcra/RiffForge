@@ -61,6 +61,7 @@ namespace RiffWorks
             juce::String pattern;                // the RiffForge pattern it plays (Drums::pattern)
             juce::String riffFx;                 // 2.4.5: its RIFF FX from RiffWorks' riff effects ("Compressor, Reverb")
             int layersWithFx = 0;                // 2.4.5: its layers with FX from RiffWorks
+            juce::StringArray fxDetails;         // 2.4.5: "RIFF FX: Compressor (-9 dB, 4:1)", "Bass: EQ (...)": for the summary's Effects section
         };
         std::vector<RiffInfo> riffInfo;
         // What was looked for to get InstantDrummer's real drums (the summary's Drums section)
@@ -115,6 +116,8 @@ namespace RiffWorks
     // layer's "layerN." keys, without that ("Compressor.threshold" -> "10.0"). What doesn't come across
     // exactly goes in notes (for the import log).
     FxStrip effectsFrom (const std::map<juce::String, juce::String>& fx, juce::StringArray& notes);
+    // 2.4.5: the effects that are on, with their main settings, in words: "Compressor (-15 dB, 4:1), Reverb (shiny, 95% size, 9% mix)"
+    juce::String describeFx (const FxStrip&);
     // "key":value lines (values unquoted).
     std::map<juce::String, juce::String> readKeys (const juce::String& text);
     // The RiffForge pattern closest to an InstantDrummer drummer and part ("rf:metal"), in a

@@ -351,6 +351,61 @@ FxStrip effectsFrom (const std::map<juce::String, juce::String>& fx, juce::Strin
     return f;
 }
 
+juce::String describeFx (const FxStrip& f)
+{
+    auto n = [] (double v, int dp = 0) { return juce::String (v, dp).trimCharactersAtEnd (".").replace (".0", ""); };
+    auto hz = [&] (double v) { return v >= 1000 ? n (v / 1000.0, 1) + " kHz" : n (v) + " Hz"; };
+    auto db = [&] (double v) { return (v > 0 ? "+" : "") + n (v, 1) + " dB"; };
+    juce::StringArray out;
+    if (f.filter.on)
+    {
+        juce::String d = f.filter.type == "high" ? "high-pass" : f.filter.type == "band" ? "band-pass" : "low-pass";
+        d << ", " << hz (f.filter.cutoff);
+        if (f.filter.mode == "envelope") d << ", auto-wah";
+        if (f.filter.mode == "sequence") d << ", " << f.filter.numSteps << "-step sequence";
+        out.add ("Filter (" + d + ")");
+    }
+    if (f.drive.on)
+    {
+        if (f.drive.type == "bands")
+        {
+            juce::StringArray b; static const char* names[] { "low", "mid", "high" };
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto& x = f.drive.bands[(size_t) i];
+                juce::String s = juce::String (names[i]) + " " + db (x.level);
+                if (x.shape != "off") s << " " << x.shape;
+                b.add (s);
+            }
+            out.add ("Drive (3 bands: " + b.joinIntoString (", ") + ")");
+        }
+        else out.add ("Drive (" + f.drive.type + ", " + n (f.drive.amount, 1) + ")");
+    }
+    if (f.eq.on)
+    {
+        juce::StringArray e;
+        if (f.eq.lowCut >= 20) e.add ("low cut " + hz (f.eq.lowCut));
+        if (f.eq.low != 0) e.add (db (f.eq.low) + " at " + hz (f.eq.lowFreq));
+        if (f.eq.mid != 0) e.add (db (f.eq.mid) + " at " + hz (f.eq.midFreq));
+        if (f.eq.high != 0) e.add (db (f.eq.high) + " at " + hz (f.eq.highFreq));
+        if (f.eq.highCut >= 1000) e.add ("high cut " + hz (f.eq.highCut));
+        out.add ("EQ" + (e.isEmpty() ? juce::String() : " (" + e.joinIntoString (", ") + ")"));
+    }
+    if (f.comp.on) out.add ("Compressor (" + n (f.comp.threshold, 1) + " dB, " + n (f.comp.ratio, 1) + ":1)");
+    if (f.mod.on) out.add ("Modulation (" + f.mod.type + ", " + (f.mod.sync != "off" ? f.mod.sync : n (f.mod.rate, 2) + " Hz") + ")");
+    if (f.delay.on)
+    {
+        if (f.delay.mode == "taps")
+        {
+            int taps = 0; for (auto& t : f.delay.taps) taps += t.level > 0 ? 1 : 0;
+            out.add ("Delay (" + juce::String (taps) + " taps, " + n (f.delay.feedback) + "% feedback)");
+        }
+        else out.add ("Delay (" + (f.delay.sync != "off" ? f.delay.sync : n (f.delay.time) + " ms") + ", " + n (f.delay.feedback) + "% feedback)");
+    }
+    if (f.reverb.on) out.add ("Reverb (" + f.reverb.type + ", " + n (f.reverb.size) + "% size, " + n (f.reverb.mix) + "% mix)");
+    return out.joinIntoString (", ");
+}
+
 juce::String matchPattern (const juce::String& drummer, const juce::String& part, int beats)
 {
     const auto d = drummer.toLowerCase(), p = part.toLowerCase(), all = d + " " + p;
@@ -1440,8 +1495,13 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 info.riffId = r.id; info.name = r.name;
                 info.bpm = r.bpm; info.rwBpm = rw.rwTempo; info.beats = r.beatsPerBar; info.unit = r.beatUnit; info.bars = r.bars;
                 info.rwMeter = rw.rwMeter; info.layers = r.numLayers();
-                if (r.fx.active()) info.riffFx = r.fx.summary();
-                for (int t = 0; t < juce::jmin (r.numLayers(), (int) r.mix.size()); ++t) info.layersWithFx += r.mix[(size_t) t].fx.active() ? 1 : 0;
+                if (r.fx.active()) { info.riffFx = r.fx.summary(); info.fxDetails.add ("RIFF FX: " + describeFx (r.fx)); }
+                for (int t = 0; t < juce::jmin (r.numLayers(), (int) r.mix.size()); ++t)
+                    if (r.mix[(size_t) t].fx.active())
+                    {
+                        ++info.layersWithFx;
+                        info.fxDetails.add (r.names[(size_t) t] + ": " + describeFx (r.mix[(size_t) t].fx));
+                    }
                 info.seconds = r.bars * r.beatsPerBar * 60.0 / r.bpm;
                 if (rw.drummer.isNotEmpty() && rw.drummer != "None") info.drummer = drummerLabel (rw);
                 if (! rw.drumsOn) info.drums = Import::Drums::off;
