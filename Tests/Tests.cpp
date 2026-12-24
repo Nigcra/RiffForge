@@ -829,7 +829,7 @@ int main (int argc, char** argv)
     // 2.4.4: lane volume and pan sliders show their value
     CHECK (ValueSlider::volumeText (0.8) == "-1.9 dB" && ValueSlider::volumeText (1.0) == "0.0 dB" && ValueSlider::volumeText (1.2) == "+1.6 dB"
            && ValueSlider::volumeText (0.0) == "-inf dB" && ValueSlider::panText (0.0) == "C" && ValueSlider::panText (-0.3) == "L 30"
-           && ValueSlider::panText (1.0) == "R 100",
+           && ValueSlider::panText (1.0) == "R 100" && ValueSlider::panLabel (0.0) == "PAN C" && ValueSlider::panLabel (0.45) == "PAN R45",
            "lanes: volume shows in dB and pan as L/C/R (" + ValueSlider::volumeText (0.8) + ", " + ValueSlider::panText (-0.3) + ")");
     // beta 4: the device clock check only counts a clear match with another standard rate
     CHECK (AudioEngine::nearestStandardRate (44090.0) == 44100.0 && AudioEngine::nearestStandardRate (48000.0) == 48000.0

@@ -1429,6 +1429,8 @@ public:
         const int pc = juce::roundToInt (std::abs (p) * 100.0);
         return pc == 0 ? juce::String ("C") : juce::String (p < 0 ? "L " : "R ") + juce::String (pc);
     }
+    // the pan as a lane shows it under its knob, so it says what the knob is for: "PAN C", "PAN L30", "PAN R100"
+    static juce::String panLabel (double p) { return "PAN " + panText (p).removeCharacters (" "); }
     juce::String valueText() const { return shows == volume ? volumeText (getValue()) : panText (getValue()); }
     void paint (juce::Graphics& g) override
     {

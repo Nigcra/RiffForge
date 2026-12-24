@@ -144,9 +144,9 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Coming from RiffWorks:** open your old RiffWorks songs (`.rws`) and they become RiffForge songs: riffs, layers, mix and song timeline, with the drums worked out for the Virtual Drummer. See [Coming from RiffWorks](#coming-from-riffworks).
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
 - **Built-in updater:** checks for new versions at launch (you can turn this off), verifies the download, and installs it with one click.
-- **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER, RIFF FX and MASTER FX tabs and the SETTINGS cog show at a glance which ones are in use.
+- **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER and MASTER FX tabs and the SETTINGS cog show at a glance which ones are in use.
 - **Chromatic tuner**, analog-style VU meters, eighteen themes (nine of them animated), glass and frosted panels, corner styles, a riff bank of 6 to 18 slots, and Stage scene glow, all drawn in code.
-- **Mix like RiffWorks:** seven effects on every lane (each layer, the drums and the bass), the same seven on the whole riff (RIFF FX) and on the whole song (MASTER FX), and plugins of its own for every lane. Layer faders show their level in dB, and pan shows L, C or R.
+- **Mix like RiffWorks:** seven effects on every lane (each layer, the drums and the bass), the same seven on the whole riff (RIFF FX) and on the whole song (MASTER FX), and plugins of its own for every lane. Layer faders show their level in dB, and the pan knob reads PAN C, PAN L30 or PAN R30.
 - **Wrong-speed warning:** RiffForge checks that your audio device really runs at the sample rate its driver reports, and warns you (with how to fix it) before anything gets recorded out of tune.
 
 ## Getting a build
@@ -300,9 +300,9 @@ The dry guitar is kept with the new take, so you can re-amp it again and again. 
 
 ### FX: each lane, RIFF FX and MASTER FX
 Add effects to what you've recorded, for mixing. There are **FX strips** in three places, and they all work the same way:
-- **FX:** the **FX** key on each lane: every layer, and the Virtual Drummer's and Bassist's lanes. It opens a drawer under the lane with that lane's FX, on its sound before its volume and pan.
-- **RIFF FX:** the **RIFF FX** tab at the top switches it on in the riff you're on (it's off in a new riff). It then has a lane of its own after the layers, with **ON**, **M** (mute it for a moment) and its **FX** key. It works on the whole riff: its layers (after their own FX) and, with **DRUMS** and **BASS** in its drawer, its drums and bass. While it has anything on, every layer's FX key has a cyan lamp.
-- **MASTER FX:** at the top, after **RIFF FX**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX key has an orange ring.
+- **FX:** the **FX** key on each lane: every layer, and the Virtual Drummer's and Bassist's lanes. It opens a drawer under the lane with that lane's FX, on its sound before its volume and pan; the same key, or **CLOSE** in the drawer, closes it again (the effects stay on). In the flat themes the drawers take the theme's colours; OG keeps its wood and metal look.
+- **RIFF FX:** the **RIFF FX** key beside **+ ADD LAYER**, under the lanes, switches it on in the riff you're on (it's off in a new riff). It then has a lane of its own after the layers, with **ON**, **M** (mute it for a moment) and its **FX** key. It works on the whole riff: its layers (after their own FX) and, with **DRUMS** and **BASS** in its drawer, its drums and bass. While it has anything on, every layer's FX key has a cyan lamp.
+- **MASTER FX:** the tab at the top, after **TUNER**. On every riff in the song, just before the master limiter, and on the Virtual Drummer and Virtual Bassist unless you untick them. While it has anything on, every FX key has an orange ring.
 
 (In 2.4.4, RIFF FX was called LAYER FX and MASTER FX was called FX4ALL. Before that, MASTER FX was the SONG FX button.)
 
