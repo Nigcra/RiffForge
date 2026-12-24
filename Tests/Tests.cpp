@@ -3898,6 +3898,22 @@ int main (int argc, char** argv)
                 lv[k++] = b.getSample (0, 3000);
             }
             CHECK (std::abs (lv[0] - lv[1]) < 1e-3, "fx 2.4.5: a reverb type keeps the dry sound at the room's level (" + juce::String (lv[0], 3) + ", " + juce::String (lv[1], 3) + ")");
+            // Beta 3: a new reverb keeps the dry at its real level (no +5 dB); one saved before keeps its old level
+            {
+                FxStrip x; x.reverb.on = true; x.reverb.mix = 25;
+                juce::AudioBuffer<float> b (2, 4096); b.clear(); b.setSample (0, 3000, 1.0f);
+                p.reset(); run (p, x, b);
+                const float now = b.getSample (0, 3000);
+                auto saved = x.toVar();
+                saved["reverb"].getDynamicObject()->removeProperty ("legacyDry");   // as saved before Beta 3
+                const auto old = FxStrip::fromVar (saved);
+                juce::AudioBuffer<float> c (2, 4096); c.clear(); c.setSample (0, 3000, 1.0f);
+                p.reset(); run (p, old, c);
+                const float before = c.getSample (0, 3000);
+                CHECK (std::abs (now - 0.9125f) < 0.01f && std::abs (before - 1.825f) < 0.02f && old.reverb.legacyDry && ! x.reverb.legacyDry
+                       && FxStrip::fromVar (x.toVar()) == x && FxStrip::fromVar (old.toVar()) == old,
+                       "fx beta 3: a new reverb's dry is at its real level (" + juce::String (now, 3) + "); one from an older song keeps its old level (" + juce::String (before, 3) + ")");
+            }
         }
         {   // 4 taps: tap 1 echoes on the left only; tap 3 starts on the right and bounces to the left at tap 2's time
             FxStrip x; x.delay.on = true; x.delay.mode = "taps"; x.delay.feedback = 60; x.delay.mix = 100;
