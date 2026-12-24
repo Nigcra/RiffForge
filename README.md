@@ -75,8 +75,11 @@ The **LOOK** button under the logo opens one window for how RiffForge looks:
 - **Riff slots shown:** 6, 8, 12 or 18. Fewer slots means bigger riff buttons in the same space. The riff bank never runs out: when it fills, a new page opens.
 - **Riff colour** (stripe, outline or full fill) and **riff label** (the name, name + bars, or name + time).
 - **Riff scrolling:** the dial (smooth scroll) or arrows (page by page).
+- **Levels meter:** its style and speeds (see LEVELS below).
+- **FX frame:** a light around the layers while effects are on: cyan while the riff's **RIFF FX** are on, orange while **MASTER FX** are on, and with both on the two colours flow into each other. Styles: **Halo** (a soft glow, the default), **Rails** (lines along the top and bottom), **Electric** (one live wire with surges of current running round it), **Patrol** (a light circling the edge) or **Off**. You choose which of the two it shows, whether it pulses to the tempo while playing, and its strength (1 to 10, 5 by default). A small preview shows the style as you choose.
 
-<img src="docs/screenshots/look.png" width="420" alt="The LOOK window">
+<img src="docs/screenshots/look.png" width="620" alt="The LOOK window">
+<img src="docs/screenshots/fx-frame.png" width="620" alt="The Halo FX frame with RIFF FX and MASTER FX on">
 
 ### Glow
 **GLOW** has an **ON/OFF** button, and under it one button that shows the scene and intensity (like "THEME · 5"). That button opens **Stage scenes**:

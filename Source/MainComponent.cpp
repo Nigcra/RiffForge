@@ -30,6 +30,7 @@
 #include "TapTempoWindow.h"
 #include "RiffWorks.h"
 #include "LookPanels.h"
+#include "FxFrame.h"
 #include "TakeStretch.h"
 #include "ShareCloudForge.h"
 #include "SendFeedback.h"
@@ -824,6 +825,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
         Theme::meterHold = (float) juce::jlimit (0.0, 4.0, us->getDoubleValue ("meterHold", 1.5));
         Theme::meterPeakFall = (float) juce::jlimit (3.0, 60.0, us->getDoubleValue ("meterPeakFall", 15.0));
+        Theme::frameStyle = (Theme::FrameStyle) juce::jlimit (0, 4, us->getIntValue ("frameStyle", 1));
+        Theme::frameRiff = us->getBoolValue ("frameRiff", true);
+        Theme::frameMaster = us->getBoolValue ("frameMaster", true);
+        Theme::framePulse = us->getBoolValue ("framePulse", true);
+        Theme::frameStrength = juce::jlimit (1, 10, us->getIntValue ("frameStrength", 5));
         setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
     styleEditors();
@@ -1405,6 +1411,7 @@ void MainComponent::paint (juce::Graphics& g)
     Skin::bezel (g, gridBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, progressBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, contentBox.toFloat(), 8, Theme::panel);
+    paintFxFrame (g);
     const bool shadows = ! Theme::glassy() && ! Theme::soft();
     const float corner = Theme::soft() ? 6.0f : Theme::modern() ? 10.0f : 8.0f;
     for (auto box : { leftPanelA, leftPanelB })
@@ -1528,6 +1535,52 @@ void MainComponent::repaintGlowAreas()
     for (auto* c : std::initializer_list<juce::Component*> { &vuL, &vuR, &inMeter, &levels, &loadMeter, &bInput, &bMonitor })
         repaint (c->getBounds().expanded (m));
     repaint (gridBox.expanded (m));
+}
+
+// 2.4.5: FX FRAME around the LAYERS box (FxFrame.h)
+FxFrame::Frame MainComponent::fxFrameNow()
+{
+    FxFrame::Frame f;
+    f.style = Theme::frameStyle;
+    if (currentTab != 0 || contentBox.isEmpty()) { f.style = Theme::FrameStyle::off; return f; }   // (the LAYERS tab only)
+    const auto& r = st.riff();
+    f.riff = Theme::frameRiff && ! r.fxOff && ! r.fxMute && (r.fx.active() || ! r.fxPlugins.empty());
+    f.master = Theme::frameMaster && st.project.songFx.active();
+    f.strength = (float) Theme::frameStrength / 10.0f;
+    f.seconds = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    const auto pos = engine.getPosition();
+    double phase = 0;
+    if (pos.playing && ! pos.countIn)
+        if (const auto* pr = st.project.findRiff (pos.riffId))
+        {
+            const double beats = pos.progress * pr->bars * pr->beatsPerBar;
+            phase = beats - std::floor (beats);
+        }
+    f.bright = FxFrame::pulse (Theme::framePulse, pos.playing && ! pos.countIn, phase, f.seconds);
+    return f;
+}
+
+void MainComponent::paintFxFrame (juce::Graphics& g)
+{
+    const auto f = fxFrameNow();
+    if (! f.any()) return;
+    const auto box = contentBox.toFloat().reduced (0.5f);
+    if (frameEdgeFor != contentBox) { frameEdge = FxFrame::edgeOf (box, 8.0f, 5.0f); frameEdgeFor = contentBox; }
+    FxFrame::paint (g, box, 8.0f, f, &frameEdge);
+}
+
+void MainComponent::repaintFxFrame()
+{
+    const bool on = fxFrameNow().any();
+    if (! on && ! frameShown) return;
+    frameShown = on;
+    // (only the ring round the box: its inside is the tab's own panel)
+    const int m = FxFrame::reach(), in = 12;
+    const auto outer = contentBox.expanded (m);
+    repaint (outer.withHeight (m + in));
+    repaint (outer.withTop (contentBox.getBottom() - in));
+    repaint (outer.withWidth (m + in));
+    repaint (outer.withLeft (contentBox.getRight() - in));
 }
 
 void MainComponent::styleEditors()
@@ -1717,6 +1770,7 @@ void MainComponent::timerCallback()
     historyTick();
     autosaveTick();
     repaintGlowAreas();
+    repaintFxFrame();
     updateTabLights();
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
@@ -2437,6 +2491,11 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("riffFill", (int) Theme::riffFill);
         us->setValue ("riffLabel", (int) Theme::riffLabel);
         us->setValue ("riffArrows", Theme::riffArrows);
+        us->setValue ("frameStyle", (int) Theme::frameStyle);
+        us->setValue ("frameRiff", Theme::frameRiff);
+        us->setValue ("frameMaster", Theme::frameMaster);
+        us->setValue ("framePulse", Theme::framePulse);
+        us->setValue ("frameStrength", Theme::frameStrength);
         us->setValue ("meterStyle", (int) Theme::meterStyle);
         us->setValue ("meterFall", (double) Theme::meterFall);
         us->setValue ("meterHold", (double) Theme::meterHold);
