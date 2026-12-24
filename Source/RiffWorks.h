@@ -59,6 +59,8 @@ namespace RiffWorks
             Drums drums = Drums::off;
             juce::String drummer;                // InstantDrummer's drummer and part, if it had one
             juce::String pattern;                // the RiffForge pattern it plays (Drums::pattern)
+            juce::String riffFx;                 // 2.4.5: its RIFF FX from RiffWorks' riff effects ("Compressor, Reverb")
+            int layersWithFx = 0;                // 2.4.5: its layers with FX from RiffWorks
         };
         std::vector<RiffInfo> riffInfo;
         // What was looked for to get InstantDrummer's real drums (the summary's Drums section)
@@ -71,8 +73,13 @@ namespace RiffWorks
         int takesTotal = 0, takesMissing = 0;   // takes in the song, and ones missing or unreadable
         int tempoRounded = 0;              // riffs whose tempo had to change (outside 40-300 BPM)
         bool tooManyLayers = false;
-        // How well it came across, out of 100: the takes (40), the drums (40) and the timing (20).
-        struct Grade { int percent = 100, takes = 100, drums = 100, timing = 100; juce::String letter; };
+        // 2.4.5: RiffWorks' effects that were on (riff and layer), and how well they came across: 1 each
+        // when exact, less when read by the manual's names or set differently (see effectsFrom)
+        int fxEffects = 0;
+        double fxPoints = 0;
+        // How well it came across, out of 100: the takes (35), the drums (35), the timing (15) and, 2.4.5, the
+        // effects (15; a song without any loses nothing). (Before 2.4.5: takes 40, drums 40, timing 20.)
+        struct Grade { int percent = 100, takes = 100, drums = 100, timing = 100, fx = 100; juce::String letter; };
         Grade grade() const;
         std::vector<std::pair<juce::String, double>> songMap;   // the arrangement: riff id and seconds, block by block
         // Everything the import read and decided, for a bug report (settings and file names only,

@@ -6051,12 +6051,15 @@ int main (int argc, char** argv)
                     add (D::pattern, "7/8", 240, 120, 7); add (D::off, "4/4", 120, 120, 4);
                     g.takesMissing = 2;
                     const auto gr = g.grade();
-                    // takes 80, drums (1 + 1 + 0.5) / 3 = 83, timing (1 + 1 + 0.9 + 1) / 4 = 98: 0.4*80 + 0.4*83 + 0.2*98 = 85
-                    CHECK (gr.takes == 80 && gr.drums == 83 && gr.timing == 98 && gr.percent == 85 && gr.letter == "B",
+                    // takes 80, drums (1 + 1 + 0.5) / 3 = 83, timing (1 + 1 + 0.9 + 1) / 4 = 98, no effects (100):
+                    // 0.35*80 + 0.35*83 + 0.15*98 + 0.15*100 = 87
+                    CHECK (gr.takes == 80 && gr.drums == 83 && gr.timing == 98 && gr.fx == 100 && gr.percent == 87 && gr.letter == "B",
                            "import grade: missing takes, a stand-in pattern and a 7/8 riff (" + juce::String (gr.percent) + "% " + gr.letter + ")");
                     RiffWorks::Import none; none.takesTotal = 4;
                     RiffWorks::Import::RiffInfo off; off.drums = D::off; none.riffInfo.push_back (off);
                     CHECK (none.grade().drums == 100, "import grade: a song with InstantDrummer off loses nothing for its drums");
+                    none.fxEffects = 4; none.fxPoints = 3.4;   // (2.4.5: e.g. a delay read by the manual's names and a clamped setting)
+                    CHECK (none.grade().fx == 85 && none.grade().percent == 98, "import grade: effects that didn't come across exactly cost a little (" + juce::String (none.grade().percent) + "%)");
                 }
                 CHECK (a.numLayers() == 2 && a.names[0] == "Rhythm Guitar" && a.names[1] == "Layer 2" && p.riffs[1].numLayers() == 1,
                        "riffworks: each riff gets its own layers, named from their icons");

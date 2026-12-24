@@ -120,7 +120,8 @@ Import::Grade Import::grade() const
                     : r.rwMeter != juce::String (r.beats) + "/" + juce::String (r.unit) ? 0.9                                           // 7/8 as 7/4 (same length)
                     : 1.0;
     g.timing = riffInfo.empty() ? 100 : (int) std::lround (100.0 * timePoints / (double) riffInfo.size());
-    g.percent = (int) std::lround (0.4 * g.takes + 0.4 * g.drums + 0.2 * g.timing);
+    g.fx = fxEffects > 0 ? (int) std::lround (100.0 * juce::jlimit (0.0, 1.0, fxPoints / fxEffects)) : 100;
+    g.percent = (int) std::lround (0.35 * g.takes + 0.35 * g.drums + 0.15 * g.timing + 0.15 * g.fx);
     g.letter = g.percent >= 97 ? "A+" : g.percent >= 90 ? "A" : g.percent >= 80 ? "B" : g.percent >= 70 ? "C" : g.percent >= 60 ? "D" : "F";
     return g;
 }
@@ -847,6 +848,23 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
     auto& p = im.project;
     auto log = [&] (const juce::String& s) { im.log.add (s); };
     auto note = [&] (const juce::String& s) { if (im.notes.addIfNotAlreadyThere (s)) log ("NOTE: " + s); };
+    // 2.4.5: the grade's effects part: each effect that was on counts 1 when it came across exactly, 0.8
+    // when read by the manual's names (no song to check them against yet), and 0.1 less for each setting
+    // that came across differently (no lower than half)
+    auto scoreFx = [&] (const std::map<juce::String, juce::String>& fx, const juce::StringArray& why)
+    {
+        int on = 0, manual = 0, diffs = 0;
+        for (auto name : { "Compressor", "Eq", "Reverb", "Overdrive", "AutoWah", "Modulator", "Echo" })
+            if (auto it = fx.find (juce::String (name) + ".bypass"); it != fx.end() && it->second.trim() == "on")
+            {
+                ++on;
+                if (juce::String (name) == "AutoWah" || juce::String (name) == "Modulator" || juce::String (name) == "Echo") ++manual;
+            }
+        for (auto& w : why) if (! w.contains ("names in the RiffWorks manual")) ++diffs;
+        if (on == 0) return;
+        im.fxEffects += on;
+        im.fxPoints += juce::jmax (0.5 * on, on - 0.2 * manual - 0.1 * diffs);
+    };
     {
         auto get = [&] (const char* k) { auto it = song.find (k); return it == song.end() ? juce::String ("?") : it->second; };
         log ("File: " + fileName + " (" + juce::String (zip.getNumEntries()) + " files inside" + (riffFile ? ", a single riff" : "") + ")");
@@ -1344,9 +1362,9 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 {
                     juce::StringArray why;
                     m.fx = effectsFrom (l.fx, why);
+                    scoreFx (l.fx, why);
                     if (m.fx.active()) log ("Layer FX on " + unique + " in " + r.name + ": " + m.fx.summary());
-                    for (auto& w : why) log ("  " + w);
-                    if (m.fx.active()) note ("RiffWorks' effects came across as RIFF FX and layer FX (the import log says how).");
+                    for (auto& w : why) note (w);
                 }
                 ++im.layers;
             }
@@ -1357,13 +1375,13 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
             {
                 juce::StringArray why;
                 r.fx = effectsFrom (rw.fx, why);
+                scoreFx (rw.fx, why);
                 if (r.fx.active())
                 {
                     r.fxDrums = r.fxBass = false;
                     log ("RIFF FX in " + r.name + ": " + r.fx.summary());
-                    note ("RiffWorks' effects came across as RIFF FX and layer FX (the import log says how).");
                 }
-                for (auto& w : why) log ("  " + w);
+                for (auto& w : why) note (w);
             }
 
             // drums
@@ -1422,6 +1440,8 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 info.riffId = r.id; info.name = r.name;
                 info.bpm = r.bpm; info.rwBpm = rw.rwTempo; info.beats = r.beatsPerBar; info.unit = r.beatUnit; info.bars = r.bars;
                 info.rwMeter = rw.rwMeter; info.layers = r.numLayers();
+                if (r.fx.active()) info.riffFx = r.fx.summary();
+                for (int t = 0; t < juce::jmin (r.numLayers(), (int) r.mix.size()); ++t) info.layersWithFx += r.mix[(size_t) t].fx.active() ? 1 : 0;
                 info.seconds = r.bars * r.beatsPerBar * 60.0 / r.bpm;
                 if (rw.drummer.isNotEmpty() && rw.drummer != "None") info.drummer = drummerLabel (rw);
                 if (! rw.drumsOn) info.drums = Import::Drums::off;

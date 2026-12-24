@@ -121,13 +121,13 @@ struct ImportSummary::Table : juce::Component
     explicit Table (ImportSummary& o) : owner (o) { setSize (kWidth - 2 * kPad - 26, juce::jmax (1, (int) o.im.riffInfo.size()) * kRowH); }
 
     // column x positions and widths (header drawn by the owner with the same)
-    static std::array<std::pair<int, int>, 6> columns (int w)
+    static std::array<std::pair<int, int>, 7> columns (int w)
     {
-        const int drums = 250, tempo = 76, meter = 104, bars = 46, layers = 54;
-        const int name = w - drums - tempo - meter - bars - layers - 18;
+        const int drums = 230, tempo = 76, meter = 104, bars = 46, layers = 54, fx = 150;   // (2.4.5: FX, RiffWorks' effects)
+        const int name = w - drums - tempo - meter - bars - layers - fx - 18;
         int x = 18;
-        std::array<std::pair<int, int>, 6> c;
-        for (int i = 0; auto cw : { name, tempo, meter, bars, layers, drums }) { c[(size_t) i++] = { x, cw }; x += cw; }
+        std::array<std::pair<int, int>, 7> c;
+        for (int i = 0; auto cw : { name, tempo, meter, bars, layers, fx, drums }) { c[(size_t) i++] = { x, cw }; x += cw; }
         return c;
     }
 
@@ -153,7 +153,14 @@ struct ImportSummary::Table : juce::Component
             g.drawText (juce::String (r.bars), cell (3), juce::Justification::centredLeft);
             g.setColour (r.layers == 0 ? Theme::muted : Theme::text);
             g.drawText (juce::String (r.layers), cell (4), juce::Justification::centredLeft);
-            auto d = cell (5);
+            {   // 2.4.5: RiffWorks' effects: the riff's (as RIFF FX) and how many layers had their own
+                juce::String fx = r.riffFx.replace ("Compressor", "Comp").replace ("Modulation", "Mod");
+                if (r.layersWithFx > 0) fx << (fx.isEmpty() ? "" : " + ") << r.layersWithFx << (r.layersWithFx == 1 ? " layer" : " layers");
+                g.setFont (juce::FontOptions (12.0f));
+                g.setColour (fx.isEmpty() ? Theme::muted : Theme::text);
+                g.drawText (fx.isEmpty() ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : fx, cell (5), juce::Justification::centredLeft, true);
+            }
+            auto d = cell (6);
             badge (g, d.removeFromLeft (74).reduced (0, 4).toFloat(), drumsBadge (r.drums), drumsColour (r.drums));
             d.removeFromLeft (8);
             g.setColour (Theme::muted);
@@ -384,17 +391,17 @@ void ImportSummary::paintBody (juce::Graphics& g)
         g.setFont (juce::FontOptions (grade.letter.length() > 1 ? 24.0f : 28.0f, juce::Font::bold));
         g.drawText (grade.letter, disc.toNearestInt(), juce::Justification::centred);
         a.removeFromRight (10);
-        auto head = a.removeFromTop (18);
+        auto head = a.removeFromTop (14);
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.14f));
         g.drawText ("IMPORT QUALITY", head, juce::Justification::centredLeft);
         g.setColour (Theme::text);
         g.setFont (Skin::mono (14.0f));
         g.drawText (juce::String (grade.percent) + "%", head, juce::Justification::centredRight);
-        a.removeFromTop (2);
-        for (auto [label, v] : { std::pair<const char*, int> { "TAKES", grade.takes }, { "DRUMS", grade.drums }, { "TIMING", grade.timing } })
+        a.removeFromTop (1);
+        for (auto [label, v] : { std::pair<const char*, int> { "TAKES", grade.takes }, { "DRUMS", grade.drums }, { "TIMING", grade.timing }, { "FX", grade.fx } })
         {
-            auto line = a.removeFromTop (13); a.removeFromTop (1);
+            auto line = a.removeFromTop (11); a.removeFromTop (1);
             g.setColour (Theme::muted);
             g.setFont (juce::FontOptions (9.5f, juce::Font::bold).withKerningFactor (0.1f));
             g.drawText (label, line.removeFromLeft (50), juce::Justification::centredLeft);
@@ -690,7 +697,7 @@ void ImportSummary::paintBody (juce::Graphics& g)
         const auto cols = Table::columns (table->getWidth());
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.12f));
-        const char* heads[] = { "RIFF", "TEMPO", "TIME", "BARS", "LAYERS", "DRUMS" };
+        const char* heads[] = { "RIFF", "TEMPO", "TIME", "BARS", "LAYERS", "FX", "DRUMS" };
         for (size_t i = 0; i < cols.size(); ++i)
             g.drawText (heads[i], tableView.getX() + cols[i].first, tableArea.getY(), cols[i].second, 30, juce::Justification::centredLeft);
     }
