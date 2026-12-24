@@ -8,6 +8,7 @@
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
+#include "FxEditor.h"
 #include "LookPanels.h"
 #include "PluginScanner.h"
 #include "SampleKit.h"
@@ -599,6 +600,40 @@ public:
                     window->main->flushRefreshForTesting();
                     lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
                     save (*window->main, "drawer_fx.png");
+                    // 2.4.5: the new options (RiffWorks' effects): EQ cuts and moved shelves, a phaser on a triangle in time
+                    fx.eq.on = true; fx.eq.lowCut = 80; fx.eq.highCut = 10000; fx.eq.low = 4; fx.eq.lowFreq = 200; fx.eq.high = -3; fx.eq.highFreq = 3000;
+                    fx.mod.type = "phaser"; fx.mod.shape = "triangle"; fx.mod.sync = "1/2"; fx.reverb.type = "spring";
+                    st.changed (R_EDITOR);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx_new.png");
+                    lanes.setFxDeviceForTesting (1);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx_eq.png");
+                    // ... and the bigger three: a 4-tap delay, a sequenced wah, the drive in 3 bands
+                    fx.delay.mode = "taps"; fx.delay.taps[1].level = 45; fx.delay.taps[2].level = 30;
+                    st.changed (R_EDITOR);
+                    lanes.setFxDeviceForTesting (2);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx_taps.png");
+                    fx.filter.on = fx.drive.on = true; fx.filter.mode = "sequence"; fx.drive.type = "bands"; fx.drive.bands[1].shape = "fuzz";
+                    st.changed (R_EDITOR);
+                    lanes.setFxDeviceForTesting (0);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    lanes.toggleDrawer (LayerDrawer::Kind::fx, 0);
+                    save (*window->main, "drawer_fx_seq.png");
+                    {   // the FX box (MASTER FX) with them
+                        const auto was = st.project.songFx;
+                        st.project.songFx = fx;
+                        FxStripEditor box (st, FxStripEditor::Kind::song, {}, -1);
+                        box.setLookAndFeel (&window->main->getLookAndFeel());
+                        save (box, "fxbox_new.png");
+                        box.setLookAndFeel (nullptr);
+                        st.project.songFx = was;
+                    }
+                    lanes.setFxDeviceForTesting (2);
                     lanes.toggleDrawer (LayerDrawer::Kind::plugins, 0);
                     save (*window->main, "drawer_plugins.png");
                     st.riff().fxOff = false;   // (its lane shows while it's on)

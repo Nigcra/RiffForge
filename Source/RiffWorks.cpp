@@ -171,6 +171,185 @@ static const std::vector<std::pair<const char*, const char*>>& sessionStyles()
     return table;
 }
 
+// ---- 2.4.5: RiffWorks' effects as RIFF FX and layer FX. RiffWorks has the same seven: Attaq (AutoWah), TripWire
+// (Overdrive), No Equal (Eq), Stamina (Compressor), Tempest (Modulator), 4x4 (Echo) and SuperTanker (Reverb).
+// An effect is on when its "bypass" key says "on" (that's its power switch, whatever the name says). The
+// compressor, EQ, reverb and TripWire were worked out from real songs; the wah, the modulator and the 4x4's
+// names are from the RiffWorks manual (no song with them on to check against yet), found by the words in them.
+FxStrip effectsFrom (const std::map<juce::String, juce::String>& fx, juce::StringArray& notes)
+{
+    FxStrip f;
+    auto has = [&] (const juce::String& key) { return fx.find (key) != fx.end(); };
+    auto str = [&] (const juce::String& key) { auto it = fx.find (key); return it == fx.end() ? juce::String() : it->second.trim(); };
+    auto val = [&] (const juce::String& key, double def) { auto it = fx.find (key); return it == fx.end() || it->second.trim().isEmpty() || it->second == "off" ? def : it->second.getDoubleValue(); };
+    auto on = [&] (const juce::String& effect) { return str (effect + ".bypass") == "on"; };
+    // the first key of an effect whose name has all these words (any case)
+    auto find = [&] (const juce::String& effect, juce::StringArray words) -> juce::String
+    {
+        const auto from = effect + ".";
+        for (auto it = fx.lower_bound (from); it != fx.end() && it->first.startsWith (from); ++it)
+        {
+            const auto name = it->first.substring (from.length()).toLowerCase();
+            bool all = true;
+            for (auto& w : words) all = all && name.contains (w.toLowerCase());
+            if (all) return it->first;
+        }
+        return {};
+    };
+    auto unit = [] (double v) { return v > 1.0 ? v / 100.0 : v; };   // 0..1 (or a percentage)
+    auto dB = [] (double gain) { return gain > 0 ? 20.0 * std::log10 (gain) : -60.0; };
+    auto freq = [&] (const juce::String& key) { const auto v = str (key); return v.isEmpty() || v == "off" ? 0.0 : v.getDoubleValue(); };
+    auto clampNote = [&] (double v, double lo, double hi, const juce::String& what)
+    {
+        if (v < lo - 1e-6 || v > hi + 1e-6) notes.addIfNotAlreadyThere (what + " was " + juce::String (v, 1) + " in RiffWorks: set to " + juce::String (juce::jlimit (lo, hi, v), 1) + ", as far as RiffForge goes");
+        return juce::jlimit (lo, hi, v);
+    };
+
+    if (on ("Compressor"))
+    {   // Stamina: COMPRESSION (how far below the top it starts: more is a lower threshold), SLOPE (the ratio),
+        // attack and release in ms; it makes up its own gain, so MAKEUP gets about what it takes away
+        auto& c = f.comp;
+        c.on = true;
+        const double amount = val ("Compressor.threshold", 10);
+        c.threshold = (float) -clampNote (amount, 0, 50, "Compressor amount");
+        c.ratio = (float) juce::jlimit (1.0, 20.0, val ("Compressor.ratio", 4));
+        c.attack = (float) juce::jlimit (0.5, 100.0, val ("Compressor.attack", 10));
+        c.release = (float) juce::jlimit (20.0, 1000.0, val ("Compressor.release", 100));
+        c.makeup = (float) juce::jlimit (0.0, 24.0, amount * (1.0 - 1.0 / c.ratio) * 0.5);
+    }
+    if (on ("Eq"))
+    {   // No Equal: low cut, low shelf, a peak, high shelf, high cut. A band with its frequency "off" is off.
+        auto& e = f.eq;
+        e.on = true;
+        if (const double lc = freq ("Eq.LowCutFreq"); lc > 0) e.lowCut = (float) clampNote (lc, 20, 500, "EQ low cut (Hz)");
+        if (const double hc = freq ("Eq.HighCutFreq"); hc > 0) e.highCut = (float) clampNote (hc, 1000, 20000, "EQ high cut (Hz)");
+        if (const double lf = freq ("Eq.LowShelfFreq"); lf > 0)
+        {
+            e.lowFreq = (float) clampNote (lf, 40, 500, "EQ low frequency (Hz)");
+            e.low = (float) clampNote (val ("Eq.LowShelfGain", 0), -15, 15, "EQ low (dB)");
+        }
+        if (const double pf = freq ("Eq.PeakFreq"); pf > 0)
+        {
+            e.midFreq = (float) clampNote (pf, 200, 5000, "EQ mid frequency (Hz)");
+            e.mid = (float) clampNote (val ("Eq.PeakGain", 0), -15, 15, "EQ mid (dB)");
+        }
+        if (const double hf = freq ("Eq.HighShelfFreq"); hf > 0)
+        {
+            e.highFreq = (float) clampNote (hf, 1500, 12000, "EQ high frequency (Hz)");
+            e.high = (float) clampNote (val ("Eq.HighShelfGain", 0), -15, 15, "EQ high (dB)");
+        }
+    }
+    if (on ("Reverb"))
+    {   // SuperTanker: its type, size, damping and mix (0 .. 1)
+        auto& r = f.reverb;
+        r.on = true;
+        const auto type = str ("Reverb.reverbtype").toLowerCase();
+        r.type = type.contains ("spring") ? "spring" : type.contains ("plate") ? "plate" : type.contains ("hall") ? "hall"
+               : type.contains ("shin") || type.contains ("metal") ? "shiny" : "room";
+        if (type.isNotEmpty() && ! type.contains (r.type) && ! (r.type == "shiny" && type.contains ("metal")))
+            notes.addIfNotAlreadyThere ("Reverb type \"" + str ("Reverb.reverbtype") + "\" came across as " + r.type);
+        r.size = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val ("Reverb.size", 0.5))));
+        r.damping = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val ("Reverb.damping", 0.5))));
+        r.mix = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val ("Reverb.mix", 0.25))));
+    }
+    if (on ("Overdrive"))
+    {   // TripWire: three bands at two crossovers, each with a level, compression and drive, distortion on or off
+        auto& d = f.drive;
+        d.on = true;
+        d.type = "bands";
+        d.mix = 100;
+        d.lowX = (float) juce::jlimit (60.0, 2000.0, val ("Overdrive.LowCrossoverFreq", 400));
+        d.highX = (float) juce::jlimit (800.0, 12000.0, val ("Overdrive.HighCrossoverFreq", 4000));
+        static const char* names[] { "Low", "Mid", "High" };
+        for (int b = 0; b < 3; ++b)
+        {
+            const juce::String n = juce::String ("Overdrive.") + names[b];
+            auto& band = d.bands[(size_t) b];
+            band.level = (float) juce::jlimit (-24.0, 12.0, dB (val (n + "Level." + names[b] + "Level", 1.0)));
+            band.comp = (float) juce::jlimit (0.0, 10.0, val (n + "Compression", 0));
+            band.drive = (float) juce::jlimit (0.0, 36.0, dB (val (n + "Drive." + names[b] + "Drive", 4.0)));
+            if (str (n + "DistortionOn") == "on")
+            {
+                const auto shape = str (n + "DistortionShape").toLowerCase();
+                band.shape = shape.contains ("fuzz") ? "fuzz" : shape.contains ("hard") || shape.contains ("clip") ? "hard" : "soft";
+                if (! shape.contains ("fuzz") && ! shape.contains ("hard") && ! shape.contains ("clip") && ! shape.contains ("soft") && shape.isNotEmpty())
+                    notes.addIfNotAlreadyThere ("TripWire distortion \"" + str (n + "DistortionShape") + "\" came across as soft");
+            }
+        }
+    }
+    if (on ("AutoWah"))
+    {   // Attaq: MANUAL, ENVELOPE or SEQUENCE; RANGE (where the wah is), BANDWIDTH, FILTER (LP, BP, HP),
+        // SENSITIVITY, and the sequence's steps and speed
+        auto& w = f.filter;
+        w.on = true;
+        const auto mode = str (find ("AutoWah", { "mode" })).toLowerCase();
+        w.mode = mode.contains ("env") ? "envelope" : mode.contains ("seq") ? "sequence" : "fixed";
+        const auto type = str (find ("AutoWah", { "filter" })).toLowerCase();
+        w.type = type.contains ("hp") || type.contains ("high") ? "high" : type.contains ("lp") || type.contains ("low") ? "low" : "band";
+        if (auto k = find ("AutoWah", { "range" }); k.isNotEmpty()) w.cutoff = (float) (250.0 * std::pow (2.0, juce::jlimit (0.0, 1.0, unit (val (k, 0.5))) * 5.5));
+        if (auto k = find ("AutoWah", { "band" }); k.isNotEmpty()) w.resonance = (float) (10.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.3))));
+        if (auto k = find ("AutoWah", { "sens" }); k.isNotEmpty()) w.sensitivity = (float) (10.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.5))));
+        if (auto k = find ("AutoWah", { "step" }); k.isNotEmpty() && ! k.containsIgnoreCase ("seq"))
+            if (const int n = (int) val (k, 8); n == 4 || n == 6 || n == 8) w.numSteps = n;
+        for (int i = 0; i < 8; ++i)
+            if (auto k = find ("AutoWah", { "sequence" + juce::String (i + 1) }); k.isNotEmpty()) w.steps[(size_t) i] = (float) juce::jlimit (0.0, 1.0, unit (val (k, 0.5)));
+        if (auto k = find ("AutoWah", { "speed" }); k.isNotEmpty())
+        {
+            const auto v = str (k);
+            w.stepLength = v.contains ("16") ? "1/16" : v.contains ("1/4") || v == "4" ? "1/4" : "1/8";
+        }
+        notes.addIfNotAlreadyThere ("Attaq (auto-wah) settings are read by the names in the RiffWorks manual: check how it sounds");
+    }
+    if (on ("Modulator"))
+    {   // Tempest: PHASER, TREMOLO, FLANGER, CHORUS, VIBRATO, AUTOPAN, LP/BP/HP FILTER; SHAPE; DEPTH, RANGE, SPEED, TEMPO SYNC
+        auto& m = f.mod;
+        m.on = true;
+        auto type = str (find ("Modulator", { "type" }));
+        if (type.isEmpty()) type = str (find ("Modulator", { "effect" }));
+        if (type.isEmpty()) type = str (find ("Modulator", { "mode" }));
+        const auto t = type.toLowerCase();
+        m.type = t.contains ("phas") ? "phaser" : t.contains ("trem") ? "tremolo" : t.contains ("flang") ? "flanger" : t.contains ("vib") ? "vibrato"
+               : t.contains ("pan") ? "autopan" : t.contains ("lp") ? "lowpass" : t.contains ("bp") ? "bandpass" : t.contains ("hp") ? "highpass" : "chorus";
+        const auto shape = (str (find ("Modulator", { "shape" })) + str (find ("Modulator", { "wave" }))).toLowerCase();
+        m.shape = shape.contains ("tri") ? "triangle" : shape.contains ("squ") ? "square" : shape.contains ("saw") ? "saw" : shape.contains ("rand") ? "random" : "sine";
+        if (auto k = find ("Modulator", { "depth" }); k.isNotEmpty()) m.depth = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.5))));
+        if (auto k = find ("Modulator", { "range" }); k.isNotEmpty()) m.mix = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.5))));
+        if (str (find ("Modulator", { "sync" })) == "on") m.sync = "1/4";
+        if (auto k = find ("Modulator", { "speed" }); k.isNotEmpty())
+        {
+            const auto v = str (k);
+            if (v.contains ("/")) m.sync = v.contains ("16") ? "1/16" : v.contains ("1/8") ? "1/8" : v.contains ("1/2") ? "1/2" : v.contains ("1/1") ? "1/1" : "1/4";
+            else m.rate = (float) juce::jlimit (0.05, 10.0, val (k, 1));
+        }
+        notes.addIfNotAlreadyThere ("Tempest (modulation) settings are read by the names in the RiffWorks manual: check how it sounds");
+    }
+    if (on ("Echo"))
+    {   // 4x4: FEEDBACK, DAMPING, MIX, and four taps, each with a LEVEL and a DELAY TIME (or tempo-synced)
+        auto& d = f.delay;
+        d.on = true;
+        d.mode = "taps";
+        if (auto k = find ("Echo", { "feedback" }); k.isNotEmpty()) d.feedback = (float) (95.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.35))));
+        if (auto k = find ("Echo", { "damp" }); k.isNotEmpty()) d.damping = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.5))));
+        if (auto k = find ("Echo", { "mix" }); k.isNotEmpty()) d.mix = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.25))));
+        const bool synced = str (find ("Echo", { "sync" })) == "on";
+        if (synced) d.sync = "1/16";
+        for (int t = 0; t < 4; ++t)
+        {
+            const auto n = juce::String (t + 1);
+            auto& tap = d.taps[(size_t) t];
+            if (auto k = find ("Echo", { "level", n }); k.isNotEmpty()) tap.level = (float) (100.0 * juce::jlimit (0.0, 1.0, unit (val (k, 0.0))));
+            if (auto k = find ("Echo", { "time", n }); k.isNotEmpty())
+            {
+                const double v = val (k, 375);
+                tap.time = (float) juce::jlimit (20.0, 2000.0, v <= 4.0 ? v * 1000.0 : v);   // (seconds, or ms)
+                tap.steps = juce::jlimit (1, 16, juce::roundToInt (v <= 4.0 && synced ? v * 4.0 : 2.0));
+            }
+        }
+        notes.addIfNotAlreadyThere ("4x4 (delay) settings are read by the names in the RiffWorks manual: check how it sounds");
+    }
+    return f;
+}
+
 juce::String matchPattern (const juce::String& drummer, const juce::String& part, int beats)
 {
     const auto d = drummer.toLowerCase(), p = part.toLowerCase(), all = d + " " + p;
@@ -249,6 +428,7 @@ struct Layer
     float gain = 1, pan = 0;
     bool mute = false, solo = false;
     juce::int64 startOffset = 0;
+    std::map<juce::String, juce::String> fx;   // 2.4.5: its effects ("Reverb.size" -> "0.95")
 };
 
 struct RwRiff
@@ -262,6 +442,7 @@ struct RwRiff
     double rwTempo = 120;        // the tempo as RiffWorks showed it
     double sampleRate = 44100;
     float riffGain = 1;
+    std::map<juce::String, juce::String> fx;   // 2.4.5: its riff effects
     std::vector<Layer> layers;
     bool drumsOn = false;
     juce::String drummer, part;
@@ -450,6 +631,20 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
     }
     if (const double sr = get ("transport.samplerate").getDoubleValue(); sr > 1000) r.sampleRate = sr;
     if (auto g = get ("riffgain.riffgain"); g.isNotEmpty()) r.riffGain = (float) g.getDoubleValue();
+    // 2.4.5: the effects: the riff's (rifffx) and each layer's, by the effect's name
+    auto effectsOf = [&] (const juce::String& where)
+    {
+        static const juce::StringArray names { "Compressor", "Eq", "Reverb", "Overdrive", "Echo", "Modulator", "AutoWah" };
+        std::map<juce::String, juce::String> out;
+        const auto from = pre + where + ".";
+        for (auto it = k.lower_bound (from); it != k.end() && it->first.startsWith (from); ++it)
+        {
+            const auto rest = it->first.substring (from.length());
+            if (names.contains (rest.upToFirstOccurrenceOf (".", false, false))) out[rest] = it->second;
+        }
+        return out;
+    };
+    r.fx = effectsOf ("rifffx");
 
     std::set<int> indices;
     for (auto& [key, v] : k)
@@ -475,6 +670,7 @@ RwRiff parseRiff (const juce::String& id, const std::map<juce::String, juce::Str
         l.mute = get (L + ".mute") == "on";
         l.solo = get (L + ".solo") == "on";
         l.startOffset = get ("recorder." + L + ".startoffset").getLargeIntValue();
+        l.fx = effectsOf (L);
         r.layers.push_back (l);
     }
     r.drumsOn = get ("drumbay.drummer.power") == "on";
@@ -1143,7 +1339,31 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 m.mute = l.mute;
                 m.solo = l.solo;
                 m.icon = LayerIcons::fromWords (l.icon);   // the picture it had there, as near as there is
+                // 2.4.5: its effects in RiffWorks, as this layer's FX
+                if (! l.fx.empty())
+                {
+                    juce::StringArray why;
+                    m.fx = effectsFrom (l.fx, why);
+                    if (m.fx.active()) log ("Layer FX on " + unique + " in " + r.name + ": " + m.fx.summary());
+                    for (auto& w : why) log ("  " + w);
+                    if (m.fx.active()) note ("RiffWorks' effects came across as RIFF FX and layer FX (the import log says how).");
+                }
                 ++im.layers;
+            }
+
+            // 2.4.5: the riff's effects in RiffWorks, as RIFF FX (on its layers: RiffWorks' riff effects
+            // weren't on InstantDrummer)
+            if (! rw.fx.empty())
+            {
+                juce::StringArray why;
+                r.fx = effectsFrom (rw.fx, why);
+                if (r.fx.active())
+                {
+                    r.fxDrums = r.fxBass = false;
+                    log ("RIFF FX in " + r.name + ": " + r.fx.summary());
+                    note ("RiffWorks' effects came across as RIFF FX and layer FX (the import log says how).");
+                }
+                for (auto& w : why) log ("  " + w);
             }
 
             // drums

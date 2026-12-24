@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include "FxStrip.h"
 #include <JuceHeader.h>
 #include "Project.h"
 
@@ -103,6 +104,10 @@ namespace RiffWorks
     void setLogFolderForTesting (const juce::File&);
 
     // ---- the pieces (for tests)
+    // 2.4.5: RiffWorks' effects on a riff or a layer as a RiffForge FX strip. fx: the riff's "rifffx." or a
+    // layer's "layerN." keys, without that ("Compressor.threshold" -> "10.0"). What doesn't come across
+    // exactly goes in notes (for the import log).
+    FxStrip effectsFrom (const std::map<juce::String, juce::String>& fx, juce::StringArray& notes);
     // "key":value lines (values unquoted).
     std::map<juce::String, juce::String> readKeys (const juce::String& text);
     // The RiffForge pattern closest to an InstantDrummer drummer and part ("rf:metal"), in a

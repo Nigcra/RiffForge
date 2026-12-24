@@ -50,6 +50,7 @@ public:
     void importAudio (const juce::File&, int layer);
     // FX or PLUGINS in a drawer under a layer of the selected riff (layer -1: RIFF FX, under its lane).
     // A second click closes it; only one is open at a time.
+    void setFxDeviceForTesting (int d) { fxDevice = d; }   // (screenshots: the FX drawer's device)
     void toggleDrawer (LayerDrawer::Kind, int layer);
     bool isDrawerOpen (LayerDrawer::Kind k, int layer) const { return drawer != nullptr && drawer->shows (k, st.selRiff, layer); }
     void layerPluginsChanged() { rebuild(); }   // one loaded (or couldn't): its drawer and the keys show it
