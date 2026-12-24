@@ -325,6 +325,7 @@ private:
     LcdNumber glowLevel { 1, 10, 1 };          // (not shown since 2.4.4: the intensity is in the scenes window)
     juce::TextButton bLook;                    // 2.4.4: LOOK ("OG · SOLID"): theme, panels, corners and the riff bank
     FxButton bFx4All { "MASTER FX" };             // 2.4.4: the song's FX, beside the tabs
+    FxButton bRiffFx { "RIFF FX" };               // the shown riff's RIFF FX on or off (its lane shows while it's on)
     void showGlowPanel();
     void showLookPanel();
     void lookChanged (bool save = true);       // corners or the riff bank changed
