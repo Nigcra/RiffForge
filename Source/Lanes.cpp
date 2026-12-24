@@ -1014,7 +1014,20 @@ struct TrackRow : RowBase
         if (! e.active() && ! envOpen()) return;
         const auto a = envArea();
         const bool open = envOpen();
-        const auto col = open ? Theme::accent : Theme::mix (Theme::accent, Theme::muted, 0.5f).withAlpha (0.8f);
+        // Beta 2: the line sits on the waveform, so it can't be the lane's own colour (the Edgerunner's yellow accent on
+        // a yellow layer vanished). The accent if it's far enough from the lane's colour, else the theme's text colour,
+        // else white or black; and always a dark edge under it.
+        const auto lane = Theme::trackColour (index);
+        auto apart = [] (juce::Colour a, juce::Colour b)
+        {
+            return std::abs (a.getFloatRed() - b.getFloatRed()) + std::abs (a.getFloatGreen() - b.getFloatGreen())
+                 + std::abs (a.getFloatBlue() - b.getFloatBlue()) + std::abs (a.getPerceivedBrightness() - b.getPerceivedBrightness());
+        };
+        auto pick = Theme::accent;
+        if (apart (pick, lane) < 0.7f) pick = Theme::text;
+        if (apart (pick, lane) < 0.7f) pick = lane.getPerceivedBrightness() > 0.55f ? juce::Colours::black : juce::Colours::white;
+        const auto col = open ? pick : Theme::mix (pick, Theme::muted, 0.5f).withAlpha (0.8f);
+        const auto edge = pick.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white;
         juce::Path line;
         if (! e.active()) { line.startNewSubPath (a.getX(), yOf (1.0f)); line.lineTo (a.getRight(), yOf (1.0f)); }
         else
@@ -1029,13 +1042,14 @@ struct TrackRow : RowBase
             wash.lineTo (a.getRight(), a.getBottom()); wash.lineTo (a.getX(), a.getBottom()); wash.closeSubPath();
             g.setColour (col.withAlpha (0.10f)); g.fillPath (wash);
         }
+        g.setColour (edge.withAlpha (open ? 0.75f : 0.5f)); g.strokePath (line, juce::PathStrokeType (open ? 4.5f : 3.5f));
         g.setColour (col); g.strokePath (line, juce::PathStrokeType (open ? 2.0f : 1.5f));
         if (open)
             for (int i = 0; i < (int) e.points.size(); ++i)
             {
                 const juce::Point<float> c { xOf (e.points[(size_t) i].beat), yOf (e.points[(size_t) i].gain) };
-                g.setColour (i == dragging ? Theme::text : col); g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c));
-                g.setColour (Theme::panel); g.drawEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c), 1.0f);
+                g.setColour (i == dragging ? edge.contrasting (1.0f) : col); g.fillEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (c));
+                g.setColour (edge.withAlpha (0.85f)); g.drawEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (c), 1.6f);
             }
     }
     void envChanged (const juce::String& what)

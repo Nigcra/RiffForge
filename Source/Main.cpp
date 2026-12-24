@@ -498,6 +498,9 @@ public:
                 save (*window->main, "layer_editor.png");
                 window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2, bpb * 2, true);
                 save (*window->main, "layer_editor_zoom.png");
+                // Beta 2: an envelope on the first layer, whose colour is often the theme's accent (it has to stand out)
+                window->main->layerEditorForTesting (0, 0, 0, 0, true);
+                save (*window->main, "layer_editor_envelope.png");
                 // a layer's FX in its drawer, in the editor as on the main screen
                 window->main->layerEditorForTesting (0, 0, 0, 0, false);
                 window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
