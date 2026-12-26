@@ -134,7 +134,7 @@ int laneForNote (int n)
     }
 }
 
-std::optional<Performance> read (const juce::MidiFile& file, juce::String& error, double bpmOverride)
+std::optional<Performance> read (const juce::MidiFile& file, juce::String& error, double bpmOverride, const DrumMap* map)
 {
     const int tpq = file.getTimeFormat();
     if (tpq <= 0) { error = "This MIDI file counts time in SMPTE frames, which RiffForge can't read. Save it with beats (PPQ) timing."; return std::nullopt; }
@@ -175,7 +175,7 @@ std::optional<Performance> read (const juce::MidiFile& file, juce::String& error
         {
             const auto& m = e->message;
             if (! m.isNoteOn() || (onlyTen && m.getChannel() != 10)) continue;
-            const int lane = laneForNote (m.getNoteNumber());
+            const int lane = map != nullptr ? map->laneFor (m.getNoteNumber()) : laneForNote (m.getNoteNumber());
             if (lane < 0) { ++p.ignoredNotes; continue; }
             p.hits.push_back ({ m.getTimeStamp() * ticksToBeats, lane, (int) m.getVelocity() });
         }
@@ -409,12 +409,108 @@ DrumPattern cut (const Grid& g, const Loop& loop)
     return p;
 }
 
-std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error, juce::String& note)
+float similarity (const DrumPattern& a, const DrumPattern& b)
+{
+    if (a.beats != b.beats) return 0.0f;
+    const int spb = a.stepsPerBar(), len = spb * juce::jmax (a.bars, b.bars);
+    int both = 0, either = 0;
+    for (int l : { (int) Lane::kick, (int) Lane::snare, (int) Lane::chh, (int) Lane::ohh, (int) Lane::ride })
+    {
+        const int w = l == Lane::kick || l == Lane::snare ? 2 : 1;
+        const auto& x = a.steps[(size_t) l]; const auto& y = b.steps[(size_t) l];
+        for (int i = 0; i < len; ++i)
+        {
+            const bool hx = ! x.empty() && x[(size_t) (i % (int) x.size())] != 0 && x[(size_t) (i % (int) x.size())] != Step::ghost;
+            const bool hy = ! y.empty() && y[(size_t) (i % (int) y.size())] != 0 && y[(size_t) (i % (int) y.size())] != Step::ghost;
+            both += (hx && hy) * w; either += (hx || hy) * w;
+        }
+    }
+    return either == 0 ? 1.0f : (float) both / (float) either;
+}
+
+SongSplit splitGrid (const Grid& g, int phraseBars)
+{
+    SongSplit out;
+    out.bars = g.bars;
+    phraseBars = juce::jlimit (1, 16, phraseBars);
+    const int spb = g.stepsPerBar();
+    auto sub = [&] (int from, int bars)
+    {
+        Grid s; s.beats = g.beats; s.unit = g.unit; s.swing = g.swing; s.bars = bars;
+        for (int l = 0; l < Lane::count; ++l)
+            s.cells[(size_t) l].assign (g.cells[(size_t) l].begin() + from * spb, g.cells[(size_t) l].begin() + (from + bars) * spb);
+        return s;
+    };
+    for (int from = 0; from < g.bars; from += phraseBars)
+    {
+        const int bars = juce::jmin (phraseBars, g.bars - from);
+        const auto s = sub (from, bars);
+        auto groove = cut (s, findLoop (s, juce::jmin (2, bars)));
+        // silent phrases (a break) count as their own groove only if nothing else is silent
+        int best = -1; float bestSim = 0;
+        for (int k = 0; k < (int) out.grooves.size(); ++k)
+            if (const float sim = similarity (groove, out.grooves[(size_t) k]); sim > bestSim) { bestSim = sim; best = k; }
+        if (best < 0 || bestSim < 0.72f)
+        {
+            out.grooves.push_back (groove);
+            best = (int) out.grooves.size() - 1;
+        }
+        // one phrase straight after another of the same groove: the same section
+        if (! out.sections.empty() && out.sections.back().groove == best) out.sections.back().bars += bars;
+        else out.sections.push_back ({ from, bars, best });
+    }
+    // each groove's pattern: its main loop from all the bars it plays
+    for (int k = 0; k < (int) out.grooves.size(); ++k)
+    {
+        Grid all; all.beats = g.beats; all.unit = g.unit; all.swing = g.swing;
+        for (auto& sec : out.sections)
+            if (sec.groove == k)
+            {
+                for (int l = 0; l < Lane::count; ++l)
+                    all.cells[(size_t) l].insert (all.cells[(size_t) l].end(), g.cells[(size_t) l].begin() + sec.fromBar * spb, g.cells[(size_t) l].begin() + (sec.fromBar + sec.bars) * spb);
+                all.bars += sec.bars;
+            }
+        out.grooves[(size_t) k] = cut (all, findLoop (all, juce::jmin (4, all.bars)));
+    }
+    return out;
+}
+
+std::optional<SongSplit> splitSong (const juce::File& f, juce::String& error, const juce::String& mapId, int phraseBars)
 {
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
-    auto perf = read (mf, error);
+    DrumMap map = DrumMaps::generalMidi();
+    if (mapId == "auto") map = DrumMaps::guess (mf).map;
+    else if (auto m = DrumMaps::find (mapId)) map = *m;
+    auto perf = read (mf, error, 0, &map);
+    if (! perf) return std::nullopt;
+    auto grid = quantise (*perf);
+    int first = 0;
+    while (first < grid.bars - 1 && barIsEmpty (grid, first)) ++first;
+    if (first > 0)
+    {
+        for (auto& c : grid.cells) c.erase (c.begin(), c.begin() + first * grid.stepsPerBar());
+        grid.bars -= first;
+    }
+    if (grid.bars < phraseBars * 2) { error = f.getFileName() + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
+    auto split = splitGrid (grid, phraseBars);
+    split.bpm = (int) std::lround (perf->bpm);
+    split.map = map.name;
+    for (auto& p : split.grooves) p.bpm = split.bpm;
+    return split;
+}
+
+std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error, juce::String& note, const juce::String& mapId)
+{
+    juce::FileInputStream in (f);
+    juce::MidiFile mf;
+    if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
+    // 2.4.6: whose drum notes (a plugin's map, or General MIDI)
+    DrumMap map = DrumMaps::generalMidi();
+    if (mapId == "auto") map = DrumMaps::guess (mf).map;
+    else if (auto m = DrumMaps::find (mapId)) map = *m;
+    auto perf = read (mf, error, 0, &map);
     if (! perf) return std::nullopt;
     auto grid = quantise (*perf);
     // skip a silent lead-in
@@ -434,6 +530,7 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
         note = "used the main groove (" + juce::String (loop.bars()) + (loop.bars() == 1 ? " bar" : " bars") + ") from its " + juce::String (grid.bars) + " bars";
     if (perf->ignoredNotes > 0)
         note << (note.isEmpty() ? "" : "; ") << juce::String (perf->ignoredNotes) << " notes weren't drums the Virtual Drummer plays";
+    if (map.id != "gm") note << (note.isEmpty() ? "" : "; ") << "read as " << map.name << " notes";
     return p;
 }
 

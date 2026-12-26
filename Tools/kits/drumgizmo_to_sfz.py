@@ -5,7 +5,7 @@
 """
 Mixes a multi-microphone DrumGizmo kit down to a stereo SFZ kit with FLAC samples.
 
-    python3 drumgizmo_to_sfz.py <kit folder> <drumkit.xml> <midimap.xml> <out folder> <name>
+    python3 drumgizmo_to_sfz.py <kit folder> <drumkit.xml> <midimap.xml> <out folder> <name> [--mix crocell|aasimonster]
 
 Every hit of every instrument is mixed from its microphones to stereo (MIX below: level and
 pan per microphone, drummer's perspective). Microphones that aren't the instrument's own
@@ -19,9 +19,9 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import soundfile as sf
 
-# microphone: (level dB, pan -1 left .. +1 right, polarity). Drummer's perspective.
+# microphone: (level dB, pan -1 left .. +1 right, polarity[, low cut Hz]). Drummer's perspective.
 # The CrocellKit's overheads are named from the audience's side, so they're swapped here.
-MIX = {
+CROCELL = {
     'AmbLeft':      (-8.0, -1.0, 1), 'AmbRight':    (-8.0, 1.0, 1),
     'OHLeft':       (-3.0, 0.85, 1), 'OHRight':     (-3.0, -0.85, 1), 'OHCenter': (-6.0, 0.0, 1),
     'Hihat':        (1.5, -0.45, 1), 'Ride':        (3.0, 0.45, 1),
@@ -30,6 +30,21 @@ MIX = {
     'FTom1':        (3.0, 0.35, 1), 'FTom2':        (3.0, 0.5, 1),
     'KDrumInside':  (0.0, 0.0, 1), 'KDrumOutside':  (-3.0, 0.0, 1),
 }
+# The Aasimonster (2.1): its overheads and room mics are named from the audience's side too (the
+# hi-hat is loudest in "OH R", the floor tom in "OH L"). They're a little late against the close
+# mics, which doubles the kicks, so they get a low cut (the kit's own advice) and stay bleed on the
+# drums. Two kicks, four toms (Tom1 high, by the hi-hat .. Tom4 floor). The trigger channels
+# (Alesis, Snare trigger) aren't used.
+AASIMONSTER = {
+    'Amb L':        (-9.0, 1.0, 1, 150), 'Amb R':       (-9.0, -1.0, 1, 150),
+    'OH L':         (-4.0, 0.85, 1, 150), 'OH R':       (-4.0, -0.85, 1, 150),
+    'Hihat':        (-13.5, -0.45, 1), 'Ride':          (-1.0, 0.45, 1),
+    'Snare top':    (7.0, 0.0, 1), 'Snare bottom':  (-2.0, 0.0, -1),
+    'Tom1':         (1.0, -0.2, 1), 'Tom2':          (1.0, 0.05, 1), 'Tom3': (2.0, 0.3, 1), 'Tom4': (2.5, 0.5, 1),
+    'Kick L':       (1.5, -0.05, 1), 'Kick R':        (1.5, 0.05, 1),
+}
+MIXES = {'crocell': CROCELL, 'aasimonster': AASIMONSTER}
+MIX = CROCELL
 # (balanced against the Black Freitag kit's own mix: kick a little over the snare, toms up
 # front, hi-hats and ride about 11-12 dB under it, crashes about 7 dB under)
 BLEED = -12.0          # dB on microphones that aren't the instrument's own
@@ -45,17 +60,21 @@ def pan_gains(p):
 
 def render(job):
     """Mixes one hit to stereo and writes it. Returns (out file, peak, frames)."""
-    files, mains, out_path, gain = job
+    files, mains, out_path, gain, mixname = job
+    mix = MIXES[mixname]
     cache = {}
     st = None
     for channel, (file, filechannel) in files.items():
-        if channel not in MIX:
+        if channel not in mix:
             continue
         if file not in cache:
             cache[file] = sf.read(file, dtype='float32', always_2d=True)
         audio, sr = cache[file]
         x = audio[:, filechannel - 1]
-        level, pan, pol = MIX[channel]
+        level, pan, pol = mix[channel][:3]
+        if len(mix[channel]) > 3:   # a low cut (2nd order)
+            from scipy.signal import butter, sosfilt
+            x = sosfilt(butter(2, mix[channel][3], 'highpass', fs=sr, output='sos'), x).astype(np.float32)
         if channel not in mains:
             level += BLEED
         g = 10 ** (level / 20.0) * pol * gain
@@ -82,6 +101,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('kit'); ap.add_argument('drumkit'); ap.add_argument('midimap'); ap.add_argument('out'); ap.add_argument('name')
     ap.add_argument('--jobs', type=int, default=2)
+    ap.add_argument('--mix', choices=sorted(MIXES), default='crocell')
     a = ap.parse_args()
     kit = ET.parse(os.path.join(a.kit, a.drumkit)).getroot()
     notes = {}
@@ -109,7 +129,7 @@ def main():
         for i, (power, files) in enumerate(hits):
             out = 'samples/%s/%s-%02d.flac' % (name, name, i + 1)
             os.makedirs(os.path.join(a.out, os.path.dirname(out)), exist_ok=True)
-            jobs.append((files, mains, out, 1.0))
+            jobs.append((files, mains, out, 1.0, a.mix))
             meta.append((name, i, power))
 
     # pass 1: mix everything (floats in memory per file, written after the level is known)
