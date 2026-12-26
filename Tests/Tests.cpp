@@ -5293,6 +5293,46 @@ int main (int argc, char** argv)
     }
 
 
+    // ---- 2.4.6: permanent riff and layer ids
+    {
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Verse"));
+        auto& r = p.riffs[0];
+        Project::addLayer (r, "Rhythm"); Project::addLayer (r, "Lead"); Project::addLayer (r, "Bass");
+        CHECK (r.mix[0].id.startsWith ("L") && r.mix[0].id.length() == 33 && r.mix[0].id != r.mix[1].id && r.mix[1].id != r.mix[2].id,
+               "ids: every new layer gets its own permanent id (" + r.mix[0].id + ")");
+        const auto lead = r.mix[1].id, bass = r.mix[2].id;
+        Project::removeLayer (r, 0);
+        CHECK (r.mix[0].id == lead && r.mix[1].id == bass, "ids: removing a layer leaves the others' ids alone");
+        const int t = Project::addTakeLayer (r, 0, 2, "", false);
+        CHECK (t >= 0 && r.mix[(size_t) t].id.isNotEmpty() && r.mix[(size_t) t].id != lead, "ids: a take made into a layer is a layer of its own");
+        auto copy = p.duplicateRiff (r, "Verse copy");
+        CHECK (copy.id != r.id && copy.mix[0].id != lead && copy.mix[0].id.isNotEmpty(), "ids: a duplicated riff's layers get new ids");
+        p.riffs.push_back (copy);
+        // saved and opened again: the same ids
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-ids-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err;
+        const auto riffId = p.riffs[0].id, copyLayer = p.riffs[1].mix[0].id;
+        CHECK (saveProjectFile (p, tmp, err), "ids: song saved (" + err + ")");
+        Project back;
+        CHECK (loadProjectFile (back, tmp, err) && back.riffs.size() == 2 && back.riffs[0].id == riffId && back.riffs[0].mix[0].id == lead
+               && back.riffs[0].mix[1].id == bass && back.riffs[1].mix[0].id == copyLayer,
+               "ids: riff and layer ids are the same after saving and opening the song");
+        // a song from before 2.4.6 (no layer ids), and one with the same id twice: fixed when opened
+        Project old = back;
+        for (auto& rr : old.riffs) for (auto& m : rr.mix) m.id = {};
+        old.riffs[1].mix[0].id = "Lsame"; old.riffs[0].mix[0].id = "Lsame";
+        old.riffs[1].id = old.riffs[0].id;
+        old.normalise();
+        std::set<juce::String> layers, riffs;
+        bool allSet = true;
+        for (auto& rr : old.riffs) { riffs.insert (rr.id); for (auto& m : rr.mix) { allSet &= m.id.isNotEmpty(); layers.insert (m.id); } }
+        size_t total = 0; for (auto& rr : old.riffs) total += rr.mix.size();
+        CHECK (allSet && layers.size() == total && riffs.size() == old.riffs.size() && old.riffs[0].mix[0].id == "Lsame",
+               "ids: older songs get ids, and no two riffs or layers share one (the first keeps it)");
+        tmp.deleteFile();
+    }
+
     // ---- 1.9.5: drummer intensity
     {
         auto& lib = DrumPatterns::get();
@@ -6862,6 +6902,7 @@ int main (int argc, char** argv)
             CHECK (r.numLayers() == n + 1 && r.names[1] == name0 + " copy" && r.names[2] == name1 && r.takes[1] == take0
                    && c.volume == 0.55f && c.pan == -0.3f && ! c.solo && c.icon == "bass" && c.fx.drive.on && c.env.points.size() == 1,
                    "duplicate layer: a copy right below it, with its recording, mix, icon, envelope and FX");
+            CHECK (c.id.isNotEmpty() && c.id != r.mix[0].id, "duplicate layer: the copy has its own layer id");
             CHECK (c.plugins.size() == 1 && c.plugins[0].stateBase64 == "c3RhdGU=" && c.plugins[0].uid.isNotEmpty() && c.plugins[0].uid != "a",
                    "duplicate layer: its plugins, as plugins of its own");
             CHECK (h.undoLabel() == "Duplicate layer " + name0, "duplicate layer: one undo step (" + h.undoLabel() + ")");

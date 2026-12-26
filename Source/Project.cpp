@@ -17,6 +17,11 @@ juce::String newId()
     return juce::String::toHexString (rng.nextInt64()).substring (0, 10);
 }
 
+juce::String newLayerId()
+{
+    return "L" + juce::Uuid().toString();   // (128 random bits, as hex without dashes)
+}
+
 bool Project::switchVersion (int i)
 {
     if (i < 0 || i >= (int) versions.size()) return false;
@@ -101,6 +106,7 @@ Riff Project::duplicateRiff (const Riff& from, const juce::String& n) const
 {
     Riff r = from;   // layers, takes (the audio is shared and never changed in place), mix, drums, bass, tone
     r.id = newId();
+    for (auto& m : r.mix) m.id = newLayerId();   // its layers are layers of their own
     r.name = n;
     r.colour = -1;   // (the colour of the place it goes to, as before)
     r.slot = -1;     // (the slot after the riff before it)
@@ -190,11 +196,23 @@ void Project::normalise (Riff& r)
     r.names.resize (n); r.takes.resize (n); r.mix.resize (n);
     for (size_t i = 0; i < n; ++i)
         if (r.names[i].isEmpty()) r.names[i] = "Layer " + juce::String ((int) i + 1);
+    // every layer has its own permanent id (a song from before 2.4.6, or a copied mix, gets one here)
+    std::set<juce::String> seen;
+    for (auto& m : r.mix)
+        if (m.id.isEmpty() || ! seen.insert (m.id).second) { m.id = newLayerId(); seen.insert (m.id); }
 }
 
 void Project::normalise()
 {
     for (auto& r : riffs) normalise (r);
+    // ids are the song's own: no two riffs, and no two layers in the song, share one
+    std::set<juce::String> riffIds, layerIds;
+    for (auto& r : riffs)
+    {
+        if (r.id.isEmpty() || ! riffIds.insert (r.id).second) { r.id = newId(); riffIds.insert (r.id); }
+        for (auto& m : r.mix)
+            if (! layerIds.insert (m.id).second) { m.id = newLayerId(); layerIds.insert (m.id); }
+    }
 }
 
 juce::String Project::nextLayerName (const Riff& r)
@@ -212,6 +230,7 @@ int Project::addLayer (Riff& r, const juce::String& name)
     r.names.push_back (name.isNotEmpty() ? name : nextLayerName (r));
     r.takes.emplace_back();
     r.mix.emplace_back();
+    r.mix.back().id = newLayerId();
     return r.numLayers() - 1;
 }
 
@@ -226,7 +245,9 @@ int Project::addTakeLayer (Riff& riff, int fromLayer, int takeNumber, const juce
     if (i < 0) return -1;
     riff.takes[(size_t) i] = takeId;
     auto& m = riff.mix[(size_t) i];
+    const auto keep = m.id;   // (a layer of its own, with its own id)
     m = riff.mix[(size_t) fromLayer];
+    m.id = keep;
     m.mute = mute; m.solo = false;
     return i;
 }
@@ -632,6 +653,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             auto lv = mixVar (r.mix[(size_t) i], r.names[(size_t) i]);
             lv.getDynamicObject()->setProperty ("take", r.takes[(size_t) i].isEmpty() ? juce::var() : juce::var (r.takes[(size_t) i]));
             if (const auto& icon = r.mix[(size_t) i].icon; icon.isNotEmpty()) lv.getDynamicObject()->setProperty ("icon", icon);
+            if (const auto& lid = r.mix[(size_t) i].id; lid.isNotEmpty()) lv.getDynamicObject()->setProperty ("id", lid);
             if (! (r.mix[(size_t) i].fx == FxStrip())) lv.getDynamicObject()->setProperty ("fx", r.mix[(size_t) i].fx.toVar());
             if (r.mix[(size_t) i].fxOff) lv.getDynamicObject()->setProperty ("fxOff", true);
             if (! r.mix[(size_t) i].plugins.empty())
@@ -832,6 +854,7 @@ static void projectFromVar (Project& p, const juce::var& v)
                     r.takes.push_back (t.isVoid() ? juce::String() : t.toString());
                     r.mix.push_back (mixFrom (lv));
                     r.mix.back().icon = lv.getProperty ("icon", "").toString();
+                    r.mix.back().id = lv.getProperty ("id", "").toString();
                     r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
                     r.mix.back().fxOff = (bool) lv.getProperty ("fxOff", false);
                     if (auto* lp = lv["plugins"].getArray())
