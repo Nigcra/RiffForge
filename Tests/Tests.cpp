@@ -5287,6 +5287,36 @@ int main (int argc, char** argv)
                 auto back = mine ? DrumMaps::fromJson (DrumMaps::toJson (*mine), "user:ekit", e7) : std::nullopt;
                 CHECK (back && back->name == "My e-kit" && back->lane == mine->lane, "drum maps: saved and read back the same");
                 CHECK (! DrumMaps::fromJson ("{\"name\":\"x\",\"notes\":{\"60\":\"cowbell\"}}", "user:x", e7) && e7.isNotEmpty(), "drum maps: a map with no drums is refused");
+
+                // a whole song: 8 bars of verse (hats), 8 of chorus (ride, busier kick), 8 of verse, with a fill
+                {
+                    juce::MidiMessageSequence seq;
+                    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);
+                    auto hit = [&] (double beat, int n) { seq.addEvent (juce::MidiMessage::noteOn (10, n, (juce::uint8) 100), beat * 480); seq.addEvent (juce::MidiMessage::noteOff (10, n), beat * 480 + 40); };
+                    for (int bar = 0; bar < 24; ++bar)
+                    {
+                        const double b0 = bar * 4.0;
+                        const bool chorus = bar >= 8 && bar < 16;
+                        if (bar == 7) { for (int k = 0; k < 16; ++k) hit (b0 + k * 0.25, k < 8 ? 38 : 45); continue; }   // a fill
+                        for (int e = 0; e < 8; ++e) hit (b0 + e * 0.5, chorus ? 51 : 42);
+                        hit (b0, 36); hit (b0 + 2, 36); hit (b0 + 1, 38); hit (b0 + 3, 38);
+                        if (chorus) { hit (b0 + 1.5, 36); hit (b0 + 2.5, 36); }
+                    }
+                    juce::MidiFile mf; mf.setTicksPerQuarterNote (480); mf.addTrack (seq);
+                    juce::String e8;
+                    auto split = MidiDrums::splitSong (writeMidi (mf, "whole song.mid"), e8);
+                    juce::String layout;
+                    if (split) for (auto& sct : split->sections) layout << juce::String::charToString ((juce::juce_wchar) ('A' + sct.groove)) << sct.fromBar + 1 << "-" << sct.fromBar + sct.bars << " ";
+                    CHECK (split && split->grooves.size() == 2 && split->sections.size() == 3 && split->sections[1].fromBar == 8 && split->sections[1].bars == 8
+                           && split->sections[2].groove == 0 && split->bpm == 120,
+                           "song MIDI: a whole song splits into its grooves, verse / chorus / verse (" + layout + e8 + ")");
+                    CHECK (split && laneOf (split->grooves[0], Lane::chh).substring (0, 16) == hatsWant && laneOf (split->grooves[1], Lane::ride).substring (0, 16) == hatsWant
+                           && laneOf (split->grooves[0], Lane::tom).containsOnly ("."),
+                           "song MIDI: each groove is its main loop (hats for the verse, ride for the chorus, the fill left out)");
+                    juce::String e9;
+                    CHECK (! MidiDrums::splitSong (writeMidi (groove (36, 38, 42, -1), "short.mid"), e9) && e9.contains ("pattern"), "song MIDI: a short groove is pointed to pattern import");
+                }
             }
         }
         // My Patterns: kept next to the settings

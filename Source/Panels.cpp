@@ -1449,6 +1449,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9006) later ([] (DrumPanel& p) { p.drumsFromAudio(); });
         else if (id == 9007) later ([] (DrumPanel& p) { p.getMoreGrooves(); });
         else if (id == 9008) later ([] (DrumPanel& p) { p.importInstantDrummer(); });
+        else if (id == 9009) later ([] (DrumPanel& p) { p.importSongMidi(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1618,6 +1619,7 @@ void DrumPanel::fillPatternList()
     root->addItem (9007, "Get more grooves... (free packs to download)");
     root->addItem (9006, "Drums from audio... (a recording of drums)");
     root->addItem (9001, "Import MIDI patterns...");
+    root->addItem (9009, "Import a whole song's drums (MIDI)...");
     root->addItem (9008, "Import your InstantDrummer sessions... (RiffWorks export)");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
@@ -1746,6 +1748,54 @@ void DrumPanel::importMidi()
                                                 : "Imported " + juce::String ((int) got.size()) + " patterns into " + genre);
                 }
             }), true);
+        });
+}
+
+// 2.4.6: one long MIDI file of a whole song's drums, split into its grooves (verse, chorus...),
+// each a pattern in a pack named after the file
+void DrumPanel::importSongMidi()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import a whole song's drums (MIDI)", juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.mid;*.midi;*.smf");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (sp == nullptr || ! f.existsAsFile()) return;
+            juce::String err;
+            auto split = MidiDrums::splitSong (f, err);
+            if (! split) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't split " + f.getFileName(), err); return; }
+            const auto title = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+            juce::String slug;
+            for (auto ch : title.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) slug << juce::String::charToString (ch); else if (! slug.endsWithChar ('-')) slug << "-";
+            const auto packId = "song-" + slug.trimCharactersAtEnd ("-").substring (0, 40);
+            juce::Array<juce::var> patterns;
+            juce::StringArray layout;
+            for (int k = 0; k < (int) split->grooves.size(); ++k)
+            {
+                auto p = split->grooves[(size_t) k];
+                const auto letter = juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (k, 25)));
+                p.id = packId + ":" + letter.toLowerCase();
+                p.name = title + " " + letter;
+                p.genre = "My Patterns";
+                p.source = "user";
+                patterns.add (p.toVar());
+            }
+            for (auto& s : split->sections)
+                layout.add (juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (s.groove, 25))) + " (bars " + juce::String (s.fromBar + 1) + "-" + juce::String (s.fromBar + s.bars) + ")");
+            DrumPatterns::InstalledPack info;
+            info.id = packId; info.name = title; info.credit = "Imported from " + f.getFileName(); info.licence = "your own file";
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("patterns", patterns);
+            if (! DrumPatterns::get().installPack (info, juce::JSON::toString (juce::var (o)), err))
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + f.getFileName(), err);
+                return;
+            }
+            sp->fillPatternList();
+            if (auto first = DrumPatterns::get().find (packId + ":a")) sp->choosePattern (*first);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split->grooves.size()) + " grooves",
+                juce::String (split->bars) + " bars at " + juce::String (split->bpm) + " BPM" + (split->map != "General MIDI" ? ", read as " + split->map + " notes" : juce::String()) + ".\n\n"
+                + "The song: " + layout.joinIntoString (", ") + ".\n\nEach groove is in this menu under \"" + title + "\". Groove A is playing in this riff.");
         });
 }
 
