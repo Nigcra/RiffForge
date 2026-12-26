@@ -5239,6 +5239,55 @@ int main (int argc, char** argv)
             CHECK (! MidiDrums::importFile (writeMidi (m58, "five-eight.mid"), e2, note) && e2.contains ("5/8"), "patterns: 5/8 is refused (" + e2 + ")");
             juce::String e3;
             CHECK (! MidiDrums::importFile (tmp.getChildFile ("nope.mid"), e3, note) && e3.isNotEmpty(), "patterns: a missing file is refused");
+
+            // 2.4.6: drum maps. The same groove on another plugin's notes is found and read right.
+            {
+                auto groove = [&] (int kick, int snare, int hat, int extra)
+                {
+                    juce::MidiMessageSequence seq;
+                    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);
+                    auto hit = [&] (double beat, int n) { seq.addEvent (juce::MidiMessage::noteOn (10, n, (juce::uint8) 100), beat * 480); seq.addEvent (juce::MidiMessage::noteOff (10, n), beat * 480 + 40); };
+                    for (int bar = 0; bar < 2; ++bar)
+                    {
+                        const double b0 = bar * 4.0;
+                        for (int e = 0; e < 8; ++e) hit (b0 + e * 0.5, hat);
+                        hit (b0, kick); hit (b0 + 2, kick); hit (b0 + 1, snare); hit (b0 + 3, snare);
+                        if (extra >= 0) hit (b0 + 3.5, extra);
+                    }
+                    juce::MidiFile mf; mf.setTicksPerQuarterNote (480); mf.addTrack (seq);
+                    return mf;
+                };
+                const juce::String hatsWant = "X.X.X.X.X.X.X.X.";
+                auto laneOf = [] (const DrumPattern& p, int l) { return PatternText::encode (p.steps[(size_t) l]).replaceCharacters ("xg", "XX"); };
+                // GetGood Drums: hi-hat tip on 49 (a crash in General MIDI), rack tom on 42 (GM's closed hat)
+                const auto ggd = groove (36, 38, 49, 42);
+                CHECK (DrumMaps::guess (ggd).map.id == "ggd", "drum maps: a GetGood Drums groove is recognised (" + DrumMaps::guess (ggd).map.id + ")");
+                juce::String e4, n4;
+                auto pg = MidiDrums::importFile (writeMidi (ggd, "ggd.mid"), e4, n4);
+                CHECK (pg && laneOf (*pg, Lane::chh) == hatsWant && laneOf (*pg, Lane::crash).containsOnly (".") && laneOf (*pg, Lane::tom).contains ("X") && n4.contains ("GetGood"),
+                       "drum maps: ...and read as hats and a tom, not crashes and hats (" + n4 + ")");
+                // Toontrack: tight hi-hat tip on 63, which General MIDI doesn't have
+                const auto tt = groove (36, 38, 63, -1);
+                CHECK (DrumMaps::guess (tt).map.id == "toontrack", "drum maps: an EZdrummer / Superior Drummer groove is recognised");
+                juce::String e5, n5;
+                auto pt = MidiDrums::importFile (writeMidi (tt, "sd3.mid"), e5, n5);
+                CHECK (pt && laneOf (*pt, Lane::chh) == hatsWant, "drum maps: ...its tight hats land on the hi-hat");
+                // General MIDI stays General MIDI; a map can be forced
+                const auto gm = groove (36, 38, 42, 49);
+                CHECK (DrumMaps::guess (gm).map.id == "gm", "drum maps: a General MIDI groove stays General MIDI");
+                juce::String e6, n6;
+                auto forced = MidiDrums::importFile (writeMidi (gm, "gm-as-ggd.mid"), e6, n6, "ggd");
+                CHECK (forced && laneOf (*forced, Lane::tom) == hatsWant, "drum maps: a map picked by hand is used (GM hats read as GetGood toms)");
+                // your own map, from JSON
+                juce::String e7;
+                auto mine = DrumMaps::fromJson ("{\"name\":\"My e-kit\",\"notes\":{\"60\":\"kick\",\"62\":\"snare\",\"64\":\"hi-hat\",\"65\":\"none\"}}", "user:ekit", e7);
+                CHECK (mine && mine->laneFor (60) == Lane::kick && mine->laneFor (64) == Lane::chh && mine->laneFor (65) == -1 && mine->laneFor (36) == -1,
+                       "drum maps: your own map from a JSON file");
+                auto back = mine ? DrumMaps::fromJson (DrumMaps::toJson (*mine), "user:ekit", e7) : std::nullopt;
+                CHECK (back && back->name == "My e-kit" && back->lane == mine->lane, "drum maps: saved and read back the same");
+                CHECK (! DrumMaps::fromJson ("{\"name\":\"x\",\"notes\":{\"60\":\"cowbell\"}}", "user:x", e7) && e7.isNotEmpty(), "drum maps: a map with no drums is refused");
+            }
         }
         // My Patterns: kept next to the settings
         {

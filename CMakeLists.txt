@@ -172,6 +172,7 @@ target_sources(RiffForge PRIVATE
     Source/ToneBrowser.cpp
     Source/DrumPatterns.cpp
     Source/InstantDrummer.cpp
+    Source/DrumMaps.cpp
     Source/DrumRoom.cpp
     Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/AiDrummerBox.cpp Source/BassPanel.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp)
 
@@ -295,7 +296,7 @@ endif()
 juce_add_console_app(MakePatterns PRODUCT_NAME "MakePatterns")
 set_target_properties(MakePatterns PROPERTIES EXCLUDE_FROM_ALL TRUE)
 juce_generate_juce_header(MakePatterns)
-target_sources(MakePatterns PRIVATE Tools/MakePatterns.cpp Source/DrumPatterns.cpp)
+target_sources(MakePatterns PRIVATE Tools/MakePatterns.cpp Source/DrumPatterns.cpp Source/DrumMaps.cpp)
 target_include_directories(MakePatterns PRIVATE Source)
 target_compile_definitions(MakePatterns PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_MODAL_LOOPS_PERMITTED=1)
 target_link_libraries(MakePatterns PRIVATE RiffForgePatterns sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
@@ -306,7 +307,7 @@ option(RIFFFORGE_TESTS "Build the headless engine test program" OFF)
 if(RIFFFORGE_TESTS)
     juce_add_console_app(RiffForgeTests PRODUCT_NAME "RiffForgeTests")
     juce_generate_juce_header(RiffForgeTests)
-    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/InstantDrummer.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/MidiLearn.cpp Source/LayerEdit.cpp Source/CloudShare.cpp Source/SecretStore.cpp Source/Feedback.cpp Source/TakeStretch.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/History.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AudioImport.cpp Source/FxStrip.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp)
+    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/InstantDrummer.cpp Source/DrumMaps.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/MidiLearn.cpp Source/LayerEdit.cpp Source/CloudShare.cpp Source/SecretStore.cpp Source/Feedback.cpp Source/TakeStretch.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/History.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AudioImport.cpp Source/FxStrip.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp)
     riffforge_add_codecs(RiffForgeTests)
     if(APPLE)
         target_link_libraries(RiffForgeTests PRIVATE "-framework Security")

@@ -1691,7 +1691,8 @@ void DrumPanel::importMidi()
         {
             if (sp == nullptr || fc.getResults().isEmpty()) return;
             std::vector<DrumPattern> got; juce::StringArray notes, problems;
-            for (auto& f : fc.getResults())
+            const auto files = fc.getResults();
+            for (auto& f : files)
             {
                 juce::String err, note;
                 if (auto p = MidiDrums::importFile (f, err, note)) { got.push_back (*p); if (note.isNotEmpty()) notes.add (f.getFileName() + ": " + note); }
@@ -1710,12 +1711,25 @@ void DrumPanel::importMidi()
             if (got.size() == 1) aw->addTextEditor ("name", got[0].name, "Name");
             juce::StringArray genreNames = DrumPatterns::genres();
             aw->addComboBox ("genre", genreNames, "Genre");
+            // 2.4.6: whose drum notes the files use (found by itself; pick another if it sounds wrong)
+            const auto maps = DrumMaps::all();
+            juce::StringArray mapNames { "Found by itself" };
+            for (auto& m : maps) mapNames.add (m.name);
+            aw->addComboBox ("map", mapNames, "Drum notes from");
+            if (auto* cb = aw->getComboBoxComponent ("map")) cb->setSelectedItemIndex (0, juce::dontSendNotification);
             if (auto* cb = aw->getComboBoxComponent ("genre")) cb->setText ("My Patterns", juce::dontSendNotification);
             aw->addButton ("IMPORT", 1, juce::KeyPress (juce::KeyPress::returnKey));
             aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp, aw, got] (int r) mutable
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp, aw, got, files, maps] (int r) mutable
             {
                 if (r != 1 || sp == nullptr) return;
+                if (auto* cb = aw->getComboBoxComponent ("map"); cb != nullptr && cb->getSelectedItemIndex() > 0)
+                {   // read again with the map picked
+                    const auto mapId = maps[(size_t) cb->getSelectedItemIndex() - 1].id;
+                    std::vector<DrumPattern> again;
+                    for (auto& f : files) { juce::String e, n; if (auto p = MidiDrums::importFile (f, e, n, mapId)) again.push_back (*p); }
+                    if (! again.empty()) got = std::move (again);
+                }
                 const auto genre = aw->getComboBoxComponent ("genre") != nullptr ? aw->getComboBoxComponent ("genre")->getText() : juce::String ("My Patterns");
                 if (got.size() == 1 && aw->getTextEditorContents ("name").trim().isNotEmpty()) got[0].name = aw->getTextEditorContents ("name").trim();
                 juce::String firstId, err;

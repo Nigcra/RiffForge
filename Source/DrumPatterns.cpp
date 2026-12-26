@@ -134,7 +134,7 @@ int laneForNote (int n)
     }
 }
 
-std::optional<Performance> read (const juce::MidiFile& file, juce::String& error, double bpmOverride)
+std::optional<Performance> read (const juce::MidiFile& file, juce::String& error, double bpmOverride, const DrumMap* map)
 {
     const int tpq = file.getTimeFormat();
     if (tpq <= 0) { error = "This MIDI file counts time in SMPTE frames, which RiffForge can't read. Save it with beats (PPQ) timing."; return std::nullopt; }
@@ -175,7 +175,7 @@ std::optional<Performance> read (const juce::MidiFile& file, juce::String& error
         {
             const auto& m = e->message;
             if (! m.isNoteOn() || (onlyTen && m.getChannel() != 10)) continue;
-            const int lane = laneForNote (m.getNoteNumber());
+            const int lane = map != nullptr ? map->laneFor (m.getNoteNumber()) : laneForNote (m.getNoteNumber());
             if (lane < 0) { ++p.ignoredNotes; continue; }
             p.hits.push_back ({ m.getTimeStamp() * ticksToBeats, lane, (int) m.getVelocity() });
         }
@@ -409,12 +409,16 @@ DrumPattern cut (const Grid& g, const Loop& loop)
     return p;
 }
 
-std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error, juce::String& note)
+std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error, juce::String& note, const juce::String& mapId)
 {
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
-    auto perf = read (mf, error);
+    // 2.4.6: whose drum notes (a plugin's map, or General MIDI)
+    DrumMap map = DrumMaps::generalMidi();
+    if (mapId == "auto") map = DrumMaps::guess (mf).map;
+    else if (auto m = DrumMaps::find (mapId)) map = *m;
+    auto perf = read (mf, error, 0, &map);
     if (! perf) return std::nullopt;
     auto grid = quantise (*perf);
     // skip a silent lead-in
@@ -434,6 +438,7 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
         note = "used the main groove (" + juce::String (loop.bars()) + (loop.bars() == 1 ? " bar" : " bars") + ") from its " + juce::String (grid.bars) + " bars";
     if (perf->ignoredNotes > 0)
         note << (note.isEmpty() ? "" : "; ") << juce::String (perf->ignoredNotes) << " notes weren't drums the Virtual Drummer plays";
+    if (map.id != "gm") note << (note.isEmpty() ? "" : "; ") << "read as " << map.name << " notes";
     return p;
 }
 

@@ -4,6 +4,7 @@
 
 #pragma once
 #include "Project.h"
+#include "DrumMaps.h"
 
 // =====================================================================================
 // Drum patterns for the Virtual Drummer, sorted by genre.
@@ -53,7 +54,7 @@ namespace MidiDrums
         int ignoredNotes = 0;    // notes that aren't drums the Virtual Drummer has
     };
     // bpmOverride: the tempo the file was really played at, when its tempo events are wrong.
-    std::optional<Performance> read (const juce::MidiFile&, juce::String& error, double bpmOverride = 0);
+    std::optional<Performance> read (const juce::MidiFile&, juce::String& error, double bpmOverride = 0, const DrumMap* map = nullptr);   // map: General MIDI when none
     int laneForNote (int note);   // -1: not a drum we play
 
     struct Grid
@@ -79,7 +80,8 @@ namespace MidiDrums
     DrumPattern cut (const Grid&, const Loop&);
 
     // A whole MIDI file to one pattern. note says which bars were used, when it was long.
-    std::optional<DrumPattern> importFile (const juce::File&, juce::String& error, juce::String& note);
+    // mapId: a drum map (DrumMaps.h), or "auto" to find which plugin's notes the file uses (2.4.6).
+    std::optional<DrumPattern> importFile (const juce::File&, juce::String& error, juce::String& note, const juce::String& mapId = "auto");
     // The other way: a pattern as a General MIDI drum file (for using it in other apps).
     juce::MidiFile toMidi (const DrumPattern&, int repeats = 1);
 }
