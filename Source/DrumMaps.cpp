@@ -53,6 +53,16 @@ namespace
             { Lane::ohh,   { 52, 53, 57 } },
             { Lane::crash, { 58, 61, 71, 77 } },
             { Lane::ride,  { 73, 74, 76 } } }));
+        // XLN Addictive Drums 2's keymap (its own: the hi-hat sits on 48-59, where General MIDI has
+        // toms and cymbals). Brush sweeps, chokes and the Flexi pieces aren't hits we have.
+        v.push_back (make ("ad2", "Addictive Drums 2", "XLN Addictive Drums 2's default keymap", {
+            { Lane::kick,  { 36 } },
+            { Lane::snare, { 37, 38, 39, 40, 41, 42, 43, 44, 75 } },
+            { Lane::chh,   { 7, 8, 9, 48, 49, 50, 51, 52, 53 } },
+            { Lane::ohh,   { 54, 55, 56, 57, 58, 59 } },
+            { Lane::tom,   { 65, 66, 67, 68, 69, 70, 71, 72 } },
+            { Lane::ride,  { 45, 60, 61, 62, 84, 85, 86 } },
+            { Lane::crash, { 46, 77, 79, 81, 89, 91, 93 } } }));
         return v;
     }
 

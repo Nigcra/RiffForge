@@ -1735,11 +1735,11 @@ int main (int argc, char** argv)
 
     // ---------------------------------------------------------------- downloadable kits (sfizz)
     {
-        // catalogue: five kits, each either a GitHub download pinned to a commit or one of RiffForge's
+        // catalogue: six kits, each either a GitHub download pinned to a commit or one of RiffForge's
         // own "drum-kits" release files with its SHA-256; credits and licences; no clash with built-ins
         {
             const auto& cat = KitLibrary::catalogue();
-            bool ok = cat.size() == 5;
+            bool ok = cat.size() == 6;
             juce::StringArray ids;
             for (auto& k : cat)
             {
@@ -1753,8 +1753,8 @@ int main (int argc, char** argv)
                      && ! Kits::names().contains (k.id) && ! ids.contains (k.id);
                 ids.add (k.id);
             }
-            CHECK (ok && KitLibrary::find ("Salamander Drumkit") != nullptr && KitLibrary::find ("Crocell Kit") != nullptr && KitLibrary::find ("Black Pearl") == nullptr,
-                   "kit downloads: catalogue lists five pinned or checksummed, credited kits (" + ids.joinIntoString (", ") + ")");
+            CHECK (ok && KitLibrary::find ("Salamander Drumkit") != nullptr && KitLibrary::find ("Crocell Kit") != nullptr && KitLibrary::find ("The Aasimonster") != nullptr && KitLibrary::find ("Black Pearl") == nullptr,
+                   "kit downloads: catalogue lists six pinned or checksummed, credited kits (" + ids.joinIntoString (", ") + ")");
         }
 
         // A tiny SFZ kit in the style of the real ones: #define, #include, default_path with
@@ -1988,7 +1988,7 @@ int main (int argc, char** argv)
         auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_kit_probe");
         root.deleteRecursively(); root.createDirectory();
         const std::map<juce::String, juce::String> repos { { "Muldjord Kit", "DrumGizmo.MuldjordKit" }, { "Salamander Drumkit", "salamander-drumkit" }, { "DRS Kit", "DrumGizmo.DRSKit" },
-                                                           { "Black Freitag Kit", "Black-Freitag-Kit" }, { "Crocell Kit", "Crocell-Kit" } };
+                                                           { "Black Freitag Kit", "Black-Freitag-Kit" }, { "Crocell Kit", "Crocell-Kit" }, { "The Aasimonster", "The-Aasimonster-2.1" } };
         for (auto& k : KitLibrary::catalogue())
         {
             if (! repos.count (k.id) || ! juce::File (probeDir).getChildFile (repos.at (k.id)).isDirectory()) { std::cout << "PROBE " << k.id << ": not here, skipped\n"; continue; }
@@ -2077,7 +2077,7 @@ int main (int argc, char** argv)
         {
             juce::AudioBuffer<float> all (2, 0);
             for (auto style : { "Rock", "Funk", "Half-Time", "Ballad", "Metal" })
-                for (auto kitName : { "Black Pearl", "Black Freitag Kit", "Crocell Kit" })
+                for (auto kitName : { "Black Pearl", "Black Freitag Kit", "Crocell Kit", "The Aasimonster" })
                 {
                     Project q = Project::createDemo();
                     q.drumKit = kitName;
@@ -5274,6 +5274,13 @@ int main (int argc, char** argv)
                 juce::String e5, n5;
                 auto pt = MidiDrums::importFile (writeMidi (tt, "sd3.mid"), e5, n5);
                 CHECK (pt && laneOf (*pt, Lane::chh) == hatsWant, "drum maps: ...its tight hats land on the hi-hat");
+                // Addictive Drums 2: closed hi-hat tip on 49 (a crash in General MIDI), side stick on 42
+                const auto ad2 = groove (36, 38, 49, 42);
+                juce::String e10, n10;
+                auto pa = MidiDrums::importFile (writeMidi (ad2, "ad2.mid"), e10, n10, "ad2");
+                CHECK (pa && laneOf (*pa, Lane::chh) == hatsWant && laneOf (*pa, Lane::snare).contains ("X") && laneOf (*pa, Lane::crash).containsOnly ("."),
+                       "drum maps: Addictive Drums 2's hi-hat notes land on the hi-hat");
+                CHECK (DrumMaps::guess (groove (36, 38, 50, -1)).map.id == "ad2", "drum maps: an Addictive Drums 2 groove (hi-hat shaft on 50) is recognised");
                 // General MIDI stays General MIDI; a map can be forced
                 const auto gm = groove (36, 38, 42, 49);
                 CHECK (DrumMaps::guess (gm).map.id == "gm", "drum maps: a General MIDI groove stays General MIDI");

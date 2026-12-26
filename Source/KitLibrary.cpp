@@ -17,6 +17,8 @@ static juce::String kitReleaseUrl (const juce::String& file)
 #define BLACK_FREITAG_BYTES 51'893'777
 #define CROCELL_SHA256 "b12bb04de6b51372917dcf839e59511ab99f1a2bbda6e8f27ed4d5a184ea2a3b"
 #define CROCELL_BYTES 88'970'123
+#define AASIMONSTER_SHA256 "96c952bef18b0bf7f2451f4ed956c4a390c4b31c2b8446331ddb21430f4b6e67"
+#define AASIMONSTER_BYTES 32'764'321
 const std::vector<DownloadableKit>& KitLibrary::catalogue()
 {
     static const std::vector<DownloadableKit> kits = []
@@ -110,6 +112,25 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 48; k.map.tomMid = 47; k.map.tomFloor = 43;
             k.map.trim = 4.6f;   // level-matched to the other kits, peaks kept clear of clipping
+            v.push_back (k);
+        }
+        {
+            // 2.4.6: DrumGizmo's death-metal kit, mixed to stereo (Tools/kits/drumgizmo_to_sfz.py --mix aasimonster)
+            DownloadableKit k;
+            k.id = "The Aasimonster";
+            k.description = "Death-metal kit: 2 kicks, 4 toms, 3 chinas, 2 crashes; 14 mics mixed to stereo";
+            k.credit = "The DrumGizmo team (used on DIE's \"Rise of the Rotten\"); stereo mix by RiffForge";
+            k.shortCredit = "by DrumGizmo";
+            k.licence = "CC BY 4.0"; k.licenceUrl = "https://creativecommons.org/licenses/by/4.0/";
+            k.homepage = "https://drumgizmo.org/wiki/doku.php?id=kits:the_aasimonster";
+            k.url = kitReleaseUrl ("The-Aasimonster-2.1-sfz.zip");
+            k.sha256 = AASIMONSTER_SHA256;
+            k.downloadBytes = AASIMONSTER_BYTES;
+            k.sfzName = "The Aasimonster.sfz";
+            // its own MIDI map: 36 the left foot's kick (35 the right), toms 48/47/45/43, crashes 49 and 57
+            k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
+            k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 48; k.map.tomMid = 47; k.map.tomFloor = 43;
+            k.map.trim = 6.0f;   // level-matched to Crocell (its snare 3.9 dB quieter in the files), a little held back for its peaks
             v.push_back (k);
         }
         return v;
