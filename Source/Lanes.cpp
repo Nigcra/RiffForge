@@ -936,7 +936,9 @@ struct TrackRow : RowBase
                 {
                     at = Project::addLayer (dest, nm);
                     if (at < 0) { st.toast (dest.name + " already has " + juce::String (kMaxLayers) + " layers", {}, {}); return; }
+                    const auto keep = dest.mix[(size_t) at].id;   // (the new layer keeps its own id)
                     dest.mix[(size_t) at] = st.riff().mix[(size_t) index];
+                    dest.mix[(size_t) at].id = keep;
                 }
                 placeTake (dest.id, at, takeId, "Copied " + nm + " to riff " + dest.name);
             }

@@ -159,6 +159,7 @@ struct AppState
         auto name = base + " copy";
         for (int n = 2; std::find (r.names.begin(), r.names.end(), name) != r.names.end(); ++n) name = base + " copy " + juce::String (n);
         auto mix = r.mix[(size_t) index];
+        mix.id = newLayerId();   // a layer of its own
         mix.solo = false;
         mix.plugins.clear();
         for (auto& ps : r.mix[(size_t) index].plugins)

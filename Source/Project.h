@@ -94,6 +94,11 @@ struct Envelope
 // and right in the chorus).
 struct LayerMix
 {
+    // 2.4.6: the layer's permanent id. It never changes once made, goes with the layer wherever it
+    // moves, and a copy of the layer gets a new one (Project::newLayerId). Saved with the song, so
+    // 3.0's shared songs can tell layers apart (and credit who played them). Not compared below:
+    // it isn't an edit.
+    juce::String id;
     juce::String icon;   // its instrument (LayerIcons.h); empty: the one its name suggests. Kept here so it goes wherever the layer does.
     float volume = 0.8f, pan = 0.0f;
     bool mute = false, solo = false;
@@ -330,6 +335,8 @@ struct Project
 };
 
 juce::String newId();
+// 2.4.6: a layer's permanent id ("L" + 32 hex digits: unique across songs and computers)
+juce::String newLayerId();
 
 // .riffforge files are zip archives: project.json + takes/<id>.flac
 bool saveProjectFile (const Project&, const juce::File&, juce::String& error, const juce::StringArray* onlyRiffs = nullptr);
