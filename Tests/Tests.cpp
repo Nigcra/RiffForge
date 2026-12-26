@@ -57,6 +57,7 @@
 #include "LayerIcons.h"
 #include "Brand.h"
 #include "InstantDrummer.h"
+#include "Hydrogen.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -5403,6 +5404,51 @@ int main (int argc, char** argv)
         tmp.deleteRecursively();
     }
 
+
+    // ---- 2.4.6: Hydrogen patterns and songs
+    {
+        auto note = [] (int pos, const char* type, double vel, int inst = 0)
+        {
+            return juce::String ("<note><position>") + juce::String (pos) + "</position><velocity>" + juce::String (vel) + "</velocity><instrument>" + juce::String (inst)
+                   + "</instrument>" + (type[0] ? juce::String ("<type>") + type + "</type>" : juce::String()) + "<note_off>false</note_off></note>";
+        };
+        juce::String notes;
+        for (int e = 0; e < 8; ++e) notes << note (e * 24, "Hi-hat Closed", e % 2 == 0 ? 1.0 : 0.6);
+        notes << note (0, "Kick", 0.8) << note (96, "Kick", 0.8) << note (48, "Snare", 0.8) << note (144, "Snare", 0.8) << note (180, "Snare", 0.3)
+              << note (176, "Snare", 0.8)   // a flam, between 16ths
+              << note (100, "Cowbell", 0.8);
+        const juce::String pat = "<?xml version=\"1.0\"?><drumkit_pattern><drumkit_name>GMRockKit</drumkit_name><pattern><name>Test Beat</name><size>192</size><denominator>4</denominator>"
+                                 "<tags><tag>Rock</tag></tags><noteList>" + notes + "</noteList></pattern></drumkit_pattern>";
+        juce::String err;
+        auto h = Hydrogen::parse (pat, "test.h2pattern", err);
+        const auto lane = [&] (int l) { return h && ! h->patterns.empty() ? PatternText::encode (h->patterns[0].steps[(size_t) l]) : juce::String(); };
+        CHECK (h && h->patterns.size() == 1 && h->patterns[0].name == "Test Beat" && h->patterns[0].beats == 4 && h->patterns[0].bars == 1 && h->patterns[0].genre == "Rock"
+               && lane (Lane::kick).toUpperCase() == "X.......X......." && lane (Lane::chh) == "X.x.X.x.X.x.X.x." && lane (Lane::snare).toUpperCase().substring (0, 13) == "....X.......X",
+               "hydrogen: a pattern reads (kick " + lane (Lane::kick) + ", hats " + lane (Lane::chh) + ", snare " + lane (Lane::snare) + ") " + err);
+        CHECK (h && h->offGrid == 1 && h->unknownNotes == 1 && lane (Lane::snare).substring (15) == "g", "hydrogen: ghost notes, a flam to the nearest 16th, and a cowbell left out");
+        // an old file: notes name only the instrument number (the default kit's), and a two-bar pattern
+        const juce::String old = "<drumkit_pattern><pattern><name>Old</name><size>384</size><noteList>" + note (0, "", 0.8, 0) + note (192, "", 0.8, 0) + note (48, "", 0.8, 2)
+                                 + note (8, "", 0.8, 10) + "</noteList></pattern></drumkit_pattern>";
+        auto o = Hydrogen::parse (old, "old.h2pattern", err);
+        CHECK (o && o->patterns[0].bars == 2 && PatternText::encode (o->patterns[0].steps[Lane::kick]).toUpperCase() == "X...............X..............." && o->offGrid == 1
+               && PatternText::encode (o->patterns[0].steps[Lane::ohh]).toUpperCase().substring (0, 2) == ".X",
+               "hydrogen: old files (instrument numbers, the default kit), 2-bar patterns, off-grid notes to the nearest 16th");
+        // a song: its own instrument names, patterns, tempo and order
+        const juce::String song = "<song><name>Demo</name><bpm>115</bpm><instrumentList><instrument><id>0</id><name>BD Big</name></instrument>"
+                                  "<instrument><id>1</id><name>SD Tight</name></instrument><instrument><id>2</id><name>Ride Bell Tip</name></instrument></instrumentList>"
+                                  "<patternList><pattern><name>verse</name><size>192</size><noteList>" + note (0, "", 0.8, 0) + note (48, "", 0.8, 1) + "</noteList></pattern>"
+                                  "<pattern><name>chorus</name><size>192</size><noteList>" + note (0, "", 0.8, 2) + note (0, "", 0.8, 0) + "</noteList></pattern></patternList>"
+                                  "<patternSequence><group><patternID>verse</patternID></group><group><patternID>verse</patternID></group><group><patternID>chorus</patternID></group></patternSequence></song>";
+        auto s = Hydrogen::parse (song, "demo.h2song", err);
+        CHECK (s && s->name == "Demo" && s->bpm == 115 && s->patterns.size() == 2 && s->patterns[1].name == "chorus" && s->patterns[1].bpm == 115
+               && s->patterns[0].steps[Lane::snare][4] != 0 && s->patterns[1].steps[Lane::ride][0] != 0 && s->sequence.joinIntoString (",") == "verse,verse,chorus",
+               "hydrogen: a song's patterns, tempo and order, by its own instrument names");
+        CHECK (! Hydrogen::parse ("<notxml", "x.h2song", err) && err.isNotEmpty() && ! Hydrogen::parse ("<song><bpm>90</bpm></song>", "e.h2song", err),
+               "hydrogen: broken and empty files are refused");
+        CHECK (Hydrogen::laneForName ("Hat Pedal") == Lane::chh && Hydrogen::laneForName ("Hi-hat Open") == Lane::ohh && Hydrogen::laneForName ("China") == Lane::crash
+               && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
+               "hydrogen: drums by their names");
+    }
 
     // ---- 2.4.6: InstantDrummer export names
     {
