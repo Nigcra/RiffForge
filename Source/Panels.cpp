@@ -8,6 +8,8 @@
 #include "DrumsFromAudio.h"
 #include "AudioImport.h"
 #include "GroovePacks.h"
+#include "InstantDrummer.h"
+#include "Hydrogen.h"
 #include "Panels.h"
 #include "VstFormat.h"
 #include "PluginScanner.h"
@@ -1447,6 +1449,9 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9005) later ([] (DrumPanel& p) { p.exportSongMidi(); });
         else if (id == 9006) later ([] (DrumPanel& p) { p.drumsFromAudio(); });
         else if (id == 9007) later ([] (DrumPanel& p) { p.getMoreGrooves(); });
+        else if (id == 9008) later ([] (DrumPanel& p) { p.importInstantDrummer(); });
+        else if (id == 9009) later ([] (DrumPanel& p) { p.importSongMidi(); });
+        else if (id == 9010) later ([] (DrumPanel& p) { p.importHydrogen(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1616,6 +1621,9 @@ void DrumPanel::fillPatternList()
     root->addItem (9007, "Get more grooves... (free packs to download)");
     root->addItem (9006, "Drums from audio... (a recording of drums)");
     root->addItem (9001, "Import MIDI patterns...");
+    root->addItem (9009, "Import a whole song's drums (MIDI)...");
+    root->addItem (9010, "Import Hydrogen patterns or songs...");
+    root->addItem (9008, "Import your InstantDrummer sessions... (RiffWorks export)");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
     root->addItem (9005, "Export the song's drums as MIDI...");
@@ -1688,7 +1696,8 @@ void DrumPanel::importMidi()
         {
             if (sp == nullptr || fc.getResults().isEmpty()) return;
             std::vector<DrumPattern> got; juce::StringArray notes, problems;
-            for (auto& f : fc.getResults())
+            const auto files = fc.getResults();
+            for (auto& f : files)
             {
                 juce::String err, note;
                 if (auto p = MidiDrums::importFile (f, err, note)) { got.push_back (*p); if (note.isNotEmpty()) notes.add (f.getFileName() + ": " + note); }
@@ -1707,12 +1716,25 @@ void DrumPanel::importMidi()
             if (got.size() == 1) aw->addTextEditor ("name", got[0].name, "Name");
             juce::StringArray genreNames = DrumPatterns::genres();
             aw->addComboBox ("genre", genreNames, "Genre");
+            // 2.4.6: whose drum notes the files use (found by itself; pick another if it sounds wrong)
+            const auto maps = DrumMaps::all();
+            juce::StringArray mapNames { "Found by itself" };
+            for (auto& m : maps) mapNames.add (m.name);
+            aw->addComboBox ("map", mapNames, "Drum notes from");
+            if (auto* cb = aw->getComboBoxComponent ("map")) cb->setSelectedItemIndex (0, juce::dontSendNotification);
             if (auto* cb = aw->getComboBoxComponent ("genre")) cb->setText ("My Patterns", juce::dontSendNotification);
             aw->addButton ("IMPORT", 1, juce::KeyPress (juce::KeyPress::returnKey));
             aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp, aw, got] (int r) mutable
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp, aw, got, files, maps] (int r) mutable
             {
                 if (r != 1 || sp == nullptr) return;
+                if (auto* cb = aw->getComboBoxComponent ("map"); cb != nullptr && cb->getSelectedItemIndex() > 0)
+                {   // read again with the map picked
+                    const auto mapId = maps[(size_t) cb->getSelectedItemIndex() - 1].id;
+                    std::vector<DrumPattern> again;
+                    for (auto& f : files) { juce::String e, n; if (auto p = MidiDrums::importFile (f, e, n, mapId)) again.push_back (*p); }
+                    if (! again.empty()) got = std::move (again);
+                }
                 const auto genre = aw->getComboBoxComponent ("genre") != nullptr ? aw->getComboBoxComponent ("genre")->getText() : juce::String ("My Patterns");
                 if (got.size() == 1 && aw->getTextEditorContents ("name").trim().isNotEmpty()) got[0].name = aw->getTextEditorContents ("name").trim();
                 juce::String firstId, err;
@@ -1729,6 +1751,145 @@ void DrumPanel::importMidi()
                                                 : "Imported " + juce::String ((int) got.size()) + " patterns into " + genre);
                 }
             }), true);
+        });
+}
+
+// 2.4.6: one long MIDI file of a whole song's drums, split into its grooves (verse, chorus...),
+// each a pattern in a pack named after the file
+void DrumPanel::importSongMidi()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import a whole song's drums (MIDI)", juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.mid;*.midi;*.smf");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (sp == nullptr || ! f.existsAsFile()) return;
+            juce::String err;
+            auto split = MidiDrums::splitSong (f, err);
+            if (! split) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't split " + f.getFileName(), err); return; }
+            const auto title = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+            juce::String slug;
+            for (auto ch : title.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) slug << juce::String::charToString (ch); else if (! slug.endsWithChar ('-')) slug << "-";
+            const auto packId = "song-" + slug.trimCharactersAtEnd ("-").substring (0, 40);
+            juce::Array<juce::var> patterns;
+            juce::StringArray layout;
+            for (int k = 0; k < (int) split->grooves.size(); ++k)
+            {
+                auto p = split->grooves[(size_t) k];
+                const auto letter = juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (k, 25)));
+                p.id = packId + ":" + letter.toLowerCase();
+                p.name = title + " " + letter;
+                p.genre = "My Patterns";
+                p.source = "user";
+                patterns.add (p.toVar());
+            }
+            for (auto& s : split->sections)
+                layout.add (juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (s.groove, 25))) + " (bars " + juce::String (s.fromBar + 1) + "-" + juce::String (s.fromBar + s.bars) + ")");
+            DrumPatterns::InstalledPack info;
+            info.id = packId; info.name = title; info.credit = "Imported from " + f.getFileName(); info.licence = "your own file";
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("patterns", patterns);
+            if (! DrumPatterns::get().installPack (info, juce::JSON::toString (juce::var (o)), err))
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + f.getFileName(), err);
+                return;
+            }
+            sp->fillPatternList();
+            if (auto first = DrumPatterns::get().find (packId + ":a")) sp->choosePattern (*first);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split->grooves.size()) + " grooves",
+                juce::String (split->bars) + " bars at " + juce::String (split->bpm) + " BPM" + (split->map != "General MIDI" ? ", read as " + split->map + " notes" : juce::String()) + ".\n\n"
+                + "The song: " + layout.joinIntoString (", ") + ".\n\nEach groove is in this menu under \"" + title + "\". Groove A is playing in this riff.");
+        });
+}
+
+// 2.4.6: Hydrogen's patterns (into My Patterns) and songs (each a pack of its patterns)
+void DrumPanel::importHydrogen()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import Hydrogen patterns or songs", juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.h2pattern;*.h2song");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            if (sp == nullptr || fc.getResults().isEmpty()) return;
+            juce::StringArray done, problems;
+            juce::String firstId;
+            for (auto& f : fc.getResults())
+            {
+                juce::String err;
+                auto h = Hydrogen::read (f, err);
+                if (! h) { problems.add (err); continue; }
+                juce::String extra;
+                if (h->offGrid > 0) extra << ", " << h->offGrid << " notes moved to the nearest 16th";
+                if (h->unknownNotes > 0) extra << ", " << h->unknownNotes << " notes on drums the Virtual Drummer doesn't have";
+                if (f.hasFileExtension ("h2pattern"))
+                {
+                    auto p = h->patterns.front();
+                    if (p.genre.isEmpty()) p.genre = "My Patterns";
+                    p.credit = "Hydrogen pattern";
+                    const auto id = DrumPatterns::get().addUser (p, err);
+                    if (id.isEmpty()) { problems.add (f.getFileName() + ": " + err); continue; }
+                    if (firstId.isEmpty()) firstId = id;
+                    done.add (p.name + extra);
+                    continue;
+                }
+                // a song: a pack of its patterns, the song's order in the note
+                juce::String slug;
+                for (auto ch : h->name.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) slug << juce::String::charToString (ch); else if (! slug.endsWithChar ('-')) slug << "-";
+                const auto packId = "hydrogen-" + slug.trimCharactersAtEnd ("-").substring (0, 40);
+                juce::Array<juce::var> pats;
+                std::set<juce::String> used;
+                for (auto p : h->patterns)
+                {
+                    juce::String key;
+                    for (auto ch : p.name.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) key << juce::String::charToString (ch); else if (! key.endsWithChar ('-')) key << "-";
+                    key = key.trimCharactersAtEnd ("-");
+                    for (int n = 2; used.count (key) > 0; ++n) key = key.upToLastOccurrenceOf ("-", false, false) + "-" + juce::String (n);
+                    used.insert (key);
+                    p.id = packId + ":" + (key.isEmpty() ? juce::String ((int) used.size()) : key);
+                    p.name = h->name + " " + p.name;
+                    p.genre = "My Patterns";
+                    p.source = "user";
+                    pats.add (p.toVar());
+                    if (firstId.isEmpty()) firstId = p.id;
+                }
+                DrumPatterns::InstalledPack info;
+                info.id = packId; info.name = "Hydrogen: " + h->name; info.credit = "Imported from " + f.getFileName(); info.licence = "your own file";
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("patterns", pats);
+                if (! DrumPatterns::get().installPack (info, juce::JSON::toString (juce::var (o)), err)) { problems.add (f.getFileName() + ": " + err); continue; }
+                done.add (h->name + ": " + juce::String ((int) h->patterns.size()) + " patterns" + (h->bpm > 0 ? " at " + juce::String (h->bpm) + " BPM" : juce::String())
+                          + (h->sequence.isEmpty() ? juce::String() : " (the song plays " + h->sequence.joinIntoString (", ") + ")") + extra);
+            }
+            sp->fillPatternList();
+            if (auto first = DrumPatterns::get().find (firstId)) sp->choosePattern (*first);
+            juce::AlertWindow::showMessageBoxAsync (done.isEmpty() ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon,
+                done.isEmpty() ? juce::String ("Nothing imported") : juce::String ("Imported from Hydrogen"),
+                done.joinIntoString ("\n") + (problems.isEmpty() ? juce::String() : "\n\nSkipped:\n" + problems.joinIntoString ("\n")));
+        });
+}
+
+// 2.4.6: the person's own InstantDrummer parts, converted to MIDI (+ REX2) by an export tool:
+// pick the folder, every session in it becomes a pack
+void DrumPanel::importInstantDrummer()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose the folder with your converted InstantDrummer sessions", juce::File::getSpecialLocation (juce::File::userHomeDirectory));
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto folder = fc.getResult();
+            if (sp == nullptr || ! folder.isDirectory()) return;
+            const auto r = InstantDrummer::importFolder (folder);
+            if (r.sessions == 0)
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Nothing imported", r.problems.joinIntoString ("\n"));
+                return;
+            }
+            sp->fillPatternList();
+            juce::String text = "Imported " + juce::String (r.parts) + " parts from " + juce::String (r.sessions) + (r.sessions == 1 ? " session" : " sessions")
+                              + (r.loops > 0 ? " (and " + juce::String (r.loops) + " REX2 loops)" : juce::String()) + ".\n\n"
+                              + "Each session is in this menu as its own pack. RiffWorks songs you import from now on play these parts "
+                                "when their drummer and part match.";
+            if (! r.problems.isEmpty()) text << "\n\nSkipped:\n" << r.problems.joinIntoString ("\n");
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "InstantDrummer sessions imported", text);
         });
 }
 

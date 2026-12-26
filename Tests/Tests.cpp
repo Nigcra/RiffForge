@@ -56,6 +56,8 @@
 #include "CompEditor.h"
 #include "LayerIcons.h"
 #include "Brand.h"
+#include "InstantDrummer.h"
+#include "Hydrogen.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -484,6 +486,37 @@ int main (int argc, char** argv)
     // --ai-ref <model folder> <taps.json> <out.json>: runs the AI Drummer's model on [[step, offset], ...]
     // and writes its groove, to compare with Magenta.js's own output (see Tests/ai_drummer_reference.md).
     // --bass-demo <song.riffforge> <style> <out.mp3>: the song with a bass line written for every riff.
+    // --instantdrummer <folder>: imports a folder of converted InstantDrummer sessions into a scratch
+    // library and lists what came in (for checking against a real export; nothing is kept)
+    if (argc == 3 && juce::String (argv[1]) == "--instantdrummer")
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        auto lib = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-id-check");
+        lib.deleteRecursively();
+        DrumPatterns::get().setUserFolder (lib);
+        const auto r = InstantDrummer::importFolder (juce::File (argv[2]));
+        std::cout << r.sessions << " sessions, " << r.parts << " parts, " << r.loops << " loops\n";
+        for (auto& pr : r.problems) std::cout << "PROBLEM " << pr << "\n";
+        for (auto& pack : DrumPatterns::get().installedPacks())
+        {
+            std::cout << pack.id << "  \"" << pack.name << "\"\n";
+            for (auto& pt : DrumPatterns::get().inPack (pack.id, 0))
+            {
+                int hits = 0; for (auto& l : pt.steps) for (auto v : l) hits += v ? 1 : 0;
+                std::cout << "    " << pt.id << "  \"" << pt.name << "\"  " << pt.beats << "/4  " << pt.bars << " bars  " << pt.bpm << " BPM  " << hits << " hits"
+                          << (InstantDrummer::loopFor (pt.id).existsAsFile() ? "  +rx2" : "") << "\n";
+            }
+        }
+        for (auto q : { std::pair<const char*, const char*> { "DiscreteDrums.6Cylinder", "Verse" }, { "Demo", "MekanicBeats-Cheap" }, { "Demo", "Drum-A-Rock" },
+                        { "BareBones", "Bridge" }, { "MattSorum-Basic", "Basic-Slow" }, { "AfroIslandGrooves.Bomba", "Bomba" }, { "Nobody", "Verse" } })
+        {
+            auto m = InstantDrummer::find (q.first, q.second);
+            std::cout << "find " << q.first << " / " << q.second << " -> " << (m ? m->part + (m->exactPart ? " (exact)" : " (closest)") : juce::String ("none")) << "\n";
+        }
+        DrumPatterns::get().setUserFolder ({});
+        lib.deleteRecursively();
+        return 0;
+    }
    #ifdef RF_TEST_VST2
     if (argc == 3 && juce::String (argv[1]) == "--vst2-play") { juce::ScopedJuceInitialiser_GUI gui; playVst2 (juce::File (argv[2])); return failures; }
     if (argc == 2 && juce::String (argv[1]) == "--vst2") { juce::ScopedJuceInitialiser_GUI gui; testVst2(); std::cout << (failures ? "FAILED\n" : "ALL PASSED\n"); return failures; }
@@ -1702,11 +1735,11 @@ int main (int argc, char** argv)
 
     // ---------------------------------------------------------------- downloadable kits (sfizz)
     {
-        // catalogue: five kits, each either a GitHub download pinned to a commit or one of RiffForge's
+        // catalogue: six kits, each either a GitHub download pinned to a commit or one of RiffForge's
         // own "drum-kits" release files with its SHA-256; credits and licences; no clash with built-ins
         {
             const auto& cat = KitLibrary::catalogue();
-            bool ok = cat.size() == 5;
+            bool ok = cat.size() == 6;
             juce::StringArray ids;
             for (auto& k : cat)
             {
@@ -1720,8 +1753,8 @@ int main (int argc, char** argv)
                      && ! Kits::names().contains (k.id) && ! ids.contains (k.id);
                 ids.add (k.id);
             }
-            CHECK (ok && KitLibrary::find ("Salamander Drumkit") != nullptr && KitLibrary::find ("Crocell Kit") != nullptr && KitLibrary::find ("Black Pearl") == nullptr,
-                   "kit downloads: catalogue lists five pinned or checksummed, credited kits (" + ids.joinIntoString (", ") + ")");
+            CHECK (ok && KitLibrary::find ("Salamander Drumkit") != nullptr && KitLibrary::find ("Crocell Kit") != nullptr && KitLibrary::find ("The Aasimonster") != nullptr && KitLibrary::find ("Black Pearl") == nullptr,
+                   "kit downloads: catalogue lists six pinned or checksummed, credited kits (" + ids.joinIntoString (", ") + ")");
         }
 
         // A tiny SFZ kit in the style of the real ones: #define, #include, default_path with
@@ -1955,7 +1988,7 @@ int main (int argc, char** argv)
         auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_kit_probe");
         root.deleteRecursively(); root.createDirectory();
         const std::map<juce::String, juce::String> repos { { "Muldjord Kit", "DrumGizmo.MuldjordKit" }, { "Salamander Drumkit", "salamander-drumkit" }, { "DRS Kit", "DrumGizmo.DRSKit" },
-                                                           { "Black Freitag Kit", "Black-Freitag-Kit" }, { "Crocell Kit", "Crocell-Kit" } };
+                                                           { "Black Freitag Kit", "Black-Freitag-Kit" }, { "Crocell Kit", "Crocell-Kit" }, { "The Aasimonster", "The-Aasimonster-2.1" } };
         for (auto& k : KitLibrary::catalogue())
         {
             if (! repos.count (k.id) || ! juce::File (probeDir).getChildFile (repos.at (k.id)).isDirectory()) { std::cout << "PROBE " << k.id << ": not here, skipped\n"; continue; }
@@ -2044,7 +2077,7 @@ int main (int argc, char** argv)
         {
             juce::AudioBuffer<float> all (2, 0);
             for (auto style : { "Rock", "Funk", "Half-Time", "Ballad", "Metal" })
-                for (auto kitName : { "Black Pearl", "Black Freitag Kit", "Crocell Kit" })
+                for (auto kitName : { "Black Pearl", "Black Freitag Kit", "Crocell Kit", "The Aasimonster" })
                 {
                     Project q = Project::createDemo();
                     q.drumKit = kitName;
@@ -5207,6 +5240,92 @@ int main (int argc, char** argv)
             CHECK (! MidiDrums::importFile (writeMidi (m58, "five-eight.mid"), e2, note) && e2.contains ("5/8"), "patterns: 5/8 is refused (" + e2 + ")");
             juce::String e3;
             CHECK (! MidiDrums::importFile (tmp.getChildFile ("nope.mid"), e3, note) && e3.isNotEmpty(), "patterns: a missing file is refused");
+
+            // 2.4.6: drum maps. The same groove on another plugin's notes is found and read right.
+            {
+                auto groove = [&] (int kick, int snare, int hat, int extra)
+                {
+                    juce::MidiMessageSequence seq;
+                    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);
+                    auto hit = [&] (double beat, int n) { seq.addEvent (juce::MidiMessage::noteOn (10, n, (juce::uint8) 100), beat * 480); seq.addEvent (juce::MidiMessage::noteOff (10, n), beat * 480 + 40); };
+                    for (int bar = 0; bar < 2; ++bar)
+                    {
+                        const double b0 = bar * 4.0;
+                        for (int e = 0; e < 8; ++e) hit (b0 + e * 0.5, hat);
+                        hit (b0, kick); hit (b0 + 2, kick); hit (b0 + 1, snare); hit (b0 + 3, snare);
+                        if (extra >= 0) hit (b0 + 3.5, extra);
+                    }
+                    juce::MidiFile mf; mf.setTicksPerQuarterNote (480); mf.addTrack (seq);
+                    return mf;
+                };
+                const juce::String hatsWant = "X.X.X.X.X.X.X.X.";
+                auto laneOf = [] (const DrumPattern& p, int l) { return PatternText::encode (p.steps[(size_t) l]).replaceCharacters ("xg", "XX"); };
+                // GetGood Drums: hi-hat tip on 49 (a crash in General MIDI), rack tom on 42 (GM's closed hat)
+                const auto ggd = groove (36, 38, 49, 42);
+                CHECK (DrumMaps::guess (ggd).map.id == "ggd", "drum maps: a GetGood Drums groove is recognised (" + DrumMaps::guess (ggd).map.id + ")");
+                juce::String e4, n4;
+                auto pg = MidiDrums::importFile (writeMidi (ggd, "ggd.mid"), e4, n4);
+                CHECK (pg && laneOf (*pg, Lane::chh) == hatsWant && laneOf (*pg, Lane::crash).containsOnly (".") && laneOf (*pg, Lane::tom).contains ("X") && n4.contains ("GetGood"),
+                       "drum maps: ...and read as hats and a tom, not crashes and hats (" + n4 + ")");
+                // Toontrack: tight hi-hat tip on 63, which General MIDI doesn't have
+                const auto tt = groove (36, 38, 63, -1);
+                CHECK (DrumMaps::guess (tt).map.id == "toontrack", "drum maps: an EZdrummer / Superior Drummer groove is recognised");
+                juce::String e5, n5;
+                auto pt = MidiDrums::importFile (writeMidi (tt, "sd3.mid"), e5, n5);
+                CHECK (pt && laneOf (*pt, Lane::chh) == hatsWant, "drum maps: ...its tight hats land on the hi-hat");
+                // Addictive Drums 2: closed hi-hat tip on 49 (a crash in General MIDI), side stick on 42
+                const auto ad2 = groove (36, 38, 49, 42);
+                juce::String e10, n10;
+                auto pa = MidiDrums::importFile (writeMidi (ad2, "ad2.mid"), e10, n10, "ad2");
+                CHECK (pa && laneOf (*pa, Lane::chh) == hatsWant && laneOf (*pa, Lane::snare).contains ("X") && laneOf (*pa, Lane::crash).containsOnly ("."),
+                       "drum maps: Addictive Drums 2's hi-hat notes land on the hi-hat");
+                CHECK (DrumMaps::guess (groove (36, 38, 50, -1)).map.id == "ad2", "drum maps: an Addictive Drums 2 groove (hi-hat shaft on 50) is recognised");
+                // General MIDI stays General MIDI; a map can be forced
+                const auto gm = groove (36, 38, 42, 49);
+                CHECK (DrumMaps::guess (gm).map.id == "gm", "drum maps: a General MIDI groove stays General MIDI");
+                juce::String e6, n6;
+                auto forced = MidiDrums::importFile (writeMidi (gm, "gm-as-ggd.mid"), e6, n6, "ggd");
+                CHECK (forced && laneOf (*forced, Lane::tom) == hatsWant, "drum maps: a map picked by hand is used (GM hats read as GetGood toms)");
+                // your own map, from JSON
+                juce::String e7;
+                auto mine = DrumMaps::fromJson ("{\"name\":\"My e-kit\",\"notes\":{\"60\":\"kick\",\"62\":\"snare\",\"64\":\"hi-hat\",\"65\":\"none\"}}", "user:ekit", e7);
+                CHECK (mine && mine->laneFor (60) == Lane::kick && mine->laneFor (64) == Lane::chh && mine->laneFor (65) == -1 && mine->laneFor (36) == -1,
+                       "drum maps: your own map from a JSON file");
+                auto back = mine ? DrumMaps::fromJson (DrumMaps::toJson (*mine), "user:ekit", e7) : std::nullopt;
+                CHECK (back && back->name == "My e-kit" && back->lane == mine->lane, "drum maps: saved and read back the same");
+                CHECK (! DrumMaps::fromJson ("{\"name\":\"x\",\"notes\":{\"60\":\"cowbell\"}}", "user:x", e7) && e7.isNotEmpty(), "drum maps: a map with no drums is refused");
+
+                // a whole song: 8 bars of verse (hats), 8 of chorus (ride, busier kick), 8 of verse, with a fill
+                {
+                    juce::MidiMessageSequence seq;
+                    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);
+                    auto hit = [&] (double beat, int n) { seq.addEvent (juce::MidiMessage::noteOn (10, n, (juce::uint8) 100), beat * 480); seq.addEvent (juce::MidiMessage::noteOff (10, n), beat * 480 + 40); };
+                    for (int bar = 0; bar < 24; ++bar)
+                    {
+                        const double b0 = bar * 4.0;
+                        const bool chorus = bar >= 8 && bar < 16;
+                        if (bar == 7) { for (int k = 0; k < 16; ++k) hit (b0 + k * 0.25, k < 8 ? 38 : 45); continue; }   // a fill
+                        for (int e = 0; e < 8; ++e) hit (b0 + e * 0.5, chorus ? 51 : 42);
+                        hit (b0, 36); hit (b0 + 2, 36); hit (b0 + 1, 38); hit (b0 + 3, 38);
+                        if (chorus) { hit (b0 + 1.5, 36); hit (b0 + 2.5, 36); }
+                    }
+                    juce::MidiFile mf; mf.setTicksPerQuarterNote (480); mf.addTrack (seq);
+                    juce::String e8;
+                    auto split = MidiDrums::splitSong (writeMidi (mf, "whole song.mid"), e8);
+                    juce::String layout;
+                    if (split) for (auto& sct : split->sections) layout << juce::String::charToString ((juce::juce_wchar) ('A' + sct.groove)) << sct.fromBar + 1 << "-" << sct.fromBar + sct.bars << " ";
+                    CHECK (split && split->grooves.size() == 2 && split->sections.size() == 3 && split->sections[1].fromBar == 8 && split->sections[1].bars == 8
+                           && split->sections[2].groove == 0 && split->bpm == 120,
+                           "song MIDI: a whole song splits into its grooves, verse / chorus / verse (" + layout + e8 + ")");
+                    CHECK (split && laneOf (split->grooves[0], Lane::chh).substring (0, 16) == hatsWant && laneOf (split->grooves[1], Lane::ride).substring (0, 16) == hatsWant
+                           && laneOf (split->grooves[0], Lane::tom).containsOnly ("."),
+                           "song MIDI: each groove is its main loop (hats for the verse, ride for the chorus, the fill left out)");
+                    juce::String e9;
+                    CHECK (! MidiDrums::splitSong (writeMidi (groove (36, 38, 42, -1), "short.mid"), e9) && e9.contains ("pattern"), "song MIDI: a short groove is pointed to pattern import");
+                }
+            }
         }
         // My Patterns: kept next to the settings
         {
@@ -5292,6 +5411,67 @@ int main (int argc, char** argv)
         tmp.deleteRecursively();
     }
 
+
+    // ---- 2.4.6: Hydrogen patterns and songs
+    {
+        auto note = [] (int pos, const char* type, double vel, int inst = 0)
+        {
+            return juce::String ("<note><position>") + juce::String (pos) + "</position><velocity>" + juce::String (vel) + "</velocity><instrument>" + juce::String (inst)
+                   + "</instrument>" + (type[0] ? juce::String ("<type>") + type + "</type>" : juce::String()) + "<note_off>false</note_off></note>";
+        };
+        juce::String notes;
+        for (int e = 0; e < 8; ++e) notes << note (e * 24, "Hi-hat Closed", e % 2 == 0 ? 1.0 : 0.6);
+        notes << note (0, "Kick", 0.8) << note (96, "Kick", 0.8) << note (48, "Snare", 0.8) << note (144, "Snare", 0.8) << note (180, "Snare", 0.3)
+              << note (176, "Snare", 0.8)   // a flam, between 16ths
+              << note (100, "Cowbell", 0.8);
+        const juce::String pat = "<?xml version=\"1.0\"?><drumkit_pattern><drumkit_name>GMRockKit</drumkit_name><pattern><name>Test Beat</name><size>192</size><denominator>4</denominator>"
+                                 "<tags><tag>Rock</tag></tags><noteList>" + notes + "</noteList></pattern></drumkit_pattern>";
+        juce::String err;
+        auto h = Hydrogen::parse (pat, "test.h2pattern", err);
+        const auto lane = [&] (int l) { return h && ! h->patterns.empty() ? PatternText::encode (h->patterns[0].steps[(size_t) l]) : juce::String(); };
+        CHECK (h && h->patterns.size() == 1 && h->patterns[0].name == "Test Beat" && h->patterns[0].beats == 4 && h->patterns[0].bars == 1 && h->patterns[0].genre == "Rock"
+               && lane (Lane::kick).toUpperCase() == "X.......X......." && lane (Lane::chh) == "X.x.X.x.X.x.X.x." && lane (Lane::snare).toUpperCase().substring (0, 13) == "....X.......X",
+               "hydrogen: a pattern reads (kick " + lane (Lane::kick) + ", hats " + lane (Lane::chh) + ", snare " + lane (Lane::snare) + ") " + err);
+        CHECK (h && h->offGrid == 1 && h->unknownNotes == 1 && lane (Lane::snare).substring (15) == "g", "hydrogen: ghost notes, a flam to the nearest 16th, and a cowbell left out");
+        // an old file: notes name only the instrument number (the default kit's), and a two-bar pattern
+        const juce::String old = "<drumkit_pattern><pattern><name>Old</name><size>384</size><noteList>" + note (0, "", 0.8, 0) + note (192, "", 0.8, 0) + note (48, "", 0.8, 2)
+                                 + note (8, "", 0.8, 10) + "</noteList></pattern></drumkit_pattern>";
+        auto o = Hydrogen::parse (old, "old.h2pattern", err);
+        CHECK (o && o->patterns[0].bars == 2 && PatternText::encode (o->patterns[0].steps[Lane::kick]).toUpperCase() == "X...............X..............." && o->offGrid == 1
+               && PatternText::encode (o->patterns[0].steps[Lane::ohh]).toUpperCase().substring (0, 2) == ".X",
+               "hydrogen: old files (instrument numbers, the default kit), 2-bar patterns, off-grid notes to the nearest 16th");
+        // a song: its own instrument names, patterns, tempo and order
+        const juce::String song = "<song><name>Demo</name><bpm>115</bpm><instrumentList><instrument><id>0</id><name>BD Big</name></instrument>"
+                                  "<instrument><id>1</id><name>SD Tight</name></instrument><instrument><id>2</id><name>Ride Bell Tip</name></instrument></instrumentList>"
+                                  "<patternList><pattern><name>verse</name><size>192</size><noteList>" + note (0, "", 0.8, 0) + note (48, "", 0.8, 1) + "</noteList></pattern>"
+                                  "<pattern><name>chorus</name><size>192</size><noteList>" + note (0, "", 0.8, 2) + note (0, "", 0.8, 0) + "</noteList></pattern></patternList>"
+                                  "<patternSequence><group><patternID>verse</patternID></group><group><patternID>verse</patternID></group><group><patternID>chorus</patternID></group></patternSequence></song>";
+        auto s = Hydrogen::parse (song, "demo.h2song", err);
+        CHECK (s && s->name == "Demo" && s->bpm == 115 && s->patterns.size() == 2 && s->patterns[1].name == "chorus" && s->patterns[1].bpm == 115
+               && s->patterns[0].steps[Lane::snare][4] != 0 && s->patterns[1].steps[Lane::ride][0] != 0 && s->sequence.joinIntoString (",") == "verse,verse,chorus",
+               "hydrogen: a song's patterns, tempo and order, by its own instrument names");
+        CHECK (! Hydrogen::parse ("<notxml", "x.h2song", err) && err.isNotEmpty() && ! Hydrogen::parse ("<song><bpm>90</bpm></song>", "e.h2song", err),
+               "hydrogen: broken and empty files are refused");
+        CHECK (Hydrogen::laneForName ("Hat Pedal") == Lane::chh && Hydrogen::laneForName ("Hi-hat Open") == Lane::ohh && Hydrogen::laneForName ("China") == Lane::crash
+               && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
+               "hydrogen: drums by their names");
+    }
+
+    // ---- 2.4.6: InstantDrummer export names
+    {
+        auto part = [] (const char* folder, const char* session) { auto p = InstantDrummer::parsePart (folder, session); return p.label + "|" + juce::String (p.order) + "|" + juce::String (p.bpm); };
+        CHECK (part ("120bpm_6CYLINDER_VER7", "6CYLINDER converted") == "Verse|7|120", "instantdrummer: tempo, session, part code and export number are read");
+        CHECK (part ("120bpm_BAREBONES_BRE(1)3", "BAREBONES converted") == "Bridge 2|3|120", "instantdrummer: a second part with the same code");
+        CHECK (part ("120bpm_BOOMBOOM_ALT 1", "BOOMBOOM converted") == "Alternate|1|120" && part ("120bpm_BOOMBOOM_VERS8", "BOOMBOOM converted") == "Verse|8|120",
+               "instantdrummer: spaced export numbers and longer codes");
+        CHECK (part ("120bpm_DEMO-MEHANICB9", "DEMO converted") == "Mehanicb|9|120" && part ("120bpm_DEMO_COUNT IN2", "DEMO converted") == "Count In|2|120",
+               "instantdrummer: unknown codes are tidied");
+        CHECK (part ("120bpm_CHILLFACTOR3_(4)5", "CHILLFACTORY3 converted") == "Groove 5|5|120" && part ("120bpm_CHILLFACTOR3_1", "CHILLFACTORY3 converted") == "Groove|1|120",
+               "instantdrummer: a session name cut short, parts with only numbers");
+        CHECK (part ("120bpm_Basic-Slow(1)4", "MATTSORUM-BASIC converted") == "Basic Slow 2|4|120", "instantdrummer: mixed-case part names");
+        CHECK (InstantDrummer::sessionName ("6CYLINDER converted") == "6Cylinder" && InstantDrummer::sessionName ("AfroIslandGrooves converted") == "AfroIslandGrooves",
+               "instantdrummer: session names");
+    }
 
     // ---- 1.9.5: drummer intensity
     {
@@ -6448,6 +6628,59 @@ int main (int argc, char** argv)
             auto im2 = RiffWorks::importSong (in2, "Other.rws", err);
             CHECK (im2 && im2->drumsFromBounce == 0 && im2->drumsMatched == 1 && im2->project.riffs[0].drums.patternId == "rf:rock",
                    "riffworks: a bounce that isn't of this song isn't used; the drummer's style is");
+
+            // 2.4.6: the person's own InstantDrummer export of the session, imported first: its part is used,
+            // even over a transcription of the bounce
+            {
+                auto idTmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-id-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+                auto writePart = [&] (const juce::String& session, const juce::String& part, bool fourOnFloor)
+                {
+                    auto dir = idTmp.getChildFile ("Export/DrumsOnDemand").getChildFile (session + " converted").getChildFile ("120bpm_" + session + "_" + part);
+                    dir.createDirectory();
+                    juce::MidiMessageSequence seq;
+                    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                    seq.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);
+                    for (int bar = 0; bar < 2; ++bar)
+                        for (int b = 0; b < 4; ++b)
+                        {
+                            const double t = (bar * 4 + b) * 480.0;
+                            if (fourOnFloor || b % 2 == 0) { seq.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), t); seq.addEvent (juce::MidiMessage::noteOff (10, 36), t + 60); }
+                            if (b % 2 == 1) { seq.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 110), t); seq.addEvent (juce::MidiMessage::noteOff (10, 38), t + 60); }
+                        }
+                    juce::MidiFile mf; mf.setTicksPerQuarterNote (480); mf.addTrack (seq);
+                    auto f = dir.getChildFile ("drums_120bpm_" + session + "_" + part + ".mid");
+                    juce::FileOutputStream out (f); out.setPosition (0); out.truncate(); mf.writeTo (out); out.flush();
+                    dir.getChildFile ("drums_120bpm_" + session + "_" + part + ".rx2").replaceWithText ("not a real loop");
+                };
+                writePart ("HABANEROGROOVE", "VER1", true);
+                writePart ("HABANEROGROOVE", "CHO2", false);
+                writePart ("HABANEROGROOVE", "BRE(1)3", false);
+                auto& lib = DrumPatterns::get();
+                lib.setUserFolder (idTmp.getChildFile ("Library"));
+                const auto r = InstantDrummer::importFolder (idTmp.getChildFile ("Export"));
+                CHECK (r.sessions == 1 && r.parts == 3 && r.loops == 3 && lib.find ("id-drumsondemand-habanerogroove:verse") && lib.find ("id-drumsondemand-habanerogroove:bridge-2")
+                       && InstantDrummer::loopFor ("id-drumsondemand-habanerogroove:chorus").existsAsFile(),
+                       "instantdrummer: a converted session imports as a pack, its RX2 loops kept (" + juce::String (r.sessions) + " sessions, " + juce::String (r.parts) + " parts)");
+                const auto again = InstantDrummer::importFolder (idTmp.getChildFile ("Export"));
+                CHECK (again.sessions == 1 && lib.installedPacks().size() == 1, "instantdrummer: importing the same session again replaces it");
+                const auto m = InstantDrummer::find ("DrumsOnDemand.HabaneroGroove", "Verse B");
+                CHECK (m && m->exactPart && m->patternId == "id-drumsondemand-habanerogroove:verse", "instantdrummer: a song's drummer and part find the imported part");
+                const auto fallback = InstantDrummer::find ("DrumsOnDemand.HabaneroGroove", "Outro Big");
+                CHECK (fallback && ! fallback->exactPart && fallback->patternId.endsWith (":verse"), "instantdrummer: a part not imported falls back to the session's verse");
+                CHECK (! InstantDrummer::find ("SomeoneElse.Polka", "Verse"), "instantdrummer: another session isn't used");
+
+                juce::MemoryInputStream in3 (mb2, false);
+                auto im3 = RiffWorks::importSong (in3, "Other.rws", err);
+                CHECK (im3 && im3->drumsFromImported == 1 && im3->drumsMatched == 0 && im3->project.riffs[0].drums.patternId == "id-drumsondemand-habanerogroove:verse"
+                       && im3->riffInfo[0].drums == RiffWorks::Import::Drums::imported && im3->grade().drums == 100 && im3->summary().contains ("your own imported InstantDrummer"),
+                       "riffworks: the imported InstantDrummer part plays instead of a stand-in, and counts as the real drums");
+                juce::MemoryInputStream in4 (mb, false);
+                auto im4 = RiffWorks::importSong (in4, "Bounced.rws", err);
+                CHECK (im4 && im4->drumsFromImported == 1 && im4->drumsFromBounce == 0 && im4->project.riffs[0].drums.patternId.startsWith ("id-"),
+                       "riffworks: the imported part beats transcribing the bounce");
+                lib.setUserFolder ({});
+                idTmp.deleteRecursively();
+            }
 
             // 2.3.3: no bounce in the file, but RiffWorks' export of the song next to it (30 ms late, quieter
             // through RiffWorks' master), and a decoy with the song's name that's the wrong length
