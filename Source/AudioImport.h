@@ -39,16 +39,33 @@ namespace AudioImport
     // loop's own sample rate. Each slice is cut (with a short fade) where the next one starts.
     juce::AudioBuffer<float> render (const Loop&, double bpm, double seconds = 0);
 
+    // 2.4.6: a WAV or AIFF loop's own tempo, from its ACID chunk (WAV), its Apple Loops chunk (AIFF:
+    // beats, so tempo = beats over its length) or, failing those, its name ("Funk 96bpm.wav", "drums_120_bpm").
+    struct TempoInfo
+    {
+        double bpm = 0;                   // 0: none found
+        int beats = 0;                    // the loop's length in beats, when the file says
+        int numerator = 0, denominator = 0;   // its time signature, when the file says
+        juce::String from;                // "ACID", "Apple Loops" or "its name"
+        bool oneShot = false;             // an ACID/Apple one-shot (a single hit, not a loop)
+    };
+    TempoInfo tempoInfo (const juce::File&);
+    TempoInfo tempoFromName (const juce::String& fileName);
+    // tests: the same from a reader's metadata and length
+    TempoInfo tempoFromMetadata (const juce::StringPairArray&, double seconds);
+
     struct Audio
     {
         juce::AudioBuffer<float> audio;   // stereo
         double sampleRate = 48000;
-        double loopBpm = 0;               // a sliced loop's own tempo (0 for other audio)
+        double loopBpm = 0;               // a sliced loop's own tempo (0 for other audio; 2.4.6: or a WAV/AIFF loop's, see stretched)
         int loopBars = 0;
+        bool stretched = false;           // 2.4.6: a WAV/AIFF loop with its tempo, time-stretched to the riff's
     };
 
     // Any file wildcard() lists, as stereo. A sliced loop is played at `bpm` (its own tempo when
     // 0) and fills `seconds` (one pass when 0); other audio is read as it is (up to 20 minutes) and
-    // cut to `seconds` when that's given.
+    // cut to `seconds` when that's given. 2.4.6: a WAV/AIFF loop that says its tempo (tempoInfo, not
+    // from its name) is time-stretched to `bpm` and repeated to fill `seconds`, like a REX loop.
     std::unique_ptr<Audio> read (const juce::File&, double bpm, double seconds, juce::String& error);
 }

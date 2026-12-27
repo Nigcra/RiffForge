@@ -163,7 +163,9 @@ private:
     void exportSongMidi();
     void drumsFromAudio();
     void getMoreGrooves();   // the "More grooves" window (GroovePacks.h)
-    void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit);
+    void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit,
+                            const juce::String& tempoFrom = {}, int numerator = 0);   // 2.4.6: where a WAV/AIFF loop's tempo came from (ACID...)
+    void drumLoopToLayer (const juce::File&);   // 2.4.6: the loop itself in a new layer, at the riff's tempo
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]
     std::vector<DrumPattern> shownPatterns;   // pattern combo item id n -> shownPatterns[n - 1]

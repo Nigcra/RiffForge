@@ -2120,38 +2120,47 @@ void DrumPanel::drumsFromAudio()
             {
                 double sr = 0, loopBpm = 0; juce::String err;
                 std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err, &loopBpm).release());
-                // a REX loop says its tempo, and starts on the bar
-                const double bpm = mono ? (loopBpm > 0 ? loopBpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
-                const double start = mono ? (loopBpm > 0 ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
-                juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err]
+                // a REX loop says its tempo, and starts on the bar; 2.4.6: so does a WAV/AIFF loop with an ACID or
+                // Apple Loops chunk (one named "... 96bpm" says its tempo, but may not start on the bar)
+                const auto info = AudioImport::isLoopFile (f) ? AudioImport::TempoInfo() : AudioImport::tempoInfo (f);
+                const bool chunk = info.bpm > 0 && info.from != "its name";
+                const double bpm = mono ? (loopBpm > 0 ? loopBpm : info.bpm > 0 ? info.bpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
+                const double start = mono ? (loopBpm > 0 || chunk ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
+                juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err, info]
                 {
                     if (sp == nullptr) return;
                     if (mono == nullptr) { sp->st.say (err); return; }
-                    sp->askDrumsFromAudio (f, mono, sr, bpm, start);
+                    sp->askDrumsFromAudio (f, mono, sr, bpm, start, info.bpm > 0 ? info.from : juce::String(), info.denominator == 4 ? info.numerator : 0);
                 });
             });
         });
 }
 
-void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::AudioBuffer<float>> mono, double sr, double detected, double start)
+void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::AudioBuffer<float>> mono, double sr, double detected, double start,
+                                   const juce::String& tempoFrom, int numerator)
 {
     const auto& r = st.riff();
     const auto seconds = mono->getNumSamples() / sr;
+    const bool loop = AudioImport::isLoopFile (f) || tempoFrom.isNotEmpty();
     auto* aw = new juce::AlertWindow ("Drums from audio: " + f.getFileNameWithoutExtension(),
         (AudioImport::isLoopFile (f) ? "A REX loop at " + juce::String (detected, 2) + " BPM (played twice here, " + juce::String (seconds, 1) + " seconds). "
                                       + "Check its time signature, "
+        : tempoFrom.isNotEmpty() ? "A loop at " + juce::String (detected, 2) + " BPM (from " + tempoFrom + "), " + juce::String (seconds, 1) + " seconds. Check its time signature, "
         : juce::String (seconds, 1) + " seconds of audio. "
         + (detected > 0 ? "It sounds like about " + juce::String (detected, 1) + " BPM. Check it (half or double is a common mix-up) and its time signature, "
                         : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, ")))
-        + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
+        + "then RiffForge transcribes it into " + r.name + "'s drum part, or puts the loop itself in a new layer at " + r.name + "'s tempo. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("bpm", (detected > 0 ? juce::String (detected, 1) : Project::bpmText (r.bpm)), "Its tempo (BPM)");
     juce::StringArray sigs; for (int b = 1; b <= 16; ++b) sigs.add (juce::String (b) + " / 4");
     aw->addComboBox ("sig", sigs, "Time signature");
-    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, r.beatsPerBar - 1));
+    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, (numerator > 0 ? numerator : r.beatsPerBar) - 1));
     aw->addComboBox ("start", { "At the first hit (" + juce::String (start, 2) + " s in)", "At the very start of the file" }, "Bar 1 starts");
     aw->addComboBox ("tempo", { "Keep " + r.name + " at " + Project::bpmText (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
-    aw->addButton ("TRANSCRIBE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    // 2.4.6: drum loops can also be used as they are, as audio (stretched to the riff's tempo)
+    aw->addComboBox ("use", { TRANS ("The drum part (transcribed, plays at any tempo)"), TRANS ("A new layer (the loop itself, at the riff's tempo)"), TRANS ("Both") }, TRANS ("Use it as"));
+    aw->getComboBoxComponent ("use")->setEnabled (loop);
+    aw->addButton (TRANS ("IMPORT"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<DrumPanel> (this), aw, f, mono, sr, start] (int res)
     {
@@ -2160,6 +2169,10 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
         const int beats = aw->getComboBoxComponent ("sig")->getSelectedItemIndex() + 1;
         const double from = aw->getComboBoxComponent ("start")->getSelectedItemIndex() == 0 ? start : 0.0;
         const bool setTempo = aw->getComboBoxComponent ("tempo")->getSelectedItemIndex() == 1;
+        const int use = aw->getComboBoxComponent ("use")->isEnabled() ? aw->getComboBoxComponent ("use")->getSelectedItemIndex() : 0;
+        if (setTempo && use > 0 && bpm > 0) { sp->st.riff().bpm = Project::clampBpm (bpm); sp->st.changed (R_TRANSPORT | R_EDITOR); }
+        if (use > 0) sp->drumLoopToLayer (f);   // (at the riff's tempo, after any change above)
+        if (use == 1) return;
         const auto riffId = sp->st.selRiff;
         const int riffBars = sp->st.riff().bars;
         sp->st.say ("Transcribing " + f.getFileName() + "...");
@@ -2193,6 +2206,40 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
             });
         });
     }), true);
+}
+
+// 2.4.6: a drum loop (REX, or WAV/AIFF that says its tempo) as audio in a new layer, at the riff's tempo,
+// repeated through the riff (as a layer's own import does, Lanes.cpp)
+void DrumPanel::drumLoopToLayer (const juce::File& f)
+{
+    const auto& riff = st.riff();
+    const auto riffId = riff.id;
+    const double bpm = riff.bpm, seconds = st.project.riffSeconds (riff);
+    juce::Thread::launch ([sp = juce::Component::SafePointer<DrumPanel> (this), f, riffId, bpm, seconds]
+    {
+        juce::String err;
+        std::shared_ptr<AudioImport::Audio> a (AudioImport::read (f, bpm, seconds, err).release());
+        juce::MessageManager::callAsync ([sp, f, riffId, a, err]
+        {
+            if (sp == nullptr) return;
+            auto& st = sp->st;
+            if (a == nullptr) { st.say (err); return; }
+            auto* r = st.project.findRiff (riffId);
+            if (r == nullptr) return;
+            const int at = Project::addLayer (*r, f.getFileNameWithoutExtension());
+            if (at < 0) { st.say (r->name + " already has " + juce::String (kMaxLayers) + " layers"); return; }
+            Take t;
+            t.sampleRate = a->sampleRate;
+            t.audio = std::make_shared<const juce::AudioBuffer<float>> (a->audio);
+            const auto id = newId();
+            st.project.takes[id] = std::move (t);
+            r->takes[(size_t) at] = id;
+            st.history.name ("Drum loop " + f.getFileName());
+            st.changed (R_EDITOR | R_RIFFS);
+            st.sayWithUndo ("Put the loop " + f.getFileName() + " in " + r->layerName (at)
+                            + (a->loopBpm > 0 ? ": " + juce::String (a->loopBpm, 2) + " BPM, playing at " + Project::bpmText (r->bpm) + " BPM" : juce::String()));
+        });
+    });
 }
 
 // The whole arrangement's drums as one MIDI file (SongMidi.h), to play with another drum plugin
