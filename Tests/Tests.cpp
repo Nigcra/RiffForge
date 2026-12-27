@@ -62,8 +62,10 @@
 #include "Language.h"
 #include "Lyrics.h"
 
-#include <execinfo.h>
-#include <unistd.h>
+#if ! defined (_WIN32)
+ #include <execinfo.h>   // (RF_BENCH_TRACE backtraces: Linux and Mac only)
+ #include <unistd.h>
+#endif
 static int failures = 0;
 
 // --bench: heap allocations on the audio thread are counted while this is set (the check tool only)
@@ -76,10 +78,12 @@ void* operator new (std::size_t n)
         allocCount.fetch_add (1, std::memory_order_relaxed);
         if (std::getenv ("RF_BENCH_TRACE") != nullptr && allocCount.load() <= 12)
         {   // (where: RF_BENCH_TRACE=1 prints the first few)
+           #if ! defined (_WIN32)
             countAllocs = false;
             void* frames[24]; const int k = backtrace (frames, 24);
             ::write (2, "---- alloc\n", 11); backtrace_symbols_fd (frames, k, 2);
             countAllocs = true;
+           #endif
         }
     }
     if (void* p = std::malloc (n == 0 ? 1 : n)) return p;
