@@ -402,6 +402,7 @@ public:
             // also capture the start window
             StartScreen s (window->main->recentProjects(), MainComponent::appIcon());
             s.setLookAndFeel (&window->main->getLookAndFeel());
+            s.setLanguages (Language::available(), "auto");   // 2.4.6
             s.currentVersion = getApplicationVersion();
             s.setUpdateState (StartScreen::UpdateState::upToDate);
             {

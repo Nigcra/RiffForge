@@ -8,11 +8,8 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
 {
     newBtn.getProperties().set ("bold", true);
     newBtn.setToggleState (true, juce::dontSendNotification);   // highlighted as the main action
-    newBtn.setTooltip ("Start a new song with one empty riff");
-    openBtn.setTooltip ("Browse for a .riffforge project, or a RiffWorks song (.rws) or riff (.rwr)");
     newBtn.onClick = [this] { if (onNew) onNew(); };
     openBtn.onClick = [this] { if (onBrowse) onBrowse(); };
-    riffWorksBtn.setTooltip ("Coming from RiffWorks? Open one of your songs (.rws) or riffs (.rwr), or turn a whole folder of songs into RiffForge songs");
     riffWorksBtn.onClick = [this] { showRiffWorksMenu(); };
     updateBtn.setWantsKeyboardFocus (false);
     updateBtn.onClick = [this] { if (onUpdateButton) onUpdateButton(); };
@@ -23,7 +20,40 @@ StartScreen::StartScreen (const juce::StringArray& recentPaths, juce::Image ic) 
     riffWorksBtn.getProperties().set ("bold", true);
     addAndMakeVisible (riffWorksBtn);
     addAndMakeVisible (list);
-    setSize (620, 230 + 48 + list.preferredHeight() + 40);
+    language.onChange = [this]
+    {
+        const int i = language.getSelectedId() - 1;
+        if (i < 0 || i >= langCodes.size()) return;
+        languageChanged = true;
+        if (onLanguage) onLanguage (langCodes[i]);
+    };
+    addChildComponent (language);
+    retranslate();
+    setSize (620, 230 + 48 + list.preferredHeight() + 40 + 34);
+}
+
+void StartScreen::setLanguages (const std::vector<Language::Info>& langs, const juce::String& chosen)
+{
+    language.clear (juce::dontSendNotification);
+    langCodes = { "auto" };
+    language.addItem (TRANS ("Auto language"), 1);
+    for (auto& l : langs) { language.addItem (l.name, langCodes.size() + 1); langCodes.add (l.code); }
+    language.setSelectedId (juce::jmax (0, langCodes.indexOf (chosen)) + 1, juce::dontSendNotification);
+    language.setVisible (true);
+}
+
+void StartScreen::retranslate()
+{
+    newBtn.setButtonText (TRANS ("NEW PROJECT"));
+    openBtn.setButtonText (TRANS ("OPEN PROJECT..."));
+    riffWorksBtn.setButtonText (TRANS ("IMPORT FROM RIFFWORKS..."));
+    newBtn.setTooltip (TRANS ("Start a new song with one empty riff"));
+    openBtn.setTooltip (TRANS ("Browse for a .riffforge project, or a RiffWorks song (.rws) or riff (.rwr)"));
+    riffWorksBtn.setTooltip (TRANS ("Coming from RiffWorks? Open one of your songs (.rws) or riffs (.rwr), or turn a whole folder of songs into RiffForge songs"));
+    language.setTooltip (TRANS ("The language RiffForge's screens are in (also in Settings). Auto: your computer's language, when there's a translation for it"));
+    if (language.getNumItems() > 0) language.changeItemText (1, TRANS ("Auto language"));
+    setUpdateState (updateState, updateVersion);
+    repaint();
 }
 
 void StartScreen::showRiffWorksMenu()
@@ -31,9 +61,9 @@ void StartScreen::showRiffWorksMenu()
     juce::PopupMenu m;
     menuLook.refresh();   // pick up the current theme's colours
     m.setLookAndFeel (&menuLook);
-    m.addSectionHeader ("IMPORT FROM RIFFWORKS");
-    m.addItem (1, "A song or riff... (.rws, .rwr)");
-    m.addItem (2, "A folder of songs...  (each becomes a RiffForge song)");
+    m.addSectionHeader (TRANS ("IMPORT FROM RIFFWORKS"));
+    m.addItem (1, TRANS ("A song or riff... (.rws, .rwr)"));
+    m.addItem (2, TRANS ("A folder of songs...  (each becomes a RiffForge song)"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&riffWorksBtn).withMinimumWidth (riffWorksBtn.getWidth())
                                                .withStandardItemHeight (38),
                      [sp = juce::Component::SafePointer<StartScreen> (this)] (int r)
@@ -54,15 +84,15 @@ void StartScreen::setUpdateState (UpdateState st, const juce::String& version)
     updateBtn.setEnabled (st != UpdateState::checking);
     switch (st)
     {
-        case UpdateState::idle:      updateBtn.setButtonText ("CHECK FOR UPDATES");
+        case UpdateState::idle:      updateBtn.setButtonText (TRANS ("CHECK FOR UPDATES"));
                                      updateBtn.setTooltip ("See if there's a newer version of RiffForge"); break;
-        case UpdateState::checking:  updateBtn.setButtonText ("CHECKING FOR UPDATES...");
+        case UpdateState::checking:  updateBtn.setButtonText (TRANS ("CHECKING FOR UPDATES..."));
                                      updateBtn.setTooltip ({}); break;
-        case UpdateState::upToDate:  updateBtn.setButtonText ("UP TO DATE");
+        case UpdateState::upToDate:  updateBtn.setButtonText (TRANS ("UP TO DATE"));
                                      updateBtn.setTooltip ("You have the latest RiffForge. Click to check again."); break;
-        case UpdateState::available: updateBtn.setButtonText ("UPDATE AVAILABLE  " + version);
+        case UpdateState::available: updateBtn.setButtonText (TRANS ("UPDATE AVAILABLE") + "  " + version);
                                      updateBtn.setTooltip ("RiffForge " + version + " is out. Click to see what's new and update."); break;
-        case UpdateState::failed:    updateBtn.setButtonText ("CHECK FOR UPDATES");
+        case UpdateState::failed:    updateBtn.setButtonText (TRANS ("CHECK FOR UPDATES"));
                                      updateBtn.setTooltip ("Couldn't reach GitHub just now. Click to try again."); break;
     }
     repaint();
@@ -89,7 +119,7 @@ void StartScreen::paint (juce::Graphics& g)
     {
         g.setColour (Theme::muted);
         g.setFont (Skin::font (11.5f));
-        juce::String line = "Version " + currentVersion;
+        juce::String line = TRANS ("Version") + " " + currentVersion;
         if (updateState == UpdateState::failed) line << "  " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << "  couldn't check";
         g.drawText (line, updateBtn.getBounds().translated (0, updateBtn.getHeight() + 4).withHeight (16), juce::Justification::centred);
     }
@@ -103,7 +133,17 @@ void StartScreen::paint (juce::Graphics& g)
 
     g.setColour (Theme::muted);
     g.setFont (Skin::caption (11.0f, 0.15f));
-    g.drawText (Theme::label ("RECENT PROJECTS"), list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
+    g.drawText (Theme::label (TRANS ("RECENT PROJECTS")), list.getX(), list.getY() - 24, 300, 18, juce::Justification::centredLeft);
+    if (language.isVisible())
+    {   // 2.4.6: LANGUAGE, and after a change: the rest of RiffForge follows at the next start
+        g.drawText (Theme::label (TRANS ("LANGUAGE")), language.getBounds().translated (-110, 0).withWidth (100), juce::Justification::centredRight);
+        if (languageChanged)
+        {
+            g.setFont (Skin::font (11.5f));
+            g.drawText (TRANS ("The rest of RiffForge changes the next time it starts"), getLocalBounds().reduced (28, 0).withY (language.getY()).withHeight (language.getHeight()).withTrimmedRight (320),
+                        juce::Justification::centredLeft, true);
+        }
+    }
 }
 
 void StartScreen::resized()
@@ -118,5 +158,8 @@ void StartScreen::resized()
     r.removeFromTop (8);
     riffWorksBtn.setBounds (r.removeFromTop (40));
     r.removeFromTop (40);
+    auto foot = r.removeFromBottom (26);   // 2.4.6: LANGUAGE
+    r.removeFromBottom (8);
+    language.setBounds (foot.removeFromRight (200));
     list.setBounds (r);
 }
