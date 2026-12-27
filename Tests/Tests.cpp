@@ -4690,6 +4690,44 @@ int main (int argc, char** argv)
         }
         // damaged: cut short, and one claiming an enormous length (refused before using gigabytes)
         CHECK (AudioImport::readLoop (rx2.getData(), rx2.getSize() / 2, err) == nullptr && err.isNotEmpty(), "rex: a cut-short file is refused with a reason");
+        {   // 2.4.6: WAV loops with an ACID chunk say their tempo, and follow the riff's (stretched, repeated)
+            const double sr = 44100, loopBpm = 100;
+            const int len = (int) std::lround (8 * 60.0 / loopBpm * sr);   // 2 bars of 4/4 at 100 BPM
+            juce::AudioBuffer<float> clicks (2, len);
+            clicks.clear();
+            for (int b = 0; b < 8; ++b) for (int i = 0; i < 400; ++i) for (int c = 0; c < 2; ++c) clicks.setSample (c, (int) (b * 60.0 / loopBpm * sr) + i, 0.8f * std::exp (-i / 60.0f));
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf acid loop test.wav");
+            {
+                juce::StringPairArray meta;
+                meta.set (juce::WavAudioFormat::acidBeats, "8"); meta.set (juce::WavAudioFormat::acidTempo, "100");
+                meta.set (juce::WavAudioFormat::acidNumerator, "4"); meta.set (juce::WavAudioFormat::acidDenominator, "4");
+                meta.set (juce::WavAudioFormat::acidStretch, "1");
+                wav.deleteFile();
+                juce::WavAudioFormat fmt;
+                std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::FileOutputStream (wav), sr, 2, 24, meta, 0));
+                if (w) w->writeFromAudioSampleBuffer (clicks, 0, len);
+            }
+            const auto info = AudioImport::tempoInfo (wav);
+            const auto fast = AudioImport::read (wav, 120.0, 0, err), filled = AudioImport::read (wav, 120.0, 10.0, err), same = AudioImport::read (wav, 100.0, 0, err), plain = AudioImport::read (wav, 0, 0, err);
+            wav.deleteFile();
+            CHECK (std::abs (info.bpm - 100) < 0.01 && info.beats == 8 && info.numerator == 4 && info.denominator == 4 && info.from == "ACID",
+                   "loops 2.4.6: a WAV's ACID chunk gives its tempo, beats and time signature (" + juce::String (info.bpm, 2) + " BPM)");
+            CHECK (fast && fast->stretched && std::abs (fast->audio.getNumSamples() - len * 100.0 / 120.0) < 2 && fast->loopBars == 2
+                       && filled && filled->audio.getNumSamples() == (int) std::ceil (10.0 * sr) && same && same->audio.getNumSamples() == len && plain && ! plain->stretched,
+                   "loops 2.4.6: a tempo-tagged WAV is stretched to the riff's tempo and repeated through it (" + juce::String (fast ? fast->audio.getNumSamples() : 0) + " samples)");
+            // where it's stretched to 120 BPM the hits land on 120's beats (the second beat at 0.5 s)
+            int peakAt = 0; float peak = 0;
+            if (fast) for (int i = (int) (0.4 * sr); i < (int) (0.6 * sr); ++i) if (std::abs (fast->audio.getSample (0, i)) > peak) { peak = std::abs (fast->audio.getSample (0, i)); peakAt = i; }
+            CHECK (std::abs (peakAt / sr - 0.5) < 0.012, "loops 2.4.6: the stretched loop's beats land on the riff's (" + juce::String (peakAt / sr, 3) + " s)");
+            juce::StringPairArray apple;
+            apple.set (juce::AiffAudioFormat::appleBeats, "16"); apple.set (juce::AiffAudioFormat::appleNumerator, "4"); apple.set (juce::AiffAudioFormat::appleDenominator, "4");
+            juce::StringPairArray shot; shot.set (juce::WavAudioFormat::acidBeats, "1"); shot.set (juce::WavAudioFormat::acidOneShot, "1"); shot.set (juce::WavAudioFormat::acidTempo, "120");
+            const auto a = AudioImport::tempoFromMetadata (apple, 8.0), s = AudioImport::tempoFromMetadata (shot, 0.5);
+            CHECK (std::abs (a.bpm - 120) < 0.01 && a.from == "Apple Loops" && s.bpm == 0 && s.oneShot
+                       && AudioImport::tempoFromName ("Funk Groove 96bpm").bpm == 96 && AudioImport::tempoFromName ("drums_BPM_140_v2").bpm == 140
+                       && AudioImport::tempoFromName ("Kick 808").bpm == 0 && AudioImport::tempoFromName ("120 BPM Rock").bpm == 120,
+                   "loops 2.4.6: Apple Loops beats, one-shots left alone, and a tempo in the name");
+        }
         {
             juce::MemoryBlock bomb (rx2);
             auto* d = static_cast<juce::uint8*> (bomb.getData());
