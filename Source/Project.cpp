@@ -9,7 +9,7 @@
 #include "DrumPatterns.h"
 #include "Drums.h"
 
-static const char* laneKeys[] = { "crash", "ride", "ohh", "chh", "tom", "snare", "kick" };
+static constexpr const auto& laneKeys = Lane::keys;
 
 juce::String newId()
 {
@@ -416,8 +416,10 @@ static juce::var drumsToVar (const DrumPart& d)
     auto* pat = new juce::DynamicObject();
     for (int l = 0; l < Lane::count; ++l)
     {
+        const auto& lp = d.pattern[(size_t) l];
+        if (l >= Lane::legacyCount && std::all_of (lp.begin(), lp.end(), [] (uint8_t v) { return v == 0; })) continue;   // 2.4.6 lanes: only when used
         juce::Array<juce::var> a;
-        for (auto v : d.pattern[(size_t) l]) a.add ((int) v);
+        for (auto v : lp) a.add ((int) v);
         pat->setProperty (laneKeys[l], a);
     }
     o->setProperty ("pattern", pat);
@@ -761,6 +763,10 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         dn->setProperty ("kick", m.kick); dn->setProperty ("snare", m.snare); dn->setProperty ("hatClosed", m.hatClosed); dn->setProperty ("hatOpen", m.hatOpen);
         dn->setProperty ("ride", m.ride); dn->setProperty ("crash1", m.crash1); dn->setProperty ("crash2", m.crash2);
         dn->setProperty ("tomHigh", m.tomHigh); dn->setProperty ("tomMid", m.tomMid); dn->setProperty ("tomFloor", m.tomFloor);
+        // 2.4.6 lanes
+        dn->setProperty ("china", m.china); dn->setProperty ("splash", m.splash); dn->setProperty ("rideBell", m.rideBell); dn->setProperty ("hatPedal", m.hatPedal);
+        juce::Array<juce::var> toms; for (int t : m.toms) toms.add (t);
+        dn->setProperty ("toms", toms);
         dn->setProperty ("channel", p.drumMidiChannel);
         o->setProperty ("drumNotes", dn);
     }
@@ -932,6 +938,11 @@ static void projectFromVar (Project& p, const juce::var& v)
         m.kick = note ("kick", m.kick); m.snare = note ("snare", m.snare); m.hatClosed = note ("hatClosed", m.hatClosed); m.hatOpen = note ("hatOpen", m.hatOpen);
         m.ride = note ("ride", m.ride); m.crash1 = note ("crash1", m.crash1); m.crash2 = note ("crash2", m.crash2);
         m.tomHigh = note ("tomHigh", m.tomHigh); m.tomMid = note ("tomMid", m.tomMid); m.tomFloor = note ("tomFloor", m.tomFloor);
+        // 2.4.6 lanes (-1: the plugin's kit has none); songs from before keep General MIDI
+        auto own = [&dn] (const char* k, int def) { return juce::jlimit (-1, 127, (int) dn.getProperty (k, def)); };
+        m.china = own ("china", m.china); m.splash = own ("splash", m.splash); m.rideBell = own ("rideBell", m.rideBell); m.hatPedal = own ("hatPedal", m.hatPedal);
+        if (auto* t = dn["toms"].getArray())
+            for (int i = 0; i < 5 && i < t->size(); ++i) m.toms[i] = juce::jlimit (-1, 127, (int) (*t)[i]);
         p.drumMidiChannel = juce::jlimit (1, 16, (int) dn.getProperty ("channel", 1));
     }
     p.normalise();

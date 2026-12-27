@@ -75,10 +75,14 @@ int laneForName (const juce::String& s)
     if (words.contains ("ch") || words.contains ("chh") || words.contains ("ph")) return Lane::chh;
     if (has ("kick") || has ("bass drum") || has ("bassdrum")) return Lane::kick;
     if (has ("hat") || has ("hh"))
-        return has ("open") ? Lane::ohh : Lane::chh;   // closed, pedal, semi-open (a little open: still a closed hat here)
-    if (has ("ride") || has ("bell")) return has ("cowbell") ? -1 : Lane::ride;
-    if (has ("crash") || has ("china") || has ("splash") || has ("cymbal")) return Lane::crash;
-    if (has ("tom")) return Lane::tom;
+        return has ("open") ? Lane::ohh : has ("pedal") || has ("foot") ? Lane::pedal : Lane::chh;   // semi-open: still a closed hat here
+    if (has ("ride") || has ("bell")) return has ("cowbell") ? -1 : has ("bell") ? Lane::bell : Lane::ride;
+    if (has ("china")) return Lane::china;
+    if (has ("splash")) return Lane::splash;
+    if (has ("crash") || has ("cymbal")) return n.containsChar ('2') ? Lane::crash2 : Lane::crash;
+    if (has ("tom"))
+        return has ("floor") ? Lane::tom4 : has ("high") || has ("hi ") || n.endsWith ("hi") ? Lane::tom1
+             : has ("mid") ? Lane::tom2 : has ("low") || has ("lo ") || n.endsWith ("lo") ? Lane::tom3 : Lane::tom;
     if (has ("snare") || has ("stick") || has ("rim") || has ("clap")) return Lane::snare;
     return -1;
 }

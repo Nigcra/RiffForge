@@ -1508,8 +1508,29 @@ void LanesComponent::openComp (int layer)
 
 void LanesComponent::Overlay::paint (juce::Graphics& g)
 {
-    if (progress < 0) return;
     const auto body = owner.virtualBody (getLocalBounds().withTrimmedLeft (owner.headW));
+    auto& st = owner.st;
+    if (! owner.editor && st.punch.activeFor (st.selRiff))
+    {
+        // 2.4.6: the punch range runs down from the tape through the lanes, outlined on the armed layer
+        const auto& rf = st.riff();
+        const double beats = juce::jmax (1, rf.bars * rf.beatsPerBar);
+        const float x0 = (float) body.getX() + (float) (st.punch.fromBeat / beats) * (float) body.getWidth();
+        const float x1 = (float) body.getX() + (float) (juce::jmin (beats, st.punch.toBeat) / beats) * (float) body.getWidth();
+        juce::Graphics::ScopedSaveState keep (g);
+        if (! hole.isEmpty()) g.excludeClipRegion (hole);
+        g.reduceClipRegion (getLocalBounds().withTrimmedLeft (owner.headW));
+        g.setColour (Theme::rec.withAlpha (0.10f)); g.fillRect (x0, 0.0f, x1 - x0, (float) bottom);
+        g.setColour (Theme::rec.withAlpha (0.55f));
+        g.fillRect (x0, 0.0f, 1.0f, (float) bottom); g.fillRect (x1 - 1.0f, 0.0f, 1.0f, (float) bottom);
+        if (st.armed >= 0 && st.armed < rf.numLayers())
+        {
+            const int top = owner.layerTop (st.armed);
+            g.setColour (Theme::rec.withAlpha (0.22f)); g.fillRect (x0, (float) top, x1 - x0, (float) owner.laneH());
+            g.setColour (Theme::rec); g.drawRect (juce::Rectangle<float> (x0, (float) top, x1 - x0, (float) owner.laneH()), 2.0f);
+        }
+    }
+    if (progress < 0) return;
     const float x = (float) body.getX() + (float) progress * (float) body.getWidth();
     if (x < (float) owner.headW - 1.0f || x > (float) getWidth() + 1.0f) return;   // (zoomed: off to one side)
     const auto c = rec ? Theme::rec : Theme::accent;

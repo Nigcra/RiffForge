@@ -9,7 +9,7 @@ namespace DrumMaps
 {
 namespace
 {
-    const char* kLaneNames[] = { "crash", "ride", "ohh", "chh", "tom", "snare", "kick" };
+    constexpr const auto& kLaneNames = Lane::keys;
 
     DrumMap make (const char* id, const char* name, const char* about, std::initializer_list<std::pair<int, std::initializer_list<int>>> lanes)
     {
@@ -28,22 +28,28 @@ namespace
         v.push_back (make ("gm", "General MIDI", "General MIDI drum notes (also MT Power Drum Kit, and most drum plugins' standard notes)", {
             { Lane::kick,  { 35, 36 } },
             { Lane::snare, { 37, 38, 39, 40 } },
-            { Lane::chh,   { 22, 42, 44 } },
+            { Lane::chh,   { 22, 42 } },
+            { Lane::pedal, { 44 } },
             { Lane::ohh,   { 26, 46 } },
-            { Lane::tom,   { 41, 43, 45, 47, 48, 50, 58 } },
-            { Lane::crash, { 49, 52, 55, 57 } },
-            { Lane::ride,  { 51, 53, 59 } } }));
+            { Lane::tom1,  { 50 } }, { Lane::tom2, { 47, 48 } }, { Lane::tom3, { 45 } }, { Lane::tom4, { 43 } }, { Lane::tom5, { 41 } },
+            { Lane::tom,   { 58 } },
+            { Lane::crash, { 49 } }, { Lane::crash2, { 57 } }, { Lane::china, { 52 } }, { Lane::splash, { 55 } },
+            { Lane::ride,  { 51, 59 } }, { Lane::bell, { 53 } } }));
         // Toontrack's default map, shared by Superior Drummer 3 and EZdrummer (2 and 3): every
         // articulation of each drum; chokes (the "mute" notes) aren't hits
         v.push_back (make ("toontrack", "EZdrummer / Superior Drummer", "Toontrack's default MIDI map (Superior Drummer 3, EZdrummer 2 and 3)", {
             { Lane::kick,  { 34, 35, 36 } },
             { Lane::snare, { 6, 33, 37, 38, 39, 40, 66, 67, 68, 69, 70, 71, 76, 125, 126, 127 } },
-            { Lane::chh,   { 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 23, 42, 44, 61, 62, 63, 119 } },
+            { Lane::chh,   { 7, 8, 9, 10, 11, 18, 19, 20, 21, 22, 23, 42, 61, 62, 63, 119 } },
+            { Lane::pedal, { 44 } },
             { Lane::ohh,   { 12, 13, 14, 15, 16, 17, 24, 25, 26, 46, 60, 64, 120, 121, 122, 123, 124 } },
-            { Lane::tom,   { 41, 43, 45, 47, 48, 72, 73, 74, 75, 77, 78, 79, 80, 81, 82 } },
-            { Lane::crash, { 27, 28, 29, 31, 32, 49, 52, 55, 57, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 96, 97, 98, 99, 100,
+            // the toms' centre hits have their own lanes; rimshots and the other articulations walk round the kit
+            { Lane::tom1,  { 48 } }, { Lane::tom2, { 47 } }, { Lane::tom3, { 45 } }, { Lane::tom4, { 43 } }, { Lane::tom5, { 41 } },
+            { Lane::tom,   { 72, 73, 74, 75, 77, 78, 79, 80, 81, 82 } },
+            { Lane::crash, { 27, 28, 29, 31, 32, 49, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 96, 97, 98, 99, 100,
                              101, 102, 103, 104, 105, 108, 109, 110, 111, 112 } },
-            { Lane::ride,  { 30, 51, 53, 59, 113, 114, 115, 116, 117 } } }));
+            { Lane::crash2, { 57 } }, { Lane::china, { 52 } }, { Lane::splash, { 55 } },
+            { Lane::ride,  { 30, 51, 59, 113, 114, 115, 116, 117 } }, { Lane::bell, { 53 } } }));
         // GetGood Drums' own ("GGD") mapping, as in Invasion and the One Kit Wonder kits
         v.push_back (make ("ggd", "GetGood Drums", "GetGood Drums' GGD mapping (Invasion, One Kit Wonder kits)", {
             { Lane::kick,  { 35, 36 } },
@@ -107,7 +113,7 @@ std::optional<DrumMap> fromJson (const juce::String& json, const juce::String& i
         m.lane[(size_t) note] = (int8_t) lane;
         mapped += lane >= 0;
     }
-    if (mapped == 0) { error = "doesn't put any note on a drum (kick, snare, chh, ohh, tom, crash, ride)"; return std::nullopt; }
+    if (mapped == 0) { error = "doesn't put any note on a drum (kick, snare, chh, ohh, tom, crash, ride, or the 2.4.6 lanes: crash2, china, splash, bell, pedal, tom1-tom5)"; return std::nullopt; }
     return m;
 }
 
@@ -161,7 +167,7 @@ Guess guess (const juce::MidiFile& file)
         for (int n = 0; n < 128; ++n)
         {
             all += count[(size_t) n];
-            if (const int l = m.laneFor (n); l >= 0) { known += count[(size_t) n]; perLane[(size_t) l] += count[(size_t) n]; }
+            if (const int l = m.laneFor (n); l >= 0) { known += count[(size_t) n]; perLane[(size_t) Lane::family (l)] += count[(size_t) n]; }
         }
         if (all == 0) break;
         // another plugin's map must find a groove in it: some kick and some snare

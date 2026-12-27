@@ -329,6 +329,12 @@ public:
                     }
                     std::cerr << "RESIZE done" << std::endl;
                 });
+            if (arg.startsWith ("--punch=") && window && window->main)
+            {
+                const auto v = arg.fromFirstOccurrenceOf ("=", false, false);
+                const double a = v.upToFirstOccurrenceOf ("-", false, false).getDoubleValue(), b = v.fromFirstOccurrenceOf ("-", false, false).getDoubleValue();
+                juce::Timer::callAfterDelay (300, [this, a, b] { if (window && window->main) window->main->setPunchForTesting (a, b); });
+            }
             if (arg.startsWith ("--riff=") && window && window->main)
             {
                 const auto name = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");
@@ -556,11 +562,11 @@ public:
                 save (*summary, "import_summary.png");   // after --import-rws
             {
                 // a punch-in range on the riff tape
+                // (2.4.6 layout B: on LAYERS, the range runs down from the tape through the armed layer)
                 auto& st = window->main->stateForTesting();
-                st.punch = { st.selRiff, 5, 7 };
-                std::function<void (juce::Component&)> redraw = [&] (juce::Component& c)
-                { if (dynamic_cast<RiffProgress*> (&c)) c.repaint(); for (auto* ch : c.getChildren()) redraw (*ch); };
-                redraw (*window->main);
+                window->main->showTab ("LAYERS");
+                const int bpb = st.riff().beatsPerBar;
+                window->main->setPunchForTesting (bpb + 1, bpb + 3);
                 save (*window->main, "punch.png");
                 {   // the messages: a note, a note with a key, an error, the busy note with and without a bar, and a question
                     const char* names[] { "msg_note.png", "msg_undo.png", "msg_error.png", "msg_loading.png", "msg_busy.png", "msg_closing.png" };

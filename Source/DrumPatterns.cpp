@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "DrumPatterns.h"
+#include "DrumMaps.h"
 #include <PatternData.h>
 
-static const char* laneKey[] = { "crash", "ride", "ohh", "chh", "tom", "snare", "kick" };
+static constexpr const auto& laneKey = Lane::keys;
 
 // ================================================================= text
 namespace PatternText
@@ -121,17 +122,7 @@ namespace MidiDrums
 {
 int laneForNote (int n)
 {
-    switch (n)
-    {
-        case 35: case 36: return Lane::kick;
-        case 37: case 38: case 39: case 40: return Lane::snare;          // side stick, snare, clap, electric snare
-        case 22: case 42: case 44: return Lane::chh;                     // 22: Roland closed-hat edge
-        case 26: case 46: return Lane::ohh;                              // 26: Roland open-hat edge
-        case 41: case 43: case 45: case 47: case 48: case 50: case 58: return Lane::tom;
-        case 49: case 52: case 55: case 57: return Lane::crash;          // crashes, china, splash
-        case 51: case 53: case 59: return Lane::ride;
-        default: return -1;
-    }
+    return DrumMaps::generalMidi().laneFor (n);   // (2.4.6: General MIDI toms and cymbals on their own lanes)
 }
 
 std::optional<Performance> read (const juce::MidiFile& file, juce::String& error, double bpmOverride, const DrumMap* map)

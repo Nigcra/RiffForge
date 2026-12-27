@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "KitLibrary.h"
+#include <array>
 #include "Updater.h"
 
 static const char* kMarker = "riffforge-kit.json";
@@ -19,6 +20,14 @@ static juce::String kitReleaseUrl (const juce::String& file)
 #define CROCELL_BYTES 88'970'123
 #define AASIMONSTER_SHA256 "96c952bef18b0bf7f2451f4ed956c4a390c4b31c2b8446331ddb21430f4b6e67"
 #define AASIMONSTER_BYTES 32'764'321
+// 2.4.6 lanes: the kit's china, splash, ride bell and hat pedal, and its toms high to low (-1: it has none,
+// so the nearest drum it has plays and the grid hides that lane)
+static void ownDrums (KitLaneMap& m, int china, int splash, int bell, int pedal, std::array<int, 5> toms)
+{
+    m.china = china; m.splash = splash; m.rideBell = bell; m.hatPedal = pedal;
+    for (int i = 0; i < 5; ++i) m.toms[i] = toms[(size_t) i];
+}
+
 const std::vector<DownloadableKit>& KitLibrary::catalogue()
 {
     static const std::vector<DownloadableKit> kits = []
@@ -37,6 +46,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             k.sfzName = "DrumGizmo MuldjordKit.sfz";
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 48; k.map.tomMid = 45; k.map.tomFloor = 41;
+            ownDrums (k.map, -1, -1, -1, -1, { 48, -1, 45, 41, -1 });
             k.map.trim = 2.0f;      // level-matched to the other kits
             v.push_back (k);
         }
@@ -56,6 +66,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             // 49-51 are a second ride and its choke here; the crashes are 55 and 57
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 52;
             k.map.crash1 = 55; k.map.crash2 = 57; k.map.tomHigh = 45; k.map.tomMid = 45; k.map.tomFloor = 43;
+            ownDrums (k.map, -1, -1, -1, -1, { 45, -1, -1, 43, -1 });
             k.map.trim = 3.5f;
             v.push_back (k);
         }
@@ -72,6 +83,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             k.sfzName = "DrumGizmo DRSKit.sfz";
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 58; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 47; k.map.tomMid = 43; k.map.tomFloor = 41;
+            ownDrums (k.map, -1, -1, -1, -1, { 47, -1, 43, 41, -1 });
             k.map.trim = 3.2f;
             v.push_back (k);
         }
@@ -93,6 +105,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             // alternating crashes sound like two; 52 is the china
             k.map.kick = 35; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 50; k.map.tomMid = 47; k.map.tomFloor = 43;
+            ownDrums (k.map, 52, -1, -1, -1, { 50, 47, -1, 43, -1 });
             k.map.trim = 3.6f;   // level-matched to the other kits, peaks kept clear of clipping
             v.push_back (k);
         }
@@ -111,6 +124,8 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             // its own MIDI map: 36 the right foot's kick, 49/57 left and right crashes
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 48; k.map.tomMid = 47; k.map.tomFloor = 43;
+            // (its notes, from the kit's samples: 48 Tom1, 47 Tom2, 43/41 floor toms, 52 china, 55 splash, 53 ride bell, 44 hat pedal)
+            ownDrums (k.map, 52, 55, 53, 44, { 48, 47, -1, 43, 41 });
             k.map.trim = 4.6f;   // level-matched to the other kits, peaks kept clear of clipping
             v.push_back (k);
         }
@@ -130,6 +145,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             // its own MIDI map: 36 the left foot's kick (35 the right), toms 48/47/45/43, crashes 49 and 57
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 51;
             k.map.crash1 = 49; k.map.crash2 = 57; k.map.tomHigh = 48; k.map.tomMid = 47; k.map.tomFloor = 43;
+            ownDrums (k.map, 52, -1, 53, -1, { 48, 47, 45, 43, -1 });   // 52: its 18-inch china; no splash or hat pedal of its own
             k.map.trim = 6.0f;   // level-matched to Crocell (its snare 3.9 dB quieter in the files), a little held back for its peaks
             v.push_back (k);
         }

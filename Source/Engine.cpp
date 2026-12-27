@@ -164,18 +164,7 @@ void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos,
 {
     if (midiOut == nullptr) return;
     const auto& m = s.drumNotes;
-    int note = -1;
-    switch (lane)
-    {
-        case Lane::kick:  note = m.kick; break;
-        case Lane::snare: note = m.snare; break;
-        case Lane::chh:   note = m.hatClosed; break;
-        case Lane::ohh:   note = m.hatOpen; break;
-        case Lane::ride:  note = m.ride; break;
-        case Lane::crash: note = (hits & 1) ? m.crash2 : m.crash1; break;
-        case Lane::tom:   note = barPos < 0.5f ? m.tomHigh : barPos < 0.9f ? m.tomMid : m.tomFloor; break;
-        default: break;
-    }
+    const int note = m.noteFor (lane, barPos, hits);
     ++hits;
     if (note < 0 || note > 127) return;
     // a little human variation, like the built-in kits
