@@ -174,6 +174,10 @@ private:
     void choosePart (const juce::String& part);
     juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." }, compactBtn { "COMPACT" };
     juce::ComboBox gridRes;   // 2.4.6: GRID: 16ths, triplets, 32nds
+    juce::ComboBox groupingBox;   // 2.4.6: x/8 and x/16: the beat grouping, and the click on every beat or the groups
+    int gridUnit = 0;         // (the bottom number GRID's choices were made for)
+    void fillGridRes (int beatUnit);
+    void fillGrouping();
 public:
     void showAiDrummer();   // the AI DRUMMER pop-up (also used for screenshots)
     std::unique_ptr<juce::Component> aiDrummerForTesting();

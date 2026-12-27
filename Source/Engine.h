@@ -24,6 +24,8 @@ struct RiffSnap
     double tempo = 120;    // quarter notes a minute (the riff's TEMPO): tempo-synced FX
     int beatsPerBar = 4;
     int beatUnit = 4;
+    std::vector<bool> groupStarts;   // 2.4.6: beat grouping (the click accents these)
+    bool clickGroups = false;        // ...and clicks only on them
     DrumPart drums;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one

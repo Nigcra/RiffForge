@@ -331,6 +331,7 @@ public:
                     std::cerr << "RESIZE done" << std::endl;
                 });
             if (arg == "--drum-art") drumArtForScreenshots = true;
+            if (arg.startsWith ("--drum-meter=")) drumMeterForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // 2.4.6: e.g. 7/8:3+2+2
             if (arg == "--kit-mixer") kitMixerForScreenshots = true;   // 2.4.6: HUMANIZE up, the KIT MIXER moved, and a picture of it (kit-mixer.png)   // 2.4.6: a half-open hat, a crack, a choked crash in the drum shot
             if (arg.startsWith ("--drum-grid=")) drumGridForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // 2.4.6: GRID 3, 6 or 8, with some loudnesses
             if (arg.startsWith ("--punch=") && window && window->main)
@@ -792,6 +793,18 @@ public:
                 p->applyTo (window->main->stateForTesting().riff().drums, window->main->stateForTesting().riff().beatsPerBar);
                 window->main->stateForTesting().changed (R_ALL);
             }
+        if (tab == 1 && drumMeterForScreenshots.isNotEmpty())
+        {
+            auto& st = window->main->stateForTesting();
+            auto& r = st.riff();
+            const auto sig = drumMeterForScreenshots.upToFirstOccurrenceOf (":", false, false);
+            r.beatsPerBar = sig.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+            r.beatUnit = Riff::validUnit (sig.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+            r.grouping = drumMeterForScreenshots.fromFirstOccurrenceOf (":", false, false);
+            r.drums.style = "Rock"; r.drums.patternId = "rf:rock"; r.drums.genre = "Rock";
+            DrumPatterns::get().fitToMeter (r.drums, r.beatsPerBar, r.beatUnit, r.grouping);
+            st.changed (R_ALL);
+        }
         if (tab == 1 && drumGridForScreenshots > 0)
         {
             auto& d = window->main->stateForTesting().riff().drums;
@@ -1002,6 +1015,7 @@ private:
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
     int drumGridForScreenshots = 0;
     bool drumArtForScreenshots = false, kitMixerForScreenshots = false;
+    juce::String drumMeterForScreenshots;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

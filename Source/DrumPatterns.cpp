@@ -48,6 +48,8 @@ juce::var DrumPattern::toVar() const
     if (source.isNotEmpty()) o->setProperty ("source", source);
     if (credit.isNotEmpty()) o->setProperty ("credit", credit);
     o->setProperty ("beats", beats);
+    if (beatUnit != 4) o->setProperty ("beatUnit", beatUnit);
+    if (grouping.isNotEmpty()) o->setProperty ("grouping", grouping);
     o->setProperty ("bars", bars);
     if (bpm > 0) o->setProperty ("bpm", bpm);
     if (swing > 0) { o->setProperty ("swing", std::round (swing * 100.0f) / 100.0f); o->setProperty ("unit", unit); }
@@ -86,13 +88,15 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
     p.source = v.getProperty ("source", "riffforge").toString();
     p.credit = v["credit"].toString();
     p.beats = juce::jlimit (1, 16, (int) v.getProperty ("beats", 4));
+    p.beatUnit = Riff::validUnit ((int) v.getProperty ("beatUnit", 4));
+    p.grouping = v["grouping"].toString();
     p.bars = juce::jlimit (1, 64, (int) v.getProperty ("bars", 1));   // (a whole riff, saved as one of yours)
     p.bpm = (int) v.getProperty ("bpm", 0);
     p.swing = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("swing", 0.0));
     p.unit = (int) v.getProperty ("unit", 16) == 8 ? 8 : 16;
     if (p.id.isEmpty() || p.name.isEmpty()) return std::nullopt;
     const int res = (int) v.getProperty ("res", 4);
-    p.res = res == 3 || res == 6 || res == 8 ? res : 4;
+    p.res = res == 1 || res == 2 || res == 3 || res == 6 || res == 8 ? res : 4;   // (2.4.6: 1 and 2 are 16ths in x/16 and x/8)
     const int len = p.stepsPerBar() * p.bars;
     const auto lanes = v["lanes"];
     for (int i = 0; i < Lane::count; ++i)
@@ -150,9 +154,10 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
     }
 }
 
-DrumPattern DrumPattern::fromPart (const DrumPart& d, int riffBeats)
+DrumPattern DrumPattern::fromPart (const DrumPart& d, int riffBeats, int riffBeatUnit)
 {
     DrumPattern p;
+    p.beatUnit = Riff::validUnit (riffBeatUnit);
     p.name = d.style; p.genre = d.genre; p.swing = d.swing; p.unit = d.unit;
     p.beats = riffBeats; p.bars = juce::jmax (1, d.bars);
     p.steps = d.pattern;
@@ -612,10 +617,107 @@ static void loadInto (std::vector<DrumPattern>& out, const char* data, int size)
             if (auto p = DrumPattern::fromVar (x)) out.push_back (*p);
 }
 
+// 2.4.6: x/8 grooves, written to each meter's beat grouping: 16ths (2 steps an eighth), the hats or
+// ride on the eighths, the first beat of each group accented, kick and snare trading group by group.
+static void addEighthGrooves (std::vector<DrumPattern>& out)
+{
+    struct Meter { int beats; const char* grouping; };
+    const Meter meters[] { { 5, "2+3" }, { 5, "3+2" }, { 6, "3+3" }, { 7, "2+2+3" }, { 7, "3+2+2" }, { 8, "3+3+2" },
+                           { 9, "3+3+3" }, { 9, "2+2+2+3" }, { 10, "3+3+2+2" }, { 11, "2+2+3+2+2" }, { 12, "3+3+3+3" }, { 13, "2+2+3+3+3" }, { 15, "3+3+3+3+3" } };
+    enum Style { rock, ballad, metal, shuffle, jazz, latin, balkan };
+    struct Kind { Style s; const char* name; const char* genre; };
+    const Kind kinds[] { { rock, "Rock", "Rock" }, { ballad, "Ballad", "Rock" }, { metal, "Metal", "Metal" }, { shuffle, "Slow Blues", "Blues" },
+                         { jazz, "Jazz Waltz", "Jazz" }, { latin, "Afro-Cuban 6/8", "Latin" }, { balkan, "Balkan", "World" } };
+    for (auto& m : meters)
+    {
+        const auto g = parseGrouping (m.grouping, m.beats);
+        const bool compound = m.beats % 3 == 0 && std::all_of (g.begin(), g.end(), [] (int n) { return n == 3; });
+        std::vector<int> starts;
+        { int at = 0; for (int n : g) { starts.push_back (at); at += n; } }
+        for (auto& k : kinds)
+        {
+            // which kinds fit which meters: the ballad, blues and latin feels are compound (6/8, 9/8, 12/8);
+            // Balkan dances are the odd ones (7/8, 9/8 2+2+2+3, 11/8...)
+            if ((k.s == ballad || k.s == shuffle || k.s == latin) && ! compound) continue;
+            if (k.s == shuffle && m.beats != 12) continue;
+            if (k.s == jazz && m.beats != 6 && m.beats != 9) continue;
+            if (k.s == balkan && compound) continue;
+            DrumPattern p;
+            p.beats = m.beats; p.beatUnit = 8; p.res = 2; p.bars = 1;
+            p.grouping = groupingText (g) == groupingText (defaultGrouping (m.beats)) ? juce::String() : juce::String (m.grouping);
+            p.genre = k.genre; p.source = "riffforge"; p.credit = "RiffForge (AGPL)";
+            const juce::String meter = juce::String (m.beats) + "/8";
+            p.name = k.s == latin ? juce::String (k.name) : meter + " " + k.name;
+            if (k.s == latin && m.beats != 6) p.name = meter + " Afro-Cuban";
+            if (p.grouping.isNotEmpty()) p.name << " (" << m.grouping << ")";
+            p.id = "rf:x8-" + juce::String (k.name).toLowerCase().replaceCharacters (" /", "--").removeCharacters ("-") + "-" + juce::String (m.beats) + "-" + groupingText (g).replaceCharacter ('+', '.');
+            const int len = m.beats * 2;
+            for (auto& l : p.steps) l.assign ((size_t) len, 0);
+            auto put = [&] (int lane, int step, uint8_t v) { if (step >= 0 && step < len) p.steps[(size_t) lane][(size_t) step] = v; };
+            const int hatLane = k.s == jazz || k.s == shuffle ? Lane::ride : Lane::chh;
+            for (int e = 0; e < m.beats; ++e)
+            {
+                const bool gs = std::find (starts.begin(), starts.end(), e) != starts.end();
+                if (k.s != latin) put (hatLane, e * 2, gs ? Step::accent : Step::hit);
+                if (k.s == metal) { put (Lane::kick, e * 2, Step::hit); put (Lane::kick, e * 2 + 1, Step::hit); }
+            }
+            for (size_t gi = 0; gi < starts.size(); ++gi)
+            {
+                const int at = starts[gi] * 2;
+                const bool backbeat = gi % 2 == 1;
+                switch (k.s)
+                {
+                    case rock:
+                        put (backbeat ? Lane::snare : Lane::kick, at, Step::accent);
+                        if (! backbeat && g[gi] == 3) put (Lane::kick, at + 4, Step::hit);   // (a push into the next group)
+                        break;
+                    case ballad:
+                        put (backbeat ? Lane::snare : Lane::kick, at, Step::accent);
+                        if (! backbeat) put (Lane::kick, at + 5, Step::ghost);
+                        break;
+                    case metal:
+                        if (backbeat) put (Lane::snare, at, Step::accent);
+                        if (gi == 0) put (Lane::crash, 0, Step::accent);
+                        break;
+                    case shuffle:
+                        put (backbeat ? Lane::snare : Lane::kick, at, backbeat ? Step::accent : Step::hit);
+                        put (Lane::pedal, at, Step::hit);
+                        break;
+                    case jazz:
+                        put (Lane::pedal, at, Step::hit);
+                        if (gi == 0) put (Lane::kick, at, Step::ghost);
+                        put (Lane::snare, at + 4, Step::ghost);
+                        break;
+                    case latin:
+                        put (Lane::kick, at, Step::accent);
+                        put (Lane::pedal, at + 2, Step::hit);
+                        put (Lane::tom3, at + 4, Step::hit);
+                        break;
+                    case balkan:
+                        put (gi + 1 == starts.size() || backbeat ? Lane::snare : Lane::kick, at, Step::accent);
+                        put (Lane::tom2, at + 1, Step::ghost);
+                        put (Lane::chh, at, Step::accent);
+                        break;
+                }
+            }
+            if (k.s == latin)
+            {   // the standard bell (x.x.xx.x.x.x in 12/8; its first half in 6/8), on the ride bell
+                static const int bell12[] { 0, 2, 4, 5, 7, 9, 11 };
+                for (int e : bell12)
+                    for (int rep = 0; rep < m.beats; rep += 12)
+                        if (e + rep < m.beats && (m.beats != 6 || e < 6)) put (Lane::bell, (e + rep) * 2, e == 0 ? Step::accent : Step::hit);
+                if (m.beats == 9) for (int e : { 0, 2, 4, 6, 7 }) put (Lane::bell, e * 2, Step::hit);
+            }
+            out.push_back (p);
+        }
+    }
+}
+
 DrumPatterns::DrumPatterns()
 {
     loadInto (builtIn, PatternData::riffforge_json, PatternData::riffforge_jsonSize);
     loadInto (builtIn, PatternData::groove_json, PatternData::groove_jsonSize);
+    addEighthGrooves (builtIn);
 }
 
 const juce::StringArray& DrumPatterns::genres()
@@ -676,13 +778,13 @@ std::vector<DrumPatterns::InstalledPack> DrumPatterns::installedPacks() const
     return out;
 }
 
-std::vector<DrumPattern> DrumPatterns::inPack (const juce::String& packId, int beats) const
+std::vector<DrumPattern> DrumPatterns::inPack (const juce::String& packId, int beats, int beatUnit) const
 {
     const juce::ScopedLock sl (lock);
     std::vector<DrumPattern> out;
     for (auto& [info, list] : packs)
         if (info.id == packId)
-            for (auto& p : list) if (beats == 0 || p.beats == beats) out.push_back (p);
+            for (auto& p : list) if (beats == 0 || (p.beats == beats && p.beatUnit == beatUnit)) out.push_back (p);
     return out;
 }
 
@@ -747,14 +849,36 @@ std::vector<DrumPattern> DrumPatterns::all() const
     return out;
 }
 
-std::vector<DrumPattern> DrumPatterns::inGenre (const juce::String& genre, int beats) const
+bool DrumPatterns::fitToMeter (DrumPart& d, int beats, int unit, juce::String& grouping) const
+{
+    unit = Riff::validUnit (unit);
+    if (d.style == "Custom" || d.patternId.isEmpty()) return false;   // (drums that are off swap too, so they fit when turned on)
+    const auto now = find (d.patternId);
+    if (now && now->beats == beats && now->beatUnit == unit) return false;
+    if (! now && unit == 4) return false;
+    auto list = inGenre (now ? now->genre : d.genre, beats, unit);
+    if (list.empty()) list = inGenre ({}, beats, unit);
+    if (list.empty()) return false;
+    // the one written to the grouping the riff has, if there is one
+    const auto* pick = &list.front();
+    const auto want = groupingText (parseGrouping (grouping, beats));
+    for (auto& p : list) if (groupingText (parseGrouping (p.grouping, beats)) == want) { pick = &p; break; }
+    const bool wasFill = d.fill, wasCrash = d.crashOnStart;
+    const float intensity = d.intensity, variation = d.variation, humanize = d.humanize;
+    pick->applyTo (d, beats);
+    d.fill = wasFill; d.crashOnStart = wasCrash; d.intensity = intensity; d.variation = variation; d.humanize = humanize;
+    if (unit != 4) grouping = pick->grouping;
+    return true;
+}
+
+std::vector<DrumPattern> DrumPatterns::inGenre (const juce::String& genre, int beats, int beatUnit) const
 {
     const juce::ScopedLock sl (lock);
     std::vector<DrumPattern> out;
     auto take = [&] (const std::vector<DrumPattern>& from)
     {
         for (auto& p : from)
-            if ((genre.isEmpty() || p.genre == genre || (genre == "My Patterns" && p.source == "user")) && (beats == 0 || p.beats == beats))
+            if ((genre.isEmpty() || p.genre == genre || (genre == "My Patterns" && p.source == "user")) && (beats == 0 || (p.beats == beats && p.beatUnit == beatUnit)))
                 out.push_back (p);
     };
     if (genre == "My Patterns") take (user);
@@ -779,7 +903,7 @@ std::optional<DrumPattern> DrumPatterns::findByName (const juce::String& name) c
     return std::nullopt;
 }
 
-int DrumPatterns::count (const juce::String& genre, int beats) const { return (int) inGenre (genre, beats).size(); }
+int DrumPatterns::count (const juce::String& genre, int beats, int beatUnit) const { return (int) inGenre (genre, beats, beatUnit).size(); }
 
 juce::String DrumPatterns::addUser (DrumPattern p, juce::String& error)
 {

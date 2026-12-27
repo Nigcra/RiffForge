@@ -32,6 +32,8 @@ struct DrumPattern
     int res = 4;                 // 2.4.6: steps to a beat (4 16ths, 3 or 6 triplets, 8 32nds)
     std::array<std::vector<uint8_t>, Lane::count> vel;     // 2.4.6: hits' own loudness (empty: none)
     std::array<std::vector<uint8_t>, Lane::count> art;     // 2.4.6: how hits are played (Art::; empty: none)
+    int beatUnit = 4;            // 2.4.6: x/8 grooves (beats are eighths; listed only for riffs in x/8)
+    juce::String grouping;       // 2.4.6: the beat grouping it's written to ("2+2+3"; empty: the usual one)
 
     int stepsPerBar() const { return beats * res; }
     int length() const { return (int) steps[0].size(); }
@@ -41,7 +43,7 @@ struct DrumPattern
     // Put it in a riff's drum part (fitting it to the riff's time signature).
     void applyTo (DrumPart&, int riffBeatsPerBar) const;
     // The riff's current part, as a pattern (for saving your edits as one of your patterns).
-    static DrumPattern fromPart (const DrumPart&, int riffBeatsPerBar);
+    static DrumPattern fromPart (const DrumPart&, int riffBeatsPerBar, int riffBeatUnit = 4);
 };
 
 // Reading drum MIDI files: General MIDI drum notes (plus the usual extras) onto the
@@ -119,11 +121,15 @@ public:
 
     static const juce::StringArray& genres();   // in menu order
     std::vector<DrumPattern> all() const;
-    std::vector<DrumPattern> inGenre (const juce::String& genre, int beats = 0) const;   // beats 0: any
+    std::vector<DrumPattern> inGenre (const juce::String& genre, int beats = 0, int beatUnit = 4) const;   // beats 0: any (2.4.6: beatUnit, the riff's bottom number)
     std::optional<DrumPattern> find (const juce::String& id) const;
+    // 2.4.6: a riff's time signature changed: a part from the library that doesn't fit it any more is swapped
+    // for a groove of the same genre (or any) that does, and grouping gets the groove's beat grouping.
+    // Edited parts (Custom) stay as they are. True when it swapped.
+    bool fitToMeter (DrumPart&, int beatsPerBar, int beatUnit, juce::String& grouping) const;
     // Patterns from before 1.9.5 are named by style ("Rock", "Funk"...).
     std::optional<DrumPattern> findByName (const juce::String& name) const;
-    int count (const juce::String& genre = {}, int beats = 0) const;
+    int count (const juce::String& genre = {}, int beats = 0, int beatUnit = 4) const;
 
     juce::String addUser (DrumPattern, juce::String& error);   // returns its id
     bool removeUser (const juce::String& id);
@@ -134,7 +140,7 @@ public:
     // the menu. A riff that plays one keeps it, by id, like any other pattern.
     struct InstalledPack { juce::String id, name, credit, licence; int version = 1, count = 0; };
     std::vector<InstalledPack> installedPacks() const;
-    std::vector<DrumPattern> inPack (const juce::String& packId, int beats = 0) const;
+    std::vector<DrumPattern> inPack (const juce::String& packId, int beats = 0, int beatUnit = 4) const;
     // Installs a pack from its file's contents (replacing an older version). False, with a reason, if it isn't one.
     bool installPack (const InstalledPack& info, const juce::String& json, juce::String& error);
     bool removePack (const juce::String& packId);

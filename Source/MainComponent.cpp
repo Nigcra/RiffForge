@@ -17,6 +17,7 @@
 #include "KitManager.h"
 #include "PluginScanner.h"
 #include "Drums.h"
+#include "DrumPatterns.h"
 #include "MicAccess.h"
 #include "StartScreen.h"
 #include "Recovery.h"
@@ -2376,6 +2377,9 @@ void MainComponent::setUnit (int unit)
     unit = Riff::validUnit (unit);
     if (unit == r.beatUnit) return;
     r.beatUnit = unit;   // (the drums and bass keep their beats: they're just shorter or longer notes now)
+    // 2.4.6: a groove from the library that doesn't fit swaps for one that does (6/8 gets a 6/8 groove)
+    if (DrumPatterns::get().fitToMeter (r.drums, r.beatsPerBar, unit, r.grouping))
+        toast.show ("Drums: " + r.drums.style + " (made for " + r.meterText() + ")");
     st.changed (R_EDITOR | R_SONG | R_DRUMS | R_TRANSPORT | R_RIFFS);
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }
@@ -2387,6 +2391,9 @@ void MainComponent::setMeter (int n)
     r.beatsPerBar = n;
     st.project.beatsPerBar = n;   // new riffs start from the last time signature used
     resizeToBeats (r.drums, n);
+    r.grouping = {};   // (the grouping was for the old number of beats)
+    if (r.beatUnit != 4 && DrumPatterns::get().fitToMeter (r.drums, n, r.beatUnit, r.grouping))
+        toast.show ("Drums: " + r.drums.style + " (made for " + r.meterText() + ")");
     st.changed (R_EDITOR | R_SONG | R_DRUMS | R_TRANSPORT | R_RIFFS);
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }

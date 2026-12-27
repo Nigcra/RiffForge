@@ -1441,10 +1441,22 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     compactBtn.setClickingTogglesState (true);
     compactBtn.setToggleState (grid.compact, juce::dontSendNotification);
     compactBtn.setTooltip ("COMPACT: the seven drum lanes of before (crashes, toms and hats each on one lane). Off: every drum on a lane of its own");
-    gridRes.addItem ("16THS", 4);
-    gridRes.addItem ("TRIPLETS", 3);
-    gridRes.addItem ("16TH TRIPLETS", 6);
-    gridRes.addItem ("32NDS", 8);
+    fillGridRes (4);
+    groupingBox.setTooltip ("BEAT GROUPING (x/8 and x/16): how the beats bunch up, e.g. 2+2+3 for a 7/8. The click accents the first beat of each group, "
+                            "the grid shades them, and x/8 grooves are written to them. Pick \"Click on the groups only\" to count a 6/8 in two");
+    groupingBox.onChange = [this]
+    {
+        auto& r = st.riff();
+        const int id = groupingBox.getSelectedId();
+        if (id == 900 || id == 901) { r.clickGroups = id == 901; st.changed (0); fillGrouping(); return; }
+        const auto choices = groupingChoices (r.beatsPerBar);
+        if (id < 1 || id > (int) choices.size()) return;
+        const auto text = groupingText (choices[(size_t) id - 1]);
+        r.grouping = id == 1 ? juce::String() : text;
+        st.history.name ("Beat grouping " + text + " in " + r.name);
+        st.changed (R_DRUMS | R_EDITOR);
+    };
+    addChildComponent (groupingBox);
     gridRes.setTooltip ("GRID: the steps of this riff's drum part. 16ths, 8th-note triplets (for shuffles and 6/8 feels), 16th-note triplets, or 32nds for fast fills and rolls. Hits move to the nearest step");
     gridRes.onChange = [this]
     {
@@ -1641,7 +1653,9 @@ void DrumPanel::rebuild()
     roomLevel.setValue (st.project.drumRoomLevel, juce::dontSendNotification);
     roomLevel.setEnabled (st.project.drumRoom != juce::String ("dry"));
     length.setSelectedId (d.wholeRiff ? 99 : d.bars == 2 || d.bars == 4 ? d.bars : 1, juce::dontSendNotification);
+    fillGridRes (st.riff().beatUnit);
     gridRes.setSelectedId (d.res, juce::dontSendNotification);
+    fillGrouping();
     grid.firstBar = juce::jlimit (0, juce::jmax (0, d.bars - 1), grid.firstBar - grid.firstBar % grid.perPage());
     if (! grid.paged()) grid.firstBar = 0;
     swing->setValue (d.swing);
@@ -1673,7 +1687,7 @@ void DrumPanel::fillPatternList()
 {
     // Genres as sub-menus, each with the patterns that fit this riff's time signature
     auto& d = st.riff().drums;
-    const int beats = st.riff().beatsPerBar;
+    const int beats = st.riff().beatsPerBar, beatUnit = st.riff().beatUnit;
     style.clear (juce::dontSendNotification);
     shownPatterns.clear();
     auto* root = style.getRootMenu();
@@ -1681,7 +1695,7 @@ void DrumPanel::fillPatternList()
     for (auto& genre : DrumPatterns::genres())
     {
         ++g;
-        auto list = DrumPatterns::get().inGenre (genre, beats);
+        auto list = DrumPatterns::get().inGenre (genre, beats, beatUnit);
         if (genre == "My Patterns" && list.empty()) continue;
         juce::PopupMenu sub;
         for (auto& p : list)
@@ -1698,7 +1712,7 @@ void DrumPanel::fillPatternList()
             sub.addItem (it);
         }
         if (list.empty())
-            sub.addItem (juce::PopupMenu::Item ("No " + juce::String (beats) + "/4 patterns here yet").setID (8000 + g).setEnabled (false));
+            sub.addItem (juce::PopupMenu::Item ("No " + st.riff().meterText() + " patterns here yet").setID (8000 + g).setEnabled (false));
         const bool current = d.genre == genre && d.style != "Custom";
         root->addSubMenu (genre + "  (" + juce::String ((int) list.size()) + ")", sub, true, nullptr, current);
     }
@@ -1708,7 +1722,7 @@ void DrumPanel::fillPatternList()
         for (auto& pack : DrumPatterns::get().installedPacks())
         {
             ++pk;
-            const auto list = DrumPatterns::get().inPack (pack.id, beats);
+            const auto list = DrumPatterns::get().inPack (pack.id, beats, beatUnit);
             juce::PopupMenu packMenu;
             std::map<juce::String, juce::PopupMenu> byGenre;
             bool current = false;
@@ -1751,10 +1765,43 @@ void DrumPanel::fillPatternList()
     else style.setText (d.style, juce::dontSendNotification);   // e.g. a pattern from another computer's library
 }
 
+void DrumPanel::fillGridRes (int beatUnit)
+{
+    beatUnit = Riff::validUnit (beatUnit);
+    if (beatUnit == gridUnit) return;
+    gridUnit = beatUnit;
+    gridRes.clear (juce::dontSendNotification);
+    // steps to a beat (the bottom number's note): the same note values whatever the beat is
+    if (beatUnit == 8) { gridRes.addItem ("16THS", 2); gridRes.addItem ("16TH TRIPLETS", 3); gridRes.addItem ("32NDS", 4); gridRes.addItem ("64THS", 8); }
+    else if (beatUnit == 16) { gridRes.addItem ("16THS", 1); gridRes.addItem ("32NDS", 2); gridRes.addItem ("64THS", 4); }
+    else { gridRes.addItem ("16THS", 4); gridRes.addItem ("TRIPLETS", 3); gridRes.addItem ("16TH TRIPLETS", 6); gridRes.addItem ("32NDS", 8); }
+}
+
+void DrumPanel::fillGrouping()
+{
+    const auto& r = st.riff();
+    const bool show = r.beatUnit != 4 && r.beatsPerBar >= 4;
+    if (groupingBox.isVisible() != show) { groupingBox.setVisible (show); resized(); }
+    if (! show) return;
+    groupingBox.clear (juce::dontSendNotification);
+    const auto now = groupingText (r.groups());
+    int i = 0;
+    for (auto& g : groupingChoices (r.beatsPerBar))
+    {
+        ++i;
+        groupingBox.addItem (groupingText (g), i);
+        if (groupingText (g) == now) groupingBox.setSelectedId (i, juce::dontSendNotification);
+    }
+    groupingBox.addSeparator();
+    groupingBox.getRootMenu()->addItem (juce::PopupMenu::Item ("Click on every beat").setID (900).setTicked (! r.clickGroups));
+    groupingBox.getRootMenu()->addItem (juce::PopupMenu::Item ("Click on the groups only").setID (901).setTicked (r.clickGroups));
+}
+
 void DrumPanel::choosePattern (const DrumPattern& p)
 {
     auto& d = st.riff().drums;
     p.applyTo (d, st.riff().beatsPerBar);
+    if (p.beatUnit == st.riff().beatUnit && p.beatUnit != 4) st.riff().grouping = p.grouping;   // 2.4.6: an x/8 groove brings its grouping
     d.part = "Verse";   // a new session starts on its Verse (the groove as it is)
     st.changed (R_DRUMS | R_EDITOR);
     if (p.bpm > 0 && std::abs (p.bpm - st.riff().bpm) > 25)
@@ -2023,7 +2070,7 @@ void DrumPanel::saveAsMine()
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int r)
     {
         if (r != 1) return;
-        auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar);
+        auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar, st.riff().beatUnit);
         p.name = aw->getTextEditorContents ("name").trim();
         p.genre = aw->getComboBoxComponent ("genre")->getText();
         p.bpm = (int) std::lround (st.riff().bpm);
@@ -2182,7 +2229,7 @@ void DrumPanel::exportSongMidi()
 
 void DrumPanel::exportMidi()
 {
-    const auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar);
+    const auto p = DrumPattern::fromPart (st.riff().drums, st.riff().beatsPerBar, st.riff().beatUnit);
     auto pat = p; pat.bpm = (int) std::lround (st.riff().bpm);
     const auto name = juce::File::createLegalFileName ((st.riff().drums.style == "Custom" ? st.riff().name + " drums" : st.riff().drums.style) + ".mid");
     chooser = std::make_unique<juce::FileChooser> ("Export drum pattern as MIDI", Folders::exports (st.props.getUserSettings()).getChildFile (name), "*.mid");
@@ -2495,6 +2542,7 @@ void DrumPanel::resized()
     aiBtn.setBounds (tb.removeFromLeft (122)); tb.removeFromLeft (8);
     compactBtn.setBounds (tb.removeFromLeft (84)); tb.removeFromLeft (8);
     gridRes.setBounds (tb.removeFromLeft (juce::jmin (138, juce::jmax (90, tb.getWidth() - 320))));
+    if (groupingBox.isVisible()) { tb.removeFromLeft (8); groupingBox.setBounds (tb.removeFromLeft (juce::jmin (96, juce::jmax (70, tb.getWidth() - 330)))); }
     roomLevel.setBounds (tb.removeFromRight (juce::jmin (130, juce::jmax (60, tb.getWidth() / 4))));
     tb.removeFromRight (6);
     room.setBounds (tb.removeFromRight (170));
@@ -2597,7 +2645,9 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
             const int v = shown (l, first + i);
             const int ownVel = d.velAt (l, first + i);
-            const bool beatCol = onDiv (i % spb, 1, juce::jmax (1, d.res));
+            // (2.4.6: in x/8, the first beat of each group is the shaded one)
+            const bool beatCol = onDiv (i % spb, 1, juce::jmax (1, d.res))
+                                 && (st.riff().beatUnit == 4 || [&] { const auto gs = st.riff().groupStarts(); const int b = (i % spb) / juce::jmax (1, d.res); return b < (int) gs.size() && gs[(size_t) b]; }());
             const bool barStart = i % spb == 0 && i > 0;
             if (barStart) cell.removeFromLeft (2.0f);   // a gap between bars
             if (v == Step::ghost)
