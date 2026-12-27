@@ -103,6 +103,14 @@ public:
         o.folderName = "RiffForge";
         o.osxLibrarySubFolder = "Application Support";
         props.setStorageParameters (o);
+        {   // 2.4.6: the Song lane is the Song Box for new installs; installs from before keep the song box they know
+            auto* us = props.getUserSettings();
+            if (! us->containsKey ("songBoxStyle"))
+            {
+                const bool fresh = ! us->getFile().existsAsFile() && us->getAllProperties().size() == 0;
+                us->setValue ("songBoxStyle", fresh ? "lane" : "tape");
+            }
+        }
         inbox = props.getUserSettings()->getFile().getParentDirectory().getChildFile ("incoming-links.txt");
         const auto link = AppLinks::findLink (commandLine);
         if (! mainLock.enter (0))
@@ -331,6 +339,7 @@ public:
                     std::cerr << "RESIZE done" << std::endl;
                 });
             if (arg == "--drum-art") drumArtForScreenshots = true;
+            if (arg.startsWith ("--song-lane")) songLaneForScreenshots = arg.contains ("=") ? arg.fromFirstOccurrenceOf ("=", false, false).getIntValue() : 0;   // 2.4.6: --song-lane[=timer look]
             if (arg.startsWith ("--drum-meter=")) drumMeterForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false);   // 2.4.6: e.g. 7/8:3+2+2
             if (arg == "--kit-mixer") kitMixerForScreenshots = true;   // 2.4.6: HUMANIZE up, the KIT MIXER moved, and a picture of it (kit-mixer.png)   // 2.4.6: a half-open hat, a crack, a choked crash in the drum shot
             if (arg.startsWith ("--drum-grid=")) drumGridForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // 2.4.6: GRID 3, 6 or 8, with some loudnesses
@@ -767,6 +776,43 @@ public:
             for (int i = 0; i < addLayersForScreenshots; ++i) window->main->stateForTesting().addLayer();
             addLayersForScreenshots = 0;
         }
+        if (tab == 0 && songLaneForScreenshots >= 0)
+        {   // 2.4.6: the Song lane with song parts, 1:52.4 into the song, and each timer look on its own
+            auto& st = window->main->stateForTesting();
+            auto& p = st.project;
+            if (p.songParts.empty() && p.song.size() >= 6)
+            {
+                const char* partNames[] { "Intro", "Verse", "Chorus", "Bridge", "Outro" };
+                const int starts[] { 0, 1, 5, 8, (int) p.song.size() - 1 };
+                for (int i = 0; i < 5; ++i) p.songParts.push_back ({ "part" + juce::String (i), partNames[i], i == 4 ? 0 : i });
+                for (int b = 0; b < (int) p.song.size(); ++b)
+                {
+                    int part = 0;
+                    for (int i = 0; i < 5; ++i) if (b >= starts[i]) part = i;
+                    if (part != 3 || b < (int) p.song.size() - 1) p.song[(size_t) b].part = "part" + juce::String (part);
+                }
+            }
+            Theme::songLane = true; Theme::songLaneShown = true; Theme::songTimer = songLaneForScreenshots;
+            window->main->songLaneForTesting (112.4);
+            for (int s = 0; s < SongTimer::numStyles; ++s)
+            {
+                SongTimer t (st);
+                t.setLookAndFeel (&window->main->getLookAndFeel());
+                t.setStyle (s); t.setSize (640, 116); t.setTime (112.4);
+                auto img = juce::Image (juce::Image::ARGB, t.getWidth() * 2, t.getHeight() * 2, true);
+                {
+                    juce::Graphics g (img);
+                    g.addTransform (juce::AffineTransform::scale (2.0f));
+                    g.fillAll (juce::Colour (0xff07080c));
+                    t.paintEntireComponent (g, true);
+                }
+                juce::PNGImageFormat png;
+                auto f = dir.getChildFile ("song-timer-" + juce::String (s) + ".png");
+                f.deleteFile();
+                if (auto out = f.createOutputStream()) png.writeImageToStream (img, *out);
+                t.setLookAndFeel (nullptr);
+            }
+        }
         if (tab == 1 && aiDrummerForScreenshots.isNotEmpty())
         {
             // the Virtual Drummer with a part the AI Drummer wrote for this riff
@@ -1016,6 +1062,7 @@ private:
     int drumGridForScreenshots = 0;
     bool drumArtForScreenshots = false, kitMixerForScreenshots = false;
     juce::String drumMeterForScreenshots;
+    int songLaneForScreenshots = -1;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

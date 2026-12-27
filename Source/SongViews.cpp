@@ -192,11 +192,25 @@ bool SongTimeline::onSeekHandle (juce::Point<float> p) const
 
 void SongTimeline::mouseMove (const juce::MouseEvent& e)
 {
+    if (lane && partsRow().contains (e.position))
+    {
+        bool edge = false;
+        for (auto& r : partRuns()) { const auto rc = runRect (r); edge = edge || std::abs (e.position.x - rc.getX()) < 5 || std::abs (e.position.x - rc.getRight()) < 5; }
+        setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor : runAt (e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        return;
+    }
     setMouseCursor (onSeekHandle (e.position) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
 void SongTimeline::mouseUp (const juce::MouseEvent& e)
 {
+    if (edgeDrag != EdgeDrag::none)
+    {
+        edgeDrag = EdgeDrag::none;
+        if (! (st.project.song == songBeforeEdge)) { st.project.dropUnusedParts(); st.changed (R_SONG); }
+        return;
+    }
+    pressedRun = -1;
     if (scrubSec < 0) return;
     const double at = secondsAt (e.position.x);
     scrubSec = -1;
@@ -204,7 +218,179 @@ void SongTimeline::mouseUp (const juce::MouseEvent& e)
     repaint();
 }
 
-juce::Rectangle<float> SongTimeline::trackArea() const { return getLocalBounds().toFloat().reduced (6, 4).withTrimmedTop (kRulerH + 2); }
+static constexpr float kPartsH = 20.0f;
+
+juce::Rectangle<float> SongTimeline::trackArea() const
+{
+    return getLocalBounds().toFloat().reduced (6, 4).withTrimmedTop (kRulerH + 2 + (lane ? kPartsH + 3 : 0.0f));
+}
+
+juce::Rectangle<float> SongTimeline::partsRow() const
+{
+    if (! lane) return {};
+    return getLocalBounds().toFloat().reduced (6, 4).withTrimmedTop (kRulerH + 2).withHeight (kPartsH);
+}
+
+void SongTimeline::setLaneMode (bool on)
+{
+    if (on == lane) return;
+    lane = on;
+    setTooltip (lane ? "THE SONG LANE: drag riffs here to build the song; drag blocks to reorder, right-click for repeats, double-click to play from there. "
+                       "SONG PARTS: double-click the row above the riffs to name a part (Intro, Verse...), drag its edges over the riffs it covers, "
+                       "drag it to move it with its riffs (hold Alt to copy it), right-click to rename, recolour or delete it"
+                     : "Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere.");
+    repaint();
+}
+
+std::vector<SongTimeline::Run> SongTimeline::partRuns() const
+{
+    std::vector<Run> runs;
+    const auto& song = st.project.song;
+    for (int i = 0; i < (int) song.size(); ++i)
+    {
+        const auto& id = song[(size_t) i].part;
+        if (id.isEmpty() || st.project.findPart (id) == nullptr) continue;
+        if (! runs.empty() && runs.back().part == id && runs.back().first + runs.back().count == i) ++runs.back().count;
+        else runs.push_back ({ i, 1, id });
+    }
+    return runs;
+}
+
+juce::Rectangle<float> SongTimeline::runRect (const Run& r) const
+{
+    const auto rects = blockRects();
+    if (r.first < 0 || r.first + r.count > (int) rects.size()) return {};
+    const auto row = partsRow();
+    return { rects[(size_t) r.first].getX(), row.getY(), rects[(size_t) (r.first + r.count - 1)].getRight() - rects[(size_t) r.first].getX(), row.getHeight() };
+}
+
+int SongTimeline::runAt (juce::Point<float> p) const
+{
+    if (! partsRow().contains (p)) return -1;
+    const auto runs = partRuns();
+    for (size_t i = 0; i < runs.size(); ++i) if (runRect (runs[i]).expanded (3, 0).contains (p)) return (int) i;
+    return -1;
+}
+
+int SongTimeline::boundaryNear (float x) const
+{
+    const auto rects = blockRects();
+    int best = 0; float d = 1e9f;
+    for (int i = 0; i <= (int) rects.size(); ++i)
+    {
+        const float bx = i < (int) rects.size() ? rects[(size_t) i].getX() : (rects.empty() ? trackArea().getX() : rects.back().getRight());
+        if (std::abs (bx - x) < d) { d = std::abs (bx - x); best = i; }
+    }
+    return best;
+}
+
+void SongTimeline::addPart (int block, const juce::String& name)
+{
+    auto& p = st.project;
+    if (block < 0 || block >= (int) p.song.size() || name.trim().isEmpty()) return;
+    // the next colour that isn't used yet (or the one this name had before)
+    int colour = -1;
+    for (auto& sp : p.songParts) if (sp.name.equalsIgnoreCase (name.trim())) colour = sp.colour;
+    if (colour < 0)
+    {
+        colour = (int) p.songParts.size() % (int) SongPart::colours().size();
+        for (int c = 0; c < (int) SongPart::colours().size(); ++c)
+            if (std::none_of (p.songParts.begin(), p.songParts.end(), [c] (auto& sp) { return sp.colour == c; })) { colour = c; break; }
+    }
+    SongPart sp { newId(), name.trim().substring (0, 40), colour };
+    p.songParts.push_back (sp);
+    p.song[(size_t) block].part = sp.id;
+    p.dropUnusedParts();
+    st.changed (R_SONG);
+}
+
+void SongTimeline::newPartMenu (int block)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("NEW PART");
+    const auto names = SongPart::usualNames();
+    for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, names[i]);
+    m.addSeparator();
+    m.addItem (100, "Type a name...");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, block, names] (int r)
+    {
+        if (r >= 1 && r <= names.size()) addPart (block, names[r - 1]);
+        else if (r == 100)
+            askVersionName ("New song part", "", [this, block] (juce::String n) { addPart (block, n); });
+    });
+}
+
+void SongTimeline::renamePart (const juce::String& id)
+{
+    const auto* sp = st.project.findPart (id);
+    if (sp == nullptr) return;
+    askVersionName ("Rename song part", sp->name, [this, id] (juce::String n)
+    {
+        for (auto& q : st.project.songParts) if (q.id == id && n.trim().isNotEmpty()) q.name = n.trim().substring (0, 40);
+        st.changed (R_SONG);
+    });
+}
+
+void SongTimeline::movePart (const Run& run, int at, bool copy)
+{
+    auto& p = st.project;
+    auto& song = p.song;
+    if (run.first < 0 || run.first + run.count > (int) song.size()) return;
+    std::vector<SongBlock> blocks (song.begin() + run.first, song.begin() + run.first + run.count);
+    if (copy)
+    {   // a copy is a part of its own (a second chorus), with the same name and colour
+        if (const auto* sp = p.findPart (run.part))
+        {
+            SongPart c = *sp; c.id = newId();
+            p.songParts.push_back (c);
+            for (auto& b : blocks) b.part = c.id;
+        }
+        song.insert (song.begin() + juce::jlimit (0, (int) song.size(), at), blocks.begin(), blocks.end());
+    }
+    else
+    {
+        if (at > run.first && at <= run.first + run.count) return;   // (dropped onto itself)
+        song.erase (song.begin() + run.first, song.begin() + run.first + run.count);
+        if (at > run.first) at -= run.count;
+        song.insert (song.begin() + juce::jlimit (0, (int) song.size(), at), blocks.begin(), blocks.end());
+    }
+    selected = -1;
+    st.changed (R_SONG);
+}
+
+void SongTimeline::partMenu (int ri)
+{
+    const auto runs = partRuns();
+    if (ri < 0 || ri >= (int) runs.size()) return;
+    const auto run = runs[(size_t) ri];
+    const auto* sp = st.project.findPart (run.part);
+    if (sp == nullptr) return;
+    juce::PopupMenu m, colours;
+    for (int c = 0; c < (int) SongPart::colours().size(); ++c)
+    {
+        static const char* names[] { "Slate", "Green", "Yellow", "Lilac", "Orange", "Pink", "Teal", "Sand" };
+        colours.addItem (juce::PopupMenu::Item (names[c]).setID (200 + c).setTicked (c == sp->colour).setColour (SongPart::colours()[(size_t) c]));
+    }
+    m.addSectionHeader (sp->name.toUpperCase());
+    m.addItem (1, "Rename...");
+    m.addSubMenu ("Colour", colours);
+    m.addItem (2, "Copy part to the end of the song");
+    m.addItem (3, "Play from this part");
+    m.addSeparator();
+    m.addItem (4, "Delete part (keep its riffs)");
+    m.addItem (5, "Delete part and its riffs");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, run] (int r)
+    {
+        auto& p = st.project;
+        if (run.first + run.count > (int) p.song.size()) return;
+        if (r == 1) renamePart (run.part);
+        else if (r >= 200) { for (auto& q : p.songParts) if (q.id == run.part) q.colour = r - 200; st.changed (R_SONG); }
+        else if (r == 2) movePart (run, (int) p.song.size(), true);
+        else if (r == 3 && st.playSong) st.playSong (run.first);
+        else if (r == 4) { for (int i = 0; i < run.count; ++i) p.song[(size_t) (run.first + i)].part.clear(); p.dropUnusedParts(); st.changed (R_SONG); }
+        else if (r == 5) { p.song.erase (p.song.begin() + run.first, p.song.begin() + run.first + run.count); p.dropUnusedParts(); selected = -1; st.changed (R_SONG); }
+    });
+}
 
 double SongTimeline::pixelsPerSecond() const
 {
@@ -260,6 +446,54 @@ void SongTimeline::paint (juce::Graphics& g)
     double step = 1;
     for (double c : { 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0 }) { step = c; if (c * pps >= 72) break; }
     g.setFont (Theme::soft() ? Skin::ui (11.0f) : Skin::mono (10.0f));
+    if (lane)
+    {   // 2.4.6: the Song lane counts bars (each riff at its own tempo), numbered as far apart as they fit
+        const auto rects = blockRects();
+        std::vector<float> barX;
+        for (size_t i = 0; i < rects.size(); ++i)
+            if (const auto* rf = st.project.findRiff (st.project.song[i].riffId))
+            {
+                const int n = rf->bars * st.project.song[i].repeats;
+                for (int k = 0; k < n; ++k) barX.push_back (rects[i].getX() + rects[i].getWidth() * (float) k / (float) n);
+            }
+        float minGap = 1e9f;
+        for (size_t i = 1; i < barX.size(); ++i) minGap = juce::jmin (minGap, barX[i] - barX[i - 1]);
+        int every = 1;
+        for (int c : { 1, 2, 4, 8, 16, 32, 64 }) { every = c; if (minGap * (float) c >= 34.0f) break; }
+        g.setColour (Theme::rulerInk);
+        for (size_t i = 0; i < barX.size(); ++i)
+        {
+            if (i % (size_t) every == 0)
+            {
+                g.fillRect (barX[i], ruler.getY(), 1.0f, ruler.getHeight());
+                g.drawText (juce::String ((int) i + 1), juce::Rectangle<float> (barX[i] + 3, ruler.getY(), 40, ruler.getHeight()), juce::Justification::centredLeft);
+            }
+            else g.fillRect (barX[i], ruler.getBottom() - 4, 1.0f, 4.0f);
+        }
+        if (barX.empty())
+            g.drawText ("1", juce::Rectangle<float> (ruler.getX() + 3, ruler.getY(), 40, ruler.getHeight()), juce::Justification::centredLeft);
+        // the parts row: your own names over the riffs
+        const auto row = partsRow();
+        g.setColour (Theme::trackBg.darker (0.25f)); g.fillRect (row);
+        const auto runs = partRuns();
+        if (runs.empty() && ! st.project.song.empty())
+        {
+            g.setColour ((Theme::modern() ? Theme::muted : Theme::lcd).withAlpha (0.55f));
+            g.setFont (Skin::ui (11.0f));
+            g.drawText ("Double-click here to name a part of the song (Intro, Verse, Chorus...)", row.reduced (8, 0), juce::Justification::centredLeft);
+        }
+        for (auto& run : runs)
+        {
+            const auto* sp = st.project.findPart (run.part);
+            auto rc = runRect (run).reduced (1, 1);
+            const auto col = SongPart::colours()[(size_t) juce::jlimit (0, (int) SongPart::colours().size() - 1, sp->colour)];
+            g.setColour (col); g.fillRoundedRectangle (rc, 3);
+            if (edgeDrag != EdgeDrag::none && run.part == dragRun.part) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (rc, 3, 2.0f); }
+            g.setColour (juce::Colour (0xff15161c)); g.setFont (Skin::font (11.5f, true));
+            g.drawFittedText (sp->name.toUpperCase(), rc.reduced (7, 0).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        }
+    }
+    else
     for (double t = 0; ruler.getX() + t * pps < ruler.getRight(); t += step)
     {
         const float x = ruler.getX() + (float) (t * pps);
@@ -312,7 +546,18 @@ void SongTimeline::paint (juce::Graphics& g)
         g.setFont (Skin::font (12.0f, true));
         juce::String label = rf ? rf->name : "?";
         if (b.repeats > 1) label << "  x" << b.repeats;
-        g.drawFittedText (label, rc.reduced (6, 2).toNearestInt(), juce::Justification::topLeft, 1, 0.8f);
+        if (lane && rc.getHeight() > 34)
+        {   // 2.4.6: big enough to read, with its length and tempo
+            g.setFont (Skin::font (15.0f, true));
+            g.drawFittedText (label, rc.reduced (8, 4).toNearestInt(), juce::Justification::topLeft, 1, 0.7f);
+            if (rf != nullptr)
+            {
+                g.setFont (Skin::ui (11.0f));
+                g.drawFittedText (juce::String (rf->bars * b.repeats) + " bars, " + Project::bpmText (rf->bpm) + " BPM" + (rf->beatsPerBar != 4 || rf->beatUnit != 4 ? ", " + rf->meterText() : juce::String()),
+                                  rc.reduced (8, 4).withTrimmedTop (19).toNearestInt(), juce::Justification::topLeft, 1, 0.7f);
+            }
+        }
+        else g.drawFittedText (label, rc.reduced (6, 2).toNearestInt(), juce::Justification::topLeft, 1, 0.8f);
     }
     if (insertAt >= 0)
     {
@@ -331,6 +576,26 @@ void SongTimeline::paint (juce::Graphics& g)
 void SongTimeline::mouseDown (const juce::MouseEvent& e)
 {
     dragStarted = false;
+    edgeDrag = EdgeDrag::none; pressedRun = -1;
+    if (lane && partsRow().contains (e.position))
+    {
+        const auto runs = partRuns();
+        if (! e.mods.isPopupMenu())
+            for (auto& r : runs)
+            {
+                const auto rc = runRect (r);
+                const bool left = std::abs (e.position.x - rc.getX()) < 5, right = std::abs (e.position.x - rc.getRight()) < 5;
+                if (left || right)
+                {   // (where two parts meet, the one under the mouse; else the right edge of the one before)
+                    edgeDrag = right && ! (left && e.position.x > rc.getX()) ? EdgeDrag::right : EdgeDrag::left;
+                    dragRun = r; songBeforeEdge = st.project.song;
+                    return;
+                }
+            }
+        pressedRun = runAt (e.position);
+        if (pressedRun >= 0 && e.mods.isPopupMenu()) partMenu (pressedRun);
+        return;
+    }
     if (! e.mods.isPopupMenu() && onSeekHandle (e.position))
     {   // the playhead goes where you click, and follows the mouse until you let go
         scrubSec = secondsAt (e.position.x);
@@ -345,6 +610,38 @@ void SongTimeline::mouseDown (const juce::MouseEvent& e)
 
 void SongTimeline::mouseDrag (const juce::MouseEvent& e)
 {
+    if (edgeDrag != EdgeDrag::none)
+    {   // the edge snaps to the start or end of a riff; the part takes over the blocks it's dragged over
+        auto song = songBeforeEdge;
+        const int b = boundaryNear (e.position.x), first = dragRun.first, end = dragRun.first + dragRun.count;
+        const int newFirst = edgeDrag == EdgeDrag::left ? juce::jlimit (0, end - 1, b) : first;
+        const int newEnd = edgeDrag == EdgeDrag::right ? juce::jlimit (first + 1, (int) song.size(), b) : end;
+        for (int i = juce::jmin (first, newFirst); i < juce::jmax (end, newEnd); ++i)
+        {
+            auto& tag = song[(size_t) i].part;
+            if (i >= newFirst && i < newEnd) tag = dragRun.part;
+            else if (i >= first && i < end) tag.clear();
+        }
+        if (! (song == st.project.song)) { st.project.song = song; repaint(); }
+        return;
+    }
+    if (pressedRun >= 0)
+    {
+        if (dragStarted || e.getDistanceFromDragStart() < 6) return;
+        const auto runs = partRuns();
+        if (pressedRun >= (int) runs.size()) return;
+        if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
+        {
+            dragStarted = true;
+            const auto& r = runs[(size_t) pressedRun];
+            auto rc = runRect (r).getUnion (blockRects()[(size_t) r.first]).getUnion (blockRects()[(size_t) (r.first + r.count - 1)]).toNearestInt();
+            auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
+            img.multiplyAllAlphas (0.75f);
+            dc->startDragging ("part:" + juce::String (r.first) + ":" + juce::String (r.count), this, juce::ScaledImage (img), true,
+                               new juce::Point<int> (e.getMouseDownPosition() - rc.getPosition()));
+        }
+        return;
+    }
     if (scrubSec >= 0)
     {
         scrubSec = secondsAt (e.position.x);
@@ -366,6 +663,13 @@ void SongTimeline::mouseDrag (const juce::MouseEvent& e)
 
 void SongTimeline::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (lane && partsRow().contains (e.position))
+    {
+        const auto runs = partRuns();
+        if (const int ri = runAt (e.position); ri >= 0) { renamePart (runs[(size_t) ri].part); return; }
+        if (const int bi = blockAt ({ e.position.x, trackArea().getCentreY() }); bi >= 0) newPartMenu (bi);
+        return;
+    }
     const int i = blockAt (e.position);
     if (i >= 0 && st.playSong) st.playSong (i);
 }
@@ -396,7 +700,7 @@ void SongTimeline::showBlockMenu (int idx)
 bool SongTimeline::isInterestedInDragSource (const SourceDetails& d)
 {
     const auto s = d.description.toString();
-    return s.startsWith ("riff:") || s.startsWith ("block:");
+    return s.startsWith ("riff:") || s.startsWith ("block:") || s.startsWith ("part:");
 }
 
 void SongTimeline::itemDragMove (const SourceDetails& d)
@@ -412,6 +716,16 @@ void SongTimeline::itemDropped (const SourceDetails& d)
     const auto s = d.description.toString();
     int at = insertIndexFor ((float) d.localPosition.x);
     auto& song = st.project.song;
+    if (s.startsWith ("part:"))
+    {   // a part and its riffs move (or, with Alt, a copy goes there)
+        const auto bits = juce::StringArray::fromTokens (s.fromFirstOccurrenceOf ("part:", false, false), ":", {});
+        const int first = bits[0].getIntValue(), count = bits[1].getIntValue();
+        insertAt = -1;
+        if (first >= 0 && count > 0 && first + count <= (int) song.size())
+            movePart ({ first, count, song[(size_t) first].part }, at, juce::ModifierKeys::currentModifiers.isAltDown());
+        repaint();
+        return;
+    }
     if (s.startsWith ("riff:"))
     {
         const auto id = s.fromFirstOccurrenceOf ("riff:", false, false);

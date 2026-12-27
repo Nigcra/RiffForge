@@ -5,6 +5,7 @@
 #pragma once
 #include "Widgets.h"
 #include "FxFrame.h"
+#include "SongTimer.h"
 
 // 2.4.4: the windows behind the header's LOOK and GLOW buttons. Both are call-outs: every change shows
 // at once behind them, and is remembered when they close.
@@ -168,8 +169,21 @@ namespace LookPanels
               label ({ "Name", "Name + bars", "Name + time" }, (int) Theme::riffLabel, 98),
               scrolling ({ "Dial (smooth scroll)", "Arrows (page by page)" }, Theme::riffArrows ? 1 : 0, 99),
               meter ({ "Classic", "Fine", "Desk", "Thin", "Peak + RMS", "Smooth" }, (int) Theme::meterStyle, 100),
-              frameStyle ({ "Off", "Halo", "Rails", "Electric", "Patrol" }, (int) Theme::frameStyle, 101)
+              frameStyle ({ "Off", "Halo", "Rails", "Electric", "Patrol" }, (int) Theme::frameStyle, 101),
+              songBox ({ "Tape (in the header)", "Song lane" }, Theme::songLane ? 1 : 0, 102)
         {
+            // 2.4.6: SONG BOX: where the song is built, and the Song lane's timer
+            songBox.buttons[0]->setTooltip ("The song as a strip of riffs in the header box, as before");
+            songBox.buttons[1]->setTooltip ("The song on a full-width lane under the header, with song parts (Intro, Verse...) and a timer in the header box");
+            songBox.onPick = [this] (int i) { Theme::songLane = i == 1; if (Theme::songLane) Theme::songLaneShown = true; timerLook.setEnabled (Theme::songLane); changed(); };
+            addAndMakeVisible (songBox);
+            const auto timers = SongTimer::styleNames();
+            for (int i = 0; i < timers.size(); ++i) timerLook.addItem (timers[i], i + 1);
+            timerLook.setSelectedId (Theme::songTimer + 1, juce::dontSendNotification);
+            timerLook.setEnabled (Theme::songLane);
+            timerLook.setTooltip ("The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits");
+            timerLook.onChange = [this] { Theme::songTimer = timerLook.getSelectedId() - 1; changed(); };
+            addAndMakeVisible (timerLook);
             const char* frameTips[] = { "No frame",
                                         "A soft glow round the layers. With both on, the colours fade into each other",
                                         "Lines along the top and bottom of the layers",
@@ -227,7 +241,7 @@ namespace LookPanels
             scrolling.onPick = [this] (int i) { Theme::riffArrows = i == 1; changed(); };
             for (auto* c : std::initializer_list<juce::Component*> { &panels, &slots, &corners, &fill, &label, &scrolling }) addAndMakeVisible (c);
             refreshEnabled();
-            setSize (960, 520);
+            setSize (960, 660);
         }
         void paint (juce::Graphics& g) override
         {
@@ -271,11 +285,14 @@ namespace LookPanels
             row ("THEME", theme, 28);
             row ("PANELS", panels);
             row ("CORNERS (BUTTONS, RIFFS AND PANELS)", corners);
-            card (left, "RIFF BANK", left.getHeight());
+            card (left, "RIFF BANK", 46 + 4 * 53);
             row ("RIFF SLOTS SHOWN", slots);
             row ("RIFF COLOUR", fill);
             row ("RIFF LABEL", label);
             row ("RIFF SCROLLING", scrolling);
+            card (left, "SONG BOX", left.getHeight());
+            row ("WHERE THE SONG IS BUILT", songBox);
+            row ("SONG LANE TIMER", timerLook, 26);
 
             card (right, "LEVELS METER", 196);
             row ("STYLE (THE PREVIEW PLAYS A TEST RIFF)", meter);
@@ -383,6 +400,8 @@ namespace LookPanels
         FramePreview framePreview;
         juce::ToggleButton showRiff { "RIFF FX (cyan)" }, showMaster { "MASTER FX (orange)" }, framePulse { "Pulse to tempo" };
         juce::Slider frameStrength;
+        Choice songBox;
+        juce::ComboBox timerLook;
         std::vector<std::pair<juce::Rectangle<int>, juce::String>> cards;
         juce::Random random;
         int tick = 0;

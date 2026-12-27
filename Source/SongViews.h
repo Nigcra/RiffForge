@@ -24,6 +24,11 @@ class SongTimeline : public juce::Component, public juce::DragAndDropTarget, pub
 public:
     explicit SongTimeline (AppState&);
     void setPlayhead (double songSeconds);   // < 0 hides
+    // 2.4.6 (Song lane, mockup B): the full-width lane under the header: a bar ruler, the SONG PARTS row and
+    // bigger blocks. Off: the song box in the header, as before.
+    void setLaneMode (bool);
+    bool laneMode() const { return lane; }
+    double playheadSeconds() const { return scrubSec >= 0 ? scrubSec : playSec; }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -54,6 +59,25 @@ public:
     juce::TextButton versionBtn;
 private:
     juce::String tipFor;   // the version named in its tooltip
+
+    // ---- 2.4.6: song parts
+    struct Run { int first = 0, count = 0; juce::String part; };
+    std::vector<Run> partRuns() const;                 // the blocks next to each other in the same part
+    juce::Rectangle<float> partsRow() const;           // (empty unless the lane)
+    juce::Rectangle<float> runRect (const Run&) const;
+    int runAt (juce::Point<float>) const;              // in the parts row; -1: none
+    int boundaryNear (float x) const;                  // the block edge nearest x (0..song.size())
+    void newPartMenu (int block);
+    void partMenu (int run);
+    void addPart (int block, const juce::String& name);
+    void renamePart (const juce::String& id);
+    void movePart (const Run&, int insertAt, bool copy);
+    enum class EdgeDrag { none, left, right };
+    EdgeDrag edgeDrag = EdgeDrag::none;
+    Run dragRun;
+    int pressedRun = -1;
+    std::vector<SongBlock> songBeforeEdge;
+    bool lane = false;
 
     bool onSeekHandle (juce::Point<float>) const;   // the ruler, or the playhead's marker
     double secondsAt (float x) const;

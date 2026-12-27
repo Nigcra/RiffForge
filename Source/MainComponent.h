@@ -9,6 +9,7 @@
 #include "BassPanel.h"
 #include "Lanes.h"
 #include "SongViews.h"
+#include "SongTimer.h"
 #include "UpdateWindow.h"
 #include "Ambient.h"
 #include "FxFrame.h"
@@ -207,6 +208,9 @@ private:
     bool referenceMatched() const;
     juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (MASTER FX took its job)
     SongTimeline timeline { st };
+    SongTimer songTimer { st };   // 2.4.6: the header box when the song is on the Song lane
+    static constexpr int kSongLaneH = 118;
+    juce::Rectangle<int> laneBox;
     std::unique_ptr<Knob> masterKnob;
     VUMeter vuL { "L" }, vuR { "R" };
 
@@ -375,6 +379,7 @@ private:
 public:
     void showToneBrowser (const juce::String& tab);
     AppState& stateForTesting() { return st; }
+    void songLaneForTesting (double seconds) { lookChanged (false); timeline.setPlayhead (seconds); songTimer.setTime (seconds); }   // 2.4.6 screenshots
     void setAmpForgeForTesting (bool on, const juce::String& select);
     void tone3000Returned();                       // a riffforge://tone3000 link came back from the browser
     std::unique_ptr<juce::Component> toneBrowserForTesting();

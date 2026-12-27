@@ -248,7 +248,20 @@ std::vector<std::vector<int>> groupingChoices (int beats, int most = 12);
 struct SongBlock
 {
     juce::String riffId; int repeats = 1;
+    juce::String part;   // 2.4.6: the song part (SongPart::id) this block is in; empty: none
     bool operator== (const SongBlock&) const = default;
+};
+
+// 2.4.6: SONG PARTS (the Song lane's parts row): your own names over the song (INTRO, VERSE, GUITAR SOLO...).
+// A part is the blocks tagged with its id, so it moves with them; the blocks next to each other with the
+// same part are drawn as one.
+struct SongPart
+{
+    juce::String id, name;
+    int colour = 0;   // one of SongPart::colours()
+    bool operator== (const SongPart&) const = default;
+    static const std::vector<juce::Colour>& colours();
+    static juce::StringArray usualNames();   // Intro, Verse, Pre-chorus, Chorus, Bridge, Guitar solo, Outro
 };
 
 // 2.4.5: SONG VERSIONS: other arrangements of the same riffs (a radio edit, a live version, a long intro...).
@@ -317,6 +330,9 @@ struct Project
     // (CloudShare::findRemixSource). Empty for songs that weren't downloaded.
     juce::String sharedId;
     std::vector<SongVersion> versions;     // and the song's other arrangements (SongVersion)
+    std::vector<SongPart> songParts;       // 2.4.6: the parts the song's blocks are tagged with (for all its versions)
+    const SongPart* findPart (const juce::String& id) const { for (auto& sp : songParts) if (sp.id == id) return &sp; return nullptr; }
+    void dropUnusedParts();               // parts no block of any version uses any more
     // Switches to versions[i] (the one playing now takes its place in the list). False if there's no such version.
     bool switchVersion (int i);
     // A riff that's deleted leaves every arrangement
@@ -397,6 +413,19 @@ struct Project
 
     static Project createDefault();   // clean start: empty song, one "Riff 1" with no layers yet
     static Project createDemo();      // two riffs, a song and 8 layers in each (used by tests)
+};
+
+// 2.4.6: where the song is at a moment: which block, which bar and beat of it, and of the whole song.
+struct SongPosition
+{
+    int block = -1;              // the song block playing (-1: no song)
+    int barInBlock = 0;          // 0-based, counting repeats
+    int barsInBlock = 0;
+    int songBar = 0;             // 0-based, from the start of the song
+    int beat = 0, sixteenth = 0; // 0-based
+    int songBars = 0;
+    double seconds = 0, total = 0;
+    static SongPosition at (const Project&, double seconds);
 };
 
 juce::String newId();

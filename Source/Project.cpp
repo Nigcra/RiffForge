@@ -763,9 +763,21 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (only && ! only->contains (b.riffId)) continue;
         auto* bo = new juce::DynamicObject();
         bo->setProperty ("riffId", b.riffId); bo->setProperty ("repeats", b.repeats);
+        if (b.part.isNotEmpty()) bo->setProperty ("part", b.part);
         song.add (bo);
     }
     o->setProperty ("song", song);
+    if (! p.songParts.empty())
+    {   // 2.4.6: SONG PARTS
+        juce::Array<juce::var> parts;
+        for (auto& sp : p.songParts)
+        {
+            auto* po = new juce::DynamicObject();
+            po->setProperty ("id", sp.id); po->setProperty ("name", sp.name); po->setProperty ("colour", sp.colour);
+            parts.add (po);
+        }
+        o->setProperty ("songParts", parts);
+    }
     if (p.sharedId.isNotEmpty()) o->setProperty ("cloudForgeId", p.sharedId);
     if (p.importedFrom.isObject()) o->setProperty ("importedFrom", cleanImportMark (p.importedFrom));
     if (! p.versions.empty() || p.versionName != "Main")
@@ -778,7 +790,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             for (auto& b : v.song)
             {
                 if (only && ! only->contains (b.riffId)) continue;
-                blocks.add (juce::Array<juce::var> { b.riffId, b.repeats });
+                if (b.part.isNotEmpty()) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part });   // (2.4.6: its song part)
+                else blocks.add (juce::Array<juce::var> { b.riffId, b.repeats });
             }
             auto* vo = new juce::DynamicObject();
             vo->setProperty ("name", v.name);
@@ -961,7 +974,13 @@ static void projectFromVar (Project& p, const juce::var& v)
             p.riffs.push_back (r);
         }
     if (auto* a = v["song"].getArray())
-        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)) });
+        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)), bv["part"].toString() });
+    p.songParts.clear();
+    if (auto* a = v["songParts"].getArray())
+        for (auto& pv : *a)
+            if (pv["id"].toString().isNotEmpty())
+                p.songParts.push_back ({ pv["id"].toString(), pv["name"].toString().substring (0, 40),
+                                         juce::jlimit (0, (int) SongPart::colours().size() - 1, (int) pv.getProperty ("colour", 0)) });
     p.versionName = v.getProperty ("versionName", "Main").toString();
     p.sharedId = v["cloudForgeId"].toString();
     if (p.sharedId.length() != 36 || ! p.sharedId.containsOnly ("0123456789abcdef-")) p.sharedId.clear();
@@ -974,8 +993,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             sv.name = vv.getProperty ("name", "Version").toString();
             if (auto* blocks = vv["song"].getArray())
                 for (auto& b : *blocks)
-                    if (auto* pair = b.getArray(); pair != nullptr && pair->size() == 2)
-                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]) });
+                    if (auto* pair = b.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3))
+                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]), pair->size() == 3 ? (*pair)[2].toString() : juce::String() });
             p.versions.push_back (sv);
         }
     if (auto* a = v["plugins"].getArray())
@@ -1305,3 +1324,55 @@ std::vector<bool> Riff::groupStarts() const
     for (int n : groups()) { if (at < (int) s.size()) s[(size_t) at] = true; at += n; }
     return s;
 }
+
+// ---------------------------------------------------------------- 2.4.6: song parts
+const std::vector<juce::Colour>& SongPart::colours()
+{
+    // (the mockup's: slate, green, yellow, lilac, orange, pink, teal, sand)
+    static const std::vector<juce::Colour> c { juce::Colour (0xff9fb3c8), juce::Colour (0xff8fd18a), juce::Colour (0xfff2c94c), juce::Colour (0xffc39bf0),
+                                               juce::Colour (0xfff08a5d), juce::Colour (0xfff27fb2), juce::Colour (0xff6fd1c9), juce::Colour (0xffd9c79a) };
+    return c;
+}
+
+juce::StringArray SongPart::usualNames() { return { "Intro", "Verse", "Pre-chorus", "Chorus", "Bridge", "Guitar solo", "Outro" }; }
+
+void Project::dropUnusedParts()
+{
+    std::erase_if (songParts, [this] (const SongPart& sp)
+    {
+        for (auto& b : song) if (b.part == sp.id) return false;
+        for (auto& v : versions) for (auto& b : v.song) if (b.part == sp.id) return false;
+        return true;
+    });
+}
+
+SongPosition SongPosition::at (const Project& p, double seconds)
+{
+    SongPosition pos;
+    pos.total = p.songSeconds();
+    pos.seconds = juce::jlimit (0.0, pos.total, seconds);
+    double t = 0;
+    int bars = 0;
+    for (size_t i = 0; i < p.song.size(); ++i)
+    {
+        const auto* r = p.findRiff (p.song[i].riffId);
+        if (r == nullptr) continue;
+        const int n = r->bars * p.song[i].repeats;
+        const double len = p.riffSeconds (*r) * p.song[i].repeats, barLen = len / juce::jmax (1, n);
+        if (pos.block < 0 && (pos.seconds < t + len || i + 1 == p.song.size()))
+        {
+            pos.block = (int) i;
+            pos.barsInBlock = n;
+            const double in = juce::jlimit (0.0, len, pos.seconds - t);
+            pos.barInBlock = juce::jlimit (0, n - 1, (int) (in / barLen));
+            pos.songBar = bars + pos.barInBlock;
+            const double inBar = in - pos.barInBlock * barLen, beatLen = barLen / juce::jmax (1, r->beatsPerBar);
+            pos.beat = juce::jlimit (0, r->beatsPerBar - 1, (int) (inBar / beatLen));
+            pos.sixteenth = juce::jlimit (0, 3, (int) ((inBar - pos.beat * beatLen) / (beatLen / 4)));
+        }
+        t += len; bars += n;
+    }
+    pos.songBars = bars;
+    return pos;
+}
+

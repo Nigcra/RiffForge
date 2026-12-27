@@ -31,6 +31,7 @@ public:
         std::vector<SongBlock> song;
         juce::String versionName;            // 2.4.5: song versions
         std::vector<SongVersion> versions;
+        std::vector<SongPart> songParts;
         juce::String drumKit, bassInstrument, drumRoom;
         float drumRoomLevel = 0;
         std::array<float, Lane::mixCount> kitMix {};

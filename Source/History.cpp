@@ -11,7 +11,7 @@ bool History::State::sameAs (const State& o) const
     if (riffs.size() != o.riffs.size()) return false;
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
-    return song == o.song && versionName == o.versionName && versions == o.versions && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
+    return song == o.song && versionName == o.versionName && versions == o.versions && songParts == o.songParts && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
         && drumRoomLevel == o.drumRoomLevel && kitMix == o.kitMix && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
@@ -23,7 +23,7 @@ void History::State::applyTo (Project& p) const
     for (auto& r : riffs) rs.push_back (*r);
     p.riffs = std::move (rs);
     p.song = song;
-    p.versionName = versionName; p.versions = versions;
+    p.versionName = versionName; p.versions = versions; p.songParts = songParts;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
     p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.kitMix = kitMix; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
@@ -45,7 +45,7 @@ History::State History::capture (AppState& st) const
         s.riffs.push_back (was != nullptr && *was == r ? was : std::make_shared<const Riff> (r));
     }
     s.song = p.song;
-    s.versionName = p.versionName; s.versions = p.versions;
+    s.versionName = p.versionName; s.versions = p.versions; s.songParts = p.songParts;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
     s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.kitMix = p.kitMix; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
@@ -347,6 +347,28 @@ History::What History::describe (const State& a, const State& b)
         if (b.versions.size() < a.versions.size()) return { "Delete version " + a.versionName, {} };
         if (a.song == b.song) return { "Rename version " + b.versionName, {} };
         return { "Switch to version " + b.versionName, {} };
+    }
+    // ---- song parts (2.4.6)
+    if (! (a.songParts == b.songParts) || ([&] { if (a.song.size() != b.song.size()) return false; for (size_t i = 0; i < a.song.size(); ++i) if (a.song[i].part != b.song[i].part) return true; return false; }()))
+    {
+        const auto partName = [] (const State& s, const juce::String& id) { for (auto& p : s.songParts) if (p.id == id) return p.name; return juce::String ("a part"); };
+        if (b.songParts.size() > a.songParts.size()) return { "New song part " + b.songParts.back().name, {} };
+        if (b.songParts.size() < a.songParts.size())
+        {
+            for (auto& p : a.songParts) if (std::none_of (b.songParts.begin(), b.songParts.end(), [&] (auto& q) { return q.id == p.id; })) return { "Delete song part " + p.name, {} };
+        }
+        for (size_t i = 0; i < a.songParts.size() && i < b.songParts.size(); ++i)
+        {
+            if (a.songParts[i].name != b.songParts[i].name) return { "Rename song part " + a.songParts[i].name + " to " + b.songParts[i].name, {} };
+            if (a.songParts[i].colour != b.songParts[i].colour) return { "Colour of song part " + b.songParts[i].name, {} };
+        }
+        if (a.song.size() == b.song.size())
+        {
+            bool moved = false;
+            for (size_t i = 0; i < a.song.size(); ++i) moved = moved || a.song[i].riffId != b.song[i].riffId;
+            for (size_t i = 0; i < b.song.size(); ++i)
+                if (a.song[i].part != b.song[i].part) return { (moved ? "Move song part " : "Resize song part ") + partName (b, b.song[i].part.isNotEmpty() ? b.song[i].part : a.song[i].part), {} };
+        }
     }
     // ---- the song
     if (! (a.song == b.song))
