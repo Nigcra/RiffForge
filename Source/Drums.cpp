@@ -169,7 +169,7 @@ namespace
     }
 }
 
-PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass, bool newRiff)
+PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass, bool newRiff, bool songFill)
 {
     const int steps = juce::jmax (1, d.stepsPerBar()), patLen = d.length();
     if (patLen <= 0) return {};
@@ -178,7 +178,8 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
     int v = played.value;
     float vel = played.velocity;
     const int fillLen = juce::jmin (steps, res * juce::jmax (1, Riff::validUnit (d.beatUnit) / 4));   // (a quarter note's worth, in x/8 too)
-    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - fillLen;   // the last beat
+    const bool fillHere = d.fill || (songFill && d.songFills);   // 2.4.6: every pass, or into the next riff
+    const bool inFill = fillHere && bar == riffBars - 1 && i >= steps - fillLen;   // the last beat
     if (inFill)
     {
         if (lane == Lane::snare) v = ((i - (steps - fillLen)) % 2 == 0) ? 2 : 1;
@@ -195,7 +196,7 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
     {
         const auto at = [&] (int ln) { return d.pattern[(size_t) ln][(size_t) (k % patLen)] != 0; };
         // now and then, a short fill into the next pass on the last two 16ths
-        const bool miniFill = ! d.fill && bar == riffBars - 1 && i >= steps - half && chance (pass, 0, 99, 1) < 0.3f * x;
+        const bool miniFill = ! fillHere && bar == riffBars - 1 && i >= steps - half && chance (pass, 0, 99, 1) < 0.3f * x;
         // the hats open on the last 8th of a bar
         const bool openHat = ! miniFill && i == steps - half && at (Lane::chh) && chance (pass, k, 99, 2) < 0.35f * x;
         if (miniFill)

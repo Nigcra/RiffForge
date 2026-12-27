@@ -62,6 +62,9 @@ struct DrumPart
     int unit = 16;             // 16 = 16th swing, 8 = 8th-note shuffle
     bool crashOnStart = true;
     bool fill = false;
+    // 2.4.6: FILL INTO NEXT RIFF: in the song, a fill on the last bar before a different riff (not on every repeat), and
+    // the crash on beat one of the new riff. On for new parts; songs from before 2.4.6 open with it off (they sound as they did).
+    bool songFills = true;
     int bars = 1;              // the pattern's length: 1, 2 or 4 bars looped through the riff, or the whole riff (up to 64)
     bool wholeRiff = false;    // WHOLE RIFF: the part is as long as its riff, and follows the riff's length
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
@@ -292,6 +295,7 @@ struct SongBlock
 {
     juce::String riffId; int repeats = 1;
     juce::String part;   // 2.4.6: the song part (SongPart::id) this block is in; empty: none
+    bool plain = false;  // 2.4.6: no fill and no crash going from this block into the next (the drummer just carries on)
     bool operator== (const SongBlock&) const = default;
 };
 
@@ -411,6 +415,7 @@ struct Project
     double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.beatBpm(); }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
+    std::vector<bool> songPlainSegments() const;      // 2.4.6: lined up with songSegments(): no fill or crash after this one (SongBlock::plain)
     // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it
     // has that riff's drum and bass lane levels and tone.
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
@@ -472,6 +477,7 @@ struct SongPosition
 };
 
 juce::String newId();
+DrumPart drumsFromVarForTesting (const juce::var&);   // (tests: a drum part as the song file has it)
 // 2.4.6: a layer's permanent id ("L" + 32 hex digits: unique across songs and computers)
 juce::String newLayerId();
 

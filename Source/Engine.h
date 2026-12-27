@@ -92,6 +92,7 @@ struct Snapshot
     int drumChannel = 1;
     std::vector<RiffSnap> riffs;
     std::vector<int> song;   // riff indices, repeats expanded
+    std::vector<bool> songPlain;   // 2.4.6: lined up with song: no fill or crash after this one
     FxStrip songFx;          // 2.4.4: on everything (not on stems)
     bool songFxDrums = true, songFxBass = true;
     int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)

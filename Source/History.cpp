@@ -396,6 +396,8 @@ History::What History::describe (const State& a, const State& b)
         {
             int differ = 0; size_t at = 0;
             for (size_t i = 0; i < a.song.size(); ++i) if (! (a.song[i] == b.song[i])) { ++differ; at = i; }
+            if (differ == 1 && a.song[at].riffId == b.song[at].riffId && a.song[at].plain != b.song[at].plain)   // 2.4.6
+                return { (b.song[at].plain ? "No fill after " : "Fill after ") + nameOf (b.song[at]), {} };
             if (differ == 1 && a.song[at].riffId == b.song[at].riffId) return { "Repeats of " + nameOf (b.song[at]), {} };
         }
         return { "Arrange the song", {} };

@@ -1483,12 +1483,51 @@ int main (int argc, char** argv)
         for (auto* r : { &a, &b })
         {
             auto& d = r->drums;
-            d = DrumPart(); d.bars = 1; d.swing = 0; d.fill = false; d.crashOnStart = true; d.intensity = 0.5f;
+            d = DrumPart(); d.bars = 1; d.swing = 0; d.fill = false; d.songFills = false; d.crashOnStart = true; d.intensity = 0.5f;
             for (auto& lane : d.pattern) lane.assign ((size_t) (r->beatsPerBar * 4), Step::off);
             d.pattern[Lane::kick][0] = Step::accent;
             d.pattern[Lane::snare][4] = Step::ghost;
         }
         p.song = { { a.id, 2 }, { b.id, 1 } };
+        {   // 2.4.6: FILL INTO NEXT RIFF: a fill only on the last pass before the riff changes, and none where a change is set plain
+            Project q = p;
+            for (auto& r : q.riffs) r.drums.songFills = true;
+            auto snaresIn = [] (const juce::MidiFile& f, double from, double to)
+            {
+                int n = 0;
+                const auto* t = f.getTrack (0);
+                for (int i = 0; i < t->getNumEvents(); ++i)
+                {
+                    const auto& m = t->getEventPointer (i)->message;
+                    if (m.isNoteOn() && m.getNoteNumber() == 38 && m.getTimeStamp() >= from && m.getTimeStamp() < to) ++n;
+                }
+                return n;
+            };
+            const auto f1 = SongMidi::drums (q, q.songSegments());
+            const double tpq = f1.getTimeFormat();   // (A: 2 bars of 4/4 a pass)
+            const int firstPass = snaresIn (f1, 7 * tpq, 8 * tpq), secondPass = snaresIn (f1, 15 * tpq, 16 * tpq);
+            q.song[0].plain = true;
+            const auto f2 = SongMidi::drums (q, q.songSegments());
+            const int plainPass = snaresIn (f2, 15 * tpq, 16 * tpq);
+            CHECK (firstPass == 0 && secondPass >= 2 && plainPass == 0,
+                   "song fills: a fill only before the riff changes (not on the repeat), and none at a plain change (" + juce::String (firstPass) + ", " + juce::String (secondPass) + ", " + juce::String (plainPass) + ")");
+            const std::vector<bool> plain { false, true, false };
+            const std::vector<int> segs { 0, 0, 1 }, segs2 { 0, 1, 1 };
+            CHECK (! songFillAt (segs, {}, 0) && songFillAt (segs, {}, 1) && ! songFillAt (segs, {}, 2) && ! songFillAt (segs, plain, 1)
+                       && crashAllowedAt (plain, 1) && ! crashAllowedAt (plain, 2) && songFillAt (segs2, plain, 0),
+                   "song fills: which passes get one, and the crash after a plain change is left out");
+            // saving: the flag, and blocks set plain (in the song and in a version); a part from before 2.4.6 opens with it off
+            q.versions.push_back ({ "Live", q.song });
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_songfills_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            DrumPart old;
+            auto v = juce::JSON::parse (R"({"enabled":true,"style":"Rock","fill":false})");
+            const auto parsed = drumsFromVarForTesting (v);
+            CHECK (ok && back.song == q.song && back.song[0].plain && back.versions.size() == 1 && back.versions[0].song[0].plain && back.riffs[0].drums.songFills && ! parsed.songFills && old.songFills,
+                   "song fills: saved and opened; a new part has it on, one saved before 2.4.6 off " + err);
+        }
         const auto mf = SongMidi::drums (p, p.songSegments());
         const auto* tr = mf.getTrack (0);
         int tempos = 0, sigs = 0, markers = 0, kicks = 0, snares = 0, crashes = 0;
@@ -2250,7 +2289,7 @@ int main (int argc, char** argv)
             resizePattern (r->drums, r->beatsPerBar * 4);
             for (auto& lane : r->drums.pattern) std::fill (lane.begin(), lane.end(), (uint8_t) 0);
             r->drums.pattern[Lane::kick][0] = 2;                     // one kick at the top of every bar
-            r->drums.crashOnStart = false; r->drums.fill = false; r->drums.swing = 0;
+            r->drums.crashOnStart = false; r->drums.fill = false; r->drums.songFills = false; r->drums.swing = 0;
         }
         CHECK (std::abs (q.riffSeconds (verse) - 8.0) < 1e-9 && std::abs (q.riffSeconds (chorus) - 2.4) < 1e-9, "riff lengths use each riff's own tempo and metre");
         juce::AudioBuffer<float> b;
