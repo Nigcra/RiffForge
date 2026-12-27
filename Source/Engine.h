@@ -56,6 +56,7 @@ struct Snapshot
     std::shared_ptr<BassPlayer> bass;     // the Virtual Bassist's bass, once loaded
     bool metronome = true;
     float roomLevel = 0.0f;               // how much of the drum room to add (the room itself: SongRenderer::room)
+    std::array<float, Lane::mixCount> kitGain { 1, 1, 1, 1, 1 };   // 2.4.6: KIT MIXER (built-in and downloaded kits; plugins mix themselves)
     bool drumPlugin = false;              // the drums go out as MIDI to the instrument plugin
     KitLaneMap drumNotes;
     int drumChannel = 1;

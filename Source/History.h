@@ -33,6 +33,7 @@ public:
         std::vector<SongVersion> versions;
         juce::String drumKit, bassInstrument, drumRoom;
         float drumRoomLevel = 0;
+        std::array<float, Lane::mixCount> kitMix {};
         FxStrip songFx;
         bool songFxDrums = true, songFxBass = true;
         KitLaneMap drumNotes;

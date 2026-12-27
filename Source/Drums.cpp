@@ -213,7 +213,19 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
     if (! v) return {};
     if (inFill || varied || vel <= 0 || Lane::isCrash (lane)) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
     if (x > 0 && pass > 0) vel = juce::jlimit (0.05f, 1.0f, vel * (1.0f + (chance (pass, k, lane, 6) - 0.5f) * 0.3f * x));   // a touch of dynamics
+    if (const float h = juce::jlimit (0.0f, 1.0f, d.humanize); h > 0)   // HUMANIZE: no two hits quite the same
+        vel = juce::jlimit (0.05f, 1.0f, vel * (1.0f + (chance (pass, k, lane, 7) + chance (pass, k, lane, 8) - 1.0f) * 0.25f * h));
     return { v, vel, (inFill || varied) ? 0 : played.art };
+}
+
+double humanTiming (const DrumPart& d, int lane, int k, int pass)
+{
+    const float h = juce::jlimit (0.0f, 1.0f, d.humanize);
+    if (h <= 0) return 0;
+    const int f = Lane::family (lane);
+    const double reach = (f == Lane::kick || f == Lane::snare ? 0.008 : 0.012) * h;
+    // two draws added: mostly near the grid, now and then further off (as a player is)
+    return (chance (pass, k, lane, 9) + chance (pass, k, lane, 10) - 1.0) * reach;
 }
 
 DrumPart defaultDrums (int beatsPerBar)
@@ -327,7 +339,7 @@ void DrumSynth::triggerSample (int lane, float vel, float barPos, int art)
     if (lane == Lane::ohh && (art == Art::half || art == Art::crack)) v.chokeIn = (int) ((art == Art::half ? 0.2 : 0.09) * sr);   // a kit with one open hat: damp it early
     v.step = region->sample->rate / sr * (1.0 + (rand01() - 0.5) * 0.008);
     const float velCurve = (float) (midiVel * midiVel) / (127.0f * 127.0f);      // SFZ default amp_veltrack
-    const float g = velCurve * region->gain * kit->trim * juce::Decibels::decibelsToGain ((rand01() - 0.5f) * 1.5f);
+    const float g = velCurve * region->gain * kit->trim * juce::Decibels::decibelsToGain ((rand01() - 0.5f) * 1.5f) * mix[(size_t) Lane::mixGroup (lane)];
     const float a = (region->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
     v.gl = g * std::cos (a) * juce::MathConstants<float>::sqrt2;
     v.gr = g * std::sin (a) * juce::MathConstants<float>::sqrt2;
@@ -424,6 +436,8 @@ void DrumSynth::trigger (int lane, float vel, float barPos, int art)
         }
         default: v.lane = -1; break;
     }
+    const float m = mix[(size_t) Lane::mixGroup (lane)];   // KIT MIXER
+    v.toneAmp *= m; v.noiseAmp *= m; v.clickAmp *= m;
 }
 
 void DrumSynth::click (bool downbeat)
@@ -435,6 +449,12 @@ void DrumSynth::click (bool downbeat)
     v.toneAmp = downbeat ? 0.6f : 0.4f;
     v.toneDecay = (float) std::exp (std::log (1.0e-4) / (0.05 * sr));
     v.length = (int) (0.08 * sr);
+}
+
+void DrumSynth::setMix (const std::array<float, Lane::mixCount>& g)
+{
+    mix = g;
+    if (sfzKit != nullptr) sfzKit->setMix (g);
 }
 
 void DrumSynth::sticks (bool downbeat)

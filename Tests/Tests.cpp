@@ -488,6 +488,46 @@ int main (int argc, char** argv)
     // --bass-demo <song.riffforge> <style> <out.mp3>: the song with a bass line written for every riff.
     // --instantdrummer <folder>: imports a folder of converted InstantDrummer sessions into a scratch
     // library and lists what came in (for checking against a real export; nothing is kept)
+    // --sfz-mix <kit.sfz> <kit id>: loads a downloaded kit for the KIT MIXER (each drum on its own output)
+    // and checks every lane's hit can be turned down on its own (2.4.6)
+    if (argc == 4 && juce::String (argv[1]) == "--sfz-mix")
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        const auto* k = KitLibrary::find (argv[3]);
+        if (k == nullptr) { std::cout << "no such kit\n"; return 1; }
+        int tagged = 0;
+        SfzKitPlayer::tagOutputs (juce::File (argv[2]), k->map, tagged);
+        SfzKitPlayer plain, mixed;
+        juce::String err;
+        plain.load (juce::File (argv[2]), k->map, err);
+        mixed.load (juce::File (argv[2]), k->map, err);
+        plain.setOffline (true); mixed.setOffline (true);
+        std::cout << "regions " << plain.numRegions() << ", tagged " << tagged << ", mixable " << (int) mixed.mixable() << "\n";
+        for (int lane = 0; lane < Lane::count; ++lane)
+        {
+            if (! k->map.hasOwn (lane)) continue;
+            auto level = [&] (SfzKitPlayer& p, float g)
+            {
+                std::array<float, 5> m { 1, 1, 1, 1, 1 }; m[(size_t) Lane::mixGroup (lane)] = g;
+                p.setMix (m); p.silence();
+                std::vector<float> L (48000, 0.0f), R (48000, 0.0f), x (48000, 0.0f), y (48000, 0.0f);
+                double e = 0;
+                for (int rr = 0; rr < 12; ++rr)   // (over the kit's round robins)
+                {
+                    std::fill (L.begin(), L.end(), 0.0f); std::fill (R.begin(), R.end(), 0.0f);
+                    p.render (x.data(), y.data(), 4800, 1.0f);
+                    p.trigger (lane, 100, 0.0f, (juce::uint32) rr, 0);
+                    p.render (L.data(), R.data(), 48000, 1.0f);
+                    for (auto s : L) e += (double) s * s;
+                    p.silence();
+                }
+                return e;
+            };
+            const double full = level (mixed, 1.0f), cut = level (mixed, 0.0f), before = level (plain, 1.0f), again = level (plain, 1.0f);
+            std::cout << "  " << laneLabel (lane) << ": cut " << (full > 0 ? juce::String (cut / full, 4) : juce::String ("silent")) << ", as before " << (before > 0 ? juce::String (full / before, 3) : juce::String ("-")) << ", plain twice " << (before > 0 ? juce::String (again / before, 3) : juce::String ("-")) << "\n";
+        }
+        return 0;
+    }
     if (argc == 3 && juce::String (argv[1]) == "--instantdrummer")
     {
         juce::ScopedJuceInitialiser_GUI gui;
@@ -5646,6 +5686,99 @@ int main (int argc, char** argv)
             for (auto* e : *mf.getTrack (tr))
                 if (e->message.isAftertouch() && e->message.getNoteNumber() == 49) grabAt = (int) std::lround (e->message.getTimeStamp());
         CHECK (grabAt == SongMidi::ticksPerQuarter / 4, "hats: a choke goes out to MIDI as aftertouch on the next step (at " + juce::String (grabAt) + ")");
+    }
+
+    // ---- 2.4.6: KIT MIXER and HUMANIZE
+    {
+        auto peak = [] (int lane, std::array<float, Lane::mixCount> mix)
+        {
+            DrumSynth syn; syn.prepare (48000);
+            syn.setMix (mix);
+            syn.trigger (lane, 0.8f);
+            std::vector<float> L (9600, 0.0f), R (9600, 0.0f);
+            syn.render (L.data(), R.data(), 9600, 1.0f, 1.0f);
+            float p = 0; for (auto s : L) p = juce::jmax (p, std::abs (s));
+            return p;
+        };
+        const float kick = peak (Lane::kick, { 1, 1, 1, 1, 1 });
+        CHECK (peak (Lane::kick, { 0, 1, 1, 1, 1 }) == 0.0f && std::abs (peak (Lane::kick, { 2, 1, 1, 1, 1 }) - 2 * kick) < kick * 0.01f
+               && std::abs (peak (Lane::snare, { 0, 1, 1, 1, 1 }) - peak (Lane::snare, { 1, 1, 1, 1, 1 })) < 1.0e-6f
+               && peak (Lane::tom2, { 1, 1, 1, 0, 1 }) == 0.0f && peak (Lane::china, { 1, 1, 1, 1, 0 }) == 0.0f && peak (Lane::pedal, { 1, 1, 0, 1, 1 }) == 0.0f,
+               "kit mixer: each fader moves its own drums only (the classic kit)");
+        // a downloaded kit: each drum on its own output, through #define, #include and group keys
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-kitmix-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        dir.createDirectory();
+        {
+            juce::AudioBuffer<float> b (1, 4800);
+            for (int i = 0; i < 4800; ++i) b.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f) * (1.0f - (float) i / 4800.0f));
+            juce::WavAudioFormat wav;
+            auto f = dir.getChildFile ("hit.wav");
+            std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (os.get(), 48000, 1, 16, {}, 0))) { os.release(); w->writeFromAudioSampleBuffer (b, 0, 4800); }
+        }
+        dir.getChildFile ("snare.sfz").replaceWithText ("<group> key=$SNARE // the snare\n<region> sample=hit.wav\n");
+        dir.getChildFile ("kit.sfz").replaceWithText ("/* a test kit */\n#define $KICK 36\n#define $SNARE d2\n<control> default_path=./\n<global> amp_veltrack=0\n"
+                                                      "<group> key=$KICK\n<region> sample=hit.wav\n#include \"snare.sfz\"\n<region> key=70 sample=hit.wav\n");
+        KitLaneMap m;
+        int tagged = 0;
+        const auto text = SfzKitPlayer::tagOutputs (dir.getChildFile ("kit.sfz"), m, tagged);
+        CHECK (tagged == 2 && juce::String (text).contains ("output=1") && juce::String (text).contains ("output=2") && juce::String (text).contains ("output=0"),
+               "kit mixer: a downloaded kit's drums get an output each (" + juce::String (tagged) + " tagged)");
+        SfzKitPlayer kit;
+        juce::String err;
+        CHECK (kit.load (dir.getChildFile ("kit.sfz"), m, err) && kit.mixable() && kit.numRegions() == 3, "kit mixer: the test kit loads with its drums apart");
+        kit.setOffline (true);
+        auto level = [&] (int lane, std::array<float, 5> mix)
+        {
+            kit.setMix (mix); kit.silence();
+            std::vector<float> L (4800, 0.0f), R (4800, 0.0f);
+            kit.trigger (lane, 100, 0.0f, 0);
+            kit.render (L.data(), R.data(), 4800, 1.0f);
+            double e = 0; for (auto s : L) e += (double) s * s;
+            return e;
+        };
+        const double k1 = level (Lane::kick, { 1, 1, 1, 1, 1 }), k0 = level (Lane::kick, { 0, 1, 1, 1, 1 }), s1 = level (Lane::snare, { 0, 1, 1, 1, 1 });
+        CHECK (k1 > 1.0 && k0 < k1 * 1.0e-6 && s1 > 1.0, "kit mixer: on a downloaded kit, the kick fader turns down the kick and not the snare");
+        dir.deleteRecursively();
+        // saved with the song; undo sees it
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Mix"));
+        p.kitMix = { 3.0f, 0.0f, -6.0f, 0.0f, -1.5f };
+        p.riffs[0].drums.humanize = 0.7f;
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-mix-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        Project back;
+        CHECK (saveProjectFile (p, tmp, err) && loadProjectFile (back, tmp, err) && back.kitMix == p.kitMix && std::abs (back.riffs[0].drums.humanize - 0.7f) < 1.0e-4f,
+               "kit mixer: the faders and HUMANIZE come back after saving");
+        tmp.deleteFile();
+        auto snap = buildSnapshot (p, 48000, {}, -1, nullptr, nullptr, false, nullptr, nullptr, 512);
+        CHECK (snap && std::abs (snap->kitGain[0] - juce::Decibels::decibelsToGain (3.0f)) < 1.0e-4f && snap->kitGain[1] == 1.0f, "kit mixer: the faders reach the engine");
+        // HUMANIZE: off the grid by a few ms, the same each time, different each pass; the kick stays tighter
+        DrumPart d = defaultDrums (4);
+        CHECK (humanTiming (d, Lane::chh, 3, 1) == 0.0, "humanize: off is right on the grid");
+        d.humanize = 1.0f;
+        double most = 0, kickMost = 0; int moved = 0, differs = 0;
+        for (int k = 0; k < 64; ++k)
+        {
+            const double t = humanTiming (d, Lane::chh, k, 0);
+            most = juce::jmax (most, std::abs (t)); kickMost = juce::jmax (kickMost, std::abs (humanTiming (d, Lane::kick, k, 0)));
+            moved += std::abs (t) > 0.0005 ? 1 : 0;
+            differs += humanTiming (d, Lane::chh, k, 1) != t ? 1 : 0;
+            if (humanTiming (d, Lane::chh, k, 0) != t) differs = -1000;
+        }
+        CHECK (most <= 0.012 && most > 0.004 && kickMost <= 0.008 && moved > 40 && differs > 60,
+               "humanize: hits a few ms off, the same every time, each pass its own (" + juce::String (most * 1000.0, 1) + " ms at most)");
+        DrumPart plain = defaultDrums (4);
+        const auto a = riffStep (plain, 1, Lane::chh, 2, 0, false), b = riffStep (d, 1, Lane::chh, 2, 0, false);
+        CHECK (a.value == b.value && a.velocity != b.velocity && std::abs (a.velocity - b.velocity) < 0.26f, "humanize: and a touch softer or harder");
+        Project hp;
+        hp.riffs.push_back (hp.makeRiff ("Feel"));
+        hp.riffs[0].bars = 1; hp.riffs[0].drums = d; hp.riffs[0].drums.crashOnStart = false;
+        auto mf = SongMidi::drums (hp, { hp.riffs[0].id });
+        int offGrid = 0;
+        for (int tr = 0; tr < mf.getNumTracks(); ++tr)
+            for (auto* e : *mf.getTrack (tr))
+                if (e->message.isNoteOn() && std::fmod (e->message.getTimeStamp(), SongMidi::ticksPerQuarter / 4.0) != 0.0) ++offGrid;
+        CHECK (offGrid > 4, "humanize: exported MIDI plays off the grid too (" + juce::String (offGrid) + " notes)");
     }
 
     // ---- 2.4.6: permanent riff and layer ids

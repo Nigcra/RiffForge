@@ -1320,6 +1320,85 @@ void PluginPanel::openProcessorEditor (juce::AudioProcessor* p)
 }
 
 // ================================================================ DrumPanel
+// 2.4.6: KIT MIXER: a fader for each part of the kit, and the room. Saved with the song.
+namespace
+{
+class KitMixer : public juce::Component
+{
+public:
+    explicit KitMixer (AppState& s) : st (s)
+    {
+        static const char* names[] { "KICK", "SNARE", "HATS", "TOMS", "CYMBALS" };
+        const bool plugin = st.project.drumKit == Kits::pluginKit;
+        for (int g = 0; g <= Lane::mixCount; ++g)
+        {
+            auto* f = faders.add (new juce::Slider (juce::Slider::LinearVertical, juce::Slider::TextBoxBelow));
+            auto* l = labels.add (new juce::Label ({}, g < Lane::mixCount ? names[g] : "ROOM"));
+            l->setJustificationType (juce::Justification::centred);
+            l->setFont (Skin::font (11.0f, true));
+            l->setColour (juce::Label::textColourId, Theme::text);
+            if (g < Lane::mixCount)
+            {
+                f->setRange (-12.0, 12.0, 0.5);   // (0 dB in the middle, at the fader's mark)
+                f->setDoubleClickReturnValue (true, 0.0);
+                f->setTextValueSuffix (" dB");
+                f->setValue (juce::jlimit (-12.0f, 12.0f, st.project.kitMix[(size_t) g]), juce::dontSendNotification);
+                f->onValueChange = [this, g, f] { st.project.kitMix[(size_t) g] = (float) f->getValue(); st.changed (0); };
+                f->setTooltip ("12 dB softer to 12 dB louder. Double-click: back to 0 dB.");
+                f->setEnabled (! plugin);
+            }
+            else
+            {
+                f->setRange (0.0, 1.0, 0.01);
+                f->setDoubleClickReturnValue (true, 0.35);
+                f->setValue (st.project.drumRoomLevel, juce::dontSendNotification);
+                f->onValueChange = [this, f] { st.project.drumRoomLevel = (float) f->getValue(); st.changed (R_DRUMS); };
+                f->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + "%"; };
+                f->updateText();
+                f->setEnabled (st.project.drumRoom != juce::String ("dry") && ! plugin);
+            }
+            f->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 18);
+            addAndMakeVisible (f); addAndMakeVisible (l);
+        }
+        reset.setButtonText ("RESET");
+        reset.setTooltip ("All the kit's faders back to 0 dB");
+        reset.onClick = [this] { for (int g = 0; g < Lane::mixCount; ++g) faders[g]->setValue (0.0, juce::sendNotificationSync); };
+        reset.setEnabled (! plugin);
+        addAndMakeVisible (reset);
+        note.setText (plugin ? "The drum plugin has a mixer of its own: open it with OPEN PLUGIN."
+                             : "Each part of the kit, louder or softer. For this song.", juce::dontSendNotification);
+        note.setFont (Skin::font (11.0f, false));
+        note.setColour (juce::Label::textColourId, Theme::muted);
+        note.setJustificationType (juce::Justification::centred);
+        addAndMakeVisible (note);
+        setSize (6 * 70 + 20, 300);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (10);
+        note.setBounds (r.removeFromTop (20));
+        auto bottom = r.removeFromBottom (26);
+        reset.setBounds (bottom.withSizeKeepingCentre (90, 24));
+        r.removeFromBottom (6);
+        const int w = r.getWidth() / faders.size();
+        for (int g = 0; g < faders.size(); ++g)
+        {
+            auto c = r.removeFromLeft (w);
+            labels[g]->setBounds (c.removeFromTop (18));
+            faders[g]->setBounds (c.reduced (6, 2));
+        }
+    }
+private:
+    AppState& st;
+    juce::OwnedArray<juce::Slider> faders;
+    juce::OwnedArray<juce::Label> labels;
+    juce::TextButton reset;
+    juce::Label note;
+};
+}
+
+std::unique_ptr<juce::Component> makeKitMixer (AppState& st) { return std::make_unique<KitMixer> (st); }
+
 DrumPanel::DrumPanel (AppState& s) : st (s)
 {
     swing = std::make_unique<Knob> ("Swing", 0.0, 1.0, 0.05, 0.0, [] (double v) { return juce::String ((int) std::lround (v * 100)) + "%"; }, Knob::black);
@@ -1412,6 +1491,17 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     kit.getProperties().set ("lcd", true);
     kit.setTooltip ("The drum kit the Virtual Drummer plays, for the whole song");
     moreKits.setTooltip ("Download more drum kits, or delete ones you don't use");
+    mixerBtn.setTooltip ("KIT MIXER: the kick, snare, hats, toms, cymbals and room, each louder or softer (for this song)");
+    mixerBtn.onClick = [this] { juce::CallOutBox::launchAsynchronously (std::make_unique<KitMixer> (st), mixerBtn.getScreenBounds(), nullptr); };
+    humanize = std::make_unique<Knob> ("Humanize", 0.0, 1.0, 0.1, 0.0, [] (double v)
+    {
+        const int n = (int) std::lround (v * 10.0);
+        return n == 0 ? juce::String ("Off") : juce::String (n);
+    }, Knob::black);
+    humanize->slider.setTooltip ("Plays like a person, not a machine: each hit a touch early or late, a touch softer or harder "
+                                 "(the kick and snare stay tighter than the hats and cymbals). Off: right on the grid.");
+    humanize->onChange = [this] (double v) { st.riff().drums.humanize = (float) v; st.changed (0); };
+    addAndMakeVisible (*humanize); addAndMakeVisible (mixerBtn);
     moreKits.onClick = [this] { if (onMoreKits) onMoreKits(); };
     KitLibrary::get().addChangeListener (this);
     kit.onChange = [this]
@@ -1557,6 +1647,7 @@ void DrumPanel::rebuild()
     swing->setValue (d.swing);
     intensity->setValue (d.intensity);
     variation->setValue (d.variation);
+    humanize->setValue (d.humanize);
     volume->setValue (st.riff().drumVolume);
     {   // PART: for a session from the library (not an imported, transcribed or edited-from-nothing part)
         const bool session = d.patternId.isNotEmpty() && DrumPatterns::get().find (d.patternId).has_value();
@@ -2378,7 +2469,8 @@ void DrumPanel::resized()
     col.removeFromTop (40);
     col.removeFromTop (16);                                   // "KIT" label
     kit.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    moreKits.setBounds (col.removeFromTop (22));
+    moreKits.setBounds (col.removeFromTop (22)); col.removeFromTop (6);
+    mixerBtn.setBounds (col.removeFromTop (22));
     if (openPlugin.isVisible())
     {
         col.removeFromTop (6);
@@ -2414,10 +2506,11 @@ void DrumPanel::resized()
     partBox.setBounds (left.withSizeKeepingCentre (110, 24).translated (0, 30));
     auto sc = screen();
     auto knobs = f.withTrimmedLeft (sc.getRight() - f.getX() + 20).reduced (0, 8);
-    const int slot = juce::jlimit (56, 84, (knobs.getWidth() - 60) / 4), kw = slot - 6;
+    const int slot = juce::jlimit (56, 84, (knobs.getWidth() - 60) / 5), kw = slot - 6;
     swing->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     intensity->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     variation->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
+    humanize->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     volume->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     enabled.setBounds (knobs.removeFromLeft (60).withSizeKeepingCentre (26, 16));
     grid.setBounds (getLocalBounds().withTrimmedLeft (150).reduced (18, 0).withTrimmedTop (toolbar().getBottom() + 8).withTrimmedBottom (14));

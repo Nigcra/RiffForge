@@ -28,6 +28,13 @@ namespace Lane
     }
     constexpr bool isTom (int l) { return l == tom || (l >= tom1 && l <= tom5); }
     constexpr bool isCrash (int l) { return family (l) == crash; }
+    // 2.4.6: the KIT MIXER's faders: kick, snare, hats, toms, cymbals
+    enum { mixKick, mixSnare, mixHats, mixToms, mixCymbals, mixCount };
+    constexpr int mixGroup (int l)
+    {
+        const int f = family (l);
+        return f == kick ? mixKick : f == snare ? mixSnare : (f == chh || f == ohh) ? mixHats : f == tom ? mixToms : mixCymbals;
+    }
     // the 16 lanes top to bottom in the full grid (the old tom lane goes under them when it has hits)
     inline constexpr int fullOrder[] = { china, splash, crash, crash2, ride, bell, ohh, chh, pedal,
                                          tom1, tom2, tom3, tom4, tom5, snare, kick };
@@ -58,6 +65,7 @@ struct DrumPart
     int bars = 1;              // the pattern's length: 1, 2 or 4 bars looped through the riff, or the whole riff (up to 64)
     bool wholeRiff = false;    // WHOLE RIFF: the part is as long as its riff, and follows the riff's length
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
+    float humanize = 0.0f;     // HUMANIZE (2.4.6): 0 on the grid; up to 1, hits a little early or late and a little softer or harder (Drums.h humanTiming)
     float variation = 0.0f;    // VARIATION (2.4.0): 0 the same every pass; up to 1, each pass a little different (Drums.h riffStep)
     juce::String part;         // PART (2.4.0): Intro, Verse, Chorus... of the session (the pattern), made by DrumParts::make; empty = the pattern as it is
     std::array<std::vector<uint8_t>, Lane::count> pattern;  // steps for all its bars (Step::), res to a beat
@@ -305,6 +313,7 @@ struct Project
     // Not added to a drum plugin, which has rooms of its own.
     juce::String drumRoom = "studio";
     float drumRoomLevel = 0.35f;
+    std::array<float, Lane::mixCount> kitMix {};   // 2.4.6: KIT MIXER, dB per group (Lane::mix*): kick, snare, hats, toms, cymbals
     FxStrip songFx;                       // 2.4.4: Song FX (MASTER FX), on everything that plays, before the master limiter
     bool songFxDrums = true, songFxBass = true;   // MASTER FX on the Virtual Drummer / Virtual Bassist too
     std::map<juce::String, Take> takes;

@@ -39,6 +39,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     if (only == -1) { s->songFx = p.songFx; s->songFxDrums = p.songFxDrums; s->songFxBass = p.songFxBass; }   // (stems are without the song's FX)
     s->roomLevel = p.drumRoom == "dry" || DrumRoom::find (p.drumRoom) == nullptr ? 0.0f : juce::jlimit (0.0f, 1.0f, p.drumRoomLevel);
     s->drumKit = Kits::get (p.drumKit);
+    for (int g = 0; g < Lane::mixCount; ++g) s->kitGain[(size_t) g] = juce::Decibels::decibelsToGain (juce::jlimit (-60.0f, 12.0f, p.kitMix[(size_t) g]), -59.9f);
     if (p.drumKit == Kits::pluginKit)
     {
         s->drumPlugin = drumPluginReady;
@@ -500,21 +501,23 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
         const int patLen = d.length();   // the pattern loops through the riff (1, 2 or 4 bars)
         const juce::int64 total = (juce::int64) steps * r.bars;
         const juce::int64 k0 = std::max<juce::int64> (0, (juce::int64) std::floor ((t.pos - 2 * stepDur) / stepDur));   // (a step further back: a choke lands a step after its hit)
-        const juce::int64 k1 = (juce::int64) std::floor ((t.pos + n) / stepDur);
+        const juce::int64 k1 = (juce::int64) std::floor ((t.pos + n) / stepDur) + 1;   // (+1: HUMANIZE can play a hit a touch early)
         for (juce::int64 k = k0; k <= k1 && k < total; ++k)
         {
             const int bar = (int) (k / steps), i = (int) (k % steps);
             const juce::int64 e = std::llround (k * stepDur + drumSwing (d, i, stepDur));
             const juce::int64 ce = std::llround ((k + 1) * stepDur + drumSwing (d, (i + 1) % steps, stepDur));   // 2.4.6: where a choked cymbal is grabbed
-            const bool hitHere = e >= t.pos && e < t.pos + n, chokeHere = ce >= t.pos && ce < t.pos + n;
-            if (! hitHere && ! chokeHere) continue;
+            const juce::int64 slack = d.humanize > 0 ? (juce::int64) (0.013 * s.sr) : 0;
+            const bool chokeHere = ce >= t.pos && ce < t.pos + n;
+            if (! chokeHere && (e + slack < t.pos || e - slack >= t.pos + n)) continue;
             juce::ignoreUnused (bar, patLen);
             for (int lane = 0; lane < Lane::count && ne < 500; ++lane)
             {
                 // at this riff's intensity, with its fill, crash and VARIATION (the pass: segIndex)
                 const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff);
                 if (! hit.value) continue;
-                if (hitHere) ev[ne++] = { (int) (e - t.pos), lane, hit.velocity, (float) i / (float) steps, hit.art };
+                const juce::int64 he = std::max<juce::int64> (0, e + std::llround (humanTiming (d, lane, (int) k, t.segIndex) * s.sr));   // HUMANIZE
+                if (he >= t.pos && he < t.pos + n) ev[ne++] = { (int) (he - t.pos), lane, hit.velocity, (float) i / (float) steps, hit.art };
                 if (chokeHere && hit.art == Art::choke && ne < 500) ev[ne++] = { (int) (ce - t.pos), lane, 0.0f, 0.0f, 0, true };
             }
         }
@@ -532,6 +535,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     std::stable_sort (ev, ev + ne, [] (const Ev& a, const Ev& b) { return a.off != b.off ? a.off < b.off : (a.choke && ! b.choke); });   // (a grab before a new hit at the same moment)
     drums.setKit (s.drumKit);
     drums.setSfzKit (s.sfzKit.get());
+    drums.setMix (s.kitGain);
     int cursor = 0;
     for (int e = 0; e < ne; ++e)
     {
