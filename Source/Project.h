@@ -41,6 +41,9 @@ namespace Lane
 
 // Drum steps: off, hit, accent, ghost (a quiet hit)
 namespace Step { enum : uint8_t { off = 0, hit = 1, accent = 2, ghost = 3 }; }
+// 2.4.6: how a hit is played. Open hat: open (as before), half open, just a crack. Cymbals: let it
+// ring (as before), choked (grabbed on the next step).
+namespace Art { enum : uint8_t { normal = 0, half = 1, crack = 2, choke = 3 }; }
 
 struct DrumPart
 {
@@ -64,6 +67,9 @@ struct DrumPart
     // 2.4.6: a hit's own loudness (1-127, dragged in the grid; 0 = as its step says). Empty, or as long as the lane.
     std::array<std::vector<uint8_t>, Lane::count> vel;
     int velAt (int lane, int k) const { const auto& v = vel[(size_t) lane]; return k >= 0 && k < (int) v.size() ? v[(size_t) k] : 0; }
+    // 2.4.6: how each hit is played (Art::; open hat and cymbal lanes). Empty, or as long as the lane.
+    std::array<std::vector<uint8_t>, Lane::count> art;
+    int artAt (int lane, int k) const { const auto& v = art[(size_t) lane]; return k >= 0 && k < (int) v.size() ? v[(size_t) k] : 0; }
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
     bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)

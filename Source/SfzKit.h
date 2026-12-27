@@ -53,7 +53,10 @@ public:
     void setOffline (bool offline);
 
     // Audio thread. lane is Lane::*, velocity 0..1, barPos 0..1 (toms walk down in fills).
-    void trigger (int lane, int midiVelocity, float barPos, juce::uint32 hitCount);
+    // art (2.4.6): Art:: (with a hat pedal controller, a half-open hat sends it part way)
+    void trigger (int lane, int midiVelocity, float barPos, juce::uint32 hitCount, int art = 0);
+    // 2.4.6: a cymbal grabbed: a note-off for its last hit (kits whose cymbals aren't one-shots stop)
+    void choke (int lane);
     void render (float* L, float* R, int n, float gain);
     void silence();
 
@@ -65,6 +68,7 @@ private:
     std::unique_ptr<sfz::Sfizz> synth;
     KitLaneMap map;
     bool loaded = false;
+    std::array<int, 32> lastNote {};   // (what each lane played last, for choke; Lane::count of them used)
     juce::String kitId;
     int maxBlock = 512;
     double rate = 48000.0;

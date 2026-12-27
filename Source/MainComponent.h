@@ -254,6 +254,7 @@ private:
     void offerRecovery (std::function<void (bool recovered)> then);   // the riff the LAYERS list last showed
     void loopFinished (const juce::String& riffId, int track, int takes);
     juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
+    juce::TextButton tSticks { "STICKS" };   // 2.4.6: next to LEAD IN: count in on the drummer's sticks (lit) or the click
     juce::TextButton tLoopMute { "MUTE" };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording
     void setLoopMute (bool mute);
     juce::TextEditor notes;

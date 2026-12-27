@@ -135,6 +135,7 @@ private:
         int dragValue = -1, lastLane = -1, lastStep = -1;   // painting along a lane by dragging
         // 2.4.6: drag a hit up or down to set its loudness (a click without dragging still steps it on)
         bool velDrag = false, velMoved = false; int velStart = 0, velShown = -1;
+        void showArtMenu (int lane, int step);   // 2.4.6: open hat openness, cymbal chokes
         void mouseUp (const juce::MouseEvent&) override;
         std::function<void()> onEdit;
         juce::Rectangle<int> cellArea() const { return getLocalBounds().withTrimmedLeft (70).withTrimmedTop (st.riff().drums.bars > 1 ? 14 : 0); }

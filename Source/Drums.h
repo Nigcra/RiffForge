@@ -33,7 +33,7 @@ inline float stepVelocity (int v) { return v == Step::accent ? 1.0f : v == Step:
 // Below the middle they play softer and simpler (no ghost notes, 8ths instead of 16ths on the
 // hats, closed instead of open hats, no toms); above it louder and busier (accents on the
 // beat, hats filled in to 8ths, a crash on every bar). In the middle: exactly as written.
-struct PlayedStep { int value = 0; float velocity = 0; };
+struct PlayedStep { int value = 0; float velocity = 0; int art = 0; };   // art: Art:: (2.4.6)
 PlayedStep playedStep (const DrumPart&, int lane, int k);
 // What the drummer plays at step k of the riff (k: 0 .. riffBars * stepsPerBar - 1), on pass `pass` (it
 // goes up each time a riff starts, in a loop or a song): the pattern at its INTENSITY, the fill on the
@@ -56,8 +56,13 @@ public:
     void setSfzKit (SfzKitPlayer* p) { sfzKit = p; }
     const SampleKit* getKit() const { return kit; }
     // barPos: where in the bar the hit falls (0..1); fills use it to move round the toms.
-    void trigger (int lane, float velocity, float barPos = 0.0f);
+    // art (2.4.6): Art:: (an open hat half open or just cracked; a cymbal to be choked later)
+    void trigger (int lane, float velocity, float barPos = 0.0f, int art = 0);
     void click (bool downbeat);
+    // 2.4.6: the drummer's sticks clicked together (the count-in on sticks); goes where the click goes
+    void sticks (bool downbeat);
+    // 2.4.6: stop what's ringing on that lane (a cymbal grabbed; a closed hat stops the open one)
+    void choke (int lane);
     // Adds into L/R
     // clickL/clickR: where the metronome goes (default: with the drums)
     void render (float* L, float* R, int n, float gain, float clickGain, float* clickL = nullptr, float* clickR = nullptr);
@@ -74,7 +79,8 @@ private:
         bool square = false, triangle = false, useToneFilter = false;
     };
     Voice& allocate();
-    void triggerSample (int lane, float velocity, float barPos);
+    void triggerSample (int lane, float velocity, float barPos, int art);
+    void damp (int lane, bool ringingOnly);
     void renderSamples (float* L, float* R, int n, float gain);
     struct SampleVoice
     {
@@ -82,6 +88,7 @@ private:
         double pos = 0, step = 1;
         float gl = 0, gr = 0, fade = 1, fadeStep = 0;
         juce::uint32 age = 0;
+        int lane = -1, chokeIn = -1;   // 2.4.6: samples to go before it's damped (a half-open hat); -1 never
     };
     std::array<SampleVoice, 64> sampleVoices;
     const SampleKit* kit = nullptr;
@@ -92,5 +99,5 @@ private:
     std::array<Voice, 48> voices;
     rf::Noise noise;
     std::array<rf::Biquad, Lane::count> laneF1, laneF2;
-    rf::Biquad clickLP, rideTone;
+    rf::Biquad clickLP, rideTone, stickF1, stickF2;
 };

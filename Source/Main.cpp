@@ -330,6 +330,7 @@ public:
                     }
                     std::cerr << "RESIZE done" << std::endl;
                 });
+            if (arg == "--drum-art") drumArtForScreenshots = true;   // 2.4.6: a half-open hat, a crack, a choked crash in the drum shot
             if (arg.startsWith ("--drum-grid=")) drumGridForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // 2.4.6: GRID 3, 6 or 8, with some loudnesses
             if (arg.startsWith ("--punch=") && window && window->main)
             {
@@ -800,6 +801,20 @@ public:
             if (d.length() > 3) d.pattern[(size_t) Lane::snare][(size_t) d.length() - 3] = d.pattern[(size_t) Lane::snare][(size_t) d.length() - 2] = Step::ghost;
             window->main->stateForTesting().changed (R_ALL);
         }
+        if (tab == 1 && drumArtForScreenshots)
+        {
+            auto& d = window->main->stateForTesting().riff().drums;
+            const int len = d.length(), beat = juce::jmax (1, d.res);
+            d.art[(size_t) Lane::ohh].assign ((size_t) len, 0);
+            d.art[(size_t) Lane::crash].assign ((size_t) len, 0);
+            if (len >= 4 * beat)
+            {
+                d.pattern[(size_t) Lane::ohh][(size_t) (2 * beat - beat / 2)] = Step::hit; d.art[(size_t) Lane::ohh][(size_t) (2 * beat - beat / 2)] = Art::half;
+                d.pattern[(size_t) Lane::ohh][(size_t) (4 * beat - beat / 2)] = Step::hit; d.art[(size_t) Lane::ohh][(size_t) (4 * beat - beat / 2)] = Art::crack;
+                d.pattern[(size_t) Lane::crash][0] = Step::accent; d.art[(size_t) Lane::crash][0] = Art::choke;
+            }
+            window->main->stateForTesting().changed (R_ALL);
+        }
         if (tab == 2 && rackPresetForScreenshots.isNotEmpty())
             for (auto& [name, rack] : factoryPresets())
                 if (name == rackPresetForScreenshots)
@@ -964,6 +979,7 @@ private:
     juce::String aiDrummerForScreenshots, bassForScreenshots;
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
     int drumGridForScreenshots = 0;
+    bool drumArtForScreenshots = false;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

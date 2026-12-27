@@ -435,6 +435,16 @@ static juce::var drumsToVar (const DrumPart& d)
         vel->setProperty (laneKeys[l], a);
     }
     if (! vel->getProperties().isEmpty()) o->setProperty ("vel", vel); else delete vel;
+    auto* art = new juce::DynamicObject();   // 2.4.6: half-open hats, choked cymbals (only lanes that have them)
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const auto& v = d.art[(size_t) l];
+        if (std::none_of (v.begin(), v.end(), [] (uint8_t x) { return x != 0; })) continue;
+        juce::Array<juce::var> a;
+        for (auto x : v) a.add ((int) x);
+        art->setProperty (laneKeys[l], a);
+    }
+    if (! art->getProperties().isEmpty()) o->setProperty ("art", art); else delete art;
     return o;
 }
 
@@ -514,6 +524,12 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
         {
             d.vel[(size_t) l].assign (p.size(), 0);
             for (int i = 0; i < (int) p.size() && i < vv->size(); ++i) d.vel[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 127, (int) (*vv)[i]);
+        }
+        d.art[(size_t) l].clear();
+        if (auto* aa = v["art"][laneKeys[l]].getArray())
+        {
+            d.art[(size_t) l].assign (p.size(), 0);
+            for (int i = 0; i < (int) p.size() && i < aa->size(); ++i) d.art[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[i]);
         }
     }
     resizePattern (d, steps);

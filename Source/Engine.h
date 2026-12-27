@@ -143,6 +143,7 @@ public:
     // Adds n samples of playback into L/R and advances the transport.
     void render (const Snapshot&, Transport&, float* L, float* R, int n, int muteTrack = -1, bool clicks = false);
     float clickGain = 0.5f;
+    bool countOnSticks = false;   // 2.4.6: the count-in on the drummer's sticks instead of the click
     // Drum plugin: the hits of this render() go here as MIDI (sample positions within the block),
     // and pluginGain is the drum volume to apply to the plugin's output.
     juce::MidiBuffer* midiOut = nullptr;
@@ -185,7 +186,9 @@ private:
     std::atomic<LaneWorkers*> workers { nullptr };
     std::array<std::atomic<float*>, kMaxLayers> laneBuf {};   // a layer's own L, then R (busSize each), while lanes play at the same time
     std::vector<std::unique_ptr<float[]>> laneBufOwned;
-    void addHit (const Snapshot&, int lane, float vel, float barPos, int offset);
+    void addHit (const Snapshot&, int lane, float vel, float barPos, int offset, int art = 0);
+    void chokeHit (const Snapshot&, int lane, int offset);   // 2.4.6: a cymbal grabbed (polyphonic aftertouch, as Toontrack and others read it)
+    std::array<int, Lane::count> lastPluginNote {};
     void renderBlock (const Snapshot&, Transport&, float* L, float* R, int n, int muteTrack, bool clicks);
     struct NoteOff { juce::int64 at = 0; int note = 0, channel = 1; };
     std::array<NoteOff, 256> noteOffs {};
@@ -358,6 +361,8 @@ public:
     void setReferenceGain (float g) { refGain.store (g); }
     float getMasterGain() const { return masterGain.load(); }
     void setClickLevel (float g) { clickLevel.store (g); }
+    void setCountOnSticks (bool on) { countSticks.store (on); }   // 2.4.6
+    bool getCountOnSticks() const { return countSticks.load(); }
     float getClickLevel() const { return clickLevel.load(); }
     float getInputGain() const { return inputGain.load(); }
     int readTuner (float* dest, int max);
@@ -647,6 +652,7 @@ private:
     std::atomic<double> refStartSec { 0.0 };
     double refPos = 0;   // where it is in the reference, in its samples (audio thread)
     std::atomic<float> inputGain { 1.0f }, inPeak { 0 }, outPeak { 0 }, outPeakL { 0 }, outPeakR { 0 }, masterGain { 1.0f }, clickLevel { 0.5f };
+    std::atomic<bool> countSticks { false };
     std::atomic<float> outSquaresL { 0 }, outSquaresR { 0 };   // sums of squares since takeOutputMeanSquare, over outSquaresN samples
     std::atomic<int> outSquaresN { 0 };
     juce::AudioBuffer<float> fx, mix;

@@ -2532,6 +2532,20 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
                 g.setColour (Theme::modern() ? (beatCol ? Theme::stepOffBeat : Theme::stepOff) : (beatCol ? juce::Colour (0xff2c3044) : juce::Colour (0xff22263a)));
                 g.fillRoundedRectangle (cell, 2);
             }
+            if (const int art = v ? d.artAt (l, first + i) : 0; art != 0)
+            {   // 2.4.6: how it's played: a half-filled ring (half open), a ring with a dot (just a crack), a bar at the end (choked)
+                const float sz = juce::jlimit (4.0f, 8.0f, juce::jmin (cell.getWidth(), cell.getHeight()) * 0.55f);
+                const auto mark = juce::Rectangle<float> (sz, sz).withCentre ({ cell.getRight() - sz * 0.5f - 1.0f, cell.getY() + sz * 0.5f + 1.0f });
+                const auto ink = Theme::isLight ? Theme::text : juce::Colours::white;
+                g.setColour (ink);
+                if (art == Art::choke) { g.fillRect (cell.getRight() - 3.0f, cell.getY() + 2.0f, 2.0f, cell.getHeight() - 4.0f); }
+                else
+                {
+                    g.drawEllipse (mark.reduced (0.5f), 1.2f);
+                    if (art == Art::half) { juce::Path p; p.addPieSegment (mark, juce::MathConstants<float>::pi, juce::MathConstants<float>::twoPi, 0.0f); g.fillPath (p); }
+                    else g.fillEllipse (mark.withSizeKeepingCentre (sz * 0.35f, sz * 0.35f));
+                }
+            }
             if (velShown >= 0 && l == lastLane && first + i == lastStep)
             {   // the loudness being dragged
                 g.setColour (Theme::isLight ? Theme::text : juce::Colours::white);
@@ -2617,12 +2631,59 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
         velStart = own > 0 ? own : juce::roundToInt (stepVelocity (v) * 127.0f);
         return;
     }
+    if (v != Step::off && e.mods.isPopupMenu() && (lane == Lane::ohh || Lane::isCrash (lane) || Lane::family (lane) == Lane::ride))
+    {   // 2.4.6: right-click on an open hat or a cymbal: how it's played (and the ghost note, as before)
+        showArtMenu (lane, step);
+        return;
+    }
     if (e.mods.isPopupMenu() || e.mods.isAltDown()) v = v == Step::ghost ? Step::off : Step::ghost;
     else v = (uint8_t) (v == Step::off ? Step::hit : v == Step::hit ? Step::accent : Step::off);
     if (auto& lv = st.riff().drums.vel[(size_t) lane]; step < (int) lv.size()) lv[(size_t) step] = 0;   // (a new hit: as its step says)
+    if (auto& la = st.riff().drums.art[(size_t) lane]; step < (int) la.size()) la[(size_t) step] = 0;
     dragValue = v; lastLane = lane; lastStep = step;
     repaint();
     if (onEdit) onEdit();
+}
+
+void DrumPanel::Grid::showArtMenu (int lane, int step)
+{
+    const int now = st.riff().drums.artAt (lane, step);
+    const bool ghost = st.riff().drums.pattern[(size_t) lane][(size_t) step] == Step::ghost;
+    juce::PopupMenu m;
+    if (lane == Lane::ohh)
+    {
+        m.addItem (1, "Open", true, now == Art::normal);
+        m.addItem (2, "Half open", true, now == Art::half);
+        m.addItem (3, "Just a crack", true, now == Art::crack);
+    }
+    else
+    {
+        m.addItem (1, "Let it ring", true, now == Art::normal);
+        m.addItem (4, "Choke (grab it on the next step)", true, now == Art::choke);
+    }
+    m.addSeparator();
+    m.addItem (10, "Ghost note", true, ghost);
+    m.addItem (11, "Clear");
+    juce::Component::SafePointer<Grid> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, lane, step] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& d = safe->st.riff().drums;
+        if (step >= d.length()) return;
+        auto& v = d.pattern[(size_t) lane][(size_t) step];
+        auto& a = d.art[(size_t) lane];
+        if (r == 10) v = (uint8_t) (v == Step::ghost ? Step::hit : Step::ghost);
+        else if (r == 11) { v = Step::off; if (step < (int) a.size()) a[(size_t) step] = 0; }
+        else
+        {
+            const uint8_t art = r == 2 ? Art::half : r == 3 ? Art::crack : r == 4 ? Art::choke : Art::normal;
+            if (a.size() != (size_t) d.length()) a.resize ((size_t) d.length(), 0);
+            a[(size_t) step] = art;
+        }
+        d.style = "Custom";
+        safe->repaint();
+        if (safe->onEdit) safe->onEdit();
+    });
 }
 
 void DrumPanel::Grid::mouseUp (const juce::MouseEvent&)
@@ -2635,6 +2696,7 @@ void DrumPanel::Grid::mouseUp (const juce::MouseEvent&)
         auto& v = d.pattern[(size_t) lastLane][(size_t) lastStep];
         v = (uint8_t) (v == Step::hit ? Step::accent : Step::off);
         if (v == Step::off && lastStep < (int) d.vel[(size_t) lastLane].size()) d.vel[(size_t) lastLane][(size_t) lastStep] = 0;
+        if (v == Step::off && lastStep < (int) d.art[(size_t) lastLane].size()) d.art[(size_t) lastLane][(size_t) lastStep] = 0;
         if (onEdit) onEdit();
     }
     else if (velMoved && onEdit) onEdit();

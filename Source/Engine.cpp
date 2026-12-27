@@ -160,13 +160,22 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
 // ============================================================ renderer
 void SongRenderer::allNotesOff() { pendingAllOff = true; }
 
-void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos, int offset)
+void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos, int offset, int art)
 {
     if (midiOut == nullptr) return;
     const auto& m = s.drumNotes;
     const int note = m.noteFor (lane, barPos, hits);
     ++hits;
     if (note < 0 || note > 127) return;
+    if (m.hatCC >= 0 && Lane::family (lane) == Lane::chh)   // (the pedal and closed hat close it)
+        midiOut->addEvent (juce::MidiMessage::controllerEvent (s.drumChannel, m.hatCC, m.hatClosedValue), chunkBase + offset);
+    if (m.hatCC >= 0 && lane == Lane::ohh)
+    {
+        const float shut = art == Art::half ? 0.5f : art == Art::crack ? 0.8f : 0.0f;
+        midiOut->addEvent (juce::MidiMessage::controllerEvent (s.drumChannel, m.hatCC,
+                           juce::roundToInt ((float) m.hatOpenValue + ((float) m.hatClosedValue - (float) m.hatOpenValue) * shut)), chunkBase + offset);
+    }
+    lastPluginNote[(size_t) lane] = note + 1;
     // a little human variation, like the built-in kits
     const int velocity = juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f) + rng.nextInt (11) - 5);
     const int at = chunkBase + offset;
@@ -174,6 +183,12 @@ void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos,
     notesSent.fetch_add (1);
     if (numNoteOffs < (int) noteOffs.size())
         noteOffs[(size_t) numNoteOffs++] = { clock + at + (juce::int64) (s.sr * 0.12), note, s.drumChannel };
+}
+
+void SongRenderer::chokeHit (const Snapshot& s, int lane, int offset)
+{
+    if (midiOut == nullptr || lane < 0 || lane >= Lane::count || lastPluginNote[(size_t) lane] <= 0) return;
+    midiOut->addEvent (juce::MidiMessage::aftertouchChange (s.drumChannel, lastPluginNote[(size_t) lane] - 1, 127), chunkBase + offset);
 }
 
 void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, int n, int muteTrack, bool clicks)
@@ -309,7 +324,7 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
                 const int off = (int) (bt - el);
                 renderDrums (L + done + cursor, R + done + cursor, off - cursor, cr.drumGain);
                 cursor = off;
-                drums.click (b % cr.beatsPerBar == 0);
+                if (countOnSticks) drums.sticks (b % cr.beatsPerBar == 0); else drums.click (b % cr.beatsPerBar == 0);
             }
             renderDrums (L + done + cursor, R + done + cursor, chunk - cursor, cr.drumGain);
             chunkBase = done;
@@ -474,7 +489,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     }
 
     // drum + click events falling inside [pos, pos + n)
-    struct Ev { int off; int lane; float vel; float barPos = 0; };
+    struct Ev { int off; int lane; float vel; float barPos = 0; int art = 0; bool choke = false; };
     Ev ev[512]; int ne = 0;
     const auto& d = r.drums;
     const int res = juce::jmax (1, d.res);   // 2.4.6: GRID (16ths, triplets, 32nds)
@@ -484,19 +499,23 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         const int patLen = d.length();   // the pattern loops through the riff (1, 2 or 4 bars)
         const juce::int64 total = (juce::int64) steps * r.bars;
-        const juce::int64 k0 = std::max<juce::int64> (0, (juce::int64) std::floor ((t.pos - stepDur) / stepDur));
+        const juce::int64 k0 = std::max<juce::int64> (0, (juce::int64) std::floor ((t.pos - 2 * stepDur) / stepDur));   // (a step further back: a choke lands a step after its hit)
         const juce::int64 k1 = (juce::int64) std::floor ((t.pos + n) / stepDur);
         for (juce::int64 k = k0; k <= k1 && k < total; ++k)
         {
             const int bar = (int) (k / steps), i = (int) (k % steps);
             const juce::int64 e = std::llround (k * stepDur + drumSwing (d, i, stepDur));
-            if (e < t.pos || e >= t.pos + n) continue;
+            const juce::int64 ce = std::llround ((k + 1) * stepDur + drumSwing (d, (i + 1) % steps, stepDur));   // 2.4.6: where a choked cymbal is grabbed
+            const bool hitHere = e >= t.pos && e < t.pos + n, chokeHere = ce >= t.pos && ce < t.pos + n;
+            if (! hitHere && ! chokeHere) continue;
             juce::ignoreUnused (bar, patLen);
             for (int lane = 0; lane < Lane::count && ne < 500; ++lane)
             {
                 // at this riff's intensity, with its fill, crash and VARIATION (the pass: segIndex)
                 const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff);
-                if (hit.value) ev[ne++] = { (int) (e - t.pos), lane, hit.velocity, (float) i / (float) steps };
+                if (! hit.value) continue;
+                if (hitHere) ev[ne++] = { (int) (e - t.pos), lane, hit.velocity, (float) i / (float) steps, hit.art };
+                if (chokeHere && hit.art == Art::choke && ne < 500) ev[ne++] = { (int) (ce - t.pos), lane, 0.0f, 0.0f, 0, true };
             }
         }
     }
@@ -510,7 +529,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             if (bt >= t.pos) ev[ne++] = { (int) (bt - t.pos), -1, (b % r.beatsPerBar == 0) ? 1.0f : 0.0f };
         }
     }
-    std::sort (ev, ev + ne, [] (const Ev& a, const Ev& b) { return a.off < b.off; });
+    std::stable_sort (ev, ev + ne, [] (const Ev& a, const Ev& b) { return a.off != b.off ? a.off < b.off : (a.choke && ! b.choke); });   // (a grab before a new hit at the same moment)
     drums.setKit (s.drumKit);
     drums.setSfzKit (s.sfzKit.get());
     int cursor = 0;
@@ -518,8 +537,9 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         if (ev[e].off > cursor) { renderDrums (L + cursor, R + cursor, ev[e].off - cursor, r.drumGain); cursor = ev[e].off; }
         if (ev[e].lane < 0) drums.click (ev[e].vel > 0.5f);
-        else if (s.drumPlugin) addHit (s, ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].off);
-        else drums.trigger (ev[e].lane, ev[e].vel, ev[e].barPos);
+        else if (ev[e].choke) { if (s.drumPlugin) chokeHit (s, ev[e].lane, ev[e].off); else drums.choke (ev[e].lane); }
+        else if (s.drumPlugin) addHit (s, ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].off, ev[e].art);
+        else drums.trigger (ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].art);
     }
     renderDrums (L + cursor, R + cursor, n - cursor, r.drumGain);
     renderBass (s, &r, t, L, R, n);
@@ -1702,6 +1722,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
             if (s)
             {
                 renderer.clickGain = clickLevel.load();
+                renderer.countOnSticks = countSticks.load();
                 renderer.previewTrack = preview;
                 renderer.dryOut = pv;
                 renderer.dryLead = rackLatencyNow.load();

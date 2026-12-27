@@ -65,6 +65,14 @@ juce::var DrumPattern::toVar() const
             vo->setProperty (laneKey[i], a);
         }
     if (! vo->getProperties().isEmpty()) o->setProperty ("vel", vo); else delete vo;
+    auto* ao = new juce::DynamicObject();
+    for (int i = 0; i < Lane::count; ++i)
+        if (std::any_of (art[(size_t) i].begin(), art[(size_t) i].end(), [] (uint8_t v) { return v != 0; }))
+        {
+            juce::Array<juce::var> a; for (auto v : art[(size_t) i]) a.add ((int) v);
+            ao->setProperty (laneKey[i], a);
+        }
+    if (! ao->getProperties().isEmpty()) o->setProperty ("art", ao); else delete ao;
     return o;
 }
 
@@ -99,6 +107,11 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
             p.vel[(size_t) i].assign ((size_t) len, 0);
             for (int k = 0; k < len && k < va->size(); ++k) p.vel[(size_t) i][(size_t) k] = (uint8_t) juce::jlimit (0, 127, (int) (*va)[k]);
         }
+        if (auto* aa = v["art"][laneKey[i]].getArray())
+        {
+            p.art[(size_t) i].assign ((size_t) len, 0);
+            for (int k = 0; k < len && k < aa->size(); ++k) p.art[(size_t) i][(size_t) k] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[k]);
+        }
     }
     return p;
 }
@@ -119,9 +132,12 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
         auto& dst = d.pattern[(size_t) l];
         auto& dv = d.vel[(size_t) l];
         const auto& sv = vel[(size_t) l];
+        auto& da = d.art[(size_t) l];
+        const auto& sa = art[(size_t) l];
         dst.assign ((size_t) (riffSpb * bars), 0);
-        dv.clear();
+        dv.clear(); da.clear();
         if (! sv.empty()) dv.assign (dst.size(), 0);
+        if (! sa.empty()) da.assign (dst.size(), 0);
         // other time signatures: each bar is cut short, or repeats from its start to fill
         for (int b = 0; b < bars; ++b)
             for (int i = 0; i < riffSpb; ++i)
@@ -129,6 +145,7 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
                 const auto from = (size_t) (b * spb + i % spb);
                 dst[(size_t) (b * riffSpb + i)] = steps[(size_t) l][from];
                 if (! sv.empty() && from < sv.size()) dv[(size_t) (b * riffSpb + i)] = sv[from];
+                if (! sa.empty() && from < sa.size()) da[(size_t) (b * riffSpb + i)] = sa[from];
             }
     }
 }
@@ -139,7 +156,7 @@ DrumPattern DrumPattern::fromPart (const DrumPart& d, int riffBeats)
     p.name = d.style; p.genre = d.genre; p.swing = d.swing; p.unit = d.unit;
     p.beats = riffBeats; p.bars = juce::jmax (1, d.bars);
     p.steps = d.pattern;
-    p.res = d.res; p.vel = d.vel;
+    p.res = d.res; p.vel = d.vel; p.art = d.art;
     return p;
 }
 

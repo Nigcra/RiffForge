@@ -335,6 +335,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     }
     engine.setMasterGain ((float) props.getUserSettings()->getDoubleValue ("masterGain", kDefaultMasterGain));
     engine.setClickLevel ((float) props.getUserSettings()->getDoubleValue ("clickLevel", 0.5));
+    engine.setCountOnSticks (props.getUserSettings()->getBoolValue ("countInSticks", false));
+    tSticks.setToggleState (engine.getCountOnSticks(), juce::dontSendNotification);
 
     recent.setMaxNumberOfItems (10);
     recent.restoreFromString (props.getUserSettings()->getValue ("recentProjects"));
@@ -560,8 +562,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     sigUnit.setTooltip ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes");
     sigUnit.onChange = [this] (double v) { setUnit (4 << juce::jlimit (0, 2, (int) v)); };
     leadIn.addItem ("NONE", 1);
-    for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + " BAR COUNT-IN", b + 1);
-    leadIn.setTooltip ("Clicks to count you in before recording starts");
+    for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + (b == 1 ? " BAR" : " BARS"), b + 1);   // (short: the STICKS key sits beside it)
+    leadIn.setTooltip ("Count you in before recording starts (on the click, or on the drummer's sticks: STICKS)");
     leadIn.onChange = [this] { st.project.countInBars = leadIn.getSelectedId() - 1; st.changed (0, false); };
     takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2);
     takesSel.setTooltip ("SINGLE: record one pass of the riff.\n"
@@ -573,6 +575,16 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         st.project.loopTakes = takesSel.getSelectedId() == 2;
         st.changed (0, false);
         resized();   // MUTE shows next to LOOP
+    };
+    ledKey (tSticks, Theme::accent);
+    tSticks.setClickingTogglesState (false);
+    tSticks.setTooltip ("Count in on the drummer's sticks (lit), or on the click");
+    tSticks.onClick = [this]
+    {
+        const bool on = ! tSticks.getToggleState();
+        tSticks.setToggleState (on, juce::dontSendNotification);
+        engine.setCountOnSticks (on);
+        st.props.getUserSettings()->setValue ("countInSticks", on);
     };
     ledKey (tLoopMute, Theme::accent);
     tLoopMute.setClickingTogglesState (false);
@@ -805,6 +817,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bHistory.onClick = [this] { showHistory(); };
     bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
     addChildComponent (tLoopMute);
+    addAndMakeVisible (tSticks);
     for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &riffGain, &leadIn, &armSel, &takesSel,
                                                              &tMetro, &tTap, &notes, &progress, &laneScroll, &bDeleteAll, &bUnsoloAll, &bMixToAll,
                                                              &bUndo, &bRedo, &bHistory })
@@ -1246,6 +1259,7 @@ void MainComponent::resized()
             {
                 auto row = pb.removeFromTop (rowH);
                 engraving (row.removeFromLeft (64), label, 12.0f, true);
+                if (cb == &leadIn) tSticks.setBounds (row.removeFromRight (juce::jmin (74, row.getWidth() / 2)).withTrimmedLeft (4));
                 if (cb == &takesSel)
                 {
                     tLoopMute.setVisible (st.project.loopTakes);
