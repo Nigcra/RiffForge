@@ -1465,6 +1465,7 @@ int main (int argc, char** argv)
             LayerPluginMap map; map["live"] = plug;
             const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, &map, 512);
             s->live.store (Snapshot::liveOf (0, 0));
+            s->riffs[0].fades[0] = {};   // (2.4.6's declick at the riff's edges is the take's alone: the live guitar isn't faded)
             SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers); ren.clickGain = 0.0f;
             Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
             if (how == How::playing) t.startAt = start;
@@ -1501,7 +1502,7 @@ int main (int argc, char** argv)
         const int blocks = plug->blocks;
         const auto together = play ("both", false, How::playing, false);
         CHECK (apart (along, together) < 1e-5f && along.getMagnitude (0, total) > 0.05f && blocks == 41,
-               "live guitar: playing along with the layer's own take, both go through its plugin once, the riff's end too (" + juce::String (blocks) + " blocks)");
+               "live guitar: playing along with the layer's own take, both go through its plugin once, the riff's end too (" + juce::String (blocks) + " blocks, apart " + juce::String (apart (along, together), 6) + ", mag " + juce::String (along.getMagnitude (0, total), 3) + ")");
         play ("alone", true, How::stopped, true);
         CHECK (plug->blocks == 0, "live guitar: a plugin that's switched off isn't in the way");
     }
