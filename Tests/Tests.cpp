@@ -5760,6 +5760,87 @@ int main (int argc, char** argv)
         CHECK (offGrid > 4, "humanize: exported MIDI plays off the grid too (" + juce::String (offGrid) + " notes)");
     }
 
+    // ---- 2.4.6: x/8 grooves, beat grouping and the 6/8 click
+    {
+        CHECK (groupingText (defaultGrouping (6)) == "3+3" && groupingText (defaultGrouping (7)) == "2+2+3" && groupingText (defaultGrouping (9)) == "3+3+3"
+               && groupingText (defaultGrouping (5)) == "2+3" && groupingText (defaultGrouping (12)) == "3+3+3+3" && groupingText (defaultGrouping (3)) == "3",
+               "x/8: the usual groupings (6/8 3+3, 7/8 2+2+3, 9/8 3+3+3)");
+        CHECK (groupingText (parseGrouping ("3+2+2", 7)) == "3+2+2" && groupingText (parseGrouping ("3+3", 7)) == "2+2+3" && groupingText (parseGrouping ("junk", 6)) == "3+3",
+               "x/8: a grouping that doesn't add up falls back to the usual one");
+        const auto ch7 = groupingChoices (7);
+        CHECK (ch7.size() >= 3 && groupingText (ch7.front()) == "2+2+3"
+               && std::any_of (ch7.begin(), ch7.end(), [] (auto& g) { return groupingText (g) == "3+2+2"; }), "x/8: 7/8 offers 2+2+3, 2+3+2, 3+2+2");
+
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Seven"));
+        auto& r = p.riffs[0];
+        r.beatsPerBar = 7; r.beatUnit = 8; r.grouping = "3+2+2"; r.clickGroups = true;
+        const auto gs = r.groupStarts();
+        CHECK (gs.size() == 7 && gs[0] && ! gs[1] && ! gs[2] && gs[3] && ! gs[4] && gs[5] && ! gs[6], "x/8: group starts for 3+2+2");
+        Riff four = p.makeRiff ("Four");
+        CHECK (four.groups() == std::vector<int> (4, 1), "x/8: x/4 riffs: every beat is its own group");
+        const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-x8.riffforge");
+        Project back; juce::String err;
+        CHECK (saveProjectFile (p, f, err) && loadProjectFile (back, f, err) && back.riffs[0].grouping == "3+2+2" && back.riffs[0].clickGroups,
+               "x/8: grouping and the groups-only click are saved with the song");
+        f.deleteFile();
+
+        auto& lib = DrumPatterns::get();
+        for (int beats : { 5, 6, 7, 9, 12 })
+            CHECK (! lib.inGenre ({}, beats, 8).empty(), "x/8: built-in " + juce::String (beats) + "/8 grooves");
+        CHECK (lib.inGenre ({}, 6, 8).size() >= 4 && ! lib.inGenre ("Latin", 6, 8).empty() && ! lib.inGenre ("Blues", 12, 8).empty(),
+               "x/8: 6/8 has rock, ballad, jazz and Afro-Cuban grooves; 12/8 a slow blues");
+        bool listedWrong = false;
+        for (auto& q : lib.inGenre ({}, 6, 4)) listedWrong = listedWrong || q.beatUnit != 4;
+        for (auto& q : lib.inGenre ({}, 6, 8)) listedWrong = listedWrong || q.beatUnit != 8 || q.res != 2 || q.stepsPerBar() != 12;
+        CHECK (! listedWrong, "x/8: 6/4 and 6/8 riffs each list only their own grooves");
+        bool shapeOk = true;
+        for (auto& q : lib.inGenre ({}, 0, 4))
+            if (q.beatUnit == 8)
+            {
+                const auto g = parseGrouping (q.grouping, q.beats);
+                int at = 0; bool kickOrSnareOnOne = q.steps[Lane::kick][0] || q.steps[Lane::snare][0] || q.steps[Lane::bell][0];
+                for (int n : g) at += n;
+                shapeOk = shapeOk && at == q.beats && kickOrSnareOnOne && (int) q.steps[Lane::kick].size() == q.beats * 2;
+            }
+        CHECK (shapeOk, "x/8: every groove adds up to its meter and starts on beat one");
+
+        // a 6/8 riff picks up a 6/8 groove; an edited one stays as it is
+        Riff six = p.makeRiff ("Six");
+        six.beatsPerBar = 6; resizeToBeats (six.drums, 6);
+        six.drums.patternId = "rf:rock"; six.drums.style = "Rock"; six.drums.genre = "Rock";
+        six.beatUnit = 8;
+        CHECK (lib.fitToMeter (six.drums, 6, 8, six.grouping) && six.drums.res == 2 && six.drums.stepsPerBar() == 12 && six.drums.genre == "Rock"
+               && six.drums.patternId.startsWith ("rf:x8-"), "x/8: switching to 6/8 swaps the rock beat for a 6/8 rock groove (" + six.drums.style + ")");
+        CHECK (! lib.fitToMeter (six.drums, 6, 8, six.grouping), "x/8: and it fits now, so it stays");
+        {
+            Project sp; sp.riffs.push_back (six);
+            const auto sf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-x8b.riffforge");
+            Project sb; juce::String e2;
+            CHECK (saveProjectFile (sp, sf, e2) && loadProjectFile (sb, sf, e2) && sb.riffs[0].drums.res == 2 && sb.riffs[0].drums.pattern == six.drums.pattern,
+                   "x/8: a 6/8 groove comes back from the song file step for step");
+            sf.deleteFile();
+        }
+        Riff seven = p.makeRiff ("Seven B");
+        seven.beatsPerBar = 7; seven.grouping = "3+2+2";
+        CHECK (lib.fitToMeter (seven.drums, 7, 8, seven.grouping) && seven.grouping == "3+2+2" && seven.drums.style.contains ("3+2+2"),
+               "x/8: a 7/8 riff grouped 3+2+2 gets the 3+2+2 groove (" + seven.drums.style + ")");
+        six.drums.style = "Custom";
+        CHECK (! lib.fitToMeter (six.drums, 6, 4, six.grouping), "x/8: edited (Custom) drums are never swapped");
+
+        // swing and fills count in quarter notes in x/8 too
+        DrumPart sw = six.drums; sw.beatUnit = 8; sw.swing = 0.6f; sw.unit = 16;
+        CHECK (drumSwing (sw, 0, 0.1) == 0.0 && drumSwing (sw, 1, 0.1) > 0.0, "x/8: 16th swing pushes the off 16ths (2 steps an eighth)");
+        DrumPart fl = six.drums; fl.beatUnit = 8; fl.fill = true;
+        int fillHits = 0;
+        for (int k = 8; k < 12; ++k) fillHits += riffStep (fl, 1, Lane::snare, k, 0, false).value != 0;
+        CHECK (fillHits == 4, "x/8: the fill takes the last quarter note (2 eighths), not just one eighth");
+        DrumPattern saved = DrumPattern::fromPart (six.drums, 6, 8);
+        saved.grouping = "3+3"; saved.id = "user:x8test"; saved.name = "Mine in 6/8";
+        auto again = DrumPattern::fromVar (saved.toVar());
+        CHECK (again && again->beatUnit == 8 && again->grouping == "3+3" && again->res == 2 && again->stepsPerBar() == 12, "x/8: a saved pattern remembers it's x/8");
+    }
+
     // ---- 2.4.6: permanent riff and layer ids
     {
         Project p;

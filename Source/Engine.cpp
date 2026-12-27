@@ -58,7 +58,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     {
         const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
-        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.drums = r.drums;
+        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
         rs.fx = r.fxOff || r.fxMute ? FxStrip() : r.fx;   // (switched off or muted: as if it had nothing on)
@@ -325,7 +325,10 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
                 const int off = (int) (bt - el);
                 renderDrums (L + done + cursor, R + done + cursor, off - cursor, cr.drumGain);
                 cursor = off;
-                if (countOnSticks) drums.sticks (b % cr.beatsPerBar == 0); else drums.click (b % cr.beatsPerBar == 0);
+                const int beat = (int) (b % cr.beatsPerBar);
+                const bool group = beat < (int) cr.groupStarts.size() && cr.groupStarts[(size_t) beat];
+                if (cr.clickGroups && ! group) continue;   // (a 6/8 counted in two)
+                if (countOnSticks) drums.sticks (beat == 0); else drums.click (beat == 0 ? 2 : group && cr.beatUnit != 4 ? 1 : 0);
             }
             renderDrums (L + done + cursor, R + done + cursor, chunk - cursor, cr.drumGain);
             chunkBase = done;
@@ -529,7 +532,9 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
         {
             const juce::int64 bt = std::llround (b * beatDur);
             if (bt >= t.pos + n || ne >= 510) break;
-            if (bt >= t.pos) ev[ne++] = { (int) (bt - t.pos), -1, (b % r.beatsPerBar == 0) ? 1.0f : 0.0f };
+            const int beat = (int) (b % r.beatsPerBar);
+            const bool group = beat < (int) r.groupStarts.size() && r.groupStarts[(size_t) beat];
+            if (bt >= t.pos && (group || ! r.clickGroups)) ev[ne++] = { (int) (bt - t.pos), -1, beat == 0 ? 1.0f : group && r.beatUnit != 4 ? 0.5f : 0.0f };   // 2.4.6: group starts accented
         }
     }
     std::stable_sort (ev, ev + ne, [] (const Ev& a, const Ev& b) { return a.off != b.off ? a.off < b.off : (a.choke && ! b.choke); });   // (a grab before a new hit at the same moment)
@@ -540,7 +545,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     for (int e = 0; e < ne; ++e)
     {
         if (ev[e].off > cursor) { renderDrums (L + cursor, R + cursor, ev[e].off - cursor, r.drumGain); cursor = ev[e].off; }
-        if (ev[e].lane < 0) drums.click (ev[e].vel > 0.5f);
+        if (ev[e].lane < 0) drums.click (ev[e].vel > 0.75f ? 2 : ev[e].vel > 0.25f ? 1 : 0);
         else if (ev[e].choke) { if (s.drumPlugin) chokeHit (s, ev[e].lane, ev[e].off); else drums.choke (ev[e].lane); }
         else if (s.drumPlugin) addHit (s, ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].off, ev[e].art);
         else drums.trigger (ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].art);

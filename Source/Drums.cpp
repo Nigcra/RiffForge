@@ -98,7 +98,8 @@ void setGridRes (DrumPart& d, int res)
 
 double drumSwing (const DrumPart& d, int i, double stepDur)
 {
-    const int res = juce::jmax (1, d.res);
+    // (2.4.6: res is steps to a beat, and in x/8 a beat is an eighth: steps to a quarter are res * unit / 4)
+    const int res = juce::jmax (1, d.res * Riff::validUnit (d.beatUnit) / 4);
     if (d.swing <= 0 || res % 4 != 0) return 0;
     const int sub = res / 4;   // steps to a 16th
     return swingOffset (i / sub, stepDur * sub, d.swing, d.unit);
@@ -172,14 +173,15 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
 {
     const int steps = juce::jmax (1, d.stepsPerBar()), patLen = d.length();
     if (patLen <= 0) return {};
-    const int bar = k / steps, i = k % steps, res = juce::jmax (1, d.res), half = juce::jmax (1, res / 2);
+    const int bar = k / steps, i = k % steps, res = juce::jmax (1, d.res), half = juce::jmax (1, res * Riff::validUnit (d.beatUnit) / 8);   // (the last 8th)
     const auto played = playedStep (d, lane, k % patLen);
     int v = played.value;
     float vel = played.velocity;
-    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - res;   // the last beat
+    const int fillLen = juce::jmin (steps, res * juce::jmax (1, Riff::validUnit (d.beatUnit) / 4));   // (a quarter note's worth, in x/8 too)
+    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - fillLen;   // the last beat
     if (inFill)
     {
-        if (lane == Lane::snare) v = ((i - (steps - res)) % 2 == 0) ? 2 : 1;
+        if (lane == Lane::snare) v = ((i - (steps - fillLen)) % 2 == 0) ? 2 : 1;
         else if (lane == Lane::tom) v = i >= steps - half ? 2 : 0;
         else if (lane != Lane::kick) v = 0;
     }
@@ -440,13 +442,13 @@ void DrumSynth::trigger (int lane, float vel, float barPos, int art)
     v.toneAmp *= m; v.noiseAmp *= m; v.clickAmp *= m;
 }
 
-void DrumSynth::click (bool downbeat)
+void DrumSynth::click (int level)
 {
     auto& v = allocate();
     v = Voice();
     v.lane = Lane::count;
-    v.freq = v.freqEnd = downbeat ? 1760 : 1175;
-    v.toneAmp = downbeat ? 0.6f : 0.4f;
+    v.freq = v.freqEnd = level >= 2 ? 1760 : level == 1 ? 1397 : 1175;
+    v.toneAmp = level >= 2 ? 0.6f : level == 1 ? 0.5f : 0.4f;
     v.toneDecay = (float) std::exp (std::log (1.0e-4) / (0.05 * sr));
     v.length = (int) (0.08 * sr);
 }

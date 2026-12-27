@@ -26,7 +26,8 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
         if (r->beatsPerBar != lastBeats || r->beatUnit != lastUnit)
         { seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (r->beatsPerBar, r->beatUnit), tick); lastBeats = r->beatsPerBar; lastUnit = r->beatUnit; }
         if (id != prevRiff) seq.addEvent (juce::MidiMessage::textMetaEvent (6, r->name), tick);   // a marker where each riff starts
-        const auto& d = r->drums;
+        auto d = r->drums;
+        d.beatUnit = r->beatUnit;   // (2.4.6: x/8 swing and fills)
         const int res = juce::jmax (1, d.res);
         const int steps = r->beatsPerBar * res;
         const double beatTicks = ticksPerQuarter * 4.0 / r->beatUnit, stepTicks = beatTicks / res;

@@ -65,6 +65,7 @@ struct DrumPart
     int bars = 1;              // the pattern's length: 1, 2 or 4 bars looped through the riff, or the whole riff (up to 64)
     bool wholeRiff = false;    // WHOLE RIFF: the part is as long as its riff, and follows the riff's length
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
+    int beatUnit = 4;          // 2.4.6: the riff's bottom number, filled in where it's played (not saved; the riff has it)
     float humanize = 0.0f;     // HUMANIZE (2.4.6): 0 on the grid; up to 1, hits a little early or late and a little softer or harder (Drums.h humanTiming)
     float variation = 0.0f;    // VARIATION (2.4.0): 0 the same every pass; up to 1, each pass a little different (Drums.h riffStep)
     juce::String part;         // PART (2.4.0): Intro, Verse, Chorus... of the session (the pattern), made by DrumParts::make; empty = the pattern as it is
@@ -181,6 +182,14 @@ struct Riff
     double beatBpm() const { return bpm * beatUnit / 4.0; }   // beats of the bottom number a minute
     juce::String meterText() const { return juce::String (beatsPerBar) + "/" + juce::String (beatUnit); }
     static int validUnit (int u) { return u == 8 || u == 16 ? u : 4; }
+    // 2.4.6: beat grouping for x/8 and x/16: how the beats bunch up, "2+2+3" for a 7/8 (empty: the usual
+    // one, beatGroups). The click accents each group's first beat, the drum grid shades them, and x/8
+    // grooves are written to them. clickGroups: click only on each group's first beat (a 6/8 in two).
+    juce::String grouping;
+    bool clickGroups = false;
+    std::vector<int> groups() const;   // the group lengths, adding up to beatsPerBar (x/4: one beat each)
+    // which beats start a group (true for every beat in x/4)
+    std::vector<bool> groupStarts() const;
     // 2.4.5: RIFF GAIN, the riff's own master (like RiffWorks): the whole riff louder or softer, after its
     // RIFF FX, without changing its mix. 1 = 0 dB; minGainDb..maxGainDb.
     float gain = 1.0f;
@@ -226,6 +235,15 @@ struct Riff
     }
     bool operator== (const Riff&) const = default;
 };
+
+// 2.4.6: beat groupings. The usual grouping of n beats of x/8 (or x/16): threes when n divides by 3
+// (6/8 = 3+3, 12/8 = 3+3+3+3), else twos with a three at the end (5/8 = 2+3, 7/8 = 2+2+3).
+std::vector<int> defaultGrouping (int beats);
+// "2+2+3" read for n beats (empty or not adding up to n: the default)
+std::vector<int> parseGrouping (const juce::String&, int beats);
+juce::String groupingText (const std::vector<int>&);
+// the groupings to offer for n beats (2s and 3s; the default first), at most `most`
+std::vector<std::vector<int>> groupingChoices (int beats, int most = 12);
 
 struct SongBlock
 {

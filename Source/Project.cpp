@@ -509,7 +509,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     if (d.genre.isEmpty()) if (auto p = DrumPatterns::get().findByName (d.style)) d.genre = p->genre;
     auto pat = v["pattern"];
     const int res = (int) v.getProperty ("res", 4);
-    d.res = res == 3 || res == 6 || res == 8 ? res : 4;
+    d.res = res == 1 || res == 2 || res == 3 || res == 6 || res == 8 ? res : 4;   // (2.4.6: 1 and 2 are 16ths in x/16 and x/8)
     steps = steps / 4 * d.res;   // (steps came as the riff's beats x 4)
     int stored = 0;
     for (int l = 0; l < Lane::count; ++l)
@@ -692,6 +692,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (r.slot >= 0) ro->setProperty ("slot", r.slot);
         ro->setProperty ("bpm", bpmVar (r.bpm)); ro->setProperty ("beatsPerBar", r.beatsPerBar);
         if (r.beatUnit != 4) ro->setProperty ("beatUnit", r.beatUnit);   // (2.4.5: x/8, x/16; older versions read these as x/4)
+        if (r.grouping.isNotEmpty()) ro->setProperty ("grouping", r.grouping);   // (2.4.6)
+        if (r.clickGroups) ro->setProperty ("clickGroups", true);
         if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);   // (2.4.5: RIFF GAIN; older versions ignore it)
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
@@ -895,6 +897,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.bpm = Project::clampBpm ((double) rv.getProperty ("bpm", p.bpm));                    // older files: the song's tempo
             r.beatsPerBar = juce::jlimit (1, 16, (int) rv.getProperty ("beatsPerBar", p.beatsPerBar));
             r.beatUnit = Riff::validUnit ((int) rv.getProperty ("beatUnit", 4));
+            r.grouping = rv.getProperty ("grouping", {}).toString();
+            r.clickGroups = (bool) rv.getProperty ("clickGroups", false);
             r.gain = juce::jlimit (juce::Decibels::decibelsToGain (Riff::minGainDb), juce::Decibels::decibelsToGain (Riff::maxGainDb), (float) (double) rv.getProperty ("gain", 1.0));
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
@@ -1239,3 +1243,65 @@ juce::StringArray toneUsesInSong (const Project& p, const juce::String& id)
     return out;
 }
 
+// ---- 2.4.6: beat groupings
+std::vector<int> defaultGrouping (int beats)
+{
+    beats = juce::jmax (1, beats);
+    std::vector<int> g;
+    if (beats < 4) return { beats };
+    if (beats % 3 == 0) { for (int i = 0; i < beats / 3; ++i) g.push_back (3); return g; }
+    int left = beats;
+    while (left > 4) { g.push_back (2); left -= 2; }
+    if (left == 4) { g.push_back (2); g.push_back (2); }
+    else g.push_back (left);   // (2 or 3)
+    return g;
+}
+
+std::vector<int> parseGrouping (const juce::String& text, int beats)
+{
+    std::vector<int> g;
+    int sum = 0;
+    for (auto t : juce::StringArray::fromTokens (text, "+", {}))
+    {
+        const int n = t.trim().getIntValue();
+        if (n < 1 || n > 9) return defaultGrouping (beats);
+        g.push_back (n); sum += n;
+    }
+    return sum == beats && ! g.empty() ? g : defaultGrouping (beats);
+}
+
+juce::String groupingText (const std::vector<int>& g)
+{
+    juce::StringArray a;
+    for (int n : g) a.add (juce::String (n));
+    return a.joinIntoString ("+");
+}
+
+std::vector<std::vector<int>> groupingChoices (int beats, int most)
+{
+    std::vector<std::vector<int>> out { defaultGrouping (beats) };
+    std::vector<int> cur;
+    std::function<void (int)> walk = [&] (int left)
+    {
+        if ((int) out.size() >= most) return;
+        if (left == 0) { if (cur != out.front()) out.push_back (cur); return; }
+        for (int n : { 3, 2 })
+            if (n <= left) { cur.push_back (n); walk (left - n); cur.pop_back(); }
+    };
+    if (beats >= 4 && beats <= 16) walk (beats);
+    return out;
+}
+
+std::vector<int> Riff::groups() const
+{
+    if (beatUnit == 4) return std::vector<int> ((size_t) juce::jmax (1, beatsPerBar), 1);
+    return parseGrouping (grouping, beatsPerBar);
+}
+
+std::vector<bool> Riff::groupStarts() const
+{
+    std::vector<bool> s ((size_t) juce::jmax (1, beatsPerBar), false);
+    int at = 0;
+    for (int n : groups()) { if (at < (int) s.size()) s[(size_t) at] = true; at += n; }
+    return s;
+}

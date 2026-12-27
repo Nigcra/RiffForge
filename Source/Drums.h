@@ -64,7 +64,7 @@ public:
     // barPos: where in the bar the hit falls (0..1); fills use it to move round the toms.
     // art (2.4.6): Art:: (an open hat half open or just cracked; a cymbal to be choked later)
     void trigger (int lane, float velocity, float barPos = 0.0f, int art = 0);
-    void click (bool downbeat);
+    void click (int level);   // 2 the bar's first beat, 1 a group's first beat (2.4.6, x/8), 0 the others
     // 2.4.6: the drummer's sticks clicked together (the count-in on sticks); goes where the click goes
     void sticks (bool downbeat);
     // 2.4.6: stop what's ringing on that lane (a cymbal grabbed; a closed hat stops the open one)
