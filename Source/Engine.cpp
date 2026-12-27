@@ -1680,30 +1680,31 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
         if (drumInst != nullptr) drumInst->prepareToPlay (sr, maxBlock);
     }
     limiter.prepare (sr);
-    {   // 2.4.6: the drop sound, "clicked into place": a crisp snap, a short high ping, then two quick rising
-        // notes (E6, B6), 160 ms in all. Our own sound, made here.
+    {   // 2.4.6: the drop sound, "clicked into place": a bright snap that rings a few plastic-like body modes
+        // (about 1.9-2.8 kHz), a quieter latch click 19 ms later, and a faint ring, 150 ms in all. Our own
+        // sound, made here.
         dropPos = -1;
-        dropSnd.assign ((size_t) (sr * 0.16), 0.0f);
+        dropSnd.assign ((size_t) (sr * 0.15), 0.0f);
         juce::Random rnd (7);
-        float last = 0.0f;
-        auto note = [&] (double f, double start, double len, double gain, double t)
+        struct Mode { double f, decay, amp; };
+        auto click = [&] (double start, double gain, std::initializer_list<Mode> modes)
         {
-            const double u = t - start;
-            if (u < 0 || u > len) return 0.0;
-            const double env = std::min (1.0, u * 400.0) * std::exp (-u * 38.0);
-            return (std::sin (juce::MathConstants<double>::twoPi * f * u) + 0.15 * std::sin (juce::MathConstants<double>::twoPi * 2.0 * f * u)) * env * gain;
+            float last = 0.0f;
+            for (size_t i = (size_t) (start * sr); i < dropSnd.size(); ++i)
+            {
+                const double t = (double) i / sr - start;
+                const float nz = rnd.nextFloat() * 2.0f - 1.0f;
+                double y = (nz - last) * std::exp (-t * 2500.0) * 0.5;   // (noise, differenced: bright)
+                last = nz;
+                for (auto& m : modes)
+                    y += m.amp * std::sin (juce::MathConstants<double>::twoPi * m.f * t) * std::exp (-t * m.decay);
+                dropSnd[i] += (float) (gain * y * std::min (1.0, t * 8000.0));
+            }
         };
+        click (0.0,   1.0,  { { 2410, 8, 0.02 }, { 2380, 180, 0.30 }, { 1960, 260, 0.18 }, { 2760, 320, 0.14 } });
+        click (0.019, 0.22, { { 2450, 220, 0.30 }, { 1850, 300, 0.15 } });
         float peak = 0.0f;
-        for (size_t i = 0; i < dropSnd.size(); ++i)
-        {
-            const double t = (double) i / sr;
-            const float nz = rnd.nextFloat() * 2.0f - 1.0f;
-            const double snap = (nz - last) * std::exp (-t * 1800.0) * 0.35;   // (noise, differenced: bright)
-            last = nz;
-            const double ping = std::sin (juce::MathConstants<double>::twoPi * 2200.0 * t) * std::exp (-t * 260.0) * 0.18;
-            dropSnd[i] = (float) (snap + ping + note (1318.5, 0.018, 0.08, 0.13, t) + note (1975.5, 0.052, 0.10, 0.12, t));
-            peak = juce::jmax (peak, std::abs (dropSnd[i]));
-        }
+        for (auto v : dropSnd) peak = juce::jmax (peak, std::abs (v));
         if (peak > 0) juce::FloatVectorOperations::multiply (dropSnd.data(), 0.3f / peak, (int) dropSnd.size());   // (about -10 dB)
     }
     deviceLatency.store (dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples());
