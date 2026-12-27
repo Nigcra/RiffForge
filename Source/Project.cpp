@@ -423,6 +423,18 @@ static juce::var drumsToVar (const DrumPart& d)
         pat->setProperty (laneKeys[l], a);
     }
     o->setProperty ("pattern", pat);
+    // 2.4.6: GRID (only when not 16ths) and dragged loudnesses (only lanes that have them)
+    if (d.res != 4) o->setProperty ("res", d.res);
+    auto* vel = new juce::DynamicObject();
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const auto& v = d.vel[(size_t) l];
+        if (std::none_of (v.begin(), v.end(), [] (uint8_t x) { return x != 0; })) continue;
+        juce::Array<juce::var> a;
+        for (auto x : v) a.add ((int) x);
+        vel->setProperty (laneKeys[l], a);
+    }
+    if (! vel->getProperties().isEmpty()) o->setProperty ("vel", vel); else delete vel;
     return o;
 }
 
@@ -484,6 +496,9 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     if (d.patternId.isEmpty() && d.style != "Custom") d.patternId = "rf:" + d.style.toLowerCase().replace (" ", "-");
     if (d.genre.isEmpty()) if (auto p = DrumPatterns::get().findByName (d.style)) d.genre = p->genre;
     auto pat = v["pattern"];
+    const int res = (int) v.getProperty ("res", 4);
+    d.res = res == 3 || res == 6 || res == 8 ? res : 4;
+    steps = steps / 4 * d.res;   // (steps came as the riff's beats x 4)
     int stored = 0;
     for (int l = 0; l < Lane::count; ++l)
         if (auto* a = pat[laneKeys[l]].getArray()) stored = juce::jmax (stored, a->size());
@@ -494,6 +509,12 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
         p.assign ((size_t) (oldSpb * d.bars), 0);
         if (auto* a = pat[laneKeys[l]].getArray())
             for (int i = 0; i < (int) p.size() && i < a->size(); ++i) p[(size_t) i] = (uint8_t) juce::jlimit (0, 3, (int) (*a)[i]);
+        d.vel[(size_t) l].clear();
+        if (auto* vv = v["vel"][laneKeys[l]].getArray())
+        {
+            d.vel[(size_t) l].assign (p.size(), 0);
+            for (int i = 0; i < (int) p.size() && i < vv->size(); ++i) d.vel[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 127, (int) (*vv)[i]);
+        }
     }
     resizePattern (d, steps);
     return d;

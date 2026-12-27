@@ -5523,6 +5523,63 @@ int main (int argc, char** argv)
         }
     }
 
+    // ---- 2.4.6: GRID (triplets, 32nds) and a hit's own loudness
+    {
+        DrumPart d = defaultDrums (4);
+        for (auto& p : d.pattern) std::fill (p.begin(), p.end(), (uint8_t) 0);
+        d.pattern[(size_t) Lane::kick][0] = Step::hit; d.pattern[(size_t) Lane::kick][8] = Step::accent; d.pattern[(size_t) Lane::snare][6] = Step::hit;
+        DrumPart t = d;
+        setGridRes (t, 3);
+        CHECK (t.res == 3 && t.length() == 12 && t.pattern[(size_t) Lane::kick][0] == Step::hit && t.pattern[(size_t) Lane::kick][6] == Step::accent
+               && t.pattern[(size_t) Lane::snare][5] == Step::hit,
+               "grid: to triplets, each hit moves to the nearest triplet step (" + PatternText::encode (t.pattern[(size_t) Lane::kick]) + ")");
+        DrumPart f = d;
+        setGridRes (f, 8);
+        CHECK (f.length() == 32 && f.pattern[(size_t) Lane::kick][16] == Step::accent && f.pattern[(size_t) Lane::snare][12] == Step::hit, "grid: to 32nds, every hit keeps its place");
+        setGridRes (f, 4);
+        CHECK (f == d, "grid: and back to 16ths, as it was");
+        // where the steps fall: in a MIDI file of the riff, a triplet's second step is a third of a beat in
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Shuffle"));
+        auto& r = p.riffs[0];
+        r.bars = 1;
+        r.drums = t; r.drums.crashOnStart = false; r.drums.bars = 1;
+        r.drums.pattern[(size_t) Lane::chh][1] = Step::hit;
+        auto mf = SongMidi::drums (p, { r.id });
+        std::set<int> hatTicks;
+        for (int tr = 0; tr < mf.getNumTracks(); ++tr)
+            for (auto* e : *mf.getTrack (tr))
+                if (e->message.isNoteOn() && e->message.getNoteNumber() == 42) hatTicks.insert ((int) std::lround (e->message.getTimeStamp()));
+        CHECK (hatTicks.count (SongMidi::ticksPerQuarter / 3) == 1, "grid: a triplet step plays a third of a beat in");
+        // a hit's own loudness, dragged in the grid, is what plays; saved with the song and in patterns
+        DrumPart v = d;
+        v.vel[(size_t) Lane::kick].assign ((size_t) v.length(), 0);
+        v.vel[(size_t) Lane::kick][0] = 40;
+        const auto quiet = riffStep (v, 1, Lane::kick, 0, 0, false), plain = riffStep (d, 1, Lane::kick, 0, 0, false);
+        CHECK (quiet.value == Step::hit && std::abs (quiet.velocity - 40.0f / 127.0f) < 0.02f && plain.velocity > quiet.velocity + 0.2f,
+               "grid: a hit plays at its own loudness (" + juce::String (quiet.velocity, 2) + " against " + juce::String (plain.velocity, 2) + ")");
+        r.drums = v; r.drums.res = 4;
+        setGridRes (r.drums, 8);
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-grid-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err;
+        CHECK (saveProjectFile (p, tmp, err), "grid: song saved");
+        Project back;
+        CHECK (loadProjectFile (back, tmp, err) && back.riffs[0].drums.res == 8 && back.riffs[0].drums.length() == 32 && back.riffs[0].drums.velAt (Lane::kick, 0) == 40
+               && back.riffs[0].drums.pattern[(size_t) Lane::kick][16] == Step::accent,
+               "grid: 32nds and loudnesses come back after saving");
+        tmp.deleteFile();
+        auto pat = DrumPattern::fromPart (back.riffs[0].drums, 4);
+        pat.id = "user:grid"; pat.name = "Grid";
+        auto pv = DrumPattern::fromVar (pat.toVar());
+        DrumPart applied = defaultDrums (4);
+        if (pv) pv->applyTo (applied, 4);
+        CHECK (pv && pv->res == 8 && applied.res == 8 && applied.length() == 32 && applied.velAt (Lane::kick, 0) == 40, "grid: patterns keep their grid and loudnesses");
+        // swing on 32nds follows the 16ths it sits in; triplets aren't swung again
+        DrumPart sw = d; setGridRes (sw, 8); sw.swing = 1.0f; sw.unit = 16;
+        DrumPart tr3 = t; tr3.swing = 1.0f;
+        CHECK (drumSwing (sw, 2, 100.0) > 30.0 && drumSwing (sw, 4, 100.0) == 0.0 && drumSwing (tr3, 1, 100.0) == 0.0, "grid: swing on 32nds, none added to triplets");
+    }
+
     // ---- 2.4.6: permanent riff and layer ids
     {
         Project p;

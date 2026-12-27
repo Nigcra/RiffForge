@@ -56,6 +56,15 @@ juce::var DrumPattern::toVar() const
         if (std::any_of (steps[(size_t) i].begin(), steps[(size_t) i].end(), [] (uint8_t v) { return v != 0; }))
             l->setProperty (laneKey[i], PatternText::encode (steps[(size_t) i]));
     o->setProperty ("lanes", l);
+    if (res != 4) o->setProperty ("res", res);
+    auto* vo = new juce::DynamicObject();
+    for (int i = 0; i < Lane::count; ++i)
+        if (std::any_of (vel[(size_t) i].begin(), vel[(size_t) i].end(), [] (uint8_t v) { return v != 0; }))
+        {
+            juce::Array<juce::var> a; for (auto v : vel[(size_t) i]) a.add ((int) v);
+            vo->setProperty (laneKey[i], a);
+        }
+    if (! vo->getProperties().isEmpty()) o->setProperty ("vel", vo); else delete vo;
     return o;
 }
 
@@ -74,6 +83,8 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
     p.swing = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("swing", 0.0));
     p.unit = (int) v.getProperty ("unit", 16) == 8 ? 8 : 16;
     if (p.id.isEmpty() || p.name.isEmpty()) return std::nullopt;
+    const int res = (int) v.getProperty ("res", 4);
+    p.res = res == 3 || res == 6 || res == 8 ? res : 4;
     const int len = p.stepsPerBar() * p.bars;
     const auto lanes = v["lanes"];
     for (int i = 0; i < Lane::count; ++i)
@@ -83,6 +94,11 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
         dst.assign ((size_t) len, 0);
         // a shorter string repeats (so one bar of hi-hats can cover a two-bar pattern)
         for (int k = 0; k < len && ! s.empty(); ++k) dst[(size_t) k] = s[(size_t) k % s.size()];
+        if (auto* va = v["vel"][laneKey[i]].getArray())
+        {
+            p.vel[(size_t) i].assign ((size_t) len, 0);
+            for (int k = 0; k < len && k < va->size(); ++k) p.vel[(size_t) i][(size_t) k] = (uint8_t) juce::jlimit (0, 127, (int) (*va)[k]);
+        }
     }
     return p;
 }
@@ -96,15 +112,24 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
     d.unit = unit;
     d.bars = bars;
     d.wholeRiff = false;   // a pattern loops (the RiffWorks import makes whole-riff parts itself)
-    const int spb = stepsPerBar(), riffSpb = riffBeats * 4;
+    d.res = res;
+    const int spb = stepsPerBar(), riffSpb = riffBeats * res;
     for (int l = 0; l < Lane::count; ++l)
     {
         auto& dst = d.pattern[(size_t) l];
+        auto& dv = d.vel[(size_t) l];
+        const auto& sv = vel[(size_t) l];
         dst.assign ((size_t) (riffSpb * bars), 0);
+        dv.clear();
+        if (! sv.empty()) dv.assign (dst.size(), 0);
         // other time signatures: each bar is cut short, or repeats from its start to fill
         for (int b = 0; b < bars; ++b)
             for (int i = 0; i < riffSpb; ++i)
-                dst[(size_t) (b * riffSpb + i)] = steps[(size_t) l][(size_t) (b * spb + i % spb)];
+            {
+                const auto from = (size_t) (b * spb + i % spb);
+                dst[(size_t) (b * riffSpb + i)] = steps[(size_t) l][from];
+                if (! sv.empty() && from < sv.size()) dv[(size_t) (b * riffSpb + i)] = sv[from];
+            }
     }
 }
 
@@ -114,6 +139,7 @@ DrumPattern DrumPattern::fromPart (const DrumPart& d, int riffBeats)
     p.name = d.style; p.genre = d.genre; p.swing = d.swing; p.unit = d.unit;
     p.beats = riffBeats; p.bars = juce::jmax (1, d.bars);
     p.steps = d.pattern;
+    p.res = d.res; p.vel = d.vel;
     return p;
 }
 

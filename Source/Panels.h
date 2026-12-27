@@ -124,14 +124,18 @@ private:
         bool cellAt (juce::Point<float>, int& lane, int& step) const;
         // Long parts (WHOLE RIFF) show 4 bars at a time: firstBar is the page, turned with the arrows
         // in the corner (or by the playhead while it plays).
-        static constexpr int barsPerPage = 4;
+        // (2.4.6: 2 bars to a page on the finer grids, so the steps stay wide enough to click)
+        int perPage() const { return st.riff().drums.res >= 6 ? 2 : 4; }
         int firstBar = 0;
-        int barsShown() const { return juce::jmin (juce::jmax (1, st.riff().drums.bars), barsPerPage); }
-        bool paged() const { return st.riff().drums.bars > barsPerPage; }
+        int barsShown() const { return juce::jmin (juce::jmax (1, st.riff().drums.bars), perPage()); }
+        bool paged() const { return st.riff().drums.bars > perPage(); }
         juce::Rectangle<float> pageArrow (bool next) const { return { next ? 38.0f : 4.0f, 0.0f, 28.0f, 13.0f }; }
         void turnPage (int delta);
         AppState& st; int playStep = -1;
         int dragValue = -1, lastLane = -1, lastStep = -1;   // painting along a lane by dragging
+        // 2.4.6: drag a hit up or down to set its loudness (a click without dragging still steps it on)
+        bool velDrag = false, velMoved = false; int velStart = 0, velShown = -1;
+        void mouseUp (const juce::MouseEvent&) override;
         std::function<void()> onEdit;
         juce::Rectangle<int> cellArea() const { return getLocalBounds().withTrimmedLeft (70).withTrimmedTop (st.riff().drums.bars > 1 ? 14 : 0); }
         // 2.4.6: the lanes shown, top to bottom. Full: the 16 lanes, less the drums the kit hasn't got
@@ -168,10 +172,11 @@ private:
     juce::ComboBox style, unit, kit, length, room, partBox;   // style: SESSION; partBox: PART (DrumParts)
     void choosePart (const juce::String& part);
     juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." }, compactBtn { "COMPACT" };
+    juce::ComboBox gridRes;   // 2.4.6: GRID: 16ths, triplets, 32nds
 public:
     void showAiDrummer();   // the AI DRUMMER pop-up (also used for screenshots)
     std::unique_ptr<juce::Component> aiDrummerForTesting();
-    void showDrumPageForTesting (int page) { grid.firstBar = juce::jmax (0, page - 1) * Grid::barsPerPage; grid.repaint(); }
+    void showDrumPageForTesting (int page) { grid.firstBar = juce::jmax (0, page - 1) * grid.perPage(); grid.repaint(); }
     std::vector<int> drumRowsForTesting() const { return grid.rows(); }
     void setCompactForTesting (bool c) { grid.compact = c; grid.repaint(); }
 private:

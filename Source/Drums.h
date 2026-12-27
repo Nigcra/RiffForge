@@ -15,6 +15,14 @@ const char* laneLabel (int lane);
 void setPatternFromStyle (DrumPart&, const juce::String& style, int stepsPerBar);
 // Fits a part to a new time signature, keeping its number of bars.
 void resizePattern (DrumPart&, int stepsPerBar);
+// 2.4.6: to a riff of this many beats at the part's own GRID (res steps to a beat)
+inline void resizeToBeats (DrumPart& d, int beats) { resizePattern (d, beats * juce::jmax (1, d.res)); }
+// 2.4.6: GRID: another number of steps to a beat; each hit moves to the nearest step of the new grid
+void setGridRes (DrumPart&, int res);
+// a step on this part's grid falls on a 1/div of a beat (div 1: the beat, 2: an 8th, 4: a 16th)
+inline bool onDiv (int step, int div, int res) { return res > 0 && (step * div) % res == 0; }
+// swing for a step of this part (16th or 8th swing on 16th and 32nd grids; triplet grids are already swung)
+double drumSwing (const DrumPart&, int step, double stepDur);
 // A WHOLE RIFF part follows its riff's length: shorter cuts it, longer repeats its last 4 bars
 // (not bar 1, which often has a crash or a pickup). Other parts are left as they are.
 void fitWholeRiff (DrumPart&, int riffBars);

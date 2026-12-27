@@ -29,7 +29,7 @@ void fitWholeRiff (DrumPart& d, int riffBars)
     riffBars = juce::jlimit (1, 64, riffBars);
     if (! d.wholeRiff || d.bars == riffBars || d.bars < 1) return;
     const int spb = d.stepsPerBar(), old = d.bars, tail = juce::jmin (4, old);
-    for (auto& p : d.pattern)
+    auto fit = [&] (std::vector<uint8_t>& p)
     {
         std::vector<uint8_t> n ((size_t) (spb * riffBars), 0);
         for (int b = 0; b < riffBars; ++b)
@@ -39,14 +39,16 @@ void fitWholeRiff (DrumPart& d, int riffBars)
                 if (const auto at = (size_t) (from * spb + i); at < p.size()) n[(size_t) (b * spb + i)] = p[at];
         }
         p = std::move (n);
-    }
+    };
+    for (auto& p : d.pattern) fit (p);
+    for (auto& v : d.vel) if (! v.empty()) fit (v);
     d.bars = riffBars;
 }
 
 void resizePattern (DrumPart& d, int stepsPerBar)
 {
     const int bars = juce::jmax (1, d.bars), oldSpb = d.stepsPerBar();
-    for (auto& p : d.pattern)
+    auto resize = [&] (std::vector<uint8_t>& p)
     {
         std::vector<uint8_t> n ((size_t) (stepsPerBar * bars), 0);
         for (int b = 0; b < bars && oldSpb > 0; ++b)
@@ -56,7 +58,41 @@ void resizePattern (DrumPart& d, int stepsPerBar)
                 if (from < p.size()) n[(size_t) (b * stepsPerBar + i)] = p[from];
             }
         p = std::move (n);
+    };
+    for (auto& v : d.vel) if (! v.empty()) resize (v);
+    for (auto& p : d.pattern) resize (p);
+}
+
+void setGridRes (DrumPart& d, int res)
+{
+    res = juce::jlimit (1, 16, res);
+    const int old = juce::jmax (1, d.res);
+    if (res == old) return;
+    const int len = d.length(), newLen = (int) ((juce::int64) len * res / old);
+    auto rank = [] (int x) { return x == Step::accent ? 3 : x == Step::hit ? 2 : x == Step::ghost ? 1 : 0; };
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        std::vector<uint8_t> n ((size_t) newLen, 0), nv;
+        auto& p = d.pattern[(size_t) l];
+        auto& v = d.vel[(size_t) l];
+        if (! v.empty()) nv.assign ((size_t) newLen, 0);
+        for (int k = 0; k < len && k < (int) p.size(); ++k)
+        {
+            if (! p[(size_t) k]) continue;
+            const int to = (int) std::lround ((double) k * res / old) % juce::jmax (1, newLen);
+            if (rank (p[(size_t) k]) > rank (n[(size_t) to])) { n[(size_t) to] = p[(size_t) k]; if (! nv.empty() && k < (int) v.size()) nv[(size_t) to] = v[(size_t) k]; }
+        }
+        p = std::move (n); v = std::move (nv);
     }
+    d.res = res;
+}
+
+double drumSwing (const DrumPart& d, int i, double stepDur)
+{
+    const int res = juce::jmax (1, d.res);
+    if (d.swing <= 0 || res % 4 != 0) return 0;
+    const int sub = res / 4;   // steps to a 16th
+    return swingOffset (i / sub, stepDur * sub, d.swing, d.unit);
 }
 
 PlayedStep playedStep (const DrumPart& d, int lane, int k)
@@ -65,7 +101,7 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     const int len = (int) L.size();
     if (len == 0) return {};
     k = ((k % len) + len) % len;
-    const int spb = juce::jmax (1, d.stepsPerBar()), i = k % spb;
+    const int spb = juce::jmax (1, d.stepsPerBar()), i = k % spb, res = juce::jmax (1, d.res);
     int v = L[(size_t) k];
     const float x = juce::jlimit (0.0f, 1.0f, d.intensity);
     const bool timeLane = lane == Lane::chh || lane == Lane::ride;
@@ -75,11 +111,11 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
         const float calm = (0.5f - x) * 2.0f;   // 0..1
         if (v == Step::ghost && calm > 0.3f) v = Step::off;
         if (v == Step::accent && calm > 0.5f) v = Step::hit;
-        if (timeLane && v && i % 2 == 1 && calm > 0.4f)
+        if (timeLane && v && ! onDiv (i, 2, res) && calm > 0.4f)
         {
             // 16ths on the hats or ride thin to 8ths, if the 8ths are there to keep time
             bool eighths = false;
-            for (int j = 0; j < len && ! eighths; j += 2) eighths = L[(size_t) j] != 0;
+            for (int j = 0; j < len && ! eighths; ++j) eighths = onDiv (j % spb, 2, res) && L[(size_t) j] != 0;
             if (eighths) v = Step::off;
         }
         if (Lane::isTom (lane) && calm > 0.8f) v = Step::off;
@@ -93,20 +129,21 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     else if (x > 0.5f)
     {
         const float hard = (x - 0.5f) * 2.0f;   // 0..1
-        if (v == Step::hit && i % 4 == 0 && (timeLane || lane == Lane::snare || lane == Lane::kick) && hard > 0.5f) v = Step::accent;
+        if (v == Step::hit && onDiv (i, 1, res) && (timeLane || lane == Lane::snare || lane == Lane::kick) && hard > 0.5f) v = Step::accent;
         if (v == Step::ghost && hard > 0.8f) v = Step::hit;
-        if (lane == Lane::chh && v == Step::off && i % 2 == 0 && hard > 0.4f)
+        if (lane == Lane::chh && v == Step::off && onDiv (i, 2, res) && hard > 0.4f)
         {
             // hats on the beat only: fill them in to 8ths (unless an open hat or the ride is there)
             bool onBeatsOnly = true, any = false;
-            for (int j = 0; j < len; ++j) if (L[(size_t) j]) { any = true; onBeatsOnly = onBeatsOnly && (j % spb) % 4 == 0; }
+            for (int j = 0; j < len; ++j) if (L[(size_t) j]) { any = true; onBeatsOnly = onBeatsOnly && onDiv (j % spb, 1, res); }
             if (any && onBeatsOnly && ! d.pattern[Lane::ohh][(size_t) k] && ! d.pattern[Lane::ride][(size_t) k]) v = Step::hit;
         }
         if (lane == Lane::crash && i == 0 && hard > 0.8f) v = Step::accent;   // a crash on every bar
     }
     if (! v) return {};
-    // softer or harder overall (which also picks quieter or harder samples)
-    const float vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * x));
+    // softer or harder overall (which also picks quieter or harder samples); 2.4.6: a hit's own loudness, when dragged
+    const int own = v == L[(size_t) k] ? d.velAt (lane, k) : 0;
+    const float vel = juce::jlimit (0.05f, 1.0f, (own > 0 ? (float) own / 127.0f : stepVelocity (v)) * (0.6f + 0.8f * x));
     return { v, vel };
 }
 
@@ -126,15 +163,15 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
 {
     const int steps = juce::jmax (1, d.stepsPerBar()), patLen = d.length();
     if (patLen <= 0) return {};
-    const int bar = k / steps, i = k % steps;
+    const int bar = k / steps, i = k % steps, res = juce::jmax (1, d.res), half = juce::jmax (1, res / 2);
     const auto played = playedStep (d, lane, k % patLen);
     int v = played.value;
     float vel = played.velocity;
-    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - 4;
+    const bool inFill = d.fill && bar == riffBars - 1 && i >= steps - res;   // the last beat
     if (inFill)
     {
-        if (lane == Lane::snare) v = (i % 2 == 0) ? 2 : 1;
-        else if (lane == Lane::tom) v = i >= steps - 2 ? 2 : 0;
+        if (lane == Lane::snare) v = ((i - (steps - res)) % 2 == 0) ? 2 : 1;
+        else if (lane == Lane::tom) v = i >= steps - half ? 2 : 0;
         else if (lane != Lane::kick) v = 0;
     }
     if (lane == Lane::crash && k == 0 && d.crashOnStart && newRiff) v = 2;
@@ -147,9 +184,9 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
     {
         const auto at = [&] (int ln) { return d.pattern[(size_t) ln][(size_t) (k % patLen)] != 0; };
         // now and then, a short fill into the next pass on the last two 16ths
-        const bool miniFill = ! d.fill && bar == riffBars - 1 && i >= steps - 2 && chance (pass, 0, 99, 1) < 0.3f * x;
+        const bool miniFill = ! d.fill && bar == riffBars - 1 && i >= steps - half && chance (pass, 0, 99, 1) < 0.3f * x;
         // the hats open on the last 8th of a bar
-        const bool openHat = ! miniFill && i == steps - 2 && at (Lane::chh) && chance (pass, k, 99, 2) < 0.35f * x;
+        const bool openHat = ! miniFill && i == steps - half && at (Lane::chh) && chance (pass, k, 99, 2) < 0.35f * x;
         if (miniFill)
         {
             if (lane == Lane::snare) { v = i == steps - 1 ? 2 : 1; varied = true; }
@@ -158,11 +195,11 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
         }
         else if (openHat && lane == Lane::chh) v = 0;
         else if (openHat && lane == Lane::ohh) { v = 1; varied = true; }
-        else if (lane == Lane::snare && ! v && i % 2 == 1 && ! at (Lane::kick)
+        else if (lane == Lane::snare && ! v && ! onDiv (i, 2, res) && ! at (Lane::kick)
                  && (at (Lane::snare) || d.pattern[Lane::snare][(size_t) ((k + 1) % patLen)] != 0)
                  && chance (pass, k, lane, 3) < 0.15f * x) { v = Step::ghost; varied = true; }   // a ghost note by the backbeat
-        else if (lane == Lane::snare && ! v && i % 2 == 1 && chance (pass, k, lane, 4) < 0.05f * x) { v = Step::ghost; varied = true; }
-        else if (lane == Lane::kick && ! v && i % 2 == 0 && i % 4 != 0 && ! at (Lane::snare) && chance (pass, k, lane, 5) < 0.08f * x) { v = 1; varied = true; }   // an extra kick
+        else if (lane == Lane::snare && ! v && ! onDiv (i, 2, res) && chance (pass, k, lane, 4) < 0.05f * x) { v = Step::ghost; varied = true; }
+        else if (lane == Lane::kick && ! v && onDiv (i, 2, res) && ! onDiv (i, 1, res) && ! at (Lane::snare) && chance (pass, k, lane, 5) < 0.08f * x) { v = 1; varied = true; }   // an extra kick
     }
     if (! v) return {};
     if (inFill || varied || vel <= 0 || Lane::isCrash (lane)) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
