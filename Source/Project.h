@@ -139,6 +139,23 @@ struct Envelope
 
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
+// 2.4.6: the shapes a fade can have (LayerMix::fadeShape). x runs 0 (silent) to 1 (full).
+namespace FadeShape
+{
+    enum { equalPower = 0, linear = 1, slow = 2, fast = 3, count = 4 };
+    inline float gain (int shape, float x)
+    {
+        x = juce::jlimit (0.0f, 1.0f, x);
+        switch (shape)
+        {
+            case linear: return x;
+            case slow:   return x * x;                                // (stays quiet, then comes up)
+            case fast:   return 1.0f - (1.0f - x) * (1.0f - x);       // (comes up quickly)
+            default:     return std::sin (x * juce::MathConstants<float>::halfPi);
+        }
+    }
+}
+
 struct LayerMix
 {
     // 2.4.6: the layer's permanent id. It never changes once made, goes with the layer wherever it
@@ -152,13 +169,18 @@ struct LayerMix
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
     Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
     bool fxOff = false;  // its FX switched off as a whole (each effect keeps its settings and whether it's on)
+    // 2.4.6: FADES (Riff Editor): a fade in at the layer's start and out at its end in this riff, in beats (0: none),
+    // and their shape. Without them every take still gets a 2 ms ramp at the riff's edges (AudioEngine), so a
+    // riff change or a loop never clicks.
+    float fadeIn = 0.0f, fadeOut = 0.0f;
+    int fadeShape = 0;   // FadeShape::
     // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
     // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
     // a plugin leaves, so it isn't compared: an edit inside a plugin isn't an undo step.
     std::vector<PluginSlotState> plugins;
     bool operator== (const LayerMix& o) const
     {
-        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape
             && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
     }
 };

@@ -6,6 +6,9 @@
 language: English
 countries: en
 
+"Edit in the Riff Editor..." = "Edit in the Riff Editor..."
+"RIFF EDITOR" = "RIFF EDITOR"
+"Close the Riff Editor (Esc)" = "Close the Riff Editor (Esc)"
 "Glow intensity, 1 (faint) to 10 (brightest)" = "Glow intensity, 1 (faint) to 10 (brightest)"
 "GLOW: STAGE SCENES" = "GLOW: STAGE SCENES"
 "The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits" = "The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits"

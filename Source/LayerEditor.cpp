@@ -20,7 +20,7 @@ void styleLabel (juce::Label& l, const juce::String& text, float size, bool bold
 LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
 {
     setWantsKeyboardFocus (false);
-    styleLabel (title, "LAYER EDITOR", 15.0f, true, Theme::accent);
+    styleLabel (title, TRANS ("RIFF EDITOR"), 15.0f, true, Theme::accent);
     styleLabel (zoomLabel, "ZOOM", 11.0f, true, Theme::muted);
     styleLabel (fxLabel, "EFFECTS", 11.0f, true, Theme::muted);
     styleLabel (saveNote, "Edits go into the song as you make them  -  Ctrl+Z undoes", 12.0f, false, Theme::muted);
@@ -77,7 +77,7 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     tool (fit, "Show the whole riff", [this] { setZoom (0, -1); });
     tool (zoomOut, "Zoom out", [this] { zoomBy (2.0); });
     tool (zoomIn, "Zoom in (or Ctrl + mouse wheel over the lanes)", [this] { zoomBy (0.5); });
-    tool (close, "Close the layer editor (Esc)", [this] { if (onClose) onClose(); });
+    tool (close, TRANS ("Close the Riff Editor (Esc)"), [this] { if (onClose) onClose(); });
     tool (create, "Make a new riff", [this] { if (bank.onCreate) bank.onCreate(); });
     tool (prev, "The riff before this one in the bank", [this] { stepRiff (-1); });
     tool (next, "The riff after this one in the bank", [this] { stepRiff (1); });
@@ -196,7 +196,7 @@ void LayerEditor::updateButtons()
     prev.setEnabled (at > 0);
     next.setEnabled (at + 1 < (int) riffs.size());
     const auto& r = st.riff();
-    title.setText ("LAYER EDITOR   " + r.name + "  -  " + juce::String (r.bars) + (r.bars == 1 ? " bar  -  " : " bars  -  ")
+    title.setText (TRANS ("RIFF EDITOR") + "   " + r.name + "  -  " + juce::String (r.bars) + (r.bars == 1 ? " bar  -  " : " bars  -  ")
                    + juce::String (r.bpm, r.bpm == std::round (r.bpm) ? 0 : 2) + " BPM  -  " + r.meterText(), juce::dontSendNotification);
     layersLabel.setText (juce::String (r.numLayers()) + (r.numLayers() == 1 ? " LAYER" : " LAYERS"), juce::dontSendNotification);
 }

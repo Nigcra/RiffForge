@@ -36,6 +36,12 @@ struct RiffSnap
     RackSettings rack;                 // this riff's guitar tone
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
+    // 2.4.6: each layer's fades at the take's start and end, in samples (at least the 2 ms declick ramp), and their shape
+    struct Fade { juce::int64 in = 0, out = 0; int shape = 0; };
+    std::vector<Fade> fades;
+    static constexpr double declickSeconds = 0.002;
+    // the take's level at [pos, pos + n) multiplied into g (len: the take's length)
+    static void fadeInto (const Fade&, juce::int64 len, juce::int64 pos, int n, float* g);
     FxStrip fx;                        // the riff's FX...
     bool fxDrums = true, fxBass = true; // ...on the drums, and the bass, too
     // Each layer's own plugins that are loaded, in order (after its FX). Snapshot::plugKeep keeps them alive.

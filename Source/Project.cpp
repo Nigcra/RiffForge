@@ -717,6 +717,12 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
                 }
                 lv.getDynamicObject()->setProperty ("plugins", lp);
             }
+            if (const auto& mx = r.mix[(size_t) i]; mx.fadeIn > 0 || mx.fadeOut > 0)
+            {   // 2.4.6: FADES, in beats (older versions ignore them)
+                if (mx.fadeIn > 0) lv.getDynamicObject()->setProperty ("fadeIn", mx.fadeIn);
+                if (mx.fadeOut > 0) lv.getDynamicObject()->setProperty ("fadeOut", mx.fadeOut);
+                if (mx.fadeShape != 0) lv.getDynamicObject()->setProperty ("fadeShape", mx.fadeShape);
+            }
             if (const auto& env = r.mix[(size_t) i].env; env.active())
             {   // 2.4.5: [[beat, level], ...] (older versions ignore it)
                 juce::Array<juce::var> pts;
@@ -928,6 +934,9 @@ static void projectFromVar (Project& p, const juce::var& v)
                     r.mix.back().id = lv.getProperty ("id", "").toString();
                     r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
                     r.mix.back().fxOff = (bool) lv.getProperty ("fxOff", false);
+                    r.mix.back().fadeIn = juce::jmax (0.0f, (float) (double) lv.getProperty ("fadeIn", 0.0));
+                    r.mix.back().fadeOut = juce::jmax (0.0f, (float) (double) lv.getProperty ("fadeOut", 0.0));
+                    r.mix.back().fadeShape = juce::jlimit (0, FadeShape::count - 1, (int) lv.getProperty ("fadeShape", 0));
                     if (auto* lp = lv["plugins"].getArray())
                         for (auto& sv : *lp)   // each gets an id for this session (undo, the engine's instance)
                             r.mix.back().plugins.push_back ({ sv["description"].toString(), sv["name"].toString(), sv["state"].toString(), (bool) sv["bypassed"], newId() });

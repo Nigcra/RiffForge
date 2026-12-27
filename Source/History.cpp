@@ -295,6 +295,8 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
     }
     for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.5
         if (! (a.mix[i].env == b.mix[i].env)) return what ("Volume envelope of " + b.names[i], true);
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.6
+        if (a.mix[i].fadeIn != b.mix[i].fadeIn || a.mix[i].fadeOut != b.mix[i].fadeOut || a.mix[i].fadeShape != b.mix[i].fadeShape) return what ("Fades of " + b.names[i], true);
 
     // ---- the mix
     struct Moved { juce::String label; bool run; };

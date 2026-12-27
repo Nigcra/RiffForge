@@ -4458,6 +4458,32 @@ int main (int argc, char** argv)
             file.deleteFile();
             CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
         }
+        // 2.4.6: Riff Editor fades: the shapes, saving, and the level they give a take
+        {
+            bool ends = true;
+            for (int s = 0; s < FadeShape::count; ++s) ends = ends && FadeShape::gain (s, 0) == 0.0f && std::abs (FadeShape::gain (s, 1) - 1.0f) < 1.0e-6f;
+            CHECK (ends && FadeShape::gain (FadeShape::slow, 0.5f) < FadeShape::gain (FadeShape::linear, 0.5f) && FadeShape::gain (FadeShape::linear, 0.5f) < FadeShape::gain (FadeShape::fast, 0.5f),
+                   "fades: every shape runs from silent to full; slow stays quieter than linear, fast louder");
+            Project fp = Project::createDemo();
+            fp.riffs[0].mix[0].fadeIn = 1.0f; fp.riffs[0].mix[0].fadeOut = 0.5f; fp.riffs[0].mix[0].fadeShape = FadeShape::slow;
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fades_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.riffs[0].mix[0] == fp.riffs[0].mix[0] && back.riffs[0].mix.size() > 1 && back.riffs[0].mix[1].fadeIn == 0 && back.riffs[0].mix[1].fadeOut == 0,
+                   "fades: saved and opened, and layers without fades have none " + err);
+            // a take 1000 samples long, 100 in, 200 out, linear: silent at the start, full in the middle, closing at the end
+            RiffSnap::Fade f { 100, 200, FadeShape::linear };
+            std::vector<float> g (1000, 1.0f);
+            for (int p0 = 0; p0 < 1000; p0 += 64) RiffSnap::fadeInto (f, 1000, p0, juce::jmin (64, 1000 - p0), g.data() + p0);
+            CHECK (g[0] == 0.0f && std::abs (g[50] - 0.5f) < 1.0e-4f && g[100] == 1.0f && g[799] == 1.0f && std::abs (g[900] - 0.5f) < 1.0e-4f && g[999] < 0.01f,
+                   "fades: a take's level follows its fade in and out, also when played in pieces");
+            // with no fades set, only the declick: 2 ms at each end of the riff
+            RiffSnap::Fade d { 96, 96, FadeShape::linear };
+            std::vector<float> h (48000, 1.0f);
+            RiffSnap::fadeInto (d, 48000, 0, 48000, h.data());
+            CHECK (h[0] == 0.0f && h[96] == 1.0f && h[47903] == 1.0f && h[47999] < 0.02f, "fades: no clicks where a riff starts and ends (2 ms)");
+        }
         // 2.4.6: LANGUAGE: translation files, the choice, and text a file doesn't have staying in English
         {
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_lang_test");
@@ -7410,6 +7436,7 @@ int main (int argc, char** argv)
             { "New song part Intro",       [&] { p.songParts.push_back ({ "sp1", "Intro", 0 }); p.song[0].part = "sp1"; } },
             { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
+            { "Fades of Lead",             [&] { p.riffs[0].mix[1].fadeIn = 1.0f; p.riffs[0].mix[1].fadeShape = FadeShape::fast; } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },

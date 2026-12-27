@@ -687,11 +687,19 @@ struct TrackRow : RowBase
         juce::Graphics::ScopedSaveState keep (g);
         g.reduceClipRegion (realBody());
         paintSelection (g);
+        if (owner.editor && hasClip()) paintFades (g);
         if (hasClip()) paintEnvelope (g);
     }
     bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && realBody().contains (e.getPosition()); }
     void mouseDown (const juce::MouseEvent& e) override
     {
+        fadeDrag = 0;
+        if (const int h = fadeHandleAt (e); h != 0)
+        {   // 2.4.6: FADES: drag a handle at the top corner of the take (right-click: the shape)
+            if (e.mods.isPopupMenu()) { showFadeMenu (h); return; }
+            fadeDrag = h;
+            return;
+        }
         if (onEnvelope (e))
         {
             if (e.mods.isPopupMenu()) { showEnvMenu (e); return; }
@@ -727,6 +735,16 @@ struct TrackRow : RowBase
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0)
+        {
+            auto& mx = st.riff().mix[(size_t) index];
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            if (fadeDrag == 1) mx.fadeIn = (float) juce::jlimit (0.0, totalBeats() - mx.fadeOut, b);
+            else mx.fadeOut = (float) juce::jlimit (0.0, totalBeats() - mx.fadeIn, totalBeats() - b);
+            setTooltip ((fadeDrag == 1 ? TRANS ("Fade in") : TRANS ("Fade out")) + ": " + juce::String (fadeDrag == 1 ? mx.fadeIn : mx.fadeOut, 2) + " " + TRANS ("beats"));
+            repaint();
+            return;
+        }
         if (selecting && e.eventComponent == this)
         {
             const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
@@ -745,6 +763,7 @@ struct TrackRow : RowBase
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0) { fadeDrag = 0; setTooltip (rowTip()); envChanged ("Fades of"); return; }
         if (selecting) { selecting = false; setTooltip (rowTip()); return; }
         if (dragging < 0 || e.eventComponent != this) return;
         dragging = -1;
@@ -782,7 +801,7 @@ struct TrackRow : RowBase
     juce::String rowTip() const
     {
         return owner.editor ? juce::String ("Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu")
-                            : juce::String ("Right-click for this layer's menu, and Edit in the layer editor... to cut, copy, paste, fade or change its volume envelope");
+                            : juce::String ("Right-click for this layer's menu, and Edit in the Riff Editor... to cut, copy, paste, fade or change its volume envelope");
     }
 
     // 2.4.5: the selected part of this layer (or where a paste goes)
@@ -874,7 +893,7 @@ struct TrackRow : RowBase
         }
         else
         {
-            juce::PopupMenu::Item open ("Edit in the layer editor...");
+            juce::PopupMenu::Item open (TRANS ("Edit in the Riff Editor..."));
             open.itemID = 13;
             open.setColour (Theme::accent);
             m.addItem (std::move (open));
@@ -1081,6 +1100,85 @@ struct TrackRow : RowBase
                 g.setColour (edge.withAlpha (0.85f)); g.drawEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (c), 1.6f);
             }
     }
+    // ---- 2.4.6: FADES: a handle at each top corner of the take; drag it in to fade in or out, right-click for the shape
+    int fadeDrag = 0;   // 1: the fade in's handle, 2: the fade out's
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int h = fadeHandleAt (e);
+        setMouseCursor (h != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        if (h != 0) setTooltip (TRANS ("Drag to fade this layer in or out (right-click for the fade's shape)"));
+        else if (owner.editor) setTooltip (rowTip());
+    }
+    juce::Point<float> fadeHandle (int which) const
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        return { which == 1 ? xOf (mx.fadeIn) : xOf (totalBeats() - mx.fadeOut), a.getY() + 1.0f };
+    }
+    int fadeHandleAt (const juce::MouseEvent& e) const
+    {
+        if (! owner.editor || ! hasClip() || e.eventComponent != this || ! realBody().contains (e.getPosition())) return 0;
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            if (std::abs (e.position.x - c.x) <= 7.0f && e.position.y - c.y <= 12.0f && e.position.y >= c.y - 6.0f) return h;
+        }
+        return 0;
+    }
+    void paintFades (juce::Graphics& g)
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        const auto col = Theme::modern() ? Theme::accent : juce::Colour (0xfff5c542);
+        auto curve = [&] (bool in, float len)
+        {
+            if (len <= 0) return;
+            const float x0 = in ? a.getX() : xOf (totalBeats() - len), x1 = in ? xOf (len) : a.getRight();
+            juce::Path p, shade;
+            for (int k = 0; k <= 32; ++k)
+            {
+                const float t = (float) k / 32.0f, x = x0 + (x1 - x0) * t;
+                const float gain = FadeShape::gain (mx.fadeShape, in ? t : 1.0f - t);
+                const float y = a.getBottom() - gain * a.getHeight();
+                if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            shade = p;
+            shade.lineTo (x1, a.getY()); shade.lineTo (x0, a.getY()); shade.closeSubPath();
+            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillPath (shade);   // (what's faded away, darkened)
+            g.setColour (col); g.strokePath (p, juce::PathStrokeType (1.6f));
+        };
+        curve (true, mx.fadeIn);
+        curve (false, mx.fadeOut);
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            const auto box = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ c.x + (h == 1 ? 4.5f : -4.5f), c.y + 4.5f });
+            g.setColour (col.withAlpha (fadeDrag == h ? 1.0f : 0.85f)); g.fillRect (box);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRect (box, 1.0f);
+        }
+    }
+    void showFadeMenu (int which)
+    {
+        auto& mx = st.riff().mix[(size_t) index];
+        juce::PopupMenu m;
+        m.addSectionHeader (TRANS ("Fades:") + " " + st.riff().layerName (index));
+        const char* shapes[] { "Equal power (smooth)", "Linear", "Slow (stays quiet longer)", "Fast (comes up quickly)" };
+        for (int s = 0; s < FadeShape::count; ++s) m.addItem (10 + s, TRANS (shapes[s]), true, mx.fadeShape == s);
+        m.addSeparator();
+        m.addItem (1, which == 1 ? TRANS ("Remove the fade in") : TRANS ("Remove the fade out"), (which == 1 ? mx.fadeIn : mx.fadeOut) > 0);
+        m.addItem (2, TRANS ("Fade in over the first beat, out over the last"));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, which] (int r)
+        {
+            if (index >= (int) st.riff().mix.size()) return;
+            auto& x = st.riff().mix[(size_t) index];
+            if (r >= 10) x.fadeShape = r - 10;
+            else if (r == 1) (which == 1 ? x.fadeIn : x.fadeOut) = 0.0f;
+            else if (r == 2) { x.fadeIn = 1.0f; x.fadeOut = 1.0f; }
+            else return;
+            envChanged ("Fades of");
+        });
+    }
+
     void envChanged (const juce::String& what)
     {
         st.history.name (what + " " + st.riff().layerName (index));
