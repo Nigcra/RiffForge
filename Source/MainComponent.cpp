@@ -1697,7 +1697,12 @@ void MainComponent::frameTick()
         // computer never queues up frames it can't draw
         const int hz = frameHz();
         // (Smooth and Match my screen leave less room: a quarter of a frame's drawing time, not a whole one)
-        const double gap = juce::jmax (hz > 0 ? 1000.0 / hz - (hz > 30 ? 2.0 : 5.0) : 1.0, (hz > 0 && hz <= 30 ? 2.0 : 1.25) * fullFrameMs);
+        // 2.4.6: a big window (full screen at 1440p takes 45 ms or more a frame here) used to keep the UI busy most of
+        // the time, so clicks and drags lagged. The animation now gets at most about 40% of it (2.5 frames' time), and
+        // while a mouse button is down (a drag, a knob, a fader) a quarter of that, so what you're doing stays quick.
+        double gap = juce::jmax (hz > 0 ? 1000.0 / hz - (hz > 30 ? 2.0 : 5.0) : 1.0, (hz > 0 && hz <= 30 ? 2.5 : 1.25) * fullFrameMs);
+        if (fullFrameMs > 25.0) gap = juce::jmax (gap, 2.5 * fullFrameMs);
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) gap = juce::jmax (gap * 4.0, 120.0);
         if (lastFrameMs <= 0 || now - lastFrameMs >= gap)
         {
             const float dt = lastFrameMs > 0 ? (float) juce::jmin (0.25, (now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;

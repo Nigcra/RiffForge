@@ -85,6 +85,19 @@ private:
     int selected = -1, insertAt = -1;
     double playSec = -1, scrubSec = -1;   // scrubSec: where the marker's being dragged (-1: it isn't)
     bool dragStarted = false;
+    // ---- 2.4.6: blocks move while you drag: the others part at the drop point, the one you lifted leaves an
+    // empty slot, and after the drop every block slides to its new place
+    struct Anim : juce::Timer { std::function<void()> fn; void timerCallback() override { fn(); } } anim;
+    std::vector<float> slide;           // each block's x offset now (pixels)
+    int liftFirst = -1, liftCount = 0;  // the blocks being dragged (a block, or a part's run)
+    void animate();                     // starts the easing
+    float slideTarget (int block) const;
+    void slideFromOld (const std::vector<float>& oldX, const std::vector<int>& origin);
+public:
+    int liftedForTesting() const { return liftFirst; }
+    float slideForTesting (int i) const { return i >= 0 && i < (int) slide.size() ? slide[(size_t) i] : 0.0f; }
+    void stepAnimationForTesting() { anim.timerCallback(); }
+private:
 };
 
 // Riff bank: a grid of riff tiles. Click to select, drag onto the song timeline,

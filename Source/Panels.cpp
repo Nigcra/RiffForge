@@ -1644,6 +1644,18 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         st.changed (R_EDITOR);
         repaint();
     };
+    // 2.4.6: the left column scrolls when the window is too short for it (a plugin kit adds two rows)
+    colBox.painter = [this] (juce::Graphics& g) { paintColumnLabels (g); };
+    for (auto* c : std::initializer_list<juce::Component*> { &kit, &mixerBtn, &moreKits, &reset, &copyAll, &crash, &fill, &songFill, &unit }) colBox.addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &openPlugin, &notesBtn, &testBtn }) colBox.addChildComponent (c);
+    colView.setViewedComponent (&colBox, false);
+    colView.setScrollBarsShown (true, false);
+    colView.setScrollBarThickness (8);
+    addAndMakeVisible (colView);
+    // KIT MIXER: lit like MIX DOWN, with a fader mark, right under the kit it mixes
+    mixerBtn.getProperties().set ("hot", true);
+    mixerBtn.getProperties().set ("icon", "mixer");
+    mixerBtn.getProperties().set ("bold", true);
     rebuild();
 }
 
@@ -2396,6 +2408,7 @@ void DrumPanel::fillKitList()
     openPlugin.setVisible (usingPlugin);
     notesBtn.setVisible (usingPlugin);
     testBtn.setVisible (usingPlugin);
+    if (getWidth() > 0) resized();   // (the column grows by two rows for a plugin)
     kit.setSelectedId (juce::jmax (0, kitIds.indexOf (st.project.drumKit)) + 1, juce::dontSendNotification);
     if (usingPlugin)
         kit.setTooltip (st.engine.hasDrumPlugin() ? "The Virtual Drummer plays " + pluginName + " over MIDI"
@@ -2545,8 +2558,6 @@ void DrumPanel::paint (juce::Graphics& g)
     {
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xff2e2a24));
         g.setFont (Skin::caption (10.5f, 0.15f));
-        g.drawText (Theme::label ("KIT"), kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
-        g.drawText (Theme::label ("FEEL"), unit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
         g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xffd9d0b8));
         g.drawText (Theme::label ("ROOM"), room.getBounds().withWidth (44).translated (-48, 0), juce::Justification::centredRight);
     }
@@ -2559,7 +2570,6 @@ void DrumPanel::paint (juce::Graphics& g)
         g.setColour (Theme::muted); g.setFont (Theme::soft() ? Skin::ui (12.0f) : juce::Font (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.15f)));
         auto lab = [&] (juce::Component& c, const char* t) { g.drawText (Theme::label (t), c.getBounds().translated (0, -18).withHeight (16), juce::Justification::centredLeft); };
         lab (style, "PATTERN");
-        if (! Theme::soft()) lab (unit, "FEEL");   // (the column on the left has written it already)
         g.drawText (Theme::soft() ? "On" : "ON", enabled.getBounds().translated (0, Theme::soft() ? -18 : -14), juce::Justification::centred);
         auto sc = screen().toFloat();
         g.setColour (Theme::screen); g.fillRoundedRectangle (sc, 8);
@@ -2633,32 +2643,53 @@ void DrumPanel::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff0e1018)); g.fillRoundedRectangle (gb, 5);
 }
 
-void DrumPanel::resized()
+// the KIT label over its drop-down, FEEL beside its own (in the scrolling column)
+void DrumPanel::paintColumnLabels (juce::Graphics& g)
 {
-    auto r = getLocalBounds();
-    auto col = r.removeFromLeft (150).reduced (12, 0);
-    col.removeFromTop (40);
+    g.setColour (Theme::modern() ? Theme::muted : juce::Colour (0xff2e2a24));
+    g.setFont (Skin::caption (10.5f, 0.15f));
+    g.drawText (Theme::label ("KIT"), kit.getBounds().translated (0, -16).withHeight (14), juce::Justification::centredLeft);
+    g.drawText (Theme::label ("FEEL"), unit.getBounds().withX (12).withRight (unit.getX() - 4), juce::Justification::centredLeft);
+}
+
+// 2.4.6: lays out the left column in a box w wide; gives back the height it needs
+int DrumPanel::layoutColumn (int w)
+{
+    auto col = juce::Rectangle<int> (0, 0, w, 100000).reduced (12, 0);
+    col.removeFromTop (2);
     col.removeFromTop (16);                                   // "KIT" label
     kit.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    moreKits.setBounds (col.removeFromTop (22)); col.removeFromTop (6);
-    mixerBtn.setBounds (col.removeFromTop (22));
+    mixerBtn.setBounds (col.removeFromTop (24)); col.removeFromTop (4);
+    moreKits.setBounds (col.removeFromTop (22));
     if (openPlugin.isVisible())
     {
-        col.removeFromTop (6);
+        col.removeFromTop (4);
         auto pr = col.removeFromTop (22);
         openPlugin.setBounds (pr.removeFromLeft (pr.getWidth() / 2 - 3)); pr.removeFromLeft (6);
         notesBtn.setBounds (pr);
-        col.removeFromTop (6);
+        col.removeFromTop (4);
         testBtn.setBounds (col.removeFromTop (22));
     }
-    col.removeFromTop (12);
-    reset.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    copyAll.setBounds (col.removeFromTop (24)); col.removeFromTop (12);
-    crash.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    songFill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);   // 2.4.6
-    col.removeFromTop (16);                                   // "FEEL" label
-    unit.setBounds (col.removeFromTop (24));
+    col.removeFromTop (8);
+    reset.setBounds (col.removeFromTop (20)); col.removeFromTop (4);
+    copyAll.setBounds (col.removeFromTop (20)); col.removeFromTop (8);
+    crash.setBounds (col.removeFromTop (20)); col.removeFromTop (4);
+    fill.setBounds (col.removeFromTop (20)); col.removeFromTop (4);
+    songFill.setBounds (col.removeFromTop (20)); col.removeFromTop (8);   // 2.4.6
+    unit.setBounds (col.removeFromTop (24).withTrimmedLeft (36));    // ("FEEL" beside it)
+    return col.getY() + 4;
+}
+
+void DrumPanel::resized()
+{
+    {   // the left column: its own box, which scrolls when the window is too short for it
+        const auto area = getLocalBounds().removeFromLeft (150).withTrimmedTop (36).withTrimmedBottom (2);
+        colView.setBounds (area);
+        int need = layoutColumn (area.getWidth());
+        const bool scroll = need > area.getHeight();
+        if (scroll) need = layoutColumn (area.getWidth() - colView.getScrollBarThickness());
+        colBox.setSize (area.getWidth() - (scroll ? colView.getScrollBarThickness() : 0), juce::jmax (need, area.getHeight()));
+    }
 
     // above the grid: the pattern's length and importing on the left, the room on the right
     auto tb = toolbar();

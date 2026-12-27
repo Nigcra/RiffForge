@@ -362,11 +362,13 @@ public:
                 const auto name = arg.fromFirstOccurrenceOf ("=", false, false).replace ("_", " ");
                 juce::MessageManager::callAsync ([this, name] { if (window && window->main) window->main->selectRiffForTesting (name); });
             }
-            if (arg == "--perf" && window && window->main)
-            {   // developer aid: average time to draw one full frame of the main window
-                juce::Timer::callAfterDelay (1500, [this]
+            if (arg.startsWith ("--perf") && window && window->main)
+            {   // developer aid: average time to draw one full frame of the main window (--perf=WxH: at that size)
+                const auto wh = juce::StringArray::fromTokens (arg.fromFirstOccurrenceOf ("=", false, false), "x", {});
+                juce::Timer::callAfterDelay (1500, [this, w = wh[0].getIntValue(), h = wh[1].getIntValue()]
                 {
                     auto& m = *window->main;
+                    if (w > 0 && h > 0) m.setSize (w, h);
                     m.stepAnimationForTesting (3.0f);
                     double total = 0, worst = 0;
                     const int frames = 60;
@@ -822,6 +824,11 @@ public:
         {   // 2.4.6: the Song lane with song parts, 1:52.4 into the song, and each timer look on its own
             auto& st = window->main->stateForTesting();
             auto& p = st.project;
+            if (p.song.empty())
+            {   // (a fresh project: six riffs, nine blocks, so the lane has something to show)
+                while (p.riffs.size() < 6) p.riffs.push_back (p.makeRiff ("Riff " + juce::String ((int) p.riffs.size() + 1)));
+                for (int i : { 0, 1, 1, 2, 1, 2, 3, 4, 5 }) p.song.push_back ({ p.riffs[(size_t) i].id, i == 3 ? 2 : 1 });
+            }
             if (p.songParts.empty() && p.song.size() >= 6)
             {
                 const char* partNames[] { "Intro", "Verse", "Chorus", "Bridge", "Outro" };

@@ -399,7 +399,10 @@ namespace LookPanels
             panels.setAlpha (Theme::modern() ? 1.0f : 0.5f);
             panels.setTooltip (Theme::modern() ? "Panel style: solid, glass or frosted glass"
                                                : "THE OG THEME is modelled on real hardware, so its panels stay solid. Glass works with every other theme.");
-            panels.select ((int) Theme::panelStyle);
+            panels.select (Theme::modern() ? (int) Theme::panelStyle : 0);   // (OG: always shown as Solid, which is what it draws)
+            // 2.4.6: FRAME RATE only matters with an animated theme: greyed out on the still ones (and OG)
+            frameRate.setEnabled (Theme::animated());
+            frameRate.setAlpha (Theme::animated() ? 1.0f : 0.5f);
             // Bloom in the Window draws its own fine bars; Classic keeps its own fixed speeds
             const bool led = ! Theme::soft(), speeds = led && Theme::meterStyle != Theme::MeterStyle::classic;
             meter.setEnabled (led);

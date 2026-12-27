@@ -515,6 +515,7 @@ namespace Skin
             m["mixDown"] = line ("M4 7v2M7.5 5v5M16.5 5v5M20 7v2M12 3v11M8.5 10.5L12 14l3.5-3.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2");
             m["reference"] = line ("M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z");   // headphones
             m["versions"] = line ("M2.55 3.25v7.5l6-3.75zM4.2 5.9v2.2l1.8-1.1zM12.75 7h9M3 14.5h18.75M3 20.9h18.75");   // a list with a play mark (the small triangle inside fills it): song versions
+            m["mixer"]   = line ("M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 13h5");   // three faders (KIT MIXER)
             m["help"]    = line ("M8.5 8.5a3.6 3.6 0 0 1 7 1.2c0 2.4-3.5 3-3.5 5M12 19.2h.01");
             m["guide"]   = line ("M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z");   // an open book
             // the Discord mark (Simple Icons, CC0)
@@ -1448,6 +1449,13 @@ public:
     }
     juce::Font getComboBoxFont (juce::ComboBox& b) override { if (Theme::soft()) return Skin::ui (13.0f); return b.getProperties()["lcd"] ? Skin::mono (12.5f) : juce::Font (juce::FontOptions (13.0f)); }
     juce::Font getPopupMenuFont() override { return juce::FontOptions (14.0f); }
+    // 2.4.6: a short menu box (LEAD IN in the punch row) gave its list the box's height, so the items came out tiny.
+    // Every list's rows are at least a comfortable 22 px now.
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label) override
+    {
+        auto o = juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label);
+        return o.withStandardItemHeight (juce::jmax (22, label.getHeight()));
+    }
 
     void fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor& e) override
     {
