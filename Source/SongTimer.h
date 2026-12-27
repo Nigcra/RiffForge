@@ -11,7 +11,7 @@
 class SongTimer : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    enum Style { lcd, led, vfd, nixie, barsBeats, countdown, numStyles };
+    enum Style { lcd, led, vfd, nixie, barsBeats, countdown, flip, tape, songMap, numStyles };   // (flip, tape, songMap: 2.4.6 mockups, follow the theme)
     static juce::StringArray styleNames();
     explicit SongTimer (AppState&);
     void setTime (double songSeconds);   // < 0: stopped (shows where the song would start)

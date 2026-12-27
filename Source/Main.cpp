@@ -807,7 +807,7 @@ public:
                 {
                     juce::Graphics g (img);
                     g.addTransform (juce::AffineTransform::scale (2.0f));
-                    g.fillAll (juce::Colour (0xff07080c));
+                    g.fillAll (Theme::bg);
                     t.paintEntireComponent (g, true);
                 }
                 juce::PNGImageFormat png;
