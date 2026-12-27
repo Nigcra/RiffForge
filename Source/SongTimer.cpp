@@ -5,7 +5,7 @@
 #include "SongTimer.h"
 #include "Widgets.h"
 
-juce::StringArray SongTimer::styleNames() { return { TRANS ("LCD"), TRANS ("Red LED"), TRANS ("Blue VFD"), TRANS ("Nixie tubes"), TRANS ("Bars and beats"), TRANS ("Big time (count down)") }; }
+juce::StringArray SongTimer::styleNames() { return { TRANS ("LCD"), TRANS ("Red LED"), TRANS ("Blue VFD"), TRANS ("Nixie tubes"), TRANS ("Bars and beats"), TRANS ("Big time (count down)"), TRANS ("Flip clock"), TRANS ("Tape counter"), TRANS ("Song map") }; }
 
 SongTimer::SongTimer (AppState& s) : st (s)
 {
@@ -226,6 +226,144 @@ void SongTimer::drawDisplay (juce::Graphics& g, juce::Rectangle<float> d, const 
             g.drawText ((showLeft ? "LEFT OF " : "PLAYED OF ") + clock (pos.total, false) + "  (click to switch)", foot, juce::Justification::centredLeft);
             break;
         }
+        case flip:
+        {   // split-flap cards: MM:SS on theme-coloured cards, the hinge cut across each one, bar.beat under them
+            auto in = d.reduced (4, 3);
+            auto foot = in.removeFromBottom (15);
+            const juce::String mmss = clock (pos.seconds, false);
+            const float colonW = in.getHeight() * 0.22f, cardW = (in.getWidth() - colonW) / 4.0f;
+            float x = in.getX();
+            const auto card = Theme::panel2, digit = Theme::text;
+            for (int i = 0; i < mmss.length(); ++i)
+            {
+                const auto c = mmss.substring (i, i + 1);
+                if (c == ":")
+                {
+                    g.setColour (Theme::accent);
+                    const float s = colonW * 0.32f, cx = x + colonW / 2;
+                    g.fillEllipse (cx - s / 2, in.getCentreY() - s * 1.8f, s, s); g.fillEllipse (cx - s / 2, in.getCentreY() + s * 0.8f, s, s);
+                    x += colonW; continue;
+                }
+                auto r = juce::Rectangle<float> (x + 2, in.getY(), cardW - 4, in.getHeight());
+                g.setColour (Theme::bg.withAlpha (0.8f)); g.fillRoundedRectangle (r.translated (0, 2), 5);
+                g.setGradientFill (juce::ColourGradient (card.brighter (0.18f), r.getCentreX(), r.getY(), card.darker (0.25f), r.getCentreX(), r.getBottom(), false));
+                g.fillRoundedRectangle (r, 5);
+                g.setColour (digit);
+                g.setFont (juce::Font (juce::FontOptions (r.getHeight() * 0.86f, juce::Font::bold)));
+                g.drawText (c, r.translated (0, r.getHeight() * 0.03f), juce::Justification::centred);
+                // the hinge: a dark cut across the middle, a light edge under it, and the two pins
+                g.setColour (Theme::bg); g.fillRect (r.getX(), r.getCentreY() - 1.0f, r.getWidth(), 2.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.07f)); g.fillRect (r.getX(), r.getCentreY() + 1.0f, r.getWidth(), 1.0f);
+                g.setColour (Theme::line2);
+                g.fillRect (r.getX() - 1, r.getCentreY() - 3, 3.0f, 6.0f); g.fillRect (r.getRight() - 2, r.getCentreY() - 3, 3.0f, 6.0f);
+                x += cardW;
+            }
+            g.setColour (Theme::muted); g.setFont (Skin::caption (10.0f, 0.15f));
+            g.drawText (Theme::label (TRANS ("BAR") + " " + juce::String (pos.songBar + 1) + "   " + TRANS ("BEAT") + " " + juce::String (pos.beat + 1)), foot, juce::Justification::centred);
+            break;
+        }
+        case tape:
+        {   // a tape deck's counter: rolling number wheels in a window, the last one caught mid-roll, and two turning reels
+            g.setColour (Theme::panel); g.fillRoundedRectangle (d, 6);
+            g.setColour (Theme::line2); g.drawRoundedRectangle (d.reduced (0.5f), 6, 1.0f);
+            auto in = d.reduced (8, 6);
+            auto reels = in.removeFromLeft (in.getHeight() * 1.05f);
+            in.removeFromLeft (8);
+            auto foot = in.removeFromBottom (14);
+            const double turn = pos.seconds * 1.7;
+            for (int k = 0; k < 2; ++k)
+            {   // two reels, stacked; spokes turn with the song
+                const float s = reels.getHeight() * 0.48f;
+                auto c = juce::Rectangle<float> (s, s).withCentre ({ reels.getCentreX() + (k == 0 ? -s * 0.28f : s * 0.28f), reels.getY() + s * 0.5f + k * s * 1.04f });
+                g.setColour (Theme::bg); g.fillEllipse (c);
+                g.setColour (Theme::line2); g.drawEllipse (c.reduced (0.5f), 1.0f);
+                g.setColour (Theme::accent.withAlpha (0.85f));
+                for (int sp = 0; sp < 3; ++sp)
+                {
+                    const float a = (float) (turn * (k == 0 ? 1.0 : 1.3)) + sp * juce::MathConstants<float>::twoPi / 3;
+                    g.drawLine (c.getCentreX(), c.getCentreY(), c.getCentreX() + std::cos (a) * s * 0.4f, c.getCentreY() + std::sin (a) * s * 0.4f, 2.0f);
+                }
+                g.setColour (Theme::panel2); g.fillEllipse (juce::Rectangle<float> (s * 0.22f, s * 0.22f).withCentre (c.getCentre()));
+            }
+            // the window with the wheels: M M : S S . tenths
+            auto win = in;
+            g.setColour (Theme::bg.darker (0.3f)); g.fillRoundedRectangle (win, 3);
+            const juce::String digits = clock (pos.seconds).removeCharacters (":.");
+            const float wheelW = win.getWidth() / (float) digits.length();
+            const double tenthFrac = std::fmod (pos.seconds * 10.0, 1.0);
+            for (int i = 0; i < digits.length(); ++i)
+            {
+                auto w = juce::Rectangle<float> (win.getX() + i * wheelW, win.getY(), wheelW, win.getHeight()).reduced (1.5f, 2);
+                const bool last = i == digits.length() - 1;
+                g.setColour (last ? Theme::panel2.interpolatedWith (Theme::accent, 0.12f) : Theme::panel2);
+                g.fillRect (w);
+                g.saveState(); g.reduceClipRegion (w.toNearestInt());
+                g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jmin (w.getHeight() * 0.7f, w.getWidth() * 1.45f), juce::Font::bold)));
+                g.setColour (last ? Theme::accent : Theme::text);
+                const int dgt = digits.substring (i, i + 1).getIntValue();
+                // the tenths wheel turns over in the last third of each tenth, like a counter's wheel clicking on
+                const float t3 = juce::jlimit (0.0f, 1.0f, ((float) tenthFrac - 0.67f) / 0.33f);
+                const float roll = last ? t3 * t3 * (3.0f - 2.0f * t3) * w.getHeight() : 0.0f;
+                g.drawText (juce::String (dgt), w.translated (0, -roll), juce::Justification::centred, false);
+                if (last) g.drawText (juce::String ((dgt + 1) % 10), w.translated (0, w.getHeight() - roll), juce::Justification::centred, false);
+                g.restoreState();
+                // shading: the wheel curves away at the top and bottom
+                g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.55f), w.getCentreX(), w.getY(), juce::Colours::transparentBlack, w.getCentreX(), w.getY() + w.getHeight() * 0.35f, false));
+                g.fillRect (w);
+                g.setGradientFill (juce::ColourGradient (juce::Colours::transparentBlack, w.getCentreX(), w.getBottom() - w.getHeight() * 0.35f, juce::Colours::black.withAlpha (0.55f), w.getCentreX(), w.getBottom(), false));
+                g.fillRect (w);
+                if (i == 1 || i == 3) { g.setColour (Theme::muted); g.fillRect (w.getRight() + 0.5f, w.getY() + 4, 1.0f, w.getHeight() - 8); }
+            }
+            g.setColour (Theme::muted); g.setFont (Skin::caption (9.5f, 0.15f));
+            g.drawText (Theme::label (TRANS ("MIN   SEC   1/10")), foot, juce::Justification::centredLeft);
+            g.drawText (Theme::label (TRANS ("BAR") + " " + juce::String (pos.songBar + 1)), foot, juce::Justification::centredRight);
+            break;
+        }
+        case songMap:
+        {   // a flat, modern readout: time and bar.beat on top, the whole song as coloured parts underneath with a playhead
+            g.setColour (Theme::panel); g.fillRoundedRectangle (d, 6);
+            g.setColour (Theme::line); g.drawRoundedRectangle (d.reduced (0.5f), 6, 1.0f);
+            auto in = d.reduced (10, 7);
+            auto top = in.removeFromTop (in.getHeight() * 0.52f);
+            g.setColour (Theme::text);
+            g.setFont (juce::Font (juce::FontOptions (top.getHeight() * 0.95f, juce::Font::plain)).withExtraKerningFactor (0.02f));
+            g.drawText (clock (pos.seconds), top, juce::Justification::centredLeft);
+            g.setColour (Theme::accent); g.setFont (Skin::mono (top.getHeight() * 0.42f));
+            g.drawText (juce::String (pos.songBar + 1) + "." + juce::String (pos.beat + 1) + "." + juce::String (pos.sixteenth + 1), top, juce::Justification::topRight);
+            g.setColour (Theme::muted); g.setFont (Skin::caption (9.0f, 0.12f));
+            g.drawText (Theme::label ("-" + clock (pos.total - pos.seconds, false).trimCharactersAtStart ("0")), top, juce::Justification::bottomRight);
+            in.removeFromTop (5);
+            auto names = in.removeFromBottom (12);
+            auto bar = in;
+            // the parts, as runs of blocks
+            auto& p = st.project;
+            const double total = juce::jmax (0.001, pos.total);
+            double t = 0;
+            g.setColour (Theme::bg); g.fillRoundedRectangle (bar, 3);
+            for (size_t i = 0; i < p.song.size(); ++i)
+            {
+                const auto* r = p.findRiff (p.song[i].riffId);
+                if (r == nullptr) continue;
+                const double len = p.riffSeconds (*r) * p.song[i].repeats;
+                const auto* part = p.findPart (p.song[i].part);
+                const auto col = part != nullptr ? SongPart::colours()[(size_t) part->colour % SongPart::colours().size()] : Theme::line2;
+                const float x0 = bar.getX() + bar.getWidth() * (float) (t / total), x1 = bar.getX() + bar.getWidth() * (float) ((t + len) / total);
+                const bool played = t + len <= pos.seconds;
+                g.setColour (col.interpolatedWith (Theme::panel, played ? 0.15f : 0.45f));
+                g.fillRect (juce::Rectangle<float> (x0 + 0.5f, bar.getY() + 1, x1 - x0 - 1.0f, bar.getHeight() - 2));
+                const bool startsPart = part != nullptr && (i == 0 || p.song[i - 1].part != p.song[i].part);
+                if (startsPart)
+                {
+                    g.setColour (Theme::muted); g.setFont (Skin::font (9.5f));
+                    g.drawText (part->name, juce::Rectangle<float> (x0 + 1, names.getY(), 90, names.getHeight()), juce::Justification::centredLeft, false);
+                }
+                t += len;
+            }
+            const float px = bar.getX() + bar.getWidth() * (float) (pos.seconds / total);
+            g.setColour (Theme::accent.withAlpha (0.3f)); g.fillRect (px - 3, bar.getY() - 2, 6.0f, bar.getHeight() + 4);
+            g.setColour (Theme::accent); g.fillRect (px - 1, bar.getY() - 3, 2.0f, bar.getHeight() + 6);
+            break;
+        }
         default: break;
     }
 }
@@ -240,7 +378,8 @@ void SongTimer::paint (juce::Graphics& g)
     const float line = juce::jmin (18.0f, info.getHeight() / 3.0f);
     const auto* now = pos.block >= 0 ? p.findRiff (p.song[(size_t) pos.block].riffId) : nullptr;
     const auto* next = pos.block >= 0 && pos.block + 1 < (int) p.song.size() ? p.findRiff (p.song[(size_t) pos.block + 1].riffId) : nullptr;
-    const auto hot = look == led ? juce::Colour (0xffff8a80) : look == vfd ? juce::Colour (0xff62f2ea) : look == nixie ? juce::Colour (0xffffa040) : juce::Colour (0xffeadb2c);
+    const auto ink = look >= flip ? Theme::text : juce::Colours::white;
+    const auto hot = look >= flip ? Theme::accent : look == led ? juce::Colour (0xffff8a80) : look == vfd ? juce::Colour (0xff62f2ea) : look == nixie ? juce::Colour (0xffffa040) : juce::Colour (0xffeadb2c);
     auto row = [&] (int i) { return info.withHeight (line).translated (0, line * (float) i); };
     g.setFont (Skin::font (juce::jmin (14.0f, line * 0.8f), true));
     if (now == nullptr)
@@ -252,15 +391,15 @@ void SongTimer::paint (juce::Graphics& g)
     {
         juce::AttributedString a;
         const auto f = g.getCurrentFont();
-        a.append (TRANS ("NOW:") + " ", f, juce::Colours::white.withAlpha (0.85f));
+        a.append (TRANS ("NOW:") + " ", f, ink.withAlpha (0.85f));
         a.append (now->name, f, hot);
-        a.append ("   " + TRANS ("bar BAR of BARS").replace ("BARS", juce::String (pos.barsInBlock)).replace ("BAR", juce::String (pos.barInBlock + 1)), f, juce::Colours::white.withAlpha (0.85f));
+        a.append ("   " + TRANS ("bar BAR of BARS").replace ("BARS", juce::String (pos.barsInBlock)).replace ("BAR", juce::String (pos.barInBlock + 1)), f, ink.withAlpha (0.85f));
         a.setJustification (juce::Justification::centredLeft); a.setWordWrap (juce::AttributedString::none);
         a.draw (g, row (0));
     }
-    g.setColour (juce::Colours::white.withAlpha (0.85f));
+    g.setColour (ink.withAlpha (0.85f));
     g.drawText (TRANS ("NEXT:") + " " + (next != nullptr ? next->name : TRANS ("(the end)")), row (1), juce::Justification::centredLeft);
-    g.setColour (juce::Colours::white.withAlpha (0.5f)); g.setFont (Skin::ui (juce::jmin (12.5f, line * 0.72f)));
+    g.setColour (ink.withAlpha (0.5f)); g.setFont (Skin::ui (juce::jmin (12.5f, line * 0.72f)));
     const auto* part = p.findPart (p.song[(size_t) pos.block].part);
     g.drawText ((part != nullptr ? part->name.toUpperCase() + "  " : juce::String()) + TRANS (p.song.size() == 1 ? "1 riff" : "N riffs").replace ("N", juce::String ((int) p.song.size())) + ", "
                     + TRANS ("N bars").replace ("N", juce::String (pos.songBars)) + ", " + clock (pos.total, false).trimCharactersAtStart ("0"),

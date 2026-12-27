@@ -77,9 +77,31 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         rs.fxDrums = r.fxDrums; rs.fxBass = r.fxBass; rs.gain = r.gain;
         rs.layerFx.resize ((size_t) nt);
         rs.env.resize ((size_t) nt);
+        rs.fades.assign ((size_t) nt, {});
+        for (int i = 0; i < nt; ++i)
+        {   // 2.4.6: FADES (and the declick ramp every take gets at the riff's edges)
+            const auto declick = (juce::int64) std::llround (RiffSnap::declickSeconds * sr);
+            const double perBeat = sr * 60.0 / r.beatBpm();
+            const auto* mx = i < (int) r.mix.size() ? &r.mix[(size_t) i] : nullptr;
+            rs.fades[(size_t) i] = { juce::jmax (declick, mx != nullptr ? (juce::int64) std::llround (mx->fadeIn * perBeat) : 0),
+                                     juce::jmax (declick, mx != nullptr ? (juce::int64) std::llround (mx->fadeOut * perBeat) : 0),
+                                     mx != nullptr ? mx->fadeShape : 0 };
+        }
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             for (auto& pt : r.mix[(size_t) i].env.points)
                 rs.env[(size_t) i].push_back ({ pt.beat * sr * 60.0 / r.beatBpm(), pt.gain });
+        {   // 2.4.6: filter envelopes
+            auto snapOf = [&] (const FilterEnv& f)
+            {
+                FilterSnap fs; fs.type = f.type; fs.resonance = f.resonance;
+                for (auto& pt : f.env.points) fs.points.push_back ({ pt.beat * sr * 60.0 / r.beatBpm(), pt.gain });
+                return fs;
+            };
+            rs.filters.assign ((size_t) nt, {});
+            for (int i = 0; i < nt && i < (int) r.mix.size(); ++i) rs.filters[(size_t) i] = snapOf (r.mix[(size_t) i].filter);
+            rs.riffFilter = snapOf (r.riffFilter);
+            rs.masterFilter = snapOf (r.masterFilter);
+        }
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
             if (r.mix[(size_t) i].fx.active() && ! r.mix[(size_t) i].fxOff) { rs.layerFx[(size_t) i] = r.mix[(size_t) i].fx; s->fxLayers = juce::jmax (s->fxLayers, i + 1); }
         // each layer's own plugins, the ones that are loaded (the rest join it once they are)
@@ -205,7 +227,7 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     // metronome straight out. (A block too big for the buses plays straight out, without FX.)
     useBus = n <= busSize && (int) busL.size() >= n && (int) layL.size() >= n;
     outL = L; outR = R;
-    blockRiff = -1;
+    blockRiff = -1; blockPos = 0;
     if (! useBus)
     {
         blockL = L; blockR = R;
@@ -269,6 +291,13 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         }
         lastRiffGain = g;
     }
+    if (fr != nullptr && fr->riffFilter.active())
+    {   // 2.4.6: the RIFF FX filter envelope, on what the riff's FX have (and the drums and bass if they go through them)
+        if (fr->fxDrums) addDrums();
+        if (fr->fxBass) addBass();
+        riffFilter.process (fr->riffFilter, blockPos, renderSr, layL.data(), layR.data(), n);
+    }
+    else if (riffFilter.on) riffFilter.reset();
     if (s.songFx.active() && songFx != nullptr)
     {
         if (s.songFxDrums) addDrums();
@@ -277,6 +306,8 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     }
     else if (songFx != nullptr) songFx->idle();
     addDrums(); addBass();
+    if (fr != nullptr && fr->masterFilter.active()) masterFilter.process (fr->masterFilter, blockPos, renderSr, layL.data(), layR.data(), n);   // 2.4.6: the whole mix
+    else if (masterFilter.on) masterFilter.reset();
     juce::FloatVectorOperations::add (L, layL.data(), n);
     juce::FloatVectorOperations::add (R, layR.data(), n);
     idle (n);
@@ -354,16 +385,60 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
             else idx = t.loopRiff;
             if (idx < 0 || idx >= (int) s.riffs.size() || s.riffs[(size_t) idx].length <= 0) { t.ended = true; continue; }
             t.curRiff = idx; t.pos = 0;
+            if (t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.startAt <= 0) t.startAt = t.loopFrom;   // 2.4.6: LOOP (the selection)
             if (t.startAt > 0) { t.pos = juce::jmin (t.startAt, (juce::int64) juce::jmax (0, s.riffs[(size_t) idx].length - 1)); t.startAt = 0; }
         }
         const auto& r = s.riffs[(size_t) t.curRiff];
-        const int chunk = (int) std::min<juce::int64> (n - done, r.length - t.pos);
+        const bool ranged = t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.loopTo < r.length;
+        if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; continue; }   // (round to its start)
+        const int chunk = (int) std::min<juce::int64> (n - done, (ranged ? t.loopTo : r.length) - t.pos);
         chunkBase = done;
-        if (blockRiff < 0) blockRiff = t.curRiff;
+        if (blockRiff < 0) { blockRiff = t.curRiff; blockPos = t.pos - done; }
         pluginGain = r.drumGain;
         renderSegmentChunk (s, t, r, L + done, R + done, chunk, muteTrack, clicks);
         t.pos += chunk; done += chunk;
         if (t.pos >= r.length) { t.prevRiff = t.curRiff; t.curRiff = -1; ++t.segIndex; t.pos = 0; }
+        else if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; }
+    }
+}
+
+// 2.4.6: FILTER ENVELOPES
+void SweepFilter::process (const FilterSnap& f, juce::int64 pos, double sr, float* L, float* R, int n)
+{
+    on = true;
+    const float k = 1.0f / (0.5f + 9.5f * juce::jlimit (0.0f, 1.0f, f.resonance) * juce::jlimit (0.0f, 1.0f, f.resonance));   // (1/Q: resonance 0 is Q 0.5)
+    float* ch[2] { L, R };
+    for (int k0 = 0; k0 < n; k0 += 32)
+    {
+        const int c = juce::jmin (32, n - k0);
+        // the line's openness at this piece's middle (straight lines between points; flat before the first and after the last)
+        const double at = (double) (pos + k0 + c / 2);
+        float open = f.points.front().second;
+        if (at >= f.points.back().first) open = f.points.back().second;
+        else if (at > f.points.front().first)
+            for (size_t j = 1; j < f.points.size(); ++j)
+                if (at < f.points[j].first)
+                {
+                    const auto& a = f.points[j - 1]; const auto& b = f.points[j];
+                    open = a.second + (b.second - a.second) * (float) ((at - a.first) / juce::jmax (1.0, b.first - a.first));
+                    break;
+                }
+        const float fc = juce::jmin (FilterEnv::frequency (f.type, open), (float) sr * 0.45f);
+        const float g = std::tan (juce::MathConstants<float>::pi * fc / (float) sr);
+        const float a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        for (int s = 0; s < 2; ++s)
+        {
+            float* d = ch[s] + k0;
+            float c1 = ic1[s], c2 = ic2[s];
+            for (int i = 0; i < c; ++i)
+            {
+                const float x = d[i];
+                const float v3 = x - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3;
+                c1 = 2.0f * v1 - c1; c2 = 2.0f * v2 - c2;
+                d[i] = f.type == FilterEnv::highPass ? x - k * v1 - v2 : f.type == FilterEnv::bandPass ? v1 * k : v2;
+            }
+            ic1[s] = juce::jlimit (-8.0f, 8.0f, c1); ic2[s] = juce::jlimit (-8.0f, 8.0f, c2);   // (never runs away)
+        }
     }
 }
 
@@ -394,7 +469,8 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     {
         fx = useBus && i < (int) r.layerFx.size() && i < kMaxLayers && r.layerFx[(size_t) i].active() ? layerFx[(size_t) i].load() : nullptr;
         plugs = useBus && gate.open && i < (int) r.layerPlugins.size() && anyPlaying (r.layerPlugins[(size_t) i]);
-        return fx != nullptr || plugs;
+        const bool filt = useBus && i < (int) r.filters.size() && i < kMaxLayers && r.filters[(size_t) i].active();   // 2.4.6
+        return fx != nullptr || plugs || filt;
     };
     // Layers with plugins don't wait for each other when there are threads for it (LaneWorkers.h): they play into
     // buffers of their own first, all at the same time, and are mixed in below, in the same order as ever.
@@ -442,6 +518,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 if (at >= punchFrom && at < punchTo) continue;
                 float e = 1.0f;
                 if (env != nullptr) envelopeInto (*env, at, 1, &e);
+                if (i < (int) r.fades.size()) RiffSnap::fadeInto (r.fades[(size_t) i], take->getNumSamples(), at, 1, &e);
                 L[k] += take->getSample (0, (int) at) * gl * e;
                 R[k] += take->getSample (take->getNumChannels() > 1 ? 1 : 0, (int) at) * gr * e;
             }
@@ -476,7 +553,9 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             continue;
         }
         if (m <= 0) continue;
-        if (env != nullptr)
+        const RiffSnap::Fade* fade = i < (int) r.fades.size() ? &r.fades[(size_t) i] : nullptr;
+        const bool fading = fade != nullptr && (t.pos < fade->in || t.pos + m > take->getNumSamples() - fade->out);
+        if (env != nullptr || fading)
         {
             const float* a = take->getReadPointer (0) + t.pos;
             const float* b = take->getReadPointer (take->getNumChannels() > 1 ? 1 : 0) + t.pos;
@@ -484,7 +563,9 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             {   // (in pieces: the envelope's buffer stays small even for one big block)
                 const int c = juce::jmin (1024, m - k0);
                 float e[1024];
-                envelopeInto (*env, t.pos + k0, c, e);
+                if (env != nullptr) envelopeInto (*env, t.pos + k0, c, e);
+                else juce::FloatVectorOperations::fill (e, 1.0f, c);
+                if (fading) RiffSnap::fadeInto (*fade, take->getNumSamples(), t.pos + k0, c, e);
                 for (int k = 0; k < c; ++k) { L[k0 + k] += a[k0 + k] * gl * e[k]; R[k0 + k] += b[k0 + k] * gr * e[k]; }
             }
             continue;
@@ -597,6 +678,16 @@ void SongRenderer::ensureWorkers (int layers, int threads)
     workers.store (workersOwned.get());   // (from here on the audio thread uses them)
 }
 
+void RiffSnap::fadeInto (const Fade& f, juce::int64 len, juce::int64 pos, int n, float* g)
+{
+    if (f.in > 0 && pos < f.in)
+        for (int k = 0; k < n && pos + k < f.in; ++k) g[k] *= FadeShape::gain (f.shape, (float) (pos + k) / (float) f.in);
+    const juce::int64 from = len - f.out;
+    if (f.out > 0 && pos + n > from)
+        for (int k = (int) std::max<juce::int64> (0, from - pos); k < n; ++k)
+            g[k] *= FadeShape::gain (f.shape, (float) (len - (pos + k)) / (float) f.out);
+}
+
 void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProcessor* fx, bool plugs, float* L, float* R, int n, int block, PlugScratch& sc)
 {
     const auto& take = r.takes[(size_t) i];
@@ -614,8 +705,28 @@ void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProces
             juce::FloatVectorOperations::multiply (L + k0, e, c);
             juce::FloatVectorOperations::multiply (R + k0, e, c);
         }
+    if (i < (int) r.fades.size() && k > 0)
+    {   // 2.4.6: FADES (and the declick at the riff's edges), before the FX too
+        const auto& f = r.fades[(size_t) i];
+        const juce::int64 len = take->getNumSamples();
+        if (pos < f.in || pos + k > len - f.out)
+            for (int k0 = 0; k0 < k; k0 += 1024)
+            {
+                const int c = juce::jmin (1024, k - k0);
+                float e[1024];
+                juce::FloatVectorOperations::fill (e, 1.0f, c);
+                RiffSnap::fadeInto (f, len, pos + k0, c, e);
+                juce::FloatVectorOperations::multiply (L + k0, e, c);
+                juce::FloatVectorOperations::multiply (R + k0, e, c);
+            }
+    }
     if (fx != nullptr) { fx->process (r.layerFx[(size_t) i], L, R, n, r.tempo); fxUsed[(size_t) i] = true; }   // (FX sync to quarter notes)
     if (plugs) runPlugins (r.layerPlugins[(size_t) i], L, R, n, block, sc);
+    if (i < (int) r.filters.size() && i < kMaxLayers)
+    {   // 2.4.6: its filter envelope, after its FX and plugins
+        if (r.filters[(size_t) i].active()) layerFilter[(size_t) i].process (r.filters[(size_t) i], pos, renderSr, L, R, n);
+        else if (layerFilter[(size_t) i].on) layerFilter[(size_t) i].reset();
+    }
 }
 
 void SongRenderer::laneFx (FxProcessor* p, const FxStrip* strip, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, double bpm, int block, PlugScratch& sc)
@@ -1174,6 +1285,11 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
         transport.loopRiff = juce::jmax (0, s->indexOf (riffId));
         transport.segIndex = startSegment;
         transport.startAt = juce::jmax ((juce::int64) 0, startAt);
+        if (m == PlayMode::loop && loopRangeTo > loopRangeFrom)
+        {
+            transport.loopFrom = (juce::int64) std::llround (loopRangeFrom * s->sr);
+            transport.loopTo = (juce::int64) std::llround (loopRangeTo * s->sr);
+        }
         if (startAt > 0 && m == PlayMode::song && startSegment > 0 && startSegment - 1 < (int) s->song.size())
             transport.prevRiff = s->song[(size_t) (startSegment - 1)];   // (so a resumed riff doesn't crash as if it had just started)
         renderer.reset();
@@ -1266,6 +1382,18 @@ void AudioEngine::setLoopHearTakes (bool hear)
     recHearTakes.store (hear);
     if (recLoop && recActive.load() && recLoopPasses > 0)
         recMuted.store (hear ? -1 : recTrack);   // take 1 is on the armed layer, kept silent while muted
+}
+
+void AudioEngine::setLoopRange (double fromSeconds, double toSeconds)
+{
+    loopRangeFrom = juce::jmax (0.0, fromSeconds);
+    loopRangeTo = toSeconds > fromSeconds ? toSeconds : 0.0;
+    std::shared_ptr<Snapshot> s;
+    { const juce::SpinLock::ScopedLockType sl (snapLock); s = snap; }
+    const juce::SpinLock::ScopedLockType tl (transportLock);
+    if (transport.mode != PlayMode::loop || recActive.load()) return;
+    transport.loopFrom = loopRangeTo > 0 ? (juce::int64) std::llround (loopRangeFrom * s->sr) : 0;
+    transport.loopTo = loopRangeTo > 0 ? (juce::int64) std::llround (loopRangeTo * s->sr) : 0;
 }
 
 void AudioEngine::setLoopRiff (const juce::String& id)

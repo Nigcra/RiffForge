@@ -237,6 +237,8 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
     if (a.bars != b.bars) return what ("Length of " + b.name, true);
     if (a.bpm != b.bpm) return what ("Tempo of " + b.name, true);
     if (a.gain != b.gain) return what ("RIFF GAIN of " + b.name, true);
+    if (a.riffFilter != b.riffFilter) return what ("RIFF FX filter of " + b.name, true);
+    if (a.masterFilter != b.masterFilter) return what ("MASTER FX filter of " + b.name, true);
 
     // ---- the Virtual Drummer and the Virtual Bassist
     if (! (a.drums == b.drums))
@@ -295,6 +297,10 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
     }
     for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.5
         if (! (a.mix[i].env == b.mix[i].env)) return what ("Volume envelope of " + b.names[i], true);
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.6
+        if (a.mix[i].fadeIn != b.mix[i].fadeIn || a.mix[i].fadeOut != b.mix[i].fadeOut || a.mix[i].fadeShape != b.mix[i].fadeShape) return what ("Fades of " + b.names[i], true);
+    for (size_t i = 0; i < b.mix.size() && i < a.mix.size(); ++i)   // 2.4.6
+        if (a.mix[i].filter != b.mix[i].filter) return what ("Filter envelope of " + b.names[i], true);
 
     // ---- the mix
     struct Moved { juce::String label; bool run; };

@@ -5,13 +5,13 @@
 #pragma once
 #include "AppState.h"
 
-// 2.4.6 (Song lane, mockup B): the header box. A digital timer (six looks: LCD, red LED, blue VFD, nixie
-// tubes, bars and beats, big count-down), what's playing now and next, and HIDE / SHOW SONG LANE.
+// 2.4.6 (Song lane, mockup B): the header box. A digital timer (nine looks: LCD, red LED, blue VFD, nixie
+// tubes, bars and beats, big count-down, and in the theme's colours: flip clock, tape counter, song map), what's playing now and next, and HIDE / SHOW SONG LANE.
 // Right-click it (or LOOK > SONG BOX) for the timer's look.
 class SongTimer : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    enum Style { lcd, led, vfd, nixie, barsBeats, countdown, numStyles };
+    enum Style { lcd, led, vfd, nixie, barsBeats, countdown, flip, tape, songMap, numStyles };   // flip, tape, songMap follow the theme's colours (the first six keep their own)
     static juce::StringArray styleNames();
     explicit SongTimer (AppState&);
     void setTime (double songSeconds);   // < 0: stopped (shows where the song would start)
