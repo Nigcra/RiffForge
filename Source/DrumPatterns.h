@@ -28,9 +28,11 @@ struct DrumPattern
     int bpm = 0;                 // the tempo it was played at (0: any)
     int unit = 16;               // swing: 16 = 16th swing, 8 = 8th-note shuffle
     float swing = 0;
-    std::array<std::vector<uint8_t>, Lane::count> steps;   // beats * 4 * bars each
+    std::array<std::vector<uint8_t>, Lane::count> steps;   // beats * res * bars each
+    int res = 4;                 // 2.4.6: steps to a beat (4 16ths, 3 or 6 triplets, 8 32nds)
+    std::array<std::vector<uint8_t>, Lane::count> vel;     // 2.4.6: hits' own loudness (empty: none)
 
-    int stepsPerBar() const { return beats * 4; }
+    int stepsPerBar() const { return beats * res; }
     int length() const { return (int) steps[0].size(); }
     int hitCount() const;
     juce::var toVar() const;

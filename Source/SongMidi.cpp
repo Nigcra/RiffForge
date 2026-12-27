@@ -26,9 +26,10 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
         if (r->beatsPerBar != lastBeats || r->beatUnit != lastUnit)
         { seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (r->beatsPerBar, r->beatUnit), tick); lastBeats = r->beatsPerBar; lastUnit = r->beatUnit; }
         if (id != prevRiff) seq.addEvent (juce::MidiMessage::textMetaEvent (6, r->name), tick);   // a marker where each riff starts
-        const int steps = r->beatsPerBar * 4;
-        const double beatTicks = ticksPerQuarter * 4.0 / r->beatUnit, stepTicks = beatTicks / 4.0;
         const auto& d = r->drums;
+        const int res = juce::jmax (1, d.res);
+        const int steps = r->beatsPerBar * res;
+        const double beatTicks = ticksPerQuarter * 4.0 / r->beatUnit, stepTicks = beatTicks / res;
         // as the engine plays it (Engine.cpp, SongRenderer): the pattern loops through the riff
         if (d.enabled && d.stepsPerBar() == steps && d.length() > 0)
         {
@@ -36,7 +37,7 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
             for (int k = 0; k < total; ++k)
             {
                 const int i = k % steps;
-                const double at = tick + k * stepTicks + swingOffset (i, stepTicks, d.swing, d.unit);
+                const double at = tick + k * stepTicks + drumSwing (d, i, stepTicks);
                 for (int lane = 0; lane < Lane::count; ++lane)
                 {
                     const auto hit = riffStep (d, r->bars, lane, k, pass, id != prevRiff);

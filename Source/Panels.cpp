@@ -1339,7 +1339,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     variation->slider.setTooltip ("How much each pass of the riff varies, like a real drummer: an extra kick, ghost notes, an open hat, "
                                   "now and then a little fill. Off: the same every time. The first pass always plays as written.");
     volume = std::make_unique<Knob> ("Volume", 0.0, Riff::maxDrumVolume, 0.01, 0.8, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; }, Knob::black);
-    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &gridRes, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
     partBox.getProperties().set ("lcd", true);
     for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
     partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
@@ -1362,6 +1362,21 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     compactBtn.setClickingTogglesState (true);
     compactBtn.setToggleState (grid.compact, juce::dontSendNotification);
     compactBtn.setTooltip ("COMPACT: the seven drum lanes of before (crashes, toms and hats each on one lane). Off: every drum on a lane of its own");
+    gridRes.addItem ("16THS", 4);
+    gridRes.addItem ("TRIPLETS", 3);
+    gridRes.addItem ("16TH TRIPLETS", 6);
+    gridRes.addItem ("32NDS", 8);
+    gridRes.setTooltip ("GRID: the steps of this riff's drum part. 16ths, 8th-note triplets (for shuffles and 6/8 feels), 16th-note triplets, or 32nds for fast fills and rolls. Hits move to the nearest step");
+    gridRes.onChange = [this]
+    {
+        auto& d = st.riff().drums;
+        const int res = gridRes.getSelectedId();
+        if (res <= 0 || res == d.res) return;
+        setGridRes (d, res);
+        d.style = "Custom";
+        grid.firstBar = 0;
+        st.changed (R_DRUMS | R_EDITOR);
+    };
     compactBtn.onClick = [this]
     {
         grid.compact = compactBtn.getToggleState();
@@ -1512,7 +1527,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     copyAll.onClick = [this]
     {
         const auto d = st.riff().drums;
-        for (auto& r : st.project.riffs) { r.drums = d; resizePattern (r.drums, r.beatsPerBar * 4); fitWholeRiff (r.drums, r.bars); }   // each riff keeps its own metre (and length, for WHOLE RIFF)
+        for (auto& r : st.project.riffs) { r.drums = d; resizeToBeats (r.drums, r.beatsPerBar); fitWholeRiff (r.drums, r.bars); }   // each riff keeps its own metre (and length, for WHOLE RIFF)
         st.changed (R_EDITOR);
         st.say ("Drum part copied to all riffs");
     };
@@ -1536,7 +1551,8 @@ void DrumPanel::rebuild()
     roomLevel.setValue (st.project.drumRoomLevel, juce::dontSendNotification);
     roomLevel.setEnabled (st.project.drumRoom != juce::String ("dry"));
     length.setSelectedId (d.wholeRiff ? 99 : d.bars == 2 || d.bars == 4 ? d.bars : 1, juce::dontSendNotification);
-    grid.firstBar = juce::jlimit (0, juce::jmax (0, d.bars - 1), grid.firstBar - grid.firstBar % Grid::barsPerPage);
+    gridRes.setSelectedId (d.res, juce::dontSendNotification);
+    grid.firstBar = juce::jlimit (0, juce::jmax (0, d.bars - 1), grid.firstBar - grid.firstBar % grid.perPage());
     if (! grid.paged()) grid.firstBar = 0;
     swing->setValue (d.swing);
     intensity->setValue (d.intensity);
@@ -2208,7 +2224,7 @@ void DrumPanel::setPlayStep (int s)
         if (s >= 0 && grid.paged())
         {
             const int bar = s / juce::jmax (1, st.riff().drums.stepsPerBar());
-            if (bar < grid.firstBar || bar >= grid.firstBar + Grid::barsPerPage) grid.firstBar = bar - bar % Grid::barsPerPage;
+            if (bar < grid.firstBar || bar >= grid.firstBar + grid.perPage()) grid.firstBar = bar - bar % grid.perPage();
         }
         grid.repaint();
     }
@@ -2385,7 +2401,8 @@ void DrumPanel::resized()
     length.setBounds (tb.removeFromLeft (96)); tb.removeFromLeft (8);
     importBtn.setBounds (tb.removeFromLeft (124)); tb.removeFromLeft (8);
     aiBtn.setBounds (tb.removeFromLeft (122)); tb.removeFromLeft (8);
-    compactBtn.setBounds (tb.removeFromLeft (84));
+    compactBtn.setBounds (tb.removeFromLeft (84)); tb.removeFromLeft (8);
+    gridRes.setBounds (tb.removeFromLeft (juce::jmin (138, juce::jmax (90, tb.getWidth() - 320))));
     roomLevel.setBounds (tb.removeFromRight (juce::jmin (130, juce::jmax (60, tb.getWidth() / 4))));
     tb.removeFromRight (6);
     room.setBounds (tb.removeFromRight (170));
@@ -2414,8 +2431,8 @@ juce::Rectangle<int> DrumPanel::toolbar() const
 void DrumPanel::Grid::turnPage (int delta)
 {
     const auto& d = st.riff().drums;
-    const int pages = (d.bars + barsPerPage - 1) / barsPerPage;
-    firstBar = juce::jlimit (0, juce::jmax (0, pages - 1), firstBar / barsPerPage + delta) * barsPerPage;
+    const int pp = perPage(), pages = (d.bars + pp - 1) / pp;
+    firstBar = juce::jlimit (0, juce::jmax (0, pages - 1), firstBar / pp + delta) * pp;
     repaint();
 }
 
@@ -2486,23 +2503,40 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
         {
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
             const int v = shown (l, first + i);
+            const int ownVel = d.velAt (l, first + i);
+            const bool beatCol = onDiv (i % spb, 1, juce::jmax (1, d.res));
             const bool barStart = i % spb == 0 && i > 0;
             if (barStart) cell.removeFromLeft (2.0f);   // a gap between bars
             if (v == Step::ghost)
             {
                 // a ghost note: a small, dim mark
                 auto c = cell.withSizeKeepingCentre (cell.getWidth() * 0.6f, cell.getHeight() * 0.5f);
-                g.setColour (Theme::modern() ? (i % 4 == 0 ? Theme::stepOffBeat : Theme::stepOff) : juce::Colour (0xff22263a));
+                g.setColour (Theme::modern() ? (beatCol ? Theme::stepOffBeat : Theme::stepOff) : juce::Colour (0xff22263a));
                 g.fillRoundedRectangle (cell, 2);
                 g.setColour ((Theme::modern() ? Theme::stepSoft : juce::Colour (0xffff8a3d)).withAlpha (0.55f));
                 g.fillRoundedRectangle (c, 2);
+            }
+            else if (v && ownVel > 0)
+            {
+                // 2.4.6: a hit with its own loudness: filled up from the bottom as far as it's loud
+                const auto c = v == Step::accent ? (Theme::modern() ? Theme::accent : Theme::rec) : (Theme::modern() ? Theme::stepSoft : juce::Colour (0xffff8a3d));
+                g.setColour (Theme::modern() ? (beatCol ? Theme::stepOffBeat : Theme::stepOff) : juce::Colour (0xff2c3044));
+                g.fillRoundedRectangle (cell, 2);
+                auto f = cell;
+                g.setColour (c); g.fillRoundedRectangle (f.removeFromBottom (juce::jmax (3.0f, cell.getHeight() * (float) ownVel / 127.0f)), 2);
             }
             else if (v && Theme::modern()) { g.setColour (v == Step::accent ? Theme::accent : Theme::stepSoft); g.fillRoundedRectangle (cell, 4); }
             else if (v) { Skin::led (g, cell.reduced (1), true, v == Step::accent ? Theme::rec : juce::Colour (0xffff8a3d)); }
             else
             {
-                g.setColour (Theme::modern() ? (i % 4 == 0 ? Theme::stepOffBeat : Theme::stepOff) : (i % 4 == 0 ? juce::Colour (0xff2c3044) : juce::Colour (0xff22263a)));
+                g.setColour (Theme::modern() ? (beatCol ? Theme::stepOffBeat : Theme::stepOff) : (beatCol ? juce::Colour (0xff2c3044) : juce::Colour (0xff22263a)));
                 g.fillRoundedRectangle (cell, 2);
+            }
+            if (velShown >= 0 && l == lastLane && first + i == lastStep)
+            {   // the loudness being dragged
+                g.setColour (Theme::isLight ? Theme::text : juce::Colours::white);
+                g.setFont (Skin::font (juce::jlimit (8.0f, 11.0f, rowH * 0.8f), true));
+                g.drawText (juce::String (velShown), cell.expanded (12, 0).translated (0, -rowH), juce::Justification::centred);
             }
             if (first + i == playStep) { g.setColour (Theme::isLight ? Theme::text : juce::Colours::white); g.drawRoundedRectangle (cell, 2, 1.5f); }
         }
@@ -2522,7 +2556,7 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
     if (paged())
     {
         // page arrows in the corner above the lane names
-        const int pages = (d.bars + barsPerPage - 1) / barsPerPage, page = firstBar / barsPerPage;
+        const int pages = (d.bars + perPage() - 1) / perPage(), page = firstBar / perPage();
         for (bool next : { false, true })
         {
             const auto r = pageArrow (next);
@@ -2575,15 +2609,55 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
         return;
     }
     auto& v = pat[(size_t) lane][(size_t) step];
+    velDrag = velMoved = false; velShown = -1;
+    if (v != Step::off && ! e.mods.isPopupMenu() && ! e.mods.isAltDown())
+    {   // a hit: a drag up or down sets its loudness; a click (on mouse up) steps it on as before
+        velDrag = true; lastLane = lane; lastStep = step;
+        const int own = st.riff().drums.velAt (lane, step);
+        velStart = own > 0 ? own : juce::roundToInt (stepVelocity (v) * 127.0f);
+        return;
+    }
     if (e.mods.isPopupMenu() || e.mods.isAltDown()) v = v == Step::ghost ? Step::off : Step::ghost;
     else v = (uint8_t) (v == Step::off ? Step::hit : v == Step::hit ? Step::accent : Step::off);
+    if (auto& lv = st.riff().drums.vel[(size_t) lane]; step < (int) lv.size()) lv[(size_t) step] = 0;   // (a new hit: as its step says)
     dragValue = v; lastLane = lane; lastStep = step;
     repaint();
     if (onEdit) onEdit();
 }
 
+void DrumPanel::Grid::mouseUp (const juce::MouseEvent&)
+{
+    if (! velDrag) return;
+    velDrag = false;
+    auto& d = st.riff().drums;
+    if (! velMoved && lastLane >= 0 && lastStep >= 0)
+    {   // a click on a hit: hit > accent > off
+        auto& v = d.pattern[(size_t) lastLane][(size_t) lastStep];
+        v = (uint8_t) (v == Step::hit ? Step::accent : Step::off);
+        if (v == Step::off && lastStep < (int) d.vel[(size_t) lastLane].size()) d.vel[(size_t) lastLane][(size_t) lastStep] = 0;
+        if (onEdit) onEdit();
+    }
+    else if (velMoved && onEdit) onEdit();
+    velShown = -1;
+    repaint();
+}
+
 void DrumPanel::Grid::mouseDrag (const juce::MouseEvent& e)
 {
+    if (velDrag)
+    {
+        const int dy = e.getDistanceFromDragStartY();
+        if (! velMoved && std::abs (dy) < 4) return;
+        velMoved = true;
+        auto& d = st.riff().drums;
+        auto& lv = d.vel[(size_t) lastLane];
+        if (lv.size() != (size_t) d.length()) lv.resize ((size_t) d.length(), 0);
+        velShown = juce::jlimit (1, 127, velStart - dy);   // up is louder, a pixel a step
+        lv[(size_t) lastStep] = (uint8_t) velShown;
+        d.style = "Custom";
+        repaint();
+        return;
+    }
     int lane, step;
     if (dragValue < 0 || ! cellAt (e.position, lane, step) || lane != lastLane || step == lastStep) return;
     auto& lanePat = st.riff().drums.pattern[(size_t) lane];

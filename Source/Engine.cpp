@@ -476,9 +476,10 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     // drum + click events falling inside [pos, pos + n)
     struct Ev { int off; int lane; float vel; float barPos = 0; };
     Ev ev[512]; int ne = 0;
-    const int steps = r.beatsPerBar * 4;
-    const double stepDur = s.sr * 60.0 / r.bpm / 4.0;
     const auto& d = r.drums;
+    const int res = juce::jmax (1, d.res);   // 2.4.6: GRID (16ths, triplets, 32nds)
+    const int steps = r.beatsPerBar * res;
+    const double stepDur = s.sr * 60.0 / r.bpm / res;
     if (d.enabled && r.drumGain > 0 && d.stepsPerBar() == steps && d.length() > 0)
     {
         const int patLen = d.length();   // the pattern loops through the riff (1, 2 or 4 bars)
@@ -488,7 +489,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
         for (juce::int64 k = k0; k <= k1 && k < total; ++k)
         {
             const int bar = (int) (k / steps), i = (int) (k % steps);
-            const juce::int64 e = std::llround (k * stepDur + swingOffset (i, stepDur, d.swing, d.unit));
+            const juce::int64 e = std::llround (k * stepDur + drumSwing (d, i, stepDur));
             if (e < t.pos || e >= t.pos + n) continue;
             juce::ignoreUnused (bar, patLen);
             for (int lane = 0; lane < Lane::count && ne < 500; ++lane)

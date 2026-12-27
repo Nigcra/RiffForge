@@ -2357,7 +2357,7 @@ void MainComponent::setMeter (int n)
     if (n < 2 || n == r.beatsPerBar) return;
     r.beatsPerBar = n;
     st.project.beatsPerBar = n;   // new riffs start from the last time signature used
-    resizePattern (r.drums, n * 4);
+    resizeToBeats (r.drums, n);
     st.changed (R_EDITOR | R_SONG | R_DRUMS | R_TRANSPORT | R_RIFFS);
     if (r.numTakes() > 0) st.say ("Heads up: " + r.name + " is now a different length; its recorded takes don't stretch");
 }

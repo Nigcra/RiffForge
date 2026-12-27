@@ -8,6 +8,7 @@
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
+#include "Drums.h"
 #include "FxEditor.h"
 #include "CloudShare.h"
 #include "ShareCloudForge.h"
@@ -329,6 +330,7 @@ public:
                     }
                     std::cerr << "RESIZE done" << std::endl;
                 });
+            if (arg.startsWith ("--drum-grid=")) drumGridForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // 2.4.6: GRID 3, 6 or 8, with some loudnesses
             if (arg.startsWith ("--punch=") && window && window->main)
             {
                 const auto v = arg.fromFirstOccurrenceOf ("=", false, false);
@@ -788,6 +790,16 @@ public:
                 p->applyTo (window->main->stateForTesting().riff().drums, window->main->stateForTesting().riff().beatsPerBar);
                 window->main->stateForTesting().changed (R_ALL);
             }
+        if (tab == 1 && drumGridForScreenshots > 0)
+        {
+            auto& d = window->main->stateForTesting().riff().drums;
+            setGridRes (d, drumGridForScreenshots);
+            auto& hats = d.vel[(size_t) Lane::chh];
+            hats.assign ((size_t) d.length(), 0);
+            for (int k = 0; k < d.length(); ++k) if (d.pattern[(size_t) Lane::chh][(size_t) k]) hats[(size_t) k] = (uint8_t) (40 + (k * 37) % 80);
+            if (d.length() > 3) d.pattern[(size_t) Lane::snare][(size_t) d.length() - 3] = d.pattern[(size_t) Lane::snare][(size_t) d.length() - 2] = Step::ghost;
+            window->main->stateForTesting().changed (R_ALL);
+        }
         if (tab == 2 && rackPresetForScreenshots.isNotEmpty())
             for (auto& [name, rack] : factoryPresets())
                 if (name == rackPresetForScreenshots)
@@ -951,6 +963,7 @@ private:
     juce::String fxFrameForScreenshots;
     juce::String aiDrummerForScreenshots, bassForScreenshots;
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
+    int drumGridForScreenshots = 0;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

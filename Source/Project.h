@@ -57,7 +57,13 @@ struct DrumPart
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
     float variation = 0.0f;    // VARIATION (2.4.0): 0 the same every pass; up to 1, each pass a little different (Drums.h riffStep)
     juce::String part;         // PART (2.4.0): Intro, Verse, Chorus... of the session (the pattern), made by DrumParts::make; empty = the pattern as it is
-    std::array<std::vector<uint8_t>, Lane::count> pattern;  // 16th steps for all its bars (Step::)
+    std::array<std::vector<uint8_t>, Lane::count> pattern;  // steps for all its bars (Step::), res to a beat
+    // 2.4.6: GRID: steps to a beat. 4 = 16ths (every song before 2.4.6), 3 = 8th-note triplets,
+    // 6 = 16th-note triplets, 8 = 32nds
+    int res = 4;
+    // 2.4.6: a hit's own loudness (1-127, dragged in the grid; 0 = as its step says). Empty, or as long as the lane.
+    std::array<std::vector<uint8_t>, Lane::count> vel;
+    int velAt (int lane, int k) const { const auto& v = vel[(size_t) lane]; return k >= 0 && k < (int) v.size() ? v[(size_t) k] : 0; }
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
     bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)
