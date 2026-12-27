@@ -39,7 +39,7 @@ public:
     int preferredHeight() const
     {
         const int drawerH = drawer != nullptr ? drawer->preferredHeight() : 0;
-        if (editor) return juce::jmax (laneH(), laneH() * st.riff().numLayers()) + drawerH;
+        if (editor) return juce::jmax (laneH(), laneH() * st.riff().numLayers()) + drawerH + 2 * filterRowH;   // (2.4.6: + the RIFF FX and MASTER FX filter lanes)
         return rowH() * (st.riff().numLayers() + virtualRows + (st.riff().fxOff ? 0 : 1)) + 52 + drawerH;
     }
     double playProgress() const { return overlay.progress; }   // 0..1 through the riff, < 0 while it isn't playing
@@ -63,6 +63,8 @@ public:
     // and mutes them, with undo (bounceLayers in Engine.h)
     void bounce (int layer);
     std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
+    std::set<int> filterShown;   // 2.4.6: layers whose filter envelope is open for editing (instead of the volume's)
+    static constexpr int filterRowH = 54;   // 2.4.6: the editor's RIFF FX FILTER and MASTER FX FILTER lanes
     // 2.4.5: the part of a layer selected for editing (drag across a lane), in beats of the riff. from == to: just a
     // place to paste at. It's the selected riff's; it goes when another riff is chosen.
     struct EditSel { juce::String riffId; int layer = -1; double from = 0, to = 0; bool range() const { return to > from; } };
@@ -98,6 +100,7 @@ private:
     };
     GhostLane addLayerBtn;
     std::unique_ptr<juce::Component> busRow;   // RIFF FX, as a lane of its own after the layers
+    std::unique_ptr<juce::Component> riffFilterRow, masterFilterRow;   // 2.4.6 (the editor): filter envelopes on RIFF FX and MASTER FX
     int virtualRows = 0;   // the drum and bass lanes shown (they come first)
     int drumRow = -1, bassRow = -1;   // which rows they are (-1: not shown)
     int rowOf (int lane) const;       // the row of a layer, or of the drums or bass (LayerDrawer's codes); -1: none

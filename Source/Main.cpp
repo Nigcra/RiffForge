@@ -555,6 +555,22 @@ public:
                     save (*window->main, "riff_editor_fades.png");
                     mx = keep;
                 }
+                // 2.4.6: filter envelopes: one on a layer (open), a riser on RIFF FX, a high-pass drop on MASTER FX
+                {
+                    auto& rf2 = window->main->stateForTesting().riff();
+                    const auto keep = rf2;
+                    const double total = rf2.bars * bpb;
+                    if (rf2.numLayers() > 1) { auto& f = rf2.mix[1].filter; f.env.add (0.0, 0.2f); f.env.add (total * 0.5, 0.85f); f.env.add (total, 0.4f); f.resonance = 0.5f; }
+                    rf2.riffFilter.env.add (0.0, 0.15f); rf2.riffFilter.env.add (total - bpb, 0.15f); rf2.riffFilter.env.add (total, 1.0f);
+                    rf2.masterFilter.type = FilterEnv::highPass; rf2.masterFilter.env.add (0.0, 0.25f); rf2.masterFilter.env.add (bpb - 0.0625, 0.25f); rf2.masterFilter.env.add (bpb, 1.0f);
+                    window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+                    window->main->layerEditorForTesting (0, 0, 0, 0, false);
+                    window->main->editLanesForTesting().filterShown.insert (1);
+                    window->main->editLanesForTesting().repaint();
+                    save (*window->main, "riff_editor_filters.png");
+                    window->main->editLanesForTesting().filterShown.clear();
+                    rf2 = keep;
+                }
                 window->main->layerEditorForTesting (-1, 0, 0, 0, false);
                 // 2.4.5: the Share to CloudForge window
                 auto share = window->main->shareCloudForgeForTesting();

@@ -694,7 +694,9 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (r.beatUnit != 4) ro->setProperty ("beatUnit", r.beatUnit);   // (2.4.5: x/8, x/16; older versions read these as x/4)
         if (r.grouping.isNotEmpty()) ro->setProperty ("grouping", r.grouping);   // (2.4.6)
         if (r.clickGroups) ro->setProperty ("clickGroups", true);
-        if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);   // (2.4.5: RIFF GAIN; older versions ignore it)
+        if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);
+        if (r.riffFilter.active()) ro->setProperty ("riffFilter", r.riffFilter.toVar());       // 2.4.6
+        if (r.masterFilter.active()) ro->setProperty ("masterFilter", r.masterFilter.toVar());   // (2.4.5: RIFF GAIN; older versions ignore it)
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
         for (int i = 0; i < r.numLayers(); ++i)
@@ -729,6 +731,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
                 for (auto& pt : env.points) pts.add (juce::Array<juce::var> { pt.beat, pt.gain });
                 lv.getDynamicObject()->setProperty ("env", pts);
             }
+            if (const auto& f = r.mix[(size_t) i].filter; f.active()) lv.getDynamicObject()->setProperty ("filter", f.toVar());   // 2.4.6
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -919,6 +922,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.grouping = rv.getProperty ("grouping", {}).toString();
             r.clickGroups = (bool) rv.getProperty ("clickGroups", false);
             r.gain = juce::jlimit (juce::Decibels::decibelsToGain (Riff::minGainDb), juce::Decibels::decibelsToGain (Riff::maxGainDb), (float) (double) rv.getProperty ("gain", 1.0));
+            if (rv.hasProperty ("riffFilter")) r.riffFilter = FilterEnv::fromVar (rv["riffFilter"]);       // 2.4.6
+            if (rv.hasProperty ("masterFilter")) r.masterFilter = FilterEnv::fromVar (rv["masterFilter"]);
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
             if (auto* layers = rv["layers"].getArray())
@@ -944,6 +949,7 @@ static void projectFromVar (Project& p, const juce::var& v)
                         for (auto& pt : *pts)
                             if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
                                 r.mix.back().env.add ((double) (*xy)[0], (float) (double) (*xy)[1]);
+                    if (lv.hasProperty ("filter")) r.mix.back().filter = FilterEnv::fromVar (lv["filter"]);   // 2.4.6
                 }
             }
             else
@@ -1385,3 +1391,40 @@ SongPosition SongPosition::at (const Project& p, double seconds)
     return pos;
 }
 
+
+// ---- 2.4.6: filter envelopes
+juce::var FilterEnv::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", type);
+    o->setProperty ("res", resonance);
+    juce::Array<juce::var> pts;
+    for (auto& pt : env.points) pts.add (juce::Array<juce::var> { pt.beat, pt.gain });
+    o->setProperty ("points", pts);
+    return juce::var (o);
+}
+
+FilterEnv FilterEnv::fromVar (const juce::var& v)
+{
+    FilterEnv f;
+    f.type = juce::jlimit (0, numTypes - 1, (int) v.getProperty ("type", 0));
+    f.resonance = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("res", 0.25));
+    if (auto* pts = v["points"].getArray())
+        for (auto& pt : *pts)
+            if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
+                f.env.add ((double) (*xy)[0], juce::jlimit (0.0f, 1.0f, (float) (double) (*xy)[1]));
+    return f;
+}
+
+float FilterEnv::frequency (int type, float open)
+{
+    open = juce::jlimit (0.0f, 1.0f, open);
+    switch (type)
+    {
+        case highPass: return 20.0f * std::pow (1000.0f, 1.0f - open);   // open: 20 Hz (nothing cut); closed: 20 kHz
+        case bandPass: return 80.0f * std::pow (250.0f, open);           // 80 Hz .. 20 kHz
+        default:       return 20.0f * std::pow (1000.0f, open);          // closed: 20 Hz; open: 20 kHz
+    }
+}
+
+juce::StringArray FilterEnv::typeNames() { return { TRANS ("Low-pass (opens to bright)"), TRANS ("High-pass (opens to full)"), TRANS ("Band-pass (a sweeping band)") }; }
