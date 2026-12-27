@@ -292,8 +292,11 @@ public:
     // hearTakes (loop only): earlier takes play back while the next ones record, instead of the armed layer staying silent.
     // punchFrom/punchTo (samples into the riff, single takes only): the armed layer's take keeps
     // playing outside [punchFrom, punchTo) while you record; the whole pass is still recorded.
+    // 2.4.6, punch-in: startAt (samples into the riff) is where playing starts after the count-in (a bar or two
+    // before the punch), stopAt where recording stops (a beat after it; -1: the riff's end). The take is still
+    // the riff's whole length, silent outside what was played.
     bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false,
-                 juce::int64 punchFrom = -1, juce::int64 punchTo = -1);
+                 juce::int64 punchFrom = -1, juce::int64 punchTo = -1, juce::int64 startAt = 0, juce::int64 stopAt = -1);
     bool isLoopRecording() const { return recLoop && recActive.load(); }
     // MUTE flipped during loop recording: whether the takes already recorded play under the next.
     void setLoopHearTakes (bool hear);

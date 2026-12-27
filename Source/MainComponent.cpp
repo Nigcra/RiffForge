@@ -1532,8 +1532,18 @@ void MainComponent::InputLagWatch::check (const juce::MouseEvent& e)
     }
 }
 
-void MainComponent::paintOverChildren (juce::Graphics&)
+void MainComponent::paintOverChildren (juce::Graphics& g)
 {
+    // 2.4.6: the record key says when a punch-in is set (recording replaces just those beats)
+    if (st.punch.activeFor (st.selRiff) && rRec.isShowing() && layerEditor == nullptr)
+    {
+        const auto r = rRec.getBounds().toFloat();
+        const auto tag = juce::Rectangle<float> (r.getCentreX() - 24.0f, r.getBottom() - 6.0f, 48.0f, 13.0f);
+        g.setColour (Theme::rec); g.fillRoundedRectangle (tag, 3.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (Skin::font (9.0f, true));
+        g.drawText ("PUNCH", tag, juce::Justification::centred);
+    }
     Diagnostics::uiDoing ("waiting for clicks and keys");
     if (paintStartMs <= 0) return;
     const double took = juce::Time::getMillisecondCounterHiRes() - paintStartMs;
@@ -1967,19 +1977,24 @@ void MainComponent::toggleRecord()
     if (st.project.loopTakes) { loopSession = {}; loopSession.mute = st.project.loopMuteTakes; }
     pendingPunch = {};
     // punch-in: one pass, keeping the layer's take outside the punch range
-    juce::int64 punchFrom = -1, punchTo = -1;
+    juce::int64 punchFrom = -1, punchTo = -1, startAt = 0, stopAt = -1;
     const bool punching = st.punch.activeFor (st.selRiff) && st.riff().takes[(size_t) st.armed].isNotEmpty();
     if (punching)
     {
         const double beat = engine.getSampleRate() * 60.0 / st.riff().beatBpm();
         punchFrom = (juce::int64) std::llround (st.punch.fromBeat * beat);
         punchTo = (juce::int64) std::llround (st.punch.toBeat * beat);
+        // 2.4.6: play from the punch's LEAD IN (the riff's start, or 1 or 2 bars before), stop a beat after it
+        const int lead = RiffProgress::punchLeadIn (st);
+        if (lead > 0)
+            startAt = (juce::int64) std::llround (juce::jmax (0.0, std::floor (st.punch.fromBeat / st.riff().beatsPerBar) - lead) * st.riff().beatsPerBar * beat);
+        stopAt = (juce::int64) std::llround ((st.punch.toBeat + 1.0) * beat);
     }
     else if (st.punch.activeFor (st.selRiff))
         st.say ("Punch-in needs a take to punch into - recording the whole riff on this empty layer");
     const bool loopTakes = st.project.loopTakes && ! punching;
     if (punching && st.project.loopTakes) st.say ("Punch-in records one pass (TAKES: LOOP is for whole takes)");
-    const bool ok = engine.record (st.armed, st.selRiff, err, loopTakes, ! st.project.loopMuteTakes, punchFrom, punchTo);
+    const bool ok = engine.record (st.armed, st.selRiff, err, loopTakes, ! st.project.loopMuteTakes, punchFrom, punchTo, startAt, stopAt);
     if (ok && engine.recordingsProblem.isNotEmpty()) { st.say (engine.recordingsProblem); Diagnostics::log (engine.recordingsProblem); }
     if (ok && engine.lastRecordingFile != juce::File()) Diagnostics::log ("Recording to " + engine.lastRecordingFile.getFullPathName());
     Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)

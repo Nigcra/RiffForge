@@ -2794,6 +2794,27 @@ int main (int argc, char** argv)
         }
         eng.stop();
         CHECK (heard.getMagnitude (0, 0, 96000) < 0.001f, "punch-in: without one, the armed layer is silent while recording");
+        // 2.4.6: LEAD IN starts the pass a bar or two before the punch, and it stops a beat after: what's played
+        // lands at its place in a take as long as the riff, silent elsewhere
+        {
+            got = {};
+            juce::AudioBuffer<float> loud (2, 256);
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 256; ++i) loud.setSample (ch, i, (i % 2 ? 0.4f : -0.4f));
+            CHECK (eng.record (1, proj.riffs[0].id, err, false, false, 48000, 60000, 36000, 72000), "punch-in: a lead-in pass starts " + err);
+            int calls = 0;
+            for (int clock = 0; clock < 96000 + 4096 && got.isEmpty(); clock += 256, ++calls)
+            {
+                eng.audioDeviceIOCallbackWithContext (loud.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+                eng.tickForTesting();
+            }
+            const auto* t = got.isNotEmpty() ? proj.takes[got].audio.get() : nullptr;
+            CHECK (t != nullptr && t->getNumSamples() == 96000 && calls * 256 < 96000 / 2 + 8192,
+                   "punch-in: the lead-in pass ends a beat after the punch, as long a take as the riff (" + juce::String (calls * 256) + " samples played)");
+            if (t != nullptr)
+                CHECK (t->getMagnitude (0, 0, 30000) < 1e-4f && t->getMagnitude (0, 40000, 28000) > 0.05f && t->getMagnitude (0, 80000, 16000) < 1e-4f,
+                       "punch-in: what's played sits where it was played in the take (" + juce::String (t->getMagnitude (0, 0, 30000), 4) + ", "
+                       + juce::String (t->getMagnitude (0, 40000, 28000), 3) + ", " + juce::String (t->getMagnitude (0, 80000, 16000), 4) + ")");
+        }
         eng.audioDeviceStopped();
         eng.shutdown();
     }
