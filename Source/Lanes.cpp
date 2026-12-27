@@ -687,11 +687,19 @@ struct TrackRow : RowBase
         juce::Graphics::ScopedSaveState keep (g);
         g.reduceClipRegion (realBody());
         paintSelection (g);
+        if (owner.editor && hasClip()) paintFades (g);
         if (hasClip()) paintEnvelope (g);
     }
     bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && realBody().contains (e.getPosition()); }
     void mouseDown (const juce::MouseEvent& e) override
     {
+        fadeDrag = 0;
+        if (const int h = fadeHandleAt (e); h != 0)
+        {   // 2.4.6: FADES: drag a handle at the top corner of the take (right-click: the shape)
+            if (e.mods.isPopupMenu()) { showFadeMenu (h); return; }
+            fadeDrag = h;
+            return;
+        }
         if (onEnvelope (e))
         {
             if (e.mods.isPopupMenu()) { showEnvMenu (e); return; }
@@ -727,6 +735,16 @@ struct TrackRow : RowBase
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0)
+        {
+            auto& mx = st.riff().mix[(size_t) index];
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            if (fadeDrag == 1) mx.fadeIn = (float) juce::jlimit (0.0, totalBeats() - mx.fadeOut, b);
+            else mx.fadeOut = (float) juce::jlimit (0.0, totalBeats() - mx.fadeIn, totalBeats() - b);
+            setTooltip ((fadeDrag == 1 ? TRANS ("Fade in") : TRANS ("Fade out")) + ": " + juce::String (fadeDrag == 1 ? mx.fadeIn : mx.fadeOut, 2) + " " + TRANS ("beats"));
+            repaint();
+            return;
+        }
         if (selecting && e.eventComponent == this)
         {
             const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
@@ -745,6 +763,7 @@ struct TrackRow : RowBase
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0) { fadeDrag = 0; setTooltip (rowTip()); envChanged ("Fades of"); return; }
         if (selecting) { selecting = false; setTooltip (rowTip()); return; }
         if (dragging < 0 || e.eventComponent != this) return;
         dragging = -1;
@@ -782,7 +801,7 @@ struct TrackRow : RowBase
     juce::String rowTip() const
     {
         return owner.editor ? juce::String ("Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu")
-                            : juce::String ("Right-click for this layer's menu, and Edit in the layer editor... to cut, copy, paste, fade or change its volume envelope");
+                            : juce::String ("Right-click for this layer's menu, and Edit in the Riff Editor... to cut, copy, paste, fade or change its volume envelope");
     }
 
     // 2.4.5: the selected part of this layer (or where a paste goes)
@@ -827,6 +846,19 @@ struct TrackRow : RowBase
         const int ms = st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
         for (int c : LayerEdit::crossfadeChoices()) xf.addItem (30 + c, juce::String (c) + " ms", true, c == ms);
         m.addSubMenu ("Crossfade when pasting", xf);
+        // 2.4.6: nudge and audio quantize
+        juce::PopupMenu nudge, quant;
+        nudge.addItem (50, TRANS ("Earlier by a 16th  (Alt+Left)"), has);
+        nudge.addItem (51, TRANS ("Later by a 16th  (Alt+Right)"), has);
+        nudge.addItem (52, TRANS ("Earlier by 5 ms  (Ctrl+Alt+Left)"), has);
+        nudge.addItem (53, TRANS ("Later by 5 ms  (Ctrl+Alt+Right)"), has);
+        nudge.addItem (54, TRANS ("Earlier by 1 ms"), has);
+        nudge.addItem (55, TRANS ("Later by 1 ms"), has);
+        m.addSubMenu (TRANS ("Nudge"), nudge, has);
+        const float strengths[] { 1.0f, 0.75f, 0.5f, 0.25f };
+        for (int i = 0; i < 4; ++i)
+            quant.addItem (60 + i, juce::String (juce::roundToInt (strengths[i] * 100)) + "%" + (i == 2 ? TRANS ("  (keeps half the feel)") : juce::String()), has);
+        m.addSubMenu (TRANS ("Quantize the notes to the grid") + " (" + (owner.snapDiv == 1 ? TRANS ("beats") : owner.snapDiv == 2 ? TRANS ("8ths") : TRANS ("16ths")) + ")", quant, has);
         m.addSeparator();
         m.addItem (40, "Select none  (Esc)");
         m.addItem (41, "Layer menu...");
@@ -837,6 +869,9 @@ struct TrackRow : RowBase
             else if (r == 3) owner.edit (E::paste);
             else if (r == 4) owner.edit (E::silence);
             else if (r >= 10 && r < 17) owner.edit (E::gain, steps[r - 10]);
+            else if (r == 50 || r == 51) owner.edit (E::nudge, r == 50 ? -0.25f : 0.25f);
+            else if (r >= 52 && r <= 55) owner.edit (E::nudgeMs, (r == 52 ? -5.0f : r == 53 ? 5.0f : r == 54 ? -1.0f : 1.0f));
+            else if (r >= 60 && r < 64) { const float q[] { 1.0f, 0.75f, 0.5f, 0.25f }; owner.edit (E::quantize, q[r - 60]); }
             else if (r == 20) owner.edit (E::fadeIn);
             else if (r == 21) owner.edit (E::fadeOut);
             else if (r >= 30 && r < 1000) st.props.getUserSettings()->setValue ("editCrossfadeMs", r - 30);
@@ -874,7 +909,7 @@ struct TrackRow : RowBase
         }
         else
         {
-            juce::PopupMenu::Item open ("Edit in the layer editor...");
+            juce::PopupMenu::Item open (TRANS ("Edit in the Riff Editor..."));
             open.itemID = 13;
             open.setColour (Theme::accent);
             m.addItem (std::move (open));
@@ -1027,7 +1062,27 @@ struct TrackRow : RowBase
         const auto a = envArea();
         const double b = juce::jlimit (0.0, totalBeats(), (double) (x - a.getX()) / a.getWidth() * totalBeats());
         const int div = owner.snapDiv;
+        if (snap && div == LanesComponent::snapNotes)
+        {   // 2.4.6: SNAP NOTES: to the nearest note start within a 16th, else to the 16th
+            const auto& on = noteBeats();
+            double best = std::round (b * 4) / 4, gap = 0.25;
+            for (double o : on) if (std::abs (o - b) < gap) { gap = std::abs (o - b); best = o; }
+            return best;
+        }
         return snap && div > 0 ? std::round (b * div) / div : b;   // (to a 16th of a beat, or the editor's SNAP; Shift: anywhere)
+    }
+    // 2.4.6: where this layer's notes start, in beats (found once per take)
+    mutable juce::String notesOf; mutable std::vector<double> notesAt;
+    const std::vector<double>& noteBeats() const
+    {
+        if (notesOf == takeId) return notesAt;
+        notesOf = takeId; notesAt.clear();
+        const auto it = st.project.takes.find (takeId);
+        if (takeId.isEmpty() || it == st.project.takes.end() || it->second.audio == nullptr) return notesAt;
+        const auto& r = st.riff();
+        const double perBeat = st.project.riffSeconds (r) * it->second.sampleRate / totalBeats();
+        for (auto s : LayerEdit::onsets (it->second, 0, it->second.audio->getNumSamples())) notesAt.push_back ((double) s / perBeat);
+        return notesAt;
     }
     float gainAt (float y) const { const auto a = envArea(); return juce::jlimit (0.0f, 1.0f, (a.getBottom() - y) / a.getHeight()); }
     int pointNear (juce::Point<float> p) const
@@ -1081,6 +1136,85 @@ struct TrackRow : RowBase
                 g.setColour (edge.withAlpha (0.85f)); g.drawEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (c), 1.6f);
             }
     }
+    // ---- 2.4.6: FADES: a handle at each top corner of the take; drag it in to fade in or out, right-click for the shape
+    int fadeDrag = 0;   // 1: the fade in's handle, 2: the fade out's
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int h = fadeHandleAt (e);
+        setMouseCursor (h != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        if (h != 0) setTooltip (TRANS ("Drag to fade this layer in or out (right-click for the fade's shape)"));
+        else if (owner.editor) setTooltip (rowTip());
+    }
+    juce::Point<float> fadeHandle (int which) const
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        return { which == 1 ? xOf (mx.fadeIn) : xOf (totalBeats() - mx.fadeOut), a.getY() + 1.0f };
+    }
+    int fadeHandleAt (const juce::MouseEvent& e) const
+    {
+        if (! owner.editor || ! hasClip() || e.eventComponent != this || ! realBody().contains (e.getPosition())) return 0;
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            if (std::abs (e.position.x - c.x) <= 7.0f && e.position.y - c.y <= 12.0f && e.position.y >= c.y - 6.0f) return h;
+        }
+        return 0;
+    }
+    void paintFades (juce::Graphics& g)
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        const auto col = Theme::modern() ? Theme::accent : juce::Colour (0xfff5c542);
+        auto curve = [&] (bool in, float len)
+        {
+            if (len <= 0) return;
+            const float x0 = in ? a.getX() : xOf (totalBeats() - len), x1 = in ? xOf (len) : a.getRight();
+            juce::Path p, shade;
+            for (int k = 0; k <= 32; ++k)
+            {
+                const float t = (float) k / 32.0f, x = x0 + (x1 - x0) * t;
+                const float gain = FadeShape::gain (mx.fadeShape, in ? t : 1.0f - t);
+                const float y = a.getBottom() - gain * a.getHeight();
+                if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            shade = p;
+            shade.lineTo (x1, a.getY()); shade.lineTo (x0, a.getY()); shade.closeSubPath();
+            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillPath (shade);   // (what's faded away, darkened)
+            g.setColour (col); g.strokePath (p, juce::PathStrokeType (1.6f));
+        };
+        curve (true, mx.fadeIn);
+        curve (false, mx.fadeOut);
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            const auto box = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ c.x + (h == 1 ? 4.5f : -4.5f), c.y + 4.5f });
+            g.setColour (col.withAlpha (fadeDrag == h ? 1.0f : 0.85f)); g.fillRect (box);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRect (box, 1.0f);
+        }
+    }
+    void showFadeMenu (int which)
+    {
+        auto& mx = st.riff().mix[(size_t) index];
+        juce::PopupMenu m;
+        m.addSectionHeader (TRANS ("Fades:") + " " + st.riff().layerName (index));
+        const char* shapes[] { "Equal power (smooth)", "Linear", "Slow (stays quiet longer)", "Fast (comes up quickly)" };
+        for (int s = 0; s < FadeShape::count; ++s) m.addItem (10 + s, TRANS (shapes[s]), true, mx.fadeShape == s);
+        m.addSeparator();
+        m.addItem (1, which == 1 ? TRANS ("Remove the fade in") : TRANS ("Remove the fade out"), (which == 1 ? mx.fadeIn : mx.fadeOut) > 0);
+        m.addItem (2, TRANS ("Fade in over the first beat, out over the last"));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, which] (int r)
+        {
+            if (index >= (int) st.riff().mix.size()) return;
+            auto& x = st.riff().mix[(size_t) index];
+            if (r >= 10) x.fadeShape = r - 10;
+            else if (r == 1) (which == 1 ? x.fadeIn : x.fadeOut) = 0.0f;
+            else if (r == 2) { x.fadeIn = 1.0f; x.fadeOut = 1.0f; }
+            else return;
+            envChanged ("Fades of");
+        });
+    }
+
     void envChanged (const juce::String& what)
     {
         st.history.name (what + " " + st.riff().layerName (index));
@@ -1325,6 +1459,29 @@ bool LanesComponent::edit (Edit what, float db)
             // (the pasted part is the selection now, so it can be moved on or changed straight away)
             const double clipBeats = (double) st.editClip.audio->getNumSamples() / perBeat;
             sel.to = juce::jmin ((double) (r.bars * r.beatsPerBar), sel.from + clipBeats);
+            break;
+        }
+        case Edit::nudge: case Edit::nudgeMs:
+        {
+            const juce::int64 by = what == Edit::nudge ? (juce::int64) std::llround (db * perBeat) : (juce::int64) std::llround (db * sr / 1000.0);
+            const int ms = (int) st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
+            out = LayerEdit::nudge (take, from, to, by, (int) std::lround (sr * ms / 1000.0), riffLen);
+            const double total = r.bars * r.beatsPerBar, shiftBeats = (double) by / perBeat;
+            const double nf = juce::jlimit (0.0, total, sel.from + shiftBeats), nt = juce::jlimit (0.0, total, sel.to + shiftBeats);
+            if (nt > nf) { sel.from = nf; sel.to = nt; }   // (the selection moves with it, so it can be nudged again)
+            did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name + " "
+                + (what == Edit::nudge ? (db > 0 ? TRANS ("a 16th later") : TRANS ("a 16th earlier")) : juce::String (std::abs (db), 0) + (db > 0 ? TRANS (" ms later") : TRANS (" ms earlier")));
+            if (what == Edit::nudge && std::abs (db - 0.25) > 1.0e-9 && std::abs (db + 0.25) > 1.0e-9)
+                did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name;
+            break;
+        }
+        case Edit::quantize:
+        {
+            const int ms = 5;   // (short joins: the notes' attacks stay sharp)
+            int moved = 0;
+            out = LayerEdit::quantize (take, from, to, gridBeats() * perBeat, db, (int) std::lround (sr * ms / 1000.0), &moved);
+            if (moved == 0) { st.say (TRANS ("Nothing to quantize: no notes found off the grid in the selection")); return true; }
+            did = TRANS ("Quantized N notes of").replace ("N", juce::String (moved)) + " " + name + " (" + juce::String (juce::roundToInt (db * 100)) + "%)";
             break;
         }
         case Edit::copy: case Edit::selectNone: break;

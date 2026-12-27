@@ -36,6 +36,12 @@ struct RiffSnap
     RackSettings rack;                 // this riff's guitar tone
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
+    // 2.4.6: each layer's fades at the take's start and end, in samples (at least the 2 ms declick ramp), and their shape
+    struct Fade { juce::int64 in = 0, out = 0; int shape = 0; };
+    std::vector<Fade> fades;
+    static constexpr double declickSeconds = 0.002;
+    // the take's level at [pos, pos + n) multiplied into g (len: the take's length)
+    static void fadeInto (const Fade&, juce::int64 len, juce::int64 pos, int n, float* g);
     FxStrip fx;                        // the riff's FX...
     bool fxDrums = true, fxBass = true; // ...on the drums, and the bass, too
     // Each layer's own plugins that are loaded, in order (after its FX). Snapshot::plugKeep keeps them alive.
@@ -99,6 +105,7 @@ struct Transport
     int segIndex = 0, curRiff = -1, prevRiff = -1, loopRiff = 0;
     juce::int64 pos = 0, preroll = 0, prerollTotal = 0;
     juce::int64 startAt = 0;   // resuming from pause: the first riff starts this many samples in
+    juce::int64 loopFrom = 0, loopTo = 0;   // 2.4.6: a riff loop plays only [loopFrom, loopTo) round and round (loopTo 0: the whole riff)
     bool ended = false;
 };
 
@@ -322,6 +329,9 @@ public:
                        Take& out, juce::String& error);
     int loopTakesSoFar() const { return recLoopPasses; }
     void setLoopRiff (const juce::String& id);
+    // 2.4.6 Riff Editor LOOP: riff loops play just [from, to) seconds into the riff, round and round (to <= from: the whole
+    // riff). Not while recording. Kept until changed, also across play/stop.
+    void setLoopRange (double fromSeconds, double toSeconds);
     bool isPlaying() const { return playing.load(); }
     bool isRecording() const { return recActive.load() || recDone.load(); }
     PlayMode mode() const { return currentMode; }
@@ -587,6 +597,7 @@ private:
     std::atomic<bool> playing { false }, transportEnded { false };
     PlayMode currentMode = PlayMode::loop;
     juce::String loopRiffId;
+    double loopRangeFrom = 0, loopRangeTo = 0;   // (setLoopRange)
 
     // recording
     juce::AudioBuffer<float> recBuffer;

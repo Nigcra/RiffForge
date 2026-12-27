@@ -544,6 +544,17 @@ public:
                 window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
                 save (*window->main, "layer_editor_fx.png");
                 window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
+                // 2.4.6: fades on the first layer (handles at its start and end), a selection, LOOP lit
+                {
+                    auto& mx = window->main->stateForTesting().riff().mix[0];
+                    const auto keep = mx;
+                    mx.env = {};
+                    window->main->layerEditorForTesting (-1, 0, 0, 0, false);   // (from the whole riff again)
+                    mx.fadeIn = 1.0f; mx.fadeOut = (float) bpb; mx.fadeShape = FadeShape::slow;
+                    window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2.5, 0, false);
+                    save (*window->main, "riff_editor_fades.png");
+                    mx = keep;
+                }
                 window->main->layerEditorForTesting (-1, 0, 0, 0, false);
                 // 2.4.5: the Share to CloudForge window
                 auto share = window->main->shareCloudForgeForTesting();

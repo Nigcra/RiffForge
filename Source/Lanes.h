@@ -25,7 +25,9 @@ public:
     double totalBeats() const;
     juce::Rectangle<int> virtualBody (juce::Rectangle<int> shown) const;   // the whole riff's width, placed so the view shows
     void repaintLanes();
-    int snapDiv = 4;      // where a selection snaps: 4 = 16ths of a beat, 2 = 8ths, 1 = beats, 0 = anywhere
+    int snapDiv = 4;      // where a selection snaps: 4 = 16ths of a beat, 2 = 8ths, 1 = beats, 0 = anywhere, 5 = 2.4.6: where notes start (else 16ths)
+    static constexpr int snapNotes = 5;
+    double gridBeats() const { return snapDiv == 1 ? 1.0 : snapDiv == 2 ? 0.5 : 0.25; }   // (quantize and nudge use it)
     std::function<void()> onSelection;   // the selection changed
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it
@@ -65,7 +67,10 @@ public:
     // place to paste at. It's the selected riff's; it goes when another riff is chosen.
     struct EditSel { juce::String riffId; int layer = -1; double from = 0, to = 0; bool range() const { return to > from; } };
     EditSel sel;
-    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone };
+    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone,
+                      nudge,       // 2.4.6: amount = beats (later if positive)
+                      nudgeMs,     // 2.4.6: amount = milliseconds
+                      quantize };  // 2.4.6: amount = strength 0..1, to the SNAP grid (16ths when SNAP is off or NOTES)
     // Does it to the selection (paste: at its start), with undo. False if there's no selection it can use.
     bool edit (Edit, float db = 0.0f);
     bool hasSelection() const;   // a range on a layer of the selected riff

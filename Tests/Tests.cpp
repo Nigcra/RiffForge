@@ -1286,6 +1286,32 @@ int main (int argc, char** argv)
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
+    // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.05f + 0.3f * (float) k / (float) len);   // (a ramp: where it is shows in the level)
+        p.takes["ramp"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "ramp";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+        SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+        Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+        const int from = 24000, to = 24000 + 7000;   // (not a whole number of blocks)
+        t.loopFrom = from; t.loopTo = to;
+        juce::AudioBuffer<float> out (2, 512 * 60);
+        out.clear();
+        for (int b = 0; b < 60; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+        bool repeats = out.getMagnitude (0, 0, 7000) > 0.01f;
+        for (int k = 100; k < 7000 - 100 && repeats; k += 37) repeats = std::abs (out.getSample (0, k) - out.getSample (0, k + 7000)) < 1.0e-5f && std::abs (out.getSample (0, k) - out.getSample (0, k + 14000)) < 1.0e-5f;
+        const bool starts = out.getSample (0, 200) < out.getSample (0, 6800);   // (it climbs through the loop, from loopFrom, not from the top)
+        CHECK (repeats && starts, "riff editor: LOOP plays just the selection, round and round, from its start");
+    }
+
     // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
     {
         AudioEngine eng;
@@ -2909,6 +2935,60 @@ int main (int argc, char** argv)
             auto other = clip; other.sampleRate = 44100;
             CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
         }
+        // 2.4.6: nudge
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, 48000);
+            a->clear();
+            for (int ch = 0; ch < 2; ++ch) for (int i = 10000; i < 20000; ++i) a->setSample (ch, i, 0.5f);
+            t.audio = a;
+            const auto later = LayerEdit::nudge (t, 10000, 20000, 3000, 480, 48000);
+            CHECK (later.audio->getNumSamples() == 48000 && std::abs (later.audio->getSample (0, 11000)) < 1.0e-6f && std::abs (later.audio->getSample (0, 22000) - 0.5f) < 1.0e-6f
+                       && std::abs (later.audio->getSample (0, 15000) - 0.5f) < 1.0e-6f && std::abs (later.audio->getSample (1, 23500)) < 1.0e-6f,
+                   "riff editor: nudge later moves the part and leaves silence where it was");
+            const auto early = LayerEdit::nudge (t, 10000, 20000, -12000, 480, 48000);
+            CHECK (std::abs (early.audio->getSample (0, 5000) - 0.5f) < 1.0e-6f && std::abs (early.audio->getSample (0, 9000)) < 1.0e-6f && std::abs (early.audio->getSample (0, 15000)) < 1.0e-6f,
+                   "riff editor: nudged before the start, the part is cut off there");
+        }
+        // 2.4.6: where notes start, and audio quantize (120 BPM: a 16th is 6000 samples at 48 kHz)
+        {
+            const int n = 96000;
+            const int starts[] { 6000 + 700, 18000 - 500, 30000 + 1200, 42000, 54000 - 900, 66000 + 300, 78000 - 1400 };
+            auto pluck = [&] (const int* at, int count)
+            {
+                Take t; t.sampleRate = sr;
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+                a->clear();
+                juce::Random rnd (3);
+                for (int k = 0; k < count; ++k)
+                    for (int i = 0; i < 9000 && at[k] + i < n; ++i)
+                    {
+                        const float env = std::exp (-(float) i / 2500.0f);
+                        const float v = env * (0.4f * std::sin ((float) i * 0.07f) + (i < 200 ? 0.3f * (rnd.nextFloat() * 2 - 1) : 0.0f));
+                        for (int ch = 0; ch < 2; ++ch) a->addSample (ch, at[k] + i, v);
+                    }
+                t.audio = a;
+                return t;
+            };
+            const auto t = pluck (starts, 7);
+            const auto on = LayerEdit::onsets (t, 0, n);
+            bool close = on.size() == 7;
+            juce::String seen;
+            for (size_t k = 0; k < on.size(); ++k) { seen << (int) on[k] << " "; if (k < 7) close = close && std::abs ((int) on[k] - starts[k]) <= 72; }
+            CHECK (close, "riff editor: note starts found within 1.5 ms (" + seen.trim() + ")");
+            int moved = 0;
+            const auto q = LayerEdit::quantize (t, 0, n, 6000.0, 1.0f, 240, &moved);
+            const auto qon = LayerEdit::onsets (q, 0, n);
+            bool onGrid = qon.size() == 7;
+            for (auto s : qon) onGrid = onGrid && std::abs ((int) (s % 6000 > 3000 ? s % 6000 - 6000 : s % 6000)) <= 72;
+            CHECK (moved == 6 && onGrid, "riff editor: quantize 100% puts every note on the 16ths (" + juce::String (moved) + " moved)");
+            const auto h = LayerEdit::quantize (t, 0, n, 6000.0, 0.5f, 240, &moved);
+            const auto hon = LayerEdit::onsets (h, 0, n);
+            CHECK (hon.size() == 7 && std::abs ((int) hon[0] - (6000 + 350)) <= 72 && std::abs ((int) hon[6] - (78000 - 700)) <= 72,
+                   "riff editor: quantize 50% moves each note halfway, keeping some of the feel");
+            const auto none = LayerEdit::quantize (pluck (starts + 3, 1), 0, n, 6000.0, 1.0f, 240, &moved);
+            CHECK (moved == 0, "riff editor: a note already on the grid isn't moved");
+        }
     }
 
     // ---- 2.4.5: MIDI learn: a controller's CC moves a knob or fader; learned, saved, one control per CC; the foot switch passes CCs on
@@ -4457,6 +4537,32 @@ int main (int argc, char** argv)
             const bool ok2 = saveProjectFile (plain, file, err) && loadProjectFile (plainBack, file, err);
             file.deleteFile();
             CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
+        }
+        // 2.4.6: Riff Editor fades: the shapes, saving, and the level they give a take
+        {
+            bool ends = true;
+            for (int s = 0; s < FadeShape::count; ++s) ends = ends && FadeShape::gain (s, 0) == 0.0f && std::abs (FadeShape::gain (s, 1) - 1.0f) < 1.0e-6f;
+            CHECK (ends && FadeShape::gain (FadeShape::slow, 0.5f) < FadeShape::gain (FadeShape::linear, 0.5f) && FadeShape::gain (FadeShape::linear, 0.5f) < FadeShape::gain (FadeShape::fast, 0.5f),
+                   "fades: every shape runs from silent to full; slow stays quieter than linear, fast louder");
+            Project fp = Project::createDemo();
+            fp.riffs[0].mix[0].fadeIn = 1.0f; fp.riffs[0].mix[0].fadeOut = 0.5f; fp.riffs[0].mix[0].fadeShape = FadeShape::slow;
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fades_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.riffs[0].mix[0] == fp.riffs[0].mix[0] && back.riffs[0].mix.size() > 1 && back.riffs[0].mix[1].fadeIn == 0 && back.riffs[0].mix[1].fadeOut == 0,
+                   "fades: saved and opened, and layers without fades have none " + err);
+            // a take 1000 samples long, 100 in, 200 out, linear: silent at the start, full in the middle, closing at the end
+            RiffSnap::Fade f { 100, 200, FadeShape::linear };
+            std::vector<float> g (1000, 1.0f);
+            for (int p0 = 0; p0 < 1000; p0 += 64) RiffSnap::fadeInto (f, 1000, p0, juce::jmin (64, 1000 - p0), g.data() + p0);
+            CHECK (g[0] == 0.0f && std::abs (g[50] - 0.5f) < 1.0e-4f && g[100] == 1.0f && g[799] == 1.0f && std::abs (g[900] - 0.5f) < 1.0e-4f && g[999] < 0.01f,
+                   "fades: a take's level follows its fade in and out, also when played in pieces");
+            // with no fades set, only the declick: 2 ms at each end of the riff
+            RiffSnap::Fade d { 96, 96, FadeShape::linear };
+            std::vector<float> h (48000, 1.0f);
+            RiffSnap::fadeInto (d, 48000, 0, 48000, h.data());
+            CHECK (h[0] == 0.0f && h[96] == 1.0f && h[47903] == 1.0f && h[47999] < 0.02f, "fades: no clicks where a riff starts and ends (2 ms)");
         }
         // 2.4.6: LANGUAGE: translation files, the choice, and text a file doesn't have staying in English
         {
@@ -7410,6 +7516,7 @@ int main (int argc, char** argv)
             { "New song part Intro",       [&] { p.songParts.push_back ({ "sp1", "Intro", 0 }); p.song[0].part = "sp1"; } },
             { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
+            { "Fades of Lead",             [&] { p.riffs[0].mix[1].fadeIn = 1.0f; p.riffs[0].mix[1].fadeShape = FadeShape::fast; } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },

@@ -2902,6 +2902,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
     { editLanes().edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
+    // 2.4.6: Alt+Left/Right nudges a selected part a 16th (with Ctrl: 5 ms)
+    if ((k.getKeyCode() == juce::KeyPress::leftKey || k.getKeyCode() == juce::KeyPress::rightKey) && k.getModifiers().isAltDown()
+        && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
+    {
+        const float dir = k.getKeyCode() == juce::KeyPress::leftKey ? -1.0f : 1.0f;
+        if (k.getModifiers().isCtrlDown()) editLanes().edit (LanesComponent::Edit::nudgeMs, 5.0f * dir);
+        else editLanes().edit (LanesComponent::Edit::nudge, 0.25f * dir);
+        return true;
+    }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && layerEditor == nullptr && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }

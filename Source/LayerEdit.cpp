@@ -158,4 +158,92 @@ bool paste (const Take& into, const Take& clip, juce::int64 at, int xfadeSamples
     else out.dry = nullptr;
     return true;
 }
+
+Take nudge (const Take& t, juce::int64 from, juce::int64 to, juce::int64 by, int xf, juce::int64 maxLength)
+{
+    if (t.audio == nullptr || by == 0) return t;
+    const juce::int64 n = t.audio->getNumSamples();
+    from = lim (0, n, from); to = lim (from, n, to);
+    if (to <= from) return t;
+    juce::int64 at = from + by, cs = from;
+    if (at < 0) { cs -= at; at = 0; }
+    const Take base = silence (t, from, to);
+    if (cs >= to || at >= maxLength) return base;
+    Take out; juce::String err;
+    if (! paste (base, copy (t, cs, to), at, xf, juce::jmax (maxLength, n), out, err)) return t;
+    return out;
+}
+
+std::vector<juce::int64> onsets (const Take& t, juce::int64 from, juce::int64 to)
+{
+    std::vector<juce::int64> found;
+    if (t.audio == nullptr) return found;
+    const auto& b = *t.audio;
+    const juce::int64 n = b.getNumSamples();
+    from = lim (0, n, from); to = lim (from, n, to);
+    const int hop = juce::jmax (32, (int) std::lround (t.sampleRate * 0.005));
+    const int hops = (int) ((to - from) / hop);
+    if (hops < 3) return found;
+    // per 5 ms: the level of the signal's change from sample to sample (brightness weighted, so a pick
+    // attack stands out from a ringing chord), in dB
+    auto mono = [&] (juce::int64 i) { float v = 0; for (int ch = 0; ch < b.getNumChannels(); ++ch) v += b.getSample (ch, (int) i); return v; };
+    std::vector<float> e ((size_t) hops);
+    float top = -200.0f;
+    for (int k = 0; k < hops; ++k)
+    {
+        double sum = 0;
+        float prev = mono (juce::jmax ((juce::int64) 0, from + (juce::int64) k * hop - 1));
+        for (int i = 0; i < hop; ++i)
+        {
+            const float v = mono (from + (juce::int64) k * hop + i);
+            sum += (double) (v - prev) * (v - prev); prev = v;
+        }
+        e[(size_t) k] = 10.0f * std::log10 ((float) (sum / hop) + 1.0e-12f);
+        top = juce::jmax (top, e[(size_t) k]);
+    }
+    const int minGap = juce::jmax (1, (int) std::lround (0.060 * t.sampleRate / hop));
+    int last = -minGap;
+    for (int k = 2; k < hops; ++k)
+    {
+        const float rise = e[(size_t) k] - juce::jmax (e[(size_t) k - 1], e[(size_t) k - 2]);
+        if (rise < 6.0f || e[(size_t) k] < top - 45.0f || k - last < minGap) continue;
+        // keep going while it still climbs, then place it on the attack's first sample in the hops before
+        int peak = k;
+        while (peak + 1 < hops && e[(size_t) peak + 1] > e[(size_t) peak]) ++peak;
+        const juce::int64 a = from + (juce::int64) (k - 1) * hop, z = from + (juce::int64) (peak + 1) * hop;
+        float most = 0;
+        for (juce::int64 i = a; i < z && i < n; ++i) most = juce::jmax (most, std::abs (mono (i)));
+        juce::int64 at = a;
+        for (juce::int64 i = a; i < z && i < n; ++i) if (std::abs (mono (i)) >= most * 0.2f) { at = i; break; }
+        if (! found.empty() && at - found.back() < (juce::int64) minGap * hop) continue;
+        found.push_back (at);
+        last = peak;
+        k = peak;
+    }
+    return found;
+}
+
+Take quantize (const Take& t, juce::int64 from, juce::int64 to, double grid, float strength, int xf, int* moved)
+{
+    if (moved != nullptr) *moved = 0;
+    const auto on = onsets (t, from, to);
+    if (on.empty() || grid <= 1.0 || strength <= 0.0f) return t;
+    const juce::int64 n = t.audio->getNumSamples();
+    to = lim (0, n, to);
+    Take out = silence (t, on.front(), to);
+    for (size_t i = 0; i < on.size(); ++i)
+    {
+        const juce::int64 s = on[i], e = i + 1 < on.size() ? on[i + 1] : to;
+        if (e <= s) continue;
+        const double target = std::round ((double) s / grid) * grid;
+        const juce::int64 shift = (juce::int64) std::llround ((target - (double) s) * juce::jlimit (0.0f, 1.0f, strength));
+        if (shift != 0 && moved != nullptr) ++*moved;
+        juce::int64 at = s + shift, cs = s;
+        if (at < 0) { cs -= at; at = 0; }
+        if (cs >= e) continue;
+        Take next; juce::String err;
+        if (paste (out, copy (t, cs, e), at, xf, n, next, err)) out = next;
+    }
+    return out;
+}
 }

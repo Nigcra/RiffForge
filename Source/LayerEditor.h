@@ -51,13 +51,14 @@ private:
     AppState& st;
     juce::Rectangle<int> frame;   // the window, inside the dimmed main screen
     juce::TextButton close { "X" }, cut { "CUT" }, copy { "COPY" }, paste { "PASTE" }, silence { "SILENCE" }, volume { "VOLUME" },
-                     fadeIn { "FADE IN" }, fadeOut { "FADE OUT" }, xfade, snap, undo { "UNDO" }, fit { "FIT RIFF" },
+                     fadeIn { "FADE IN" }, fadeOut { "FADE OUT" }, xfade, snap, loopSel { "LOOP" }, undo { "UNDO" }, fit { "FIT RIFF" },
                      zoomOut { "-" }, zoomIn { "+" }, create { "CREATE" }, prev, next;
     FxButton layerFx { "RIFF FX" }, fx4all { "MASTER FX" };
     // 2.4.5 Beta 2: play keys. The song's (back a block, play/pause, on a block) by the song strip;
     // the riff's (play/stop the riff being edited, looping) above the layers
     RoundButton songBack { RoundButton::rewind }, songPlay { RoundButton::play }, songNext { RoundButton::forward }, riffPlay { RoundButton::play };
     juce::Slider zoom;
+    void updateLoop();   // 2.4.6: LOOP on and a selection: the riff plays just the selection, round and round
     juce::Label title, zoomLabel, fxLabel, saveNote, riffsLabel, songLabel, status, layersLabel;
     juce::Viewport view;
     juce::ScrollBar hbar { false };
