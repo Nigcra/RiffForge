@@ -856,11 +856,77 @@ void Ambient::paint (juce::Graphics& g, bool frosted)
     if (isSky()) { paintSky (g, frosted); return; }
 
     renderSoft (frosted);
-    g.saveState();
-    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-    g.drawImage (lo, 0, 0, width, height, 0, 0, loW, loH);
-    g.restoreState();
+    drawSoftLayer (g);
     if (! frosted) drawSharp (g);
+}
+
+// 2.4.6: the soft layer, stretched to the window. JUCE's own software renderer stretches an image through a
+// general transform, pixel by pixel (about three-quarters of a frame's time on Linux); a straight bilinear
+// stretch done here costs a fraction of that. Direct2D (Windows) and Core Graphics (Mac) keep drawing it themselves.
+void Ambient::drawSoftLayer (juce::Graphics& g)
+{
+    if (dynamic_cast<juce::LowLevelGraphicsSoftwareRenderer*> (&g.getInternalContext()) == nullptr || g.isVectorDevice())
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.setOpacity (1.0f);
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        g.drawImage (lo, 0, 0, width, height, 0, 0, loW, loH);
+        return;
+    }
+    if (up.getWidth() != width || up.getHeight() != height) up = juce::Image (juce::Image::RGB, width, height, false);
+    const juce::Image::BitmapData src (lo, juce::Image::BitmapData::readOnly);
+    const juce::Image::BitmapData dst (up, juce::Image::BitmapData::writeOnly);
+    const int sps = src.pixelStride, dps = dst.pixelStride;
+    // where each column reads from: the left pixel and how much of the right one (0..256), pixel centres lined up
+    upX0.resize ((size_t) width); upFx.resize ((size_t) width);
+    const float kx = (float) loW / (float) width, ky = (float) loH / (float) height;
+    for (int x = 0; x < width; ++x)
+    {
+        const float sx = juce::jlimit (0.0f, (float) (loW - 1), ((float) x + 0.5f) * kx - 0.5f);
+        const int x0 = juce::jmin ((int) sx, loW - 2 < 0 ? 0 : loW - 2);
+        upX0[(size_t) x] = x0 * 3;   // (into the blended row, 3 values a pixel)
+        upFx[(size_t) x] = loW < 2 ? 0 : (int) ((sx - (float) x0) * 256.0f + 0.5f);
+    }
+    upRow.assign ((size_t) loW * 3 + 3, 0);   // (+1 pixel: a one-pixel-wide layer's right neighbour, weight 0)
+    int lastY0 = -1, lastFy = -1;
+    for (int y = 0; y < height; ++y)
+    {
+        const float sy = juce::jlimit (0.0f, (float) (loH - 1), ((float) y + 0.5f) * ky - 0.5f);
+        const int y0 = juce::jmin ((int) sy, juce::jmax (0, loH - 2)), y1 = juce::jmin (y0 + 1, loH - 1);
+        const int fy = loH < 2 ? 0 : (int) ((sy - (float) y0) * 256.0f + 0.5f);
+        auto* out = dst.getLinePointer (y);
+        if (y0 == lastY0 && fy == lastFy)
+        {   // (the same blend as the row above: copy it)
+            std::memcpy (out, dst.getLinePointer (y - 1), (size_t) (width * dps));
+            continue;
+        }
+        lastY0 = y0; lastFy = fy;
+        // the two source rows blended (x256), then each column across
+        const auto* a = src.getLinePointer (y0);
+        const auto* b = src.getLinePointer (y1);
+        const int wa = 256 - fy;
+        for (int x = 0; x < loW; ++x, a += sps, b += sps)
+        {
+            juce::uint16* r = upRow.data() + x * 3;
+            r[0] = (juce::uint16) (a[0] * wa + b[0] * fy);
+            r[1] = (juce::uint16) (a[1] * wa + b[1] * fy);
+            r[2] = (juce::uint16) (a[2] * wa + b[2] * fy);
+        }
+        const juce::uint16* row = upRow.data();
+        const int* xi = upX0.data();
+        const int* xf = upFx.data();
+        for (int x = 0; x < width; ++x, out += dps)
+        {
+            const juce::uint16* q = row + xi[x];
+            const unsigned f = (unsigned) xf[x], g0 = 256u - f;
+            out[0] = (juce::uint8) ((q[0] * g0 + q[3] * f + 32768u) >> 16);
+            out[1] = (juce::uint8) ((q[1] * g0 + q[4] * f + 32768u) >> 16);
+            out[2] = (juce::uint8) ((q[2] * g0 + q[5] * f + 32768u) >> 16);
+        }
+    }
+    juce::Graphics::ScopedSaveState ss (g);
+    g.setOpacity (1.0f);
+    g.drawImageAt (up, 0, 0);
 }
 
 // Separable box blur, repeated: a quick stand-in for a Gaussian blur.

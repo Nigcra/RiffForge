@@ -56,6 +56,8 @@ private:
     struct Bolt { std::vector<std::vector<juce::Point<float>>> lines; float age = 0, life = 0.55f; };
 
     void renderSoft (bool frosted);
+    void drawSoftLayer (juce::Graphics&);   // the soft layer, stretched to the window
+    juce::Image up; std::vector<int> upX0, upFx; std::vector<juce::uint16> upRow;
     void drawSharp (juce::Graphics&);
     void drawBackdrop (juce::Graphics&);
     void splat (float cx, float cy, float radius, float r, float g, float b);
