@@ -78,6 +78,15 @@ std::vector<juce::String> Project::songSegments() const
     return v;
 }
 
+std::vector<bool> Project::songPlainSegments() const
+{
+    std::vector<bool> v;
+    for (auto& b : song)
+        if (findRiff (b.riffId))
+            for (int i = 0; i < b.repeats; ++i) v.push_back (b.plain && i == b.repeats - 1);
+    return v;
+}
+
 double Project::songSeconds() const
 {
     double t = 0;
@@ -403,29 +412,77 @@ static juce::var bpmVar (double bpm)
     return b == std::round (b) ? juce::var ((int) b) : juce::var (b);
 }
 
+// 2.4.6: OLDER VERSIONS: does a part need a simplified copy for them, and the copy: every lane folded into its family
+// among the first seven (toms into Tom, the second crash, china and splash into Crash...), on 4 steps a beat
+// (as 2.4.5 plays every meter: triplets and 32nds go to the nearest one)
+bool needsLegacyCopy (const DrumPart& d)
+{
+    if (d.res != 4) return true;   // (older versions play 4 steps a beat)
+    for (int l = Lane::legacyCount; l < Lane::count; ++l)
+        if (std::any_of (d.pattern[(size_t) l].begin(), d.pattern[(size_t) l].end(), [] (uint8_t v) { return v != 0; })) return true;
+    return false;
+}
+
+std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart& d)
+{
+    const int res = juce::jmax (1, d.res);
+    const bool regrid = res != 4;
+    const int len = (int) d.pattern[0].size();
+    const int beats = len / res;
+    const int outLen = regrid ? beats * 4 : len;
+    std::array<std::vector<uint8_t>, Lane::count> out;
+    for (auto& o : out) o.assign ((size_t) outLen, 0);
+    auto rank = [] (uint8_t v) { return v == Step::accent ? 3 : v == Step::hit ? 2 : v == Step::ghost ? 1 : 0; };
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const int to = Lane::family (l);
+        for (int k = 0; k < (int) d.pattern[(size_t) l].size(); ++k)
+        {
+            const uint8_t v = d.pattern[(size_t) l][(size_t) k];
+            if (v == 0) continue;
+            const int at = regrid ? juce::jmin (outLen - 1, (int) std::lround ((double) k * 4.0 / res)) : k;   // (the nearest 16th)
+            auto& slot = out[(size_t) to][(size_t) at];
+            if (rank (v) > rank (slot)) slot = v;   // (two hits landing together: the stronger)
+        }
+    }
+    return out;
+}
+
 static juce::var drumsToVar (const DrumPart& d)
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("enabled", d.enabled); o->setProperty ("style", d.style); o->setProperty ("swing", d.swing);
     o->setProperty ("unit", d.unit); o->setProperty ("crashOnStart", d.crashOnStart); o->setProperty ("fill", d.fill);
+    o->setProperty ("songFills", d.songFills);   // 2.4.6
     o->setProperty ("patternId", d.patternId); o->setProperty ("genre", d.genre); o->setProperty ("bars", d.bars);
     o->setProperty ("intensity", d.intensity);
     if (d.variation > 0) o->setProperty ("variation", d.variation);
     if (d.humanize > 0) o->setProperty ("humanize", d.humanize);
     if (d.part.isNotEmpty()) o->setProperty ("part", d.part);
     if (d.wholeRiff) o->setProperty ("wholeRiff", true);
-    auto* pat = new juce::DynamicObject();
-    for (int l = 0; l < Lane::count; ++l)
+    auto lanesVar = [] (const std::array<std::vector<uint8_t>, Lane::count>& lanes, bool only7)
     {
-        const auto& lp = d.pattern[(size_t) l];
-        if (l >= Lane::legacyCount && std::all_of (lp.begin(), lp.end(), [] (uint8_t v) { return v == 0; })) continue;   // 2.4.6 lanes: only when used
-        juce::Array<juce::var> a;
-        for (auto v : lp) a.add ((int) v);
-        pat->setProperty (laneKeys[l], a);
+        auto* pat = new juce::DynamicObject();
+        for (int l = 0; l < (only7 ? Lane::legacyCount : Lane::count); ++l)
+        {
+            const auto& lp = lanes[(size_t) l];
+            if (l >= Lane::legacyCount && std::all_of (lp.begin(), lp.end(), [] (uint8_t v) { return v == 0; })) continue;   // 2.4.6 lanes: only when used
+            juce::Array<juce::var> a;
+            for (auto v : lp) a.add ((int) v);
+            pat->setProperty (laneKeys[l], a);
+        }
+        return juce::var (pat);
+    };
+    // 2.4.6: OLDER VERSIONS. A part that uses the new lanes or a triplet/32nd grid is saved twice: as it is ("lanes"),
+    // and as a simplified copy older versions understand ("pattern": the 7 lanes, on 16ths), so 2.4.5 still plays it
+    if (needsLegacyCopy (d))
+    {
+        o->setProperty ("lanes", lanesVar (d.pattern, false));
+        o->setProperty ("pattern", lanesVar (legacyPattern (d), true));
     }
-    o->setProperty ("pattern", pat);
+    else o->setProperty ("pattern", lanesVar (d.pattern, false));
     // 2.4.6: GRID (only when not 16ths) and dragged loudnesses (only lanes that have them)
-    if (d.res != 4) o->setProperty ("res", d.res);
+    if (d.res != 4) o->setProperty ("res", d.res);   // (with "lanes": the grid of "lanes")
     auto* vel = new juce::DynamicObject();
     for (int l = 0; l < Lane::count; ++l)
     {
@@ -446,6 +503,16 @@ static juce::var drumsToVar (const DrumPart& d)
         art->setProperty (laneKeys[l], a);
     }
     if (! art->getProperties().isEmpty()) o->setProperty ("art", art); else delete art;
+    auto* fe = new juce::DynamicObject();   // 2.4.6: FEEL off the grid (only lanes that have it)
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const auto& v = d.feel[(size_t) l];
+        if (std::none_of (v.begin(), v.end(), [] (uint8_t x) { return x != 0; })) continue;
+        juce::Array<juce::var> a;
+        for (auto x : v) a.add ((int) x);
+        fe->setProperty (laneKeys[l], a);
+    }
+    if (! fe->getProperties().isEmpty()) o->setProperty ("feel", fe); else delete fe;
     return o;
 }
 
@@ -496,6 +563,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.unit = (int) v.getProperty ("unit", 16);
     d.crashOnStart = v.getProperty ("crashOnStart", true);
     d.fill = v.getProperty ("fill", false);
+    d.songFills = v.getProperty ("songFills", false);   // 2.4.6 (a part from before 2.4.6 plays as it did)
     // from 1.9.5: patterns can be 1, 2 or 4 bars long and have ghost notes; from 2.3.1 the whole riff
     d.bars = juce::jlimit (1, 64, (int) v.getProperty ("bars", 1));
     d.wholeRiff = v.getProperty ("wholeRiff", false);
@@ -507,7 +575,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.genre = v.getProperty ("genre", {}).toString();
     if (d.patternId.isEmpty() && d.style != "Custom") d.patternId = "rf:" + d.style.toLowerCase().replace (" ", "-");
     if (d.genre.isEmpty()) if (auto p = DrumPatterns::get().findByName (d.style)) d.genre = p->genre;
-    auto pat = v["pattern"];
+    auto pat = v.hasProperty ("lanes") ? v["lanes"] : v["pattern"];   // 2.4.6: the part as it is (its "pattern" is then the older versions' copy)
     const int res = (int) v.getProperty ("res", 4);
     d.res = res == 1 || res == 2 || res == 3 || res == 6 || res == 8 ? res : 4;   // (2.4.6: 1 and 2 are 16ths in x/16 and x/8)
     steps = steps / 4 * d.res;   // (steps came as the riff's beats x 4)
@@ -533,10 +601,18 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
             d.art[(size_t) l].assign (p.size(), 0);
             for (int i = 0; i < (int) p.size() && i < aa->size(); ++i) d.art[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[i]);
         }
+        d.feel[(size_t) l].clear();
+        if (auto* fa = v["feel"][laneKeys[l]].getArray())
+        {
+            d.feel[(size_t) l].assign (p.size(), 0);
+            for (int i = 0; i < (int) p.size() && i < fa->size(); ++i) d.feel[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 255, (int) (*fa)[i]);
+        }
     }
     resizePattern (d, steps);
     return d;
 }
+
+juce::var drumsVarForTesting (const DrumPart& d) { return drumsToVar (d); }
 
 // a list of plugins (a layer's, the drums', the bass's) in the file, and back (each gets an id for this session)
 static juce::var pluginsVar (const std::vector<PluginSlotState>& list)
@@ -694,7 +770,9 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (r.beatUnit != 4) ro->setProperty ("beatUnit", r.beatUnit);   // (2.4.5: x/8, x/16; older versions read these as x/4)
         if (r.grouping.isNotEmpty()) ro->setProperty ("grouping", r.grouping);   // (2.4.6)
         if (r.clickGroups) ro->setProperty ("clickGroups", true);
-        if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);   // (2.4.5: RIFF GAIN; older versions ignore it)
+        if (std::abs (r.gain - 1.0f) > 1.0e-6f) ro->setProperty ("gain", r.gain);
+        if (r.riffFilter.active()) ro->setProperty ("riffFilter", r.riffFilter.toVar());       // 2.4.6
+        if (r.masterFilter.active()) ro->setProperty ("masterFilter", r.masterFilter.toVar());   // (2.4.5: RIFF GAIN; older versions ignore it)
         ro->setProperty ("drums", drumsToVar (r.drums));
         juce::Array<juce::var> layers;
         for (int i = 0; i < r.numLayers(); ++i)
@@ -717,12 +795,19 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
                 }
                 lv.getDynamicObject()->setProperty ("plugins", lp);
             }
+            if (const auto& mx = r.mix[(size_t) i]; mx.fadeIn > 0 || mx.fadeOut > 0)
+            {   // 2.4.6: FADES, in beats (older versions ignore them)
+                if (mx.fadeIn > 0) lv.getDynamicObject()->setProperty ("fadeIn", mx.fadeIn);
+                if (mx.fadeOut > 0) lv.getDynamicObject()->setProperty ("fadeOut", mx.fadeOut);
+                if (mx.fadeShape != 0) lv.getDynamicObject()->setProperty ("fadeShape", mx.fadeShape);
+            }
             if (const auto& env = r.mix[(size_t) i].env; env.active())
             {   // 2.4.5: [[beat, level], ...] (older versions ignore it)
                 juce::Array<juce::var> pts;
                 for (auto& pt : env.points) pts.add (juce::Array<juce::var> { pt.beat, pt.gain });
                 lv.getDynamicObject()->setProperty ("env", pts);
             }
+            if (const auto& f = r.mix[(size_t) i].filter; f.active()) lv.getDynamicObject()->setProperty ("filter", f.toVar());   // 2.4.6
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -764,6 +849,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         auto* bo = new juce::DynamicObject();
         bo->setProperty ("riffId", b.riffId); bo->setProperty ("repeats", b.repeats);
         if (b.part.isNotEmpty()) bo->setProperty ("part", b.part);
+        if (b.plain) bo->setProperty ("plain", true);   // 2.4.6
         song.add (bo);
     }
     o->setProperty ("song", song);
@@ -779,6 +865,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         o->setProperty ("songParts", parts);
     }
     if (p.sharedId.isNotEmpty()) o->setProperty ("cloudForgeId", p.sharedId);
+    if (! p.vocalLayers.isEmpty()) { juce::Array<juce::var> names; for (auto& n : p.vocalLayers) names.add (n); o->setProperty ("vocalLayers", names); }
+    if (p.lyrics.trim().isNotEmpty()) o->setProperty ("lyrics", p.lyrics.trim().substring (0, 10000));
     if (p.importedFrom.isObject()) o->setProperty ("importedFrom", cleanImportMark (p.importedFrom));
     if (! p.versions.empty() || p.versionName != "Main")
     {   // 2.4.5: the other arrangements (older versions just play `song`)
@@ -790,7 +878,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             for (auto& b : v.song)
             {
                 if (only && ! only->contains (b.riffId)) continue;
-                if (b.part.isNotEmpty()) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part });   // (2.4.6: its song part)
+                if (b.plain) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part, true });   // (2.4.6: no fill or crash after it)
+                else if (b.part.isNotEmpty()) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part });   // (2.4.6: its song part)
                 else blocks.add (juce::Array<juce::var> { b.riffId, b.repeats });
             }
             auto* vo = new juce::DynamicObject();
@@ -913,6 +1002,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.grouping = rv.getProperty ("grouping", {}).toString();
             r.clickGroups = (bool) rv.getProperty ("clickGroups", false);
             r.gain = juce::jlimit (juce::Decibels::decibelsToGain (Riff::minGainDb), juce::Decibels::decibelsToGain (Riff::maxGainDb), (float) (double) rv.getProperty ("gain", 1.0));
+            if (rv.hasProperty ("riffFilter")) r.riffFilter = FilterEnv::fromVar (rv["riffFilter"]);       // 2.4.6
+            if (rv.hasProperty ("masterFilter")) r.masterFilter = FilterEnv::fromVar (rv["masterFilter"]);
             r.drums = drumsFromVar (rv["drums"], r.beatsPerBar * 4);
             bassFromVar (r, rv["bass"]);
             if (auto* layers = rv["layers"].getArray())
@@ -928,6 +1019,9 @@ static void projectFromVar (Project& p, const juce::var& v)
                     r.mix.back().id = lv.getProperty ("id", "").toString();
                     r.mix.back().fx = FxStrip::fromVar (lv["fx"]);
                     r.mix.back().fxOff = (bool) lv.getProperty ("fxOff", false);
+                    r.mix.back().fadeIn = juce::jmax (0.0f, (float) (double) lv.getProperty ("fadeIn", 0.0));
+                    r.mix.back().fadeOut = juce::jmax (0.0f, (float) (double) lv.getProperty ("fadeOut", 0.0));
+                    r.mix.back().fadeShape = juce::jlimit (0, FadeShape::count - 1, (int) lv.getProperty ("fadeShape", 0));
                     if (auto* lp = lv["plugins"].getArray())
                         for (auto& sv : *lp)   // each gets an id for this session (undo, the engine's instance)
                             r.mix.back().plugins.push_back ({ sv["description"].toString(), sv["name"].toString(), sv["state"].toString(), (bool) sv["bypassed"], newId() });
@@ -935,6 +1029,7 @@ static void projectFromVar (Project& p, const juce::var& v)
                         for (auto& pt : *pts)
                             if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
                                 r.mix.back().env.add ((double) (*xy)[0], (float) (double) (*xy)[1]);
+                    if (lv.hasProperty ("filter")) r.mix.back().filter = FilterEnv::fromVar (lv["filter"]);   // 2.4.6
                 }
             }
             else
@@ -974,7 +1069,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             p.riffs.push_back (r);
         }
     if (auto* a = v["song"].getArray())
-        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)), bv["part"].toString() });
+        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)), bv["part"].toString(), (bool) bv.getProperty ("plain", false) });
     p.songParts.clear();
     if (auto* a = v["songParts"].getArray())
         for (auto& pv : *a)
@@ -984,6 +1079,9 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.versionName = v.getProperty ("versionName", "Main").toString();
     p.sharedId = v["cloudForgeId"].toString();
     if (p.sharedId.length() != 36 || ! p.sharedId.containsOnly ("0123456789abcdef-")) p.sharedId.clear();
+    p.vocalLayers.clear();
+    p.lyrics = v["lyrics"].toString().substring (0, 10000);
+    if (auto* names = v["vocalLayers"].getArray()) for (auto& n : *names) if (n.toString().isNotEmpty()) p.vocalLayers.addIfNotAlreadyThere (n.toString());
     p.importedFrom = v["importedFrom"].isObject() ? cleanImportMark (v["importedFrom"]) : juce::var();
     p.versions.clear();
     if (auto* a = v["versions"].getArray())
@@ -993,8 +1091,9 @@ static void projectFromVar (Project& p, const juce::var& v)
             sv.name = vv.getProperty ("name", "Version").toString();
             if (auto* blocks = vv["song"].getArray())
                 for (auto& b : *blocks)
-                    if (auto* pair = b.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3))
-                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]), pair->size() == 3 ? (*pair)[2].toString() : juce::String() });
+                    if (auto* pair = b.getArray(); pair != nullptr && pair->size() >= 2 && pair->size() <= 4)
+                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]), pair->size() >= 3 ? (*pair)[2].toString() : juce::String(),
+                                             pair->size() == 4 && (bool) (*pair)[3] });
             p.versions.push_back (sv);
         }
     if (auto* a = v["plugins"].getArray())
@@ -1376,3 +1475,41 @@ SongPosition SongPosition::at (const Project& p, double seconds)
     return pos;
 }
 
+
+DrumPart drumsFromVarForTesting (const juce::var& v) { return drumsFromVar (v, 16); }
+// ---- 2.4.6: filter envelopes
+juce::var FilterEnv::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", type);
+    o->setProperty ("res", resonance);
+    juce::Array<juce::var> pts;
+    for (auto& pt : env.points) pts.add (juce::Array<juce::var> { pt.beat, pt.gain });
+    o->setProperty ("points", pts);
+    return juce::var (o);
+}
+
+FilterEnv FilterEnv::fromVar (const juce::var& v)
+{
+    FilterEnv f;
+    f.type = juce::jlimit (0, numTypes - 1, (int) v.getProperty ("type", 0));
+    f.resonance = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("res", 0.25));
+    if (auto* pts = v["points"].getArray())
+        for (auto& pt : *pts)
+            if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
+                f.env.add ((double) (*xy)[0], juce::jlimit (0.0f, 1.0f, (float) (double) (*xy)[1]));
+    return f;
+}
+
+float FilterEnv::frequency (int type, float open)
+{
+    open = juce::jlimit (0.0f, 1.0f, open);
+    switch (type)
+    {
+        case highPass: return 20.0f * std::pow (1000.0f, 1.0f - open);   // open: 20 Hz (nothing cut); closed: 20 kHz
+        case bandPass: return 80.0f * std::pow (250.0f, open);           // 80 Hz .. 20 kHz
+        default:       return 20.0f * std::pow (1000.0f, open);          // closed: 20 Hz; open: 20 kHz
+    }
+}
+
+juce::StringArray FilterEnv::typeNames() { return { TRANS ("Low-pass (opens to bright)"), TRANS ("High-pass (opens to full)"), TRANS ("Band-pass (a sweeping band)") }; }

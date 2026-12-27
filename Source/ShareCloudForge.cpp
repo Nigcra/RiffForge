@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "Encoders.h"
 #include "Loudness.h"
+#include "Lyrics.h"
 #include "Project.h"
 #include "Widgets.h"
 #include <BinaryData.h>
@@ -74,6 +75,241 @@ struct ShareCloudForge::Review : juce::Component
     }
 };
 
+// 2.4.6: LYRICS. Pick the vocal layers, then TRANSCRIBE LYRICS listens to just those (on this computer) and writes
+// timed LRC lines to check and fix. Or type/paste the words. Kept with the song (Project::lyrics, vocalLayers).
+struct ShareCloudForge::LyricsPage : juce::Component, private juce::Timer
+{
+    AppState& st;
+    AudioEngine& engine;
+    std::vector<juce::String> segs;
+    juce::Label heading, vocalsLbl, modelLbl, langLbl, status, note;
+    juce::Viewport vocalsView;
+    juce::Component vocalsList;
+    std::vector<std::unique_ptr<juce::ToggleButton>> vocalBoxes;
+    juce::StringArray names;
+    juce::ComboBox model, language;
+    juce::TextButton download { TRANS ("DOWNLOAD") }, transcribe { TRANS ("TRANSCRIBE LYRICS") }, clear { TRANS ("CLEAR") }, done { TRANS ("DONE") };
+    juce::TextEditor text;
+    double progress = 0;
+    juce::ProgressBar bar { progress };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+    std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>> (false);
+    bool working = false;
+
+    LyricsPage (AppState& s, AudioEngine& e, std::vector<juce::String> segments) : st (s), engine (e), segs (std::move (segments))
+    {
+        heading.setText (TRANS ("LYRICS"), juce::dontSendNotification);
+        heading.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+        for (auto* l : { &vocalsLbl, &modelLbl, &langLbl }) l->setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        vocalsLbl.setText (TRANS ("Vocal layers (only these are listened to)"), juce::dontSendNotification);
+        modelLbl.setText (TRANS ("Lyrics model"), juce::dontSendNotification);
+        langLbl.setText (TRANS ("Sung in"), juce::dontSendNotification);
+        // the song's layers, the vocal ones ticked (as picked last time, or by their icon and name)
+        names = st.project.layerNamesInSong();
+        const auto ticked = st.project.vocalLayers.isEmpty() ? Lyrics::guessVocals (st.project) : st.project.vocalLayers;
+        for (auto& n : names)
+        {
+            auto b = std::make_unique<juce::ToggleButton> (n);
+            b->setToggleState (ticked.contains (n), juce::dontSendNotification);
+            vocalsList.addAndMakeVisible (*b);
+            vocalBoxes.push_back (std::move (b));
+        }
+        vocalsView.setViewedComponent (&vocalsList, false);
+        vocalsView.setScrollBarsShown (true, false);
+        for (auto& m : Lyrics::models()) model.addItem (m.name, model.getNumItems() + 1);
+        const auto pickedModel = st.props.getUserSettings()->getValue ("lyricsModel", "large-v3-turbo-q5_0");
+        for (int i = 0; i < (int) Lyrics::models().size(); ++i) if (Lyrics::models()[(size_t) i].id == pickedModel) model.setSelectedItemIndex (i, juce::dontSendNotification);
+        if (model.getSelectedId() == 0) model.setSelectedItemIndex ((int) Lyrics::models().size() - 1, juce::dontSendNotification);
+        model.onChange = [this] { st.props.getUserSettings()->setValue ("lyricsModel", chosen().id); refresh(); };
+        model.setTooltip (TRANS ("Fast is smaller and quicker. Best gets more words right. Either is downloaded once."));
+        const auto& langs = Lyrics::languages();
+        for (int i = 0; i < langs.names.size(); ++i) language.addItem (TRANS (langs.names[i]), i + 1);
+        language.setSelectedItemIndex (juce::jmax (0, langs.codes.indexOf (st.props.getUserSettings()->getValue ("lyricsLanguage", "auto"))), juce::dontSendNotification);
+        language.onChange = [this] { st.props.getUserSettings()->setValue ("lyricsLanguage", Lyrics::languages().codes[language.getSelectedItemIndex()]); };
+        download.onClick = [this] { startDownload(); };
+        transcribe.onClick = [this] { if (working) { stop->store (true); status.setText (TRANS ("Stopping..."), juce::dontSendNotification); } else startTranscribe(); };
+        clear.onClick = [this] { text.clear(); };
+        text.setMultiLine (true, true);
+        text.setReturnKeyStartsNewLine (true);
+        text.setScrollbarsShown (true);
+        text.setInputRestrictions (Lyrics::maxChars);
+        text.setFont (juce::FontOptions (14.0f));
+        text.setColour (juce::TextEditor::backgroundColourId, Theme::panel2);
+        text.setColour (juce::TextEditor::outlineColourId, Theme::line2);
+        text.setColour (juce::TextEditor::focusedOutlineColourId, Theme::accent);
+        text.setColour (juce::TextEditor::textColourId, Theme::text);
+        text.setIndents (8, 6);
+        text.setTextToShowWhenEmpty (TRANS ("Type or paste the words, or press TRANSCRIBE LYRICS. Lines like [01:23.45] words follow the song on CloudForge."), Theme::muted);
+        text.setText (st.project.lyrics, false);
+        note.setText (TRANS ("Transcribing runs on this computer: nothing is sent until you share. Singing is hard to hear, so check every line and fix what it got wrong."),
+                      juce::dontSendNotification);
+        note.setFont (juce::FontOptions (12.5f));
+        note.setColour (juce::Label::textColourId, Theme::muted);
+        status.setFont (juce::FontOptions (13.0f));
+        bar.setVisible (false);
+        for (auto* c : std::initializer_list<juce::Component*> { &heading, &vocalsLbl, &vocalsView, &modelLbl, &model, &download, &langLbl, &language,
+                                                                 &transcribe, &status, &bar, &text, &note, &clear, &done })
+            addAndMakeVisible (c);
+        bar.setVisible (false);
+        setOpaque (true);
+        refresh();
+    }
+    ~LyricsPage() override { alive->store (false); stop->store (true); }
+
+    const Lyrics::Model& chosen() const { return Lyrics::models()[(size_t) juce::jlimit (0, (int) Lyrics::models().size() - 1, model.getSelectedItemIndex())]; }
+    juce::StringArray vocals() const
+    {
+        juce::StringArray out;
+        for (size_t i = 0; i < vocalBoxes.size(); ++i) if (vocalBoxes[i]->getToggleState()) out.add (names[(int) i]);
+        return out;
+    }
+    void keep()   // (into the song: saved with it)
+    {
+        const auto v = vocals();
+        const auto words = text.getText().trim();
+        if (v != st.project.vocalLayers || words != st.project.lyrics.trim())
+        {
+            st.project.vocalLayers = v;
+            st.project.lyrics = words;
+            st.dirty = true;
+        }
+    }
+    void refresh()
+    {
+        juce::String why;
+        const bool can = Lyrics::available (why);
+        const bool have = Lyrics::installed (chosen());
+        download.setVisible (can && ! have);
+        download.setButtonText (TRANS ("DOWNLOAD") + " " + juce::String (chosen().bytes / 1'000'000) + " MB");
+        transcribe.setEnabled (can && (have || working));
+        transcribe.setButtonText (working ? TRANS ("STOP") : TRANS ("TRANSCRIBE LYRICS"));
+        for (auto* c : std::initializer_list<juce::Component*> { &model, &language, &download, &clear, &done }) c->setEnabled (! working);
+        if (! working && ! can) status.setText (why, juce::dontSendNotification);
+        else if (! working && ! have) status.setText (TRANS ("Download the lyrics model first (once)."), juce::dontSendNotification);
+        resized();
+    }
+    void timerCallback() override {}
+    void setWorking (bool w, const juce::String& s = {})
+    {
+        working = w;
+        bar.setVisible (w);
+        status.setVisible (! w);
+        if (w) { progress = 0; bar.setTextToDisplay (s); stop->store (false); }
+        refresh();
+    }
+    void startDownload()
+    {
+        if (working) return;
+        setWorking (true, TRANS ("Downloading the lyrics model"));
+        juce::Thread::launch ([alive = alive, stop = stop, sp = juce::Component::SafePointer<LyricsPage> (this), m = chosen()]
+        {
+            juce::String err;
+            const bool ok = Lyrics::download (m, [alive, stop, sp] (double p)
+            {
+                juce::MessageManager::callAsync ([alive, sp, p] { if (alive->load() && sp != nullptr) sp->progress = p; });
+                return ! stop->load();
+            }, err);
+            juce::MessageManager::callAsync ([alive, sp, ok, err, stop]
+            {
+                if (! alive->load() || sp == nullptr) return;
+                sp->setWorking (false);
+                sp->status.setText (ok ? TRANS ("Downloaded. Ready to transcribe.") : stop->load() ? TRANS ("Cancelled.") : err, juce::dontSendNotification);
+            });
+        });
+    }
+    void startTranscribe()
+    {
+        const auto v = vocals();
+        if (v.isEmpty()) { status.setText (TRANS ("Tick the vocal layers first."), juce::dontSendNotification); return; }
+        if (text.getText().trim().isNotEmpty())
+        {
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, TRANS ("Replace these lyrics?"),
+                TRANS ("Transcribing writes new lines in place of the ones here."), TRANS ("REPLACE"), TRANS ("KEEP THEM"), this,
+                juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<LyricsPage> (this)] (int r) { if (r == 1 && sp != nullptr) sp->runTranscribe(); }));
+            return;
+        }
+        runTranscribe();
+    }
+    void runTranscribe()
+    {
+        keep();
+        setWorking (true, TRANS ("Rendering the vocal layers"));
+        std::vector<int> only;
+        for (auto& n : vocals()) if (const int i = names.indexOf (n); i >= 0) only.push_back (i);
+        juce::Thread::launch ([alive = alive, stop = stop, sp = juce::Component::SafePointer<LyricsPage> (this), proj = std::make_shared<Project> (st.project),
+                               segs = segs, only, eng = &engine, file = Lyrics::fileFor (chosen()), lang = Lyrics::languages().codes[language.getSelectedItemIndex()]]
+        {
+            auto say = [alive, sp] (const juce::String& s, double p)
+            {
+                juce::MessageManager::callAsync ([alive, sp, s, p] { if (! alive->load() || sp == nullptr) return; sp->progress = p; if (s.isNotEmpty()) sp->bar.setTextToDisplay (s); });
+            };
+            // the vocal layers alone, added together (each as its stem: with its own FX, without the rest of the song)
+            const double sr = 44100.0;
+            juce::AudioBuffer<float> mix;
+            Lyrics::Result r;
+            for (size_t k = 0; k < only.size() && ! stop->load(); ++k)
+            {
+                juce::AudioBuffer<float> one;
+                RenderTail tail;
+                const bool ok = eng->renderSong (*proj, segs, only[k], sr, one,
+                                                 [say, stop, k, n = only.size()] (double f) { say ({}, 0.25 * (k + f) / n); return ! stop->load(); }, &tail);
+                if (! ok) { r.error = stop->load() ? TRANS ("Cancelled.") : TRANS ("Couldn't render the vocal layers."); break; }
+                if (mix.getNumSamples() < one.getNumSamples()) mix.setSize (one.getNumChannels(), one.getNumSamples(), true, true);
+                for (int c = 0; c < juce::jmin (mix.getNumChannels(), one.getNumChannels()); ++c) mix.addFrom (c, 0, one, c, 0, one.getNumSamples());
+            }
+            if (r.error.isEmpty() && ! stop->load())
+            {
+                say (TRANS ("Listening for the words"), 0.25);
+                r = Lyrics::transcribe (mix, sr, file, lang, [say, stop] (double f) { say ({}, 0.25 + 0.75 * f); return ! stop->load(); });
+            }
+            juce::MessageManager::callAsync ([alive, sp, r]
+            {
+                if (! alive->load() || sp == nullptr) return;
+                sp->setWorking (false);
+                if (r.lines.empty()) { sp->status.setText (r.error, juce::dontSendNotification); return; }
+                sp->text.setText (Lyrics::toLrc (r.lines).trimEnd(), false);
+                sp->keep();
+                sp->status.setText (juce::String (TRANS ("Wrote")) + " " + juce::String ((int) r.lines.size()) + " " + TRANS ("lines, on") + " " + r.device
+                                    + ". " + TRANS ("Check them, then DONE."), juce::dontSendNotification);
+            });
+        });
+    }
+    void paint (juce::Graphics& g) override { g.fillAll (Theme::bg); }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (20);
+        heading.setBounds (r.removeFromTop (26));
+        r.removeFromTop (8);
+        vocalsLbl.setBounds (r.removeFromTop (20));
+        const int rows = ((int) vocalBoxes.size() + 2) / 3;
+        vocalsView.setBounds (r.removeFromTop (juce::jlimit (26, 3 * 26, rows * 26)));
+        const int w = (vocalsView.getWidth() - vocalsView.getScrollBarThickness()) / 3;
+        vocalsList.setSize (vocalsView.getWidth() - vocalsView.getScrollBarThickness(), juce::jmax (1, rows) * 26);
+        for (size_t i = 0; i < vocalBoxes.size(); ++i) vocalBoxes[i]->setBounds ((int) (i % 3) * w, (int) (i / 3) * 26, w - 4, 24);
+        r.removeFromTop (10);
+        auto labels = r.removeFromTop (20), row = r.removeFromTop (28);
+        const int half = (row.getWidth() - 10) / 2;
+        modelLbl.setBounds (labels.removeFromLeft (half)); labels.removeFromLeft (10); langLbl.setBounds (labels);
+        auto left = row.removeFromLeft (half); row.removeFromLeft (10); language.setBounds (row);
+        if (download.isVisible()) { download.setBounds (left.removeFromRight (130)); left.removeFromRight (6); }
+        model.setBounds (left);
+        r.removeFromTop (10);
+        auto act = r.removeFromTop (30);
+        transcribe.setBounds (act.removeFromLeft (180));
+        act.removeFromLeft (10);
+        status.setBounds (act);
+        bar.setBounds (act);
+        r.removeFromTop (10);
+        auto keys = r.removeFromBottom (32);
+        done.setBounds (keys.removeFromRight (100));
+        clear.setBounds (keys.removeFromLeft (100));
+        r.removeFromBottom (6);
+        note.setBounds (r.removeFromBottom (34));
+        r.removeFromBottom (4);
+        text.setBounds (r);
+    }
+};
+
 ShareCloudForge::ShareCloudForge (AppState& s, AudioEngine& e) : st (s), engine (e)
 {
     heading.setText ("SHARE TO CLOUDFORGE", juce::dontSendNotification);
@@ -133,6 +369,11 @@ ShareCloudForge::ShareCloudForge (AppState& s, AudioEngine& e) : st (s), engine 
             sp->showPicks();
         });
     });
+    lyricsLbl.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    lyricsLbl.setText (TRANS ("Lyrics (optional)"), juce::dontSendNotification);
+    lyricsBtn.setTooltip (TRANS ("The words, shown following the song on CloudForge. Type them, or let RiffForge listen to your vocal layers."));
+    lyricsBtn.onClick = [this] { openLyrics (true); };
+    showLyrics();
     titleLbl.setText ("Title", juce::dontSendNotification);
     genreLbl.setText ("Genre", juce::dontSendNotification);
     descLbl.setText ("About this song (optional)", juce::dontSendNotification);
@@ -175,14 +416,15 @@ ShareCloudForge::ShareCloudForge (AppState& s, AudioEngine& e) : st (s), engine 
 
     for (auto* c : std::initializer_list<juce::Component*> { &heading, &accountLabel, &codeLabel, &note, &status, &connectBtn, &disconnectBtn, &openPageBtn,
                                                              &shareBtn, &closeBtn, &titleLbl, &genreLbl, &descLbl, &title, &genre, &desc, &includeProject, &bar,
-                                                             &whatLbl, &what, &tuningsLbl, &guitarsLbl, &tuningsBtn, &guitarsBtn, &explicitBox, &topicsBtn, &remixBox, &remixLbl, &remixBtn })
+                                                             &whatLbl, &what, &tuningsLbl, &guitarsLbl, &tuningsBtn, &guitarsBtn, &explicitBox, &topicsBtn, &remixBox, &remixLbl, &remixBtn,
+                                                             &lyricsLbl, &lyricsBtn })
         addAndMakeVisible (c);
     includeProject.setTooltip ("Off: only the mix and a small file with the song's details (gear, effects, riffs, credits) are sent. "
                                "On: the whole project goes too, and others may share remixes of it.");
     bar.setVisible (false);
     status.setFont (juce::FontOptions (13.0f));
     if (riffMode()) whatChanged();   // (a riff, as last time)
-    setSize (580, 706);
+    setSize (580, 762);
     showRemix();
     refreshAccount();
     findOriginal();
@@ -192,6 +434,7 @@ ShareCloudForge::ShareCloudForge (AppState& s, AudioEngine& e) : st (s), engine 
 ShareCloudForge::~ShareCloudForge()
 {
     if (! busy && ! shared) saveDraft();
+    if (lyricsPage != nullptr) lyricsPage->keep();
     alive->store (false);
     cancel->store (true);
 }
@@ -204,6 +447,7 @@ void ShareCloudForge::paint (juce::Graphics& g)
 void ShareCloudForge::resized()
 {
     if (review != nullptr) review->setBounds (getLocalBounds());
+    if (lyricsPage != nullptr) lyricsPage->setBounds (getLocalBounds());
     auto r = getLocalBounds().reduced (20);
     heading.setBounds (r.removeFromTop (26));
     r.removeFromTop (4);
@@ -229,6 +473,9 @@ void ShareCloudForge::resized()
         tuningsLbl.setBounds (labels.removeFromLeft (half)); labels.removeFromLeft (10); guitarsLbl.setBounds (labels);
         tuningsBtn.setBounds (row.removeFromLeft (half)); row.removeFromLeft (10); guitarsBtn.setBounds (row);
     }
+    r.removeFromTop (8);
+    lyricsLbl.setBounds (r.removeFromTop (20));
+    lyricsBtn.setBounds (r.removeFromTop (28));
     r.removeFromTop (8);
     descLbl.setBounds (r.removeFromTop (20));
     auto buttons = r.removeFromBottom (32);
@@ -645,12 +892,45 @@ juce::String ShareCloudForge::reviewText() const
       << "  Remix of:  " << (remixBox.getToggleState() && original.id.isNotEmpty() ? original.shownName() : juce::String ("(not a remix)")) << "\n"
       << "  Allow remixing:  " << (includeProject.getToggleState() ? "yes, the project can be downloaded" : "no") << "\n"
       << "  Ending:  " << (ringOut ? "lets it ring out (up to 2 s), as picked in MIX DOWN" : "exact length, as picked in MIX DOWN") << "\n"
+      << "  Lyrics:  " << (st.project.lyrics.trim().isEmpty() ? juce::String ("(none)")
+                          : juce::String (Lyrics::fromLrc (st.project.lyrics).size()) + " lines" + (st.project.lyrics.trimStart().startsWithChar ('[') ? ", timed" : "")) << "\n"
       << "  About it:  " << (desc.getText().trim().isNotEmpty() ? "\n" + desc.getText().trim() : juce::String ("(nothing written)")) << "\n\n"
       << "Press BACK to change anything.\n\n"
       << CloudShare::uploadSummary (includeProject.getToggleState(), account.connected() ? account.shownName() : juce::String(),
                                     st.project.importedFrom.isObject(), riff,
-                                    explicitBox.getToggleState(), topics, remixBox.getToggleState() ? original : CloudShare::RemixSource());
+                                    explicitBox.getToggleState(), topics, remixBox.getToggleState() ? original : CloudShare::RemixSource(),
+                                    st.project.lyrics.trim().isNotEmpty());
     return t;
+}
+
+void ShareCloudForge::showLyrics()
+{
+    const auto lines = Lyrics::fromLrc (st.project.lyrics);
+    const bool timed = st.project.lyrics.trimStart().startsWithChar ('[');
+    lyricsBtn.setButtonText (lines.empty() ? TRANS ("None yet: type them, or transcribe them from your vocals...")
+                                           : juce::String ((int) lines.size()) + " " + TRANS ("lines") + (timed ? ", " + TRANS ("timed") : juce::String()) + ": \"" + lines.front().text.substring (0, 40) + "\"...");
+}
+
+void ShareCloudForge::openLyrics (bool open)
+{
+    if (! open)
+    {
+        if (lyricsPage != nullptr) lyricsPage->keep();
+        lyricsPage.reset();
+        showLyrics();
+        return;
+    }
+    lyricsPage = std::make_unique<LyricsPage> (st, engine, segments());
+    lyricsPage->done.onClick = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ShareCloudForge> (this)] { if (sp != nullptr) sp->openLyrics (false); }); };
+    addAndMakeVisible (*lyricsPage);
+    lyricsPage->setBounds (getLocalBounds());
+}
+
+void ShareCloudForge::showLyricsForTesting (const juce::String& lrc)
+{
+    openLyrics (true);
+    lyricsPage->text.setText (lrc, false);
+    lyricsPage->status.setText ("Wrote " + juce::String ((int) Lyrics::fromLrc (lrc).size()) + " lines, on Apple M2 (Metal). Check them, then DONE.", juce::dontSendNotification);
 }
 
 void ShareCloudForge::saveDraft() const
@@ -685,6 +965,8 @@ void ShareCloudForge::upload()
     song.guitars = guitars;
     song.explicitSong = explicitBox.getToggleState();
     song.explicitTopics = topics;
+    song.lyrics = st.project.lyrics.trim();
+    song.vocals = ! st.project.vocalLayers.isEmpty() || song.lyrics.isNotEmpty();
     st.props.getUserSettings()->setValue (pickKey ("Explicit"), song.explicitSong);
     st.props.getUserSettings()->setValue (pickKey ("Topics"), topics.joinIntoString ("|"));
     st.props.getUserSettings()->setValue (pickKey ("Tunings"), tunings.joinIntoString ("|"));

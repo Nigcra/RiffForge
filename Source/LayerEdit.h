@@ -30,4 +30,17 @@ namespace LayerEdit
     // there. `into` may have no audio (an empty layer): then it's silence `maxLength` long underneath.
     // False if the sample rates differ.
     bool paste (const Take& into, const Take& clip, juce::int64 at, int xfadeSamples, juce::int64 maxLength, Take& out, juce::String& error);
+
+    // 2.4.6 Riff Editor: more DAW editing
+    // [from, to) slipped `by` samples (earlier if negative): it's cut out (leaving silence) and laid back in
+    // there, crossfading. Whatever goes before the take's start is cut off; it can't run past maxLength.
+    Take nudge (const Take&, juce::int64 from, juce::int64 to, juce::int64 by, int xfadeSamples, juce::int64 maxLength);
+    // Where notes start (pick attacks) in [from, to): a jump in the guitar's brightness and level, at least
+    // 60 ms apart, placed on the attack's first sample (within about a millisecond).
+    std::vector<juce::int64> onsets (const Take&, juce::int64 from, juce::int64 to);
+    // Audio quantize: each note in [from, to) (from one onset to the next) moved toward the nearest grid line
+    // (every gridSamples from the take's start, which is the riff's start) by `strength` (0..1: 0.5 moves it
+    // halfway, keeping some of the feel). Later notes win where moved notes overlap; gaps are silent.
+    // Returns the take as it was if there are no notes. moved: how many notes moved (optional).
+    Take quantize (const Take&, juce::int64 from, juce::int64 to, double gridSamples, float strength, int xfadeSamples, int* moved = nullptr);
 }

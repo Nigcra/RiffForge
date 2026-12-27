@@ -110,6 +110,8 @@ public:
             {
                 const bool fresh = ! us->getFile().existsAsFile() && us->getAllProperties().size() == 0;
                 us->setValue ("songBoxStyle", fresh ? "lane" : "tape");
+                // (Marcus: the Song map timer for new installs; an install from before keeps the LCD it has)
+                if (! us->containsKey ("songTimer")) us->setValue ("songTimer", fresh ? (int) SongTimer::songMap : (int) SongTimer::lcd);
             }
             // 2.4.6: LANGUAGE, before any screen is made
             Language::setSettingsFolder (us->getFile().getParentDirectory());
@@ -217,6 +219,8 @@ public:
                 const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
                 juce::Timer::callAfterDelay (300, [this, page] { if (window && window->main) window->main->showDrumPageForTesting (page); });
             }
+            if (arg.startsWith ("--frame-rate=") && window && window->main)   // 2.4.6: LOOK > FRAME RATE (0 battery saver .. 3 match my screen)
+                window->main->setFrameRateForTesting (arg.fromFirstOccurrenceOf ("=", false, false).getIntValue());
             if (arg == "--ui-probe" && window && window->main)   // developer aid: how quickly the window answers, full screen on an animated theme
                 juce::Timer::callAfterDelay (2500, [this]
                 {
@@ -402,6 +406,7 @@ public:
             // also capture the start window
             StartScreen s (window->main->recentProjects(), MainComponent::appIcon());
             s.setLookAndFeel (&window->main->getLookAndFeel());
+            s.setLanguages (Language::available(), "auto");   // 2.4.6
             s.currentVersion = getApplicationVersion();
             s.setUpdateState (StartScreen::UpdateState::upToDate);
             {
@@ -544,6 +549,33 @@ public:
                 window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
                 save (*window->main, "layer_editor_fx.png");
                 window->main->editLanesForTesting().toggleDrawer (LayerDrawer::Kind::fx, 0);
+                // 2.4.6: fades on the first layer (handles at its start and end), a selection, LOOP lit
+                {
+                    auto& mx = window->main->stateForTesting().riff().mix[0];
+                    const auto keep = mx;
+                    mx.env = {};
+                    window->main->layerEditorForTesting (-1, 0, 0, 0, false);   // (from the whole riff again)
+                    mx.fadeIn = 1.0f; mx.fadeOut = (float) bpb; mx.fadeShape = FadeShape::slow;
+                    window->main->layerEditorForTesting (1, bpb * 1.5, bpb * 2.5, 0, false);
+                    save (*window->main, "riff_editor_fades.png");
+                    mx = keep;
+                }
+                // 2.4.6: filter envelopes: one on a layer (open), a riser on RIFF FX, a high-pass drop on MASTER FX
+                {
+                    auto& rf2 = window->main->stateForTesting().riff();
+                    const auto keep = rf2;
+                    const double total = rf2.bars * bpb;
+                    if (rf2.numLayers() > 1) { auto& f = rf2.mix[1].filter; f.env.add (0.0, 0.2f); f.env.add (total * 0.5, 0.85f); f.env.add (total, 0.4f); f.resonance = 0.5f; }
+                    rf2.riffFilter.env.add (0.0, 0.15f); rf2.riffFilter.env.add (total - bpb, 0.15f); rf2.riffFilter.env.add (total, 1.0f);
+                    rf2.masterFilter.type = FilterEnv::highPass; rf2.masterFilter.env.add (0.0, 0.25f); rf2.masterFilter.env.add (bpb - 0.0625, 0.25f); rf2.masterFilter.env.add (bpb, 1.0f);
+                    window->main->layerEditorForTesting (-1, 0, 0, 0, false);
+                    window->main->layerEditorForTesting (0, 0, 0, 0, false);
+                    window->main->editLanesForTesting().filterShown.insert (1);
+                    window->main->editLanesForTesting().repaint();
+                    save (*window->main, "riff_editor_filters.png");
+                    window->main->editLanesForTesting().filterShown.clear();
+                    rf2 = keep;
+                }
                 window->main->layerEditorForTesting (-1, 0, 0, 0, false);
                 // 2.4.5: the Share to CloudForge window
                 auto share = window->main->shareCloudForgeForTesting();
@@ -565,6 +597,10 @@ public:
                 {
                     sc->showReviewForTesting (true); save (*share, "share_cloudforge_riff_agree.png");
                     sc->showReviewForTesting (false);
+                    // 2.4.6: LYRICS, after Transcribe lyrics wrote its lines
+                    sc->showLyricsForTesting ("[00:12.40] Riding down the highway with the radio on\n[00:17.85] Every mile a memory I can't let go\n"
+                                              "[00:23.10] Headlights on the tarmac, burning through the night\n[00:28.60] Forge it in the fire till it's right");
+                    save (*share, "share_cloudforge_lyrics.png");
                 }
                 {   // MIX DOWN's keys, with the CloudForge logo on its Share key
                     juce::AlertWindow box ("Mix down", "Render the song to a file.", juce::MessageBoxIconType::NoIcon);
@@ -727,6 +763,8 @@ public:
                     AiDrummerBox box (st);
                     box.setLookAndFeel (&window->main->getLookAndFeel());
                     save (box, "ai_drummer.png");
+                    box.setIdeasForTesting ({ st.riff().drums, st.riff().drums, st.riff().drums });   // (2.4.6: three ideas to pick from)
+                    save (box, "ai_drummer_ideas.png");
                     box.setLookAndFeel (nullptr);
                 }
             }
@@ -807,7 +845,7 @@ public:
                 {
                     juce::Graphics g (img);
                     g.addTransform (juce::AffineTransform::scale (2.0f));
-                    g.fillAll (juce::Colour (0xff07080c));
+                    g.fillAll (Theme::bg);
                     t.paintEntireComponent (g, true);
                 }
                 juce::PNGImageFormat png;

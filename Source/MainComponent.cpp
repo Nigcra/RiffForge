@@ -20,6 +20,7 @@
 #include "DrumPatterns.h"
 #include "MicAccess.h"
 #include "StartScreen.h"
+#include "Language.h"
 #include "Recovery.h"
 #include "ImportSummary.h"
 #include "RiffImportDialogs.h"
@@ -887,6 +888,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::frameMaster = us->getBoolValue ("frameMaster", true);
         Theme::framePulse = us->getBoolValue ("framePulse", true);
         Theme::frameStrength = juce::jlimit (1, 10, us->getIntValue ("frameStrength", 5));
+        Theme::frameRate = juce::jlimit (0, 3, us->getIntValue ("frameRate", 1));   // 2.4.6
         setGlow (us->getBoolValue (glowKey(), ! Theme::soft()), us->getIntValue ("glowLevel", 5), false);
     }
     styleEditors();
@@ -907,6 +909,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     applyRefresh (R_ALL);
     setSize (1440, 900);
     startTimerHz (30);
+    animClock.tick = [this] { frameTick(); };
+    applyFrameRate();
     Diagnostics::startWatchdog();
     juce::Desktop::getInstance().addGlobalMouseListener (&inputLag);
 }
@@ -914,6 +918,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
 MainComponent::~MainComponent()
 {
     stopTimer();
+    animClock.stopTimer(); animClock.tick = nullptr; vblank = nullptr;
     recoveryPool.removeAllJobs (true, 10000);
     Recovery::clear();   // closing normally: nothing to recover next time
     Diagnostics::stopWatchdog();
@@ -1663,6 +1668,48 @@ void MainComponent::paintFxFrame (juce::Graphics& g)
     FxFrame::paint (g, box, 8.0f, f, &frameEdge);
 }
 
+// 2.4.6: FRAME RATE
+int MainComponent::frameHz() const
+{
+    const int rate = rateDropped ? juce::jmin (1, Theme::frameRate) : Theme::frameRate;
+    return rate == 0 ? 15 : rate == 1 ? 30 : rate == 2 ? 60 : 0;
+}
+
+void MainComponent::applyFrameRate()
+{
+    const int hz = frameHz();
+    if (hz == 0)
+    {   // Match my screen: a step every time the screen refreshes (60, 120, 144...)
+        animClock.stopTimer();
+        if (vblank == nullptr) vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { frameTick(); });
+    }
+    else { vblank = nullptr; animClock.startTimerHz (hz); }
+}
+
+void MainComponent::frameTick()
+{
+    repaintFxFrame();
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    auto* peer = getPeer();
+    if (ambient.isAnimated() && isShowing() && ! (peer != nullptr && peer->isMinimised()))
+    {
+        // the next step waits at least as long as a full frame takes to draw (see fullFrameMs), so a slow
+        // computer never queues up frames it can't draw
+        const int hz = frameHz();
+        // (Smooth and Match my screen leave less room: a quarter of a frame's drawing time, not a whole one)
+        const double gap = juce::jmax (hz > 0 ? 1000.0 / hz - (hz > 30 ? 2.0 : 5.0) : 1.0, (hz > 0 && hz <= 30 ? 2.0 : 1.25) * fullFrameMs);
+        if (lastFrameMs <= 0 || now - lastFrameMs >= gap)
+        {
+            const float dt = lastFrameMs > 0 ? (float) juce::jmin (0.25, (now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;
+            lastFrameMs = now;
+            ambient.step (dt);
+            ++ambientFrames;
+            repaint();
+        }
+    }
+    else lastFrameMs = 0;
+}
+
 void MainComponent::repaintFxFrame()
 {
     const bool on = fxFrameNow().any();
@@ -1758,6 +1805,19 @@ void MainComponent::watchLoad()
         loadMeter.setTooltip ("LOAD: how hard the audio is working (" + juce::String (juce::roundToInt (loadSmooth * 100)) + "% of the time it has)."
                               " Near the top, it can crackle: a bigger buffer in SETTINGS gives it more time.");
     const bool active = engine.isPlaying() || engine.isRecording();
+    {   // 2.4.6: FRAME RATE never at the sound's expense: Smooth or Match my screen drop to Default while the audio works hard
+        // (over 70% for 2 seconds), and come back once it has been calm (under 50%) for 10
+        busyTicks = Theme::frameRate >= 2 && active && loadSmooth > 0.7f ? busyTicks + 1 : 0;
+        calmTicks = rateDropped && loadSmooth < 0.5f ? calmTicks + 1 : 0;
+        if (! rateDropped && busyTicks > 30 * 2)
+        {
+            rateDropped = true; busyTicks = 0;
+            applyFrameRate();
+            Diagnostics::log ("Frame rate back to Default: LOAD " + juce::String (juce::roundToInt (loadSmooth * 100)) + "%");
+            toast.show (TRANS ("The audio is working hard, so the animations are back to Default (30 a second) for now. They speed up again once it's calm."), {}, {}, {}, {}, 6000);
+        }
+        else if (rateDropped && (calmTicks > 30 * 10 || Theme::frameRate < 2)) { rateDropped = false; calmTicks = 0; applyFrameRate(); }
+    }
     highLoadTicks = active && loadSmooth > 0.85f ? highLoadTicks + 1 : 0;
     const bool newDropouts = active && xruns > 0 && lastXruns >= 0 && xruns > lastXruns;
     lastXruns = xruns;
@@ -1866,26 +1926,8 @@ void MainComponent::timerCallback()
     historyTick();
     autosaveTick();
     repaintGlowAreas();
-    repaintFxFrame();
     updateTabLights();
-    {
-        const double now = juce::Time::getMillisecondCounterHiRes();
-        auto* peer = getPeer();
-        if (ambient.isAnimated() && isShowing() && ! (peer != nullptr && peer->isMinimised()))
-        {
-            // the next step waits at least as long as a full frame takes to draw (see fullFrameMs)
-            const double gap = juce::jmax (1000.0 / 30.0 - 5.0, 2.0 * fullFrameMs);
-            if (lastFrameMs <= 0 || now - lastFrameMs >= gap)
-            {
-                const float dt = lastFrameMs > 0 ? (float) juce::jmin (0.25, (now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;
-                lastFrameMs = now;
-                ambient.step (dt);
-                ++ambientFrames;
-                repaint();
-            }
-        }
-        else lastFrameMs = 0;
-    }
+    // (2.4.6: the animated themes and the FX FRAME step in frameTick, at LOOK's FRAME RATE)
     Diagnostics::uiDoing ("waiting for clicks and keys");
 
     const auto pos = engine.getPosition();
@@ -2171,6 +2213,14 @@ void MainComponent::showStartWindow (bool atLaunch)
         return;
     }
     auto* screen = new StartScreen (recent.getAllFilenames(), appIcon());
+    screen->setLanguages (Language::available(), Language::chosen (*st.props.getUserSettings()));   // 2.4.6
+    screen->onLanguage = [this, screen] (const juce::String& code)
+    {
+        Language::choose (*st.props.getUserSettings(), code);
+        st.props.saveIfNeeded();
+        Language::apply (code);
+        screen->retranslate();
+    };
     auto finish = [this] (std::function<void()> then)
     {
         if (auto* w = startWindow.getComponent()) w->exitModalState (0);
@@ -2613,12 +2663,14 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("frameMaster", Theme::frameMaster);
         us->setValue ("framePulse", Theme::framePulse);
         us->setValue ("frameStrength", Theme::frameStrength);
+        us->setValue ("frameRate", Theme::frameRate);
         us->setValue ("meterStyle", (int) Theme::meterStyle);
         us->setValue ("meterFall", (double) Theme::meterFall);
         us->setValue ("meterHold", (double) Theme::meterHold);
         us->setValue ("meterPeakFall", (double) Theme::meterPeakFall);
         st.props.saveIfNeeded();
     }
+    applyFrameRate();   // 2.4.6
     grid.setRowOffset (grid.getRowOffset());   // (fewer or more rows now)
     applyRefresh (R_RIFFS);
     resized();
@@ -2906,6 +2958,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
     { editLanes().edit (LanesComponent::Edit::silence); return true; }   // 2.4.5: a selected part of a layer: silence it
+    // 2.4.6: Alt+Left/Right nudges a selected part a 16th (with Ctrl: 5 ms)
+    if ((k.getKeyCode() == juce::KeyPress::leftKey || k.getKeyCode() == juce::KeyPress::rightKey) && k.getModifiers().isAltDown()
+        && (currentTab == 0 || layerEditor != nullptr) && editLanes().hasSelection() && ! engine.isRecording())
+    {
+        const float dir = k.getKeyCode() == juce::KeyPress::leftKey ? -1.0f : 1.0f;
+        if (k.getModifiers().isCtrlDown()) editLanes().edit (LanesComponent::Edit::nudgeMs, 5.0f * dir);
+        else editLanes().edit (LanesComponent::Edit::nudge, 0.25f * dir);
+        return true;
+    }
     if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && currentTab == 0 && layerEditor == nullptr && st.armed >= 0) { st.deleteLayer (st.armed); return true; }
     const auto ch = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     if (ch == 'r') { toggleRecord(); return true; }

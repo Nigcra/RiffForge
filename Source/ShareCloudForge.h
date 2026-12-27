@@ -106,5 +106,15 @@ private:
     // 2.4.5: "Check before you share": a page over the form with your answers and the agreement (Marcus)
     struct Review;
     std::unique_ptr<Review> review;
+    // 2.4.6: Lyrics (optional): typed or pasted, or Transcribe lyrics from the vocal layers; kept with the song
+    juce::Label lyricsLbl;
+    PickButton lyricsBtn;
+    struct LyricsPage;
+    std::unique_ptr<LyricsPage> lyricsPage;
+    void openLyrics (bool open);
+    void showLyrics();
+public:
+    void showLyricsForTesting (const juce::String& lrc);   // (screenshots)
+private:
     bool shared = false;   // (then closing doesn't keep the draft)
 };

@@ -158,12 +158,16 @@ private:
     void importInstantDrummer();
     void importSongMidi();
     void importHydrogen();
+    void importGuitarPro();
+    void installSongSplit (const MidiDrums::SongSplit&, const juce::String& title, const juce::String& fileName);
     void saveAsMine();
     void exportMidi();
     void exportSongMidi();
     void drumsFromAudio();
     void getMoreGrooves();   // the "More grooves" window (GroovePacks.h)
-    void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit);
+    void askDrumsFromAudio (const juce::File&, std::shared_ptr<juce::AudioBuffer<float>> mono, double sampleRate, double detectedBpm, double firstHit,
+                            const juce::String& tempoFrom = {}, int numerator = 0);   // 2.4.6: where a WAV/AIFF loop's tempo came from (ACID...)
+    void drumLoopToLayer (const juce::File&);   // 2.4.6: the loop itself in a new layer, at the riff's tempo
     void setLength (int bars);
     juce::StringArray kitIds;             // combo item id n -> kitIds[n - 1]
     std::vector<DrumPattern> shownPatterns;   // pattern combo item id n -> shownPatterns[n - 1]
@@ -188,7 +192,7 @@ private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
     std::unique_ptr<Knob> variation, swing, intensity, volume, humanize;
-    juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
+    juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, songFill { TRANS ("FILL INTO NEXT RIFF") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
     juce::TextButton moreKits { TRANS ("MORE KITS...") };
     juce::TextButton mixerBtn { TRANS ("KIT MIXER...") };   // 2.4.6
     juce::TextButton openPlugin { TRANS ("OPEN") }, notesBtn { TRANS ("NOTES...") }, testBtn { TRANS ("TEST SOUND") };
