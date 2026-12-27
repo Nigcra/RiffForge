@@ -329,6 +329,9 @@ struct Project
     // 2.4.5: the id a project shared on CloudForge carries, so a song made from the download finds its original
     // (CloudShare::findRemixSource). Empty for songs that weren't downloaded.
     juce::String sharedId;
+    // 2.4.6: the layer names that are singing (Transcribe lyrics listens to only these). Empty: not picked yet.
+    juce::StringArray vocalLayers;
+    juce::String lyrics;   // 2.4.6: the song's words, as LRC lines when they're timed (Transcribe lyrics, or typed)
     std::vector<SongVersion> versions;     // and the song's other arrangements (SongVersion)
     std::vector<SongPart> songParts;       // 2.4.6: the parts the song's blocks are tagged with (for all its versions)
     const SongPart* findPart (const juce::String& id) const { for (auto& sp : songParts) if (sp.id == id) return &sp; return nullptr; }

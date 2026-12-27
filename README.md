@@ -680,6 +680,8 @@ RiffForge is built on [JUCE](https://juce.com), which is used under its AGPLv3 o
 
 **Effects:** the Amp Rack's Airwindows effects (SoftGate, DigitalBlack, Gatelope, ChorusEnsemble, StereoChorus, Vibrato, TapeDelay2, Doublelay, kPlateA, kGuitarHall2, Chamber2) are by Chris Johnson ([airwindows.com](https://www.airwindows.com), MIT), in the [airwin2rack](https://github.com/baconpaul/airwin2rack) form by Paul Walker and contributors (MIT). The Cloud reverb is the [Cloud Seed core](https://github.com/GhostNoteAudio/CloudSeedCore) by Ghost Note Audio (MIT); RiffForge isn't made by Ghost Note Audio. Both are in [ThirdParty](ThirdParty) with their licences.
 
+**Lyrics:** Transcribe lyrics uses [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ggml by the ggml authors (MIT; the licence is in [packaging/licenses](packaging/licenses) and next to the program). It runs on your computer. Its models (OpenAI's Whisper, MIT, converted by whisper.cpp) are optional downloads from whisper.cpp's Hugging Face page, checked against their published checksums, and aren't included.
+
 **Time-stretching:** [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) by Geraint Luff / Signalsmith Audio Ltd (MIT), in [ThirdParty](ThirdParty) with their licences.
 
 **Lettering:** "THE RIFFFORGE PROJECT" above the transport keys uses letter outlines from the [Syncopate](https://fonts.google.com/specimen/Syncopate) typeface by Brian J. Bonislawsky, Astigmatic (Apache License 2.0), converted to vector paths; see [ThirdParty/syncopate](ThirdParty/syncopate) for its licence and the changes. No font file is included.

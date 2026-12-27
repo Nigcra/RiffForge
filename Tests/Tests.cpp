@@ -59,6 +59,7 @@
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
 #include "Language.h"
+#include "Lyrics.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -528,6 +529,21 @@ int main (int argc, char** argv)
             std::cout << "  " << laneLabel (lane) << ": cut " << (full > 0 ? juce::String (cut / full, 4) : juce::String ("silent")) << ", as before " << (before > 0 ? juce::String (full / before, 3) : juce::String ("-")) << ", plain twice " << (before > 0 ? juce::String (again / before, 3) : juce::String ("-")) << "\n";
         }
         return 0;
+    }
+    if (argc >= 4 && juce::String (argv[1]) == "--lyrics")
+    {   // 2.4.6 check tool: Transcribe lyrics on a WAV with a model file: --lyrics <model.bin> <vocals.wav> [language] [cpu]
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (argv[3])));
+        if (rd == nullptr) { std::cout << "can't read the audio\n"; return 1; }
+        juce::AudioBuffer<float> buf ((int) rd->numChannels, (int) rd->lengthInSamples);
+        rd->read (&buf, 0, buf.getNumSamples(), 0, true, true);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto r = Lyrics::transcribe (buf, rd->sampleRate, juce::File (argv[2]), argc >= 5 ? juce::String (argv[4]) : juce::String ("auto"),
+                                     [] (double) { return true; }, ! (argc >= 6 && juce::String (argv[5]) == "cpu"));
+        std::cout << "device: " << r.device << (r.gpu ? " (GPU)" : "") << ", " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) << " s"
+                  << (r.error.isNotEmpty() ? ", error: " + r.error : juce::String()) << "\n" << Lyrics::toLrc (r.lines);
+        return r.lines.empty() ? 1 : 0;
     }
     if (argc == 3 && juce::String (argv[1]) == "--instantdrummer")
     {
@@ -6014,6 +6030,86 @@ int main (int argc, char** argv)
                && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom4
                && Hydrogen::laneForName ("Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
                "hydrogen: drums by their names");
+    }
+
+    // ---- 2.4.6: Transcribe lyrics (the parts around whisper.cpp; a real model is a download, so it's checked by hand)
+    {
+        const std::vector<Lyrics::Line> lines { { 12.4, 17.0, "Riding down the highway" }, { 75.255, 80.0, "Forge it in the fire" } };
+        const auto lrc = Lyrics::toLrc (lines);
+        CHECK (lrc == "[00:12.40] Riding down the highway\n[01:15.26] Forge it in the fire\n", "lyrics: LRC lines with minutes, seconds and hundredths: " + lrc);
+        const auto back = Lyrics::fromLrc ("[ti:Song]\n" + lrc + "a line with no time\n\n");
+        CHECK (back.size() == 3 && std::abs (back[1].start - 75.26) < 0.001 && back[1].text == "Forge it in the fire" && back[2].start == back[1].start
+               && std::abs (back[0].end - back[1].start) < 0.001, "lyrics: LRC read back (song tags skipped, an untimed line kept)");
+        CHECK (Lyrics::fromLrc ("Just words\nMore words").size() == 2, "lyrics: plain typed words are lines too");
+
+        CHECK (Lyrics::sha1 ("abc", 3) == "a9993e364706816aba3e25717850c26c9cd0d89d"
+               && Lyrics::sha1 ("", 0) == "da39a3ee5e6b4b0d3255bfef95601890afd80709", "lyrics: SHA-1 matches the standard's examples");
+        {
+            juce::String big; for (int i = 0; i < 1000; ++i) big << "abcdefghij";
+            juce::TemporaryFile tf;
+            tf.getFile().replaceWithText (big);
+            CHECK (Lyrics::sha1 (tf.getFile()) == Lyrics::sha1 (big.toRawUTF8(), (size_t) big.getNumBytesAsUTF8()), "lyrics: SHA-1 of a file, block by block");
+        }
+        for (auto& m : Lyrics::models()) CHECK (m.url.startsWith ("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + m.file) && (m.sha256.length() == 64 || m.sha1.length() == 40),
+                                                "lyrics: " + m.id + " downloads from whisper.cpp's page and has a checksum");
+
+        // singing at 2-5 s and 9-10 s, a click at 7 s: two parts, padded, the click left out
+        const double sr = 16000;
+        std::vector<float> x ((size_t) (14 * sr), 0.0f);
+        auto tone = [&] (double a, double b) { for (int i = (int) (a * sr); i < (int) (b * sr); ++i) x[(size_t) i] = 0.3f * std::sin (i * 0.12f); };
+        tone (2, 5); tone (9, 10); tone (7, 7.02);
+        auto parts = Lyrics::sungParts (x.data(), (int) x.size(), sr);
+        CHECK (parts.size() == 2 && std::abs (parts[0].first - 1.75) < 0.06 && std::abs (parts[0].second - 5.35) < 0.08 && std::abs (parts[1].first - 8.75) < 0.06,
+               "lyrics: listens only where there's singing (" + juce::String ((int) parts.size()) + " parts)");
+        std::vector<float> longer ((size_t) (70 * sr), 0.2f);
+        parts = Lyrics::sungParts (longer.data(), (int) longer.size(), sr);
+        bool short30 = ! parts.empty();
+        for (auto& p : parts) short30 &= p.second - p.first <= 28.01;
+        CHECK (parts.size() == 3 && short30, "lyrics: a long sung stretch is cut into pieces whisper can take");
+        CHECK (Lyrics::notWords ("[Music]") && Lyrics::notWords (" (applause) ") && Lyrics::notWords ("Thanks for watching!") && Lyrics::notWords (juce::String (juce::CharPointer_UTF8 ("\xe2\x99\xaa \xe2\x99\xaa")))
+               && ! Lyrics::notWords ("Music is my life") && ! Lyrics::notWords ("Thanks for the memories"), "lyrics: whisper's sound labels and made-up sign-offs are dropped");
+
+        // vocal layers: by icon or name; saved with the song, with the lyrics
+        Project p = Project::createDefault();
+        auto& r0 = p.riffs[0];
+        r0.names = { "Rhythm", "Lead Vox", "Backing", "Clean" };
+        r0.takes.resize (4); r0.mix.resize (4);
+        r0.mix[2].icon = "mic";
+        p.song = { SongBlock { r0.id } };
+        const auto guessed = Lyrics::guessVocals (p);
+        CHECK (guessed == juce::StringArray ({ "Lead Vox", "Backing" }), "lyrics: vocal layers guessed from the microphone icon and the name: " + guessed.joinIntoString (", "));
+        p.vocalLayers = { "Lead Vox" };
+        p.lyrics = lrc.trim();
+        juce::TemporaryFile pf (".riffforge");
+        juce::String err;
+        Project loaded;
+        CHECK (saveProjectFile (p, pf.getFile(), err) && loadProjectFile (loaded, pf.getFile(), err) && loaded.vocalLayers == p.vocalLayers && loaded.lyrics == p.lyrics,
+               "lyrics: the words and the vocal layers are kept with the song " + err);
+
+        CloudShare::Song song;
+        song.title = "Highway";
+        song.lyrics = lrc;
+        const auto sent = juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 0));
+        CHECK (sent["lyrics"].toString() == lrc.trim() && (bool) sent["vocals"], "lyrics: shared with the song (and it's marked as having vocals)");
+        song.lyrics.clear();
+        CHECK (! juce::JSON::parse (CloudShare::songJson (song, 4000, 200, 0)).hasProperty ("lyrics"), "lyrics: none sent when there are none");
+        CHECK (CloudShare::uploadSummary (false, "me", false, false, false, {}, {}, true).contains ("lyrics"), "lyrics: the agreement page says they're sent");
+
+        juce::String why;
+        juce::AudioBuffer<float> sung (1, (int) sr * 4);
+        for (int i = 0; i < sung.getNumSamples(); ++i) sung.setSample (0, i, 0.3f * std::sin (i * 0.05f));
+        auto none = Lyrics::transcribe (sung, sr, juce::File ("/nowhere/model.bin"), "en", {});
+        CHECK (none.lines.empty() && none.error.isNotEmpty(), "lyrics: no model, no crash: " + none.error);
+       #ifdef RF_WHISPER_TEST_MODEL
+        if (Lyrics::available (why))
+        {   // whisper.cpp's weightless test model: loads (or says it won't), runs or stops, never crashes; cancelling works
+            const juce::File tm (RF_WHISPER_TEST_MODEL);
+            auto t = Lyrics::transcribe (sung, 44100.0, tm, "en", [] (double) { return true; }, false);
+            CHECK (tm.existsAsFile() && (t.error.isNotEmpty() || ! t.lines.empty()), "lyrics: whisper.cpp runs end to end on the test model (" + t.device + ") " + t.error);
+            auto c = Lyrics::transcribe (sung, 44100.0, tm, "en", [] (double) { return false; }, false);
+            CHECK (c.lines.empty(), "lyrics: Stop stops it: " + c.error);
+        }
+       #endif
     }
 
     // ---- 2.4.6: InstantDrummer export names

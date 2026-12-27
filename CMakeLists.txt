@@ -76,6 +76,50 @@ else()
     target_compile_options(riffforge_wavpack PRIVATE -O2 -w)
 endif()
 
+# 2.4.6: whisper.cpp (MIT, github.com/ggml-org/whisper.cpp) for Transcribe lyrics in the Share window. Runs on the
+# person's own computer; its models are optional downloads (Source/Lyrics.cpp), never bundled. Fetched at a pinned
+# release and checked. GPU: Metal on Macs (built in, falls back to the CPU by itself). Vulkan for Windows/Linux is
+# RIFFFORGE_WHISPER_VULKAN (off until a test build packages it), so every build also runs on the CPU alone.
+option(RIFFFORGE_LYRICS "Build Transcribe lyrics (whisper.cpp)" ON)
+option(RIFFFORGE_WHISPER_VULKAN "whisper.cpp on the GPU through Vulkan (Windows/Linux; needs the Vulkan SDK)" OFF)
+if(RIFFFORGE_LYRICS)
+    include(FetchContent)
+    set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    set(WHISPER_CURL OFF CACHE BOOL "" FORCE)
+    set(WHISPER_SDL2 OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)          # (builds that run on other people's computers, not just this one)
+    set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+    set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+    set(GGML_CCACHE OFF CACHE BOOL "" FORCE)
+    if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+        # Haswell (2013) and later; Lyrics.cpp checks the CPU has them before it runs
+        set(GGML_AVX ON CACHE BOOL "" FORCE)
+        set(GGML_AVX2 ON CACHE BOOL "" FORCE)
+        set(GGML_FMA ON CACHE BOOL "" FORCE)
+        set(GGML_F16C ON CACHE BOOL "" FORCE)
+    endif()
+    if(APPLE)
+        set(GGML_METAL ON CACHE BOOL "" FORCE)
+        set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
+    endif()
+    set(GGML_VULKAN ${RIFFFORGE_WHISPER_VULKAN} CACHE BOOL "" FORCE)
+    FetchContent_Declare(whisper
+        URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.6
+        URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(whisper)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(RIFFFORGE_LYRICS_LIBS whisper)
+    set(RIFFFORGE_LYRICS_DEFS RIFFFORGE_LYRICS=1)
+    set(RIFFFORGE_LYRICS_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/whisper.cpp-MIT.txt")
+else()
+    set(RIFFFORGE_LYRICS_LIBS "")
+    set(RIFFFORGE_LYRICS_DEFS RIFFFORGE_LYRICS=0)
+endif()
+
 # Steinberg ASIO SDK for the lowest-latency drivers on Windows. Official release builds download it from
 # Steinberg (see .github/workflows/build.yml) and use it under its GPLv3 option, which fits RiffForge's AGPL-3.0.
 set(RIFFFORGE_ASIO_SDK "" CACHE PATH "Path to the Steinberg ASIO SDK folder (Windows only, optional)")
@@ -176,11 +220,17 @@ target_sources(RiffForge PRIVATE
     Source/InstantDrummer.cpp
     Source/DrumMaps.cpp
     Source/Hydrogen.cpp
+    Source/Lyrics.cpp
     Source/DrumRoom.cpp
     Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/AiDrummerBox.cpp Source/BassPanel.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp)
 
 # A test build's label ("beta.1"): its version reads 2.4.4-beta.1, and it's offered the 2.4.4 release
 set(RIFFFORGE_PRERELEASE "" CACHE STRING "Pre-release label, e.g. beta.1 (empty for a release)")
+target_compile_definitions(RiffForge PRIVATE ${RIFFFORGE_LYRICS_DEFS})
+if(RIFFFORGE_LYRICS)   # (whisper.cpp's MIT licence goes with the program)
+    add_custom_command(TARGET RiffForge POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RIFFFORGE_LYRICS_LICENSE}" "$<TARGET_FILE_DIR:RiffForge>/whisper.cpp-LICENSE.txt")
+endif()
 target_compile_definitions(RiffForge PRIVATE
     RIFFFORGE_PRERELEASE="${RIFFFORGE_PRERELEASE}"
     DONT_SET_USING_JUCE_NAMESPACE=1
@@ -245,7 +295,7 @@ if(WIN32 AND RIFFFORGE_ASIO_SDK)
 endif()
 
 target_link_libraries(RiffForge
-    PRIVATE riffforge_stretch
+    PRIVATE riffforge_stretch ${RIFFFORGE_LYRICS_LIBS}
     PRIVATE
         RiffForgeData
         RiffForgeKits
@@ -310,8 +360,12 @@ option(RIFFFORGE_TESTS "Build the headless engine test program" OFF)
 if(RIFFFORGE_TESTS)
     juce_add_console_app(RiffForgeTests PRODUCT_NAME "RiffForgeTests")
     juce_generate_juce_header(RiffForgeTests)
-    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/InstantDrummer.cpp Source/DrumMaps.cpp Source/Hydrogen.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/MidiLearn.cpp Source/LayerEdit.cpp Source/CloudShare.cpp Source/SecretStore.cpp Source/Feedback.cpp Source/TakeStretch.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/History.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AudioImport.cpp Source/FxStrip.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp Source/Language.cpp)
-    target_compile_definitions(RiffForgeTests PRIVATE RIFFFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_sources(RiffForgeTests PRIVATE Tests/Tests.cpp Source/Project.cpp Source/Drums.cpp Source/AmpRack.cpp Source/Pedals.cpp Source/Engine.cpp Source/Updater.cpp Source/Ambient.cpp Source/AmbientSky.cpp Source/PluginScanner.cpp Source/SampleKit.cpp Source/SfzKit.cpp Source/KitLibrary.cpp Source/NamAmp.cpp Source/ToneLibrary.cpp Source/Tone3000.cpp Source/Http.cpp Source/DrumPatterns.cpp Source/InstantDrummer.cpp Source/DrumMaps.cpp Source/Hydrogen.cpp Source/Lyrics.cpp Source/DrumRoom.cpp Source/RackEffects.cpp Source/AiDrummer.cpp Source/VirtualBassist.cpp Source/Bass.cpp Source/Diagnostics.cpp Source/Comp.cpp Source/MidiLearn.cpp Source/LayerEdit.cpp Source/CloudShare.cpp Source/SecretStore.cpp Source/Feedback.cpp Source/TakeStretch.cpp Source/FootSwitch.cpp Source/RiffWorks.cpp Source/DrumTranscriber.cpp Source/RecentList.cpp Source/CompEditor.cpp Source/History.cpp Source/Recovery.cpp Source/SongMidi.cpp Source/DrumsFromAudio.cpp Source/AudioImport.cpp Source/FxStrip.cpp Source/AutoParts.cpp Source/ImportSummary.cpp Source/GroovePacks.cpp Source/Language.cpp)
+    target_compile_definitions(RiffForgeTests PRIVATE RIFFFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" ${RIFFFORGE_LYRICS_DEFS})
+    if(RIFFFORGE_LYRICS)
+        # whisper.cpp's own weightless test model: the whole path runs, without a real model to download
+        target_compile_definitions(RiffForgeTests PRIVATE RF_WHISPER_TEST_MODEL="${whisper_SOURCE_DIR}/models/for-tests-ggml-tiny.bin")
+    endif()
     riffforge_add_codecs(RiffForgeTests)
     if(APPLE)
         target_link_libraries(RiffForgeTests PRIVATE "-framework Security")
@@ -321,7 +375,7 @@ if(RIFFFORGE_TESTS)
     target_sources(RiffForgeTests PRIVATE Source/VstFormat.cpp)
     target_compile_definitions(RiffForgeTests PRIVATE JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1 JUCE_MODAL_LOOPS_PERMITTED=1 DONT_SET_USING_JUCE_NAMESPACE=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=0
         JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-    target_link_libraries(RiffForgeTests PRIVATE riffforge_stretch RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin riffforge_wavpack riffforge_velociloops sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
+    target_link_libraries(RiffForgeTests PRIVATE riffforge_stretch ${RIFFFORGE_LYRICS_LIBS} RiffForgeKits RiffForgeBass RiffForgeTones RiffForgePatterns riffforge_airwin riffforge_wavpack riffforge_velociloops sfizz::sfizz riffforge_nam juce::juce_cryptography juce::juce_audio_utils juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     # The tests are one long main(). With each of its locals in a place of its own it needs about 900 KB of stack
     # (clang at -O0: 900,248 bytes; at -O2 clang shares the places and needs 86 KB, other compilers share fewer),

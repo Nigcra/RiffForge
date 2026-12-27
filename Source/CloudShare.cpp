@@ -300,7 +300,7 @@ static const juce::StringArray& explicitTopicIds()
 }
 
 juce::String uploadSummary (bool withProject, const juce::String& who, bool fromRiffWorks, bool riff, bool explicitSong, const juce::StringArray& explicitTopics,
-                            const RemixSource& remixOf)
+                            const RemixSource& remixOf, bool withLyrics)
 {
     const juce::String it = riff ? "riff" : "song";
     juce::String t;
@@ -309,6 +309,7 @@ juce::String uploadSummary (bool withProject, const juce::String& who, bool from
       << (riff ? "  - This riff, played once and mixed down (OGG at -14 LUFS), and its waveform, in CloudForge's Riffs\n"
                : "  - The whole song, mixed down (OGG at -14 LUFS), and its waveform\n")
       << "  - The title, genre, tunings and guitars you picked, and what you wrote about it\n"
+      << (withLyrics ? "  - The lyrics you checked, with their times, shown following the " + it + "\n" : juce::String())
       << (remixOf.id.isNotEmpty() ? "  - That it's a remix of " + remixOf.shownName() + ": both pages link to each other, and " + remixOf.artist + " can be told about it\n"
                                   : juce::String())
       << (explicitSong ? "  - That it's explicit" + (explicitTopics.isEmpty() ? juce::String() : " (" + explicitTopics.joinIntoString (", ") + ")")
@@ -358,6 +359,8 @@ juce::String songJson (const Song& s, juce::int64 oggBytes, juce::int64 peaksByt
     if (! s.tunings.isEmpty()) o->setProperty ("tunings", names (s.tunings, 20));
     if (! s.guitars.isEmpty()) o->setProperty ("guitars", names (s.guitars, 20));
     if (s.remixOf.isNotEmpty()) o->setProperty ("remix_of", s.remixOf);
+    if (s.lyrics.trim().isNotEmpty()) o->setProperty ("lyrics", s.lyrics.trim().substring (0, 10000));
+    if (s.vocals || s.lyrics.trim().isNotEmpty()) o->setProperty ("vocals", true);
     if (s.sharedId.isNotEmpty() && projectBytes > 0) o->setProperty ("share_id", s.sharedId);
     if (s.explicitSong)
     {
