@@ -1680,6 +1680,32 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
         if (drumInst != nullptr) drumInst->prepareToPlay (sr, maxBlock);
     }
     limiter.prepare (sr);
+    {   // 2.4.6: the drop sound, "clicked into place": a crisp snap, a short high ping, then two quick rising
+        // notes (E6, B6), 160 ms in all. Our own sound, made here.
+        dropPos = -1;
+        dropSnd.assign ((size_t) (sr * 0.16), 0.0f);
+        juce::Random rnd (7);
+        float last = 0.0f;
+        auto note = [&] (double f, double start, double len, double gain, double t)
+        {
+            const double u = t - start;
+            if (u < 0 || u > len) return 0.0;
+            const double env = std::min (1.0, u * 400.0) * std::exp (-u * 38.0);
+            return (std::sin (juce::MathConstants<double>::twoPi * f * u) + 0.15 * std::sin (juce::MathConstants<double>::twoPi * 2.0 * f * u)) * env * gain;
+        };
+        float peak = 0.0f;
+        for (size_t i = 0; i < dropSnd.size(); ++i)
+        {
+            const double t = (double) i / sr;
+            const float nz = rnd.nextFloat() * 2.0f - 1.0f;
+            const double snap = (nz - last) * std::exp (-t * 1800.0) * 0.35;   // (noise, differenced: bright)
+            last = nz;
+            const double ping = std::sin (juce::MathConstants<double>::twoPi * 2200.0 * t) * std::exp (-t * 260.0) * 0.18;
+            dropSnd[i] = (float) (snap + ping + note (1318.5, 0.018, 0.08, 0.13, t) + note (1975.5, 0.052, 0.10, 0.12, t));
+            peak = juce::jmax (peak, std::abs (dropSnd[i]));
+        }
+        if (peak > 0) juce::FloatVectorOperations::multiply (dropSnd.data(), 0.3f / peak, (int) dropSnd.size());   // (about -10 dB)
+    }
     deviceLatency.store (dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples());
     deviceRunning.store (true);
     const bool changed = std::abs (sampleRate.load() - sr) > 0.5;
@@ -2100,6 +2126,17 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
         juce::FloatVectorOperations::multiply (R, mg, n);
     }
 
+    if (dropGo.exchange (false)) dropPos = 0;
+    if (dropPos >= 0)
+    {   // 2.4.6: the drop sound, after the master volume (so MUTE quiets it too)
+        const int k = juce::jmin (n, (int) dropSnd.size() - dropPos);
+        if (k > 0 && ! masterMute.load())
+        {
+            juce::FloatVectorOperations::add (L, dropSnd.data() + dropPos, k);
+            juce::FloatVectorOperations::add (R, dropSnd.data() + dropPos, k);
+        }
+        dropPos = k > 0 && dropPos + k < (int) dropSnd.size() ? dropPos + k : -1;
+    }
     limiter.process (L, R, n);   // peaks over -1 dB only (see PeakLimiter.h)
 
     float pl = 0, pr = 0, sl = 0, sr = 0;

@@ -404,6 +404,7 @@ public:
     // The layer you hear yourself through while monitoring (the armed one): after the rack and PLUGINS, the guitar goes
     // through its FX, its plugins and its fader. Takes are recorded without them: they're on the layer when it plays.
     void setMonitorLayer (const juce::String& riffId, int layer);   // (layer -1: none)
+    void playDropSound() { dropGo.store (true); }   // 2.4.6: the knock when a riff block drops into the song
     void setInputGain (float g) { inputGain.store (g); }
     void setMasterMute (bool b) { masterMute.store (b); }
     float takeInputPeak() { return inPeak.exchange (0.0f); }
@@ -583,6 +584,9 @@ private:
     juce::CriticalSection drumInstLock;      // the audio thread only try-locks it
     std::atomic<bool> drumInstReady { false }, drumAllOff { false };
     std::atomic<int> drumTest { 0 };
+    std::vector<float> dropSnd;          // 2.4.6: made when the device starts (audio thread only reads it)
+    std::atomic<bool> dropGo { false };
+    int dropPos = -1;
     juce::int64 drumTestAt = 0;
     juce::MidiBuffer drumMidi;
     juce::AudioBuffer<float> drumScratch;

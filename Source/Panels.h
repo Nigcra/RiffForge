@@ -209,6 +209,7 @@ private:
     void showNoteMap();
     void showMoreNotes();
     Grid grid { st };
+    juce::Viewport gridView;   // 2.4.6: the grid scrolls up and down when the window is too short for its rows
     Skin::Texture colTex;
 };
 

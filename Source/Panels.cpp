@@ -1474,7 +1474,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     {
         grid.compact = compactBtn.getToggleState();
         st.props.getUserSettings()->setValue ("drumGridCompact", grid.compact);
-        grid.repaint();
+        grid.repaint(); resized();   // (fewer rows: may not need to scroll)
     };
     // the room the drummer plays in (for the whole song)
     room.getProperties().set ("lcd", true);
@@ -1648,6 +1648,10 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     colBox.painter = [this] (juce::Graphics& g) { paintColumnLabels (g); };
     for (auto* c : std::initializer_list<juce::Component*> { &kit, &mixerBtn, &moreKits, &reset, &copyAll, &crash, &fill, &songFill, &unit }) colBox.addAndMakeVisible (c);
     for (auto* c : std::initializer_list<juce::Component*> { &openPlugin, &notesBtn, &testBtn }) colBox.addChildComponent (c);
+    gridView.setViewedComponent (&grid, false);
+    gridView.setScrollBarsShown (true, false);
+    gridView.setScrollBarThickness (8);
+    addAndMakeVisible (gridView);
     colView.setViewedComponent (&colBox, false);
     colView.setScrollBarsShown (true, false);
     colView.setScrollBarThickness (8);
@@ -1692,6 +1696,7 @@ void DrumPanel::rebuild()
     fill.setToggleState (d.fill, juce::dontSendNotification);
     songFill.setToggleState (d.songFills, juce::dontSendNotification);
     grid.repaint();
+    if (getWidth() > 0) resized();   // (2.4.6: the riff's rows and bars decide whether the grid scrolls)
     repaint();
 }
 
@@ -2582,7 +2587,7 @@ void DrumPanel::paint (juce::Graphics& g)
         g.drawFittedText (patternLine(), in.removeFromTop (16).toNearestInt(), juce::Justification::topLeft, 1, 0.85f);
         g.setFont (Skin::font (10.5f));
         g.drawFittedText (kitLine(), in.toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
-        auto gb = grid.getBounds().toFloat().expanded (6, 6);
+        auto gb = gridView.getBounds().toFloat().expanded (6, 6);
         g.setColour (Theme::screen); g.fillRoundedRectangle (gb, 8);
         return;
     }
@@ -2639,7 +2644,7 @@ void DrumPanel::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xfff4efe2)); g.setFont (Skin::font (10.0f, true));
     g.drawText (TRANS ("ON"), enabled.getBounds().translated (0, -14), juce::Justification::centred);
     // grid backdrop
-    auto gb = grid.getBounds().toFloat().expanded (6, 6);
+    auto gb = gridView.getBounds().toFloat().expanded (6, 6);
     g.setColour (juce::Colour (0xff0e1018)); g.fillRoundedRectangle (gb, 5);
 }
 
@@ -2717,7 +2722,13 @@ void DrumPanel::resized()
     humanize->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     volume->setBounds (knobs.removeFromLeft (slot).withSizeKeepingCentre (kw, 98));
     enabled.setBounds (knobs.removeFromLeft (60).withSizeKeepingCentre (26, 16));
-    grid.setBounds (getLocalBounds().withTrimmedLeft (150).reduced (18, 0).withTrimmedTop (toolbar().getBottom() + 8).withTrimmedBottom (14));
+    {   // 2.4.6: the rows stay at least 11 high; a short window scrolls them
+        const auto ga = getLocalBounds().withTrimmedLeft (150).reduced (18, 0).withTrimmedTop (toolbar().getBottom() + 8).withTrimmedBottom (14);
+        gridView.setBounds (ga);
+        const int need = (int) grid.rows().size() * 11 + (st.riff().drums.bars > 1 ? 14 : 0);
+        const bool scroll = need > ga.getHeight();
+        grid.setSize (ga.getWidth() - (scroll ? gridView.getScrollBarThickness() + 2 : 0), juce::jmax (need, ga.getHeight()));
+    }
 }
 
 juce::Rectangle<int> DrumPanel::toolbar() const
