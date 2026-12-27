@@ -35,7 +35,7 @@ void Ambient::makeStars (int count, float maxY, float sizeBias)
 
 void Ambient::buildSky()
 {
-    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear();
+    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear(); strands.clear(); rivers.clear();
     strip = {};
     skyBase.clear();
     if (width <= 0 || height <= 0) return;
@@ -86,6 +86,7 @@ void Ambient::buildSky()
         makeStars (juce::jlimit (60, 260, area / 6000), (float) height * 0.42f, 4.0f);
         buildSynthScene();
     }
+    else if (isScene()) buildScene();
     else if (kind == Kind::city)
     {
         makeStars (juce::jlimit (20, 70, area / 25000), (float) height * 0.3f, 4.0f);
@@ -648,6 +649,7 @@ void Ambient::paintSky (juce::Graphics& g, bool frosted)
     }
     if (frosted) return;              // the foreground is already in the blurred soft layer
     drawStars (g);
+    if (isScene()) drawSceneBack (g);
     if (kind == Kind::meteors) drawMeteors (g);
     if (kind == Kind::synthwave) drawSun (g);
     if (kind == Kind::moon)
@@ -664,6 +666,7 @@ void Ambient::paintSky (juce::Graphics& g, bool frosted)
     if (strip.isValid()) g.drawImageAt (strip, 0, (int) stripY);
     if (kind == Kind::city) drawCityLife (g);
     if (kind == Kind::synthwave) drawGrid (g);
+    if (isScene()) drawSceneFront (g);
     if (kind == Kind::aurora)
         for (auto& p : parts)
         {   // light snow, small

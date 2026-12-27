@@ -2556,6 +2556,10 @@ void MainComponent::refreshAmbient()
                     : Theme::style == Theme::Style::starryNight ? Ambient::Kind::meteors
                     : Theme::style == Theme::Style::northernLights ? Ambient::Kind::aurora
                     : Theme::style == Theme::Style::synthwave ? Ambient::Kind::synthwave
+                    : Theme::style == Theme::Style::deepBlue ? Ambient::Kind::ocean
+                    : Theme::style == Theme::Style::desertHighway ? Ambient::Kind::desert
+                    : Theme::style == Theme::Style::lavaFlow ? Ambient::Kind::lava
+                    : Theme::style == Theme::Style::rainyStreet ? Ambient::Kind::street
                     : Theme::glassy() ? Ambient::Kind::backdrop : Ambient::Kind::none;
     ambient.setKind (kind, c);
     ambient.setSize (getWidth(), getHeight());

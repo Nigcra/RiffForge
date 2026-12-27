@@ -19,7 +19,8 @@
 class Ambient
 {
 public:
-    enum class Kind { none, backdrop, snow, fire, rain, storm, petals, leaves, moon, city, meteors, aurora, synthwave };
+    enum class Kind { none, backdrop, snow, fire, rain, storm, petals, leaves, moon, city, meteors, aurora, synthwave,
+                      ocean, desert, lava, street };   // 2.4.6: Deep Blue, Desert Highway, Lava Flow, Rainy Street
 
     struct Colours { juce::Colour bg, accent, accent2, extra; };
 
@@ -81,7 +82,23 @@ private:
     void buildHills();
     void buildLakeScene();
     void buildSynthScene();
-    bool isSky() const { return kind == Kind::moon || kind == Kind::city || kind == Kind::meteors || kind == Kind::aurora || kind == Kind::synthwave; }
+    bool isSky() const { return kind == Kind::moon || kind == Kind::city || kind == Kind::meteors || kind == Kind::aurora || kind == Kind::synthwave || isScene(); }
+    // 2.4.6's scenes (AmbientScenes.cpp): built and drawn the way the sky scenes are
+    bool isScene() const { return kind == Kind::ocean || kind == Kind::desert || kind == Kind::lava || kind == Kind::street; }
+    void buildScene();                       // (from buildSky)
+    juce::Colour sceneSky (float y) const;   // the background, top to bottom
+    void addSceneBase (bool frosted);        // glows that stay put (worked out once per size)
+    void addSceneSoft (bool frosted);        // soft light that moves (every frame)
+    void stepScene (float dt);
+    void drawSceneBack (juce::Graphics&);    // before the foreground strip
+    void drawSceneFront (juce::Graphics&);   // after it
+    struct Strand { float x = 0, base = 0, len = 0, phase = 0, width = 3; int tint = 0; };
+    std::vector<Strand> strands;             // kelp (Deep Blue)
+    std::vector<juce::Path> rivers;          // the lava's channels (Lava Flow), in window coordinates
+    float roadW = 0, nextCar = 2.0f, nextBurst = 6.0f;
+    std::vector<float> sceneMask;            // where the lava shows, at the soft layer's size (Lava Flow)
+    int maskW = 0, maskH = 0;
+    void buildLavaMask();
     void addAurora (bool frosted);
     void drawSun (juce::Graphics&);
     void drawGrid (juce::Graphics&);
