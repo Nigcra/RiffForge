@@ -82,6 +82,19 @@ struct DrumPart
     // 2.4.6: how each hit is played (Art::; open hat and cymbal lanes). Empty, or as long as the lane.
     std::array<std::vector<uint8_t>, Lane::count> art;
     int artAt (int lane, int k) const { const auto& v = art[(size_t) lane]; return k >= 0 && k < (int) v.size() ? v[(size_t) k] : 0; }
+    // 2.4.6: FEEL: how early or late each hit sits off the grid, as the AI Drummer (or its Humanize
+    // model) heard a player put it. 0 = on the grid, else (value - 128) / 256 of a step (about +-half
+    // a step). Empty, or as long as the lane. Plays always; HUMANIZE adds its own on top.
+    std::array<std::vector<uint8_t>, Lane::count> feel;
+    double feelAt (int lane, int k) const
+    {
+        const auto& v = feel[(size_t) lane];
+        if (v.empty()) return 0;
+        const auto x = v[(size_t) (k % (int) v.size())];
+        return x == 0 ? 0.0 : (x - 128) / 256.0;
+    }
+    bool hasFeel() const { for (auto& v : feel) for (auto x : v) if (x) return true; return false; }
+    static uint8_t feelValue (double steps) { const int x = juce::jlimit (1, 255, 128 + (int) std::lround (steps * 256.0)); return (uint8_t) (x == 128 ? 0 : x); }
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
     bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)

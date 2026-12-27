@@ -797,28 +797,40 @@ int main (int argc, char** argv)
         }
         return 0;
     }
-    // --ai-song <model folder> <song.riffforge> <variation> <seed>: what the AI Drummer hears and writes for every riff.
-    if (argc == 6 && juce::String (argv[1]) == "--ai-song")
+    // --ai-song <model folder> <song.riffforge> <variation> <seed> [style] [metal 0-3] [max bars]: what the AI Drummer
+    // hears and writes for every riff (2.4.6: with tap2drum_4bar / groovae_2bar_humanize beside the model folder, those too)
+    if (argc >= 6 && juce::String (argv[1]) == "--ai-song")
     {
         juce::ScopedJuceInitialiser_GUI init;
-        AiDrummer::Model m; juce::String err;
+        AiDrummer::Model m, four, human; juce::String err, e2;
         if (! m.load (juce::File (argv[2]), err)) { std::cout << err << "\n"; return 1; }
+        const bool haveFour = four.load (juce::File (argv[2]).getSiblingFile ("tap2drum_4bar"), e2);
+        const bool haveHuman = human.load (juce::File (argv[2]).getSiblingFile ("groovae_2bar_humanize"), e2) && human.isHumanizer();
+        std::cout << "4-bar model: " << (haveFour ? "yes" : "no") << ", humanize model: " << (haveHuman ? "yes" : "no") << "\n";
         Project p;
         if (! loadProjectFile (p, juce::File (argv[3]), err)) { std::cout << err << "\n"; return 1; }
         for (auto& r : p.riffs)
         {
-            const auto rhythm = AiDrummer::listen (p, r, -1);
+            const auto rhythm = AiDrummer::listen (p, r, -1, argc > 8 ? juce::jlimit (1, 64, juce::String (argv[8]).getIntValue()) : 4);
             AiDrummer::Options o; o.variation = juce::String (argv[4]).getFloatValue(); o.seed = juce::String (argv[5]).getLargeIntValue();
+            if (argc > 6) o.style = juce::String (argv[6]) == "-" ? juce::String() : juce::String (argv[6]);
+            if (argc > 7) o.metal = (AiDrummer::Options::Metal) juce::jlimit (0, 3, juce::String (argv[7]).getIntValue());
+            if (argc > 8) o.maxBars = juce::jlimit (1, 64, juce::String (argv[8]).getIntValue());
+            if (haveFour) o.phraseModel = &four;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
             auto part = AiDrummer::generate (m, rhythm, r.beatsPerBar, r.bars, o, err);
+            std::cout << "(" << juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) << " ms";
+            if (part) std::cout << ", swing " << part->swing << " /" << part->unit << ", style match " << AiDrummer::styleMatch (*part, o.style, r.beatsPerBar, 4);
+            if (part && haveHuman) { auto h = *part; juce::String he; std::cout << ", humanized " << AiDrummer::humanizePart (human, h, he) << " hits " << he; }
+            std::cout << ")\n";
             std::cout << "== " << r.name << "  " << r.bpm << " BPM " << r.beatsPerBar << "/4, " << r.bars << " bars, " << r.numTakes() << " layers\n";
             juce::String riff = "riff  ";
             for (int s2 = 0; s2 < rhythm.numSteps(); ++s2) riff << (rhythm.strength[(size_t) s2] > 0 ? juce::String (juce::jmin (9, (int) (rhythm.strength[(size_t) s2] * 10))) : juce::String (s2 % 4 == 0 ? "-" : " "));
             std::cout << riff << "\n";
             if (! part) { std::cout << err << "\n"; continue; }
-            const char* names[] = { "crash ", "ride  ", "ohh   ", "chh   ", "tom   ", "snare ", "kick  " };
             for (int l = 0; l < Lane::count; ++l)
             {
-                juce::String row = names[l]; bool any = false;
+                juce::String row = juce::String (Lane::keys[l]).paddedRight (' ', 7); bool any = false;
                 for (auto v : part->pattern[(size_t) l]) { row << (v == Step::accent ? "X" : v == Step::hit ? "x" : v == Step::ghost ? "o" : "."); any |= v != Step::off; }
                 if (any) std::cout << row << "\n";
             }
@@ -6472,6 +6484,11 @@ int main (int argc, char** argv)
         AiDrummer::Model model;
         juce::String err;
         CHECK (model.load (dir, err) && model.isLoaded() && model.stepsPerChunk() == 32, "ai drummer: loads a Magenta.js checkpoint (split, quantised shards) " + err);
+        // 2.4.6: copies for the 4-bar and Humanize models (same layers; their config says what they are)
+        const auto dir4 = dir.getSiblingFile (dir.getFileName() + "-4bar"), dirH = dir.getSiblingFile (dir.getFileName() + "-human");
+        dir.copyDirectoryTo (dir4); dir.copyDirectoryTo (dirH);
+        dir4.getChildFile ("config.json").replaceWithText (R"({"type":"MusicVAE","dataConverter":{"type":"GrooveConverter","args":{"numSteps":64,"tapify":true}}})");
+        dirH.getChildFile ("config.json").replaceWithText (R"({"type":"MusicVAE","dataConverter":{"type":"GrooveConverter","args":{"numSteps":32,"humanize":true}}})");
         {
             juce::String e2;
             AiDrummer::Model broken;
@@ -6499,7 +6516,58 @@ int main (int argc, char** argv)
                "ai drummer: 1-bar riffs, long riffs (first 4 bars) and 3/4 riffs get parts of the right length");
         CHECK (! AiDrummer::generate (model, AiDrummer::Rhythm { std::vector<float> (32, 0.0f), std::vector<float> (32, 0.0f) }, 4, 2, o, err) && err.isNotEmpty(),
                "ai drummer: says so when there's nothing to listen to");
-        dir.deleteRecursively();
+        {   // ---- 2.4.6: the AI Drummer upgrade
+            AiDrummer::Options o2; o2.variation = 0.3f; o2.seed = 5; o2.takes = 2;
+            AiDrummer::Rhythm r8 { std::vector<float> (128, 0.0f), std::vector<float> (128, 0.0f) };
+            for (int s2 = 0; s2 < 128; ++s2) if (s2 % 4 == 0 || s2 % 8 == 6) r8.strength[(size_t) s2] = s2 % 4 == 0 ? 0.8f : 0.5f;
+            o2.maxBars = 64;
+            auto whole = AiDrummer::generate (model, r8, 4, 8, o2, err);
+            AiDrummer::Model four, human;
+            juce::String e4, eh;
+            const bool fourOk = four.load (dir4, e4) && four.stepsPerChunk() == 64 && ! four.isHumanizer();
+            const bool humanOk = human.load (dirH, eh) && human.isHumanizer() && ! model.isHumanizer();
+            o2.phraseModel = &four;
+            auto phrased = AiDrummer::generate (model, r8, 4, 8, o2, err);
+            CHECK (whole && whole->bars == 8 && whole->length() == 128 && fourOk && humanOk && phrased && phrased->length() == 128,
+                   "ai drummer 2.4.6: a whole 8-bar riff in one part, also in 4-bar phrases; the 4-bar and Humanize models load " + e4 + eh);
+            // x/8: 16th notes at 2 steps a beat, groups of 2+2+3
+            AiDrummer::Rhythm r78 { std::vector<float> (28, 0.0f), std::vector<float> (28, 0.0f) };
+            for (int s2 : { 0, 4, 8, 14, 18, 22 }) r78.strength[(size_t) s2] = 0.8f;
+            auto o3 = o2; o3.phraseModel = nullptr; o3.stepsPerBeat = 2; o3.grouping = { 2, 2, 3 }; o3.maxBars = 4;
+            auto p78 = AiDrummer::generate (model, r78, 7, 2, o3, err);
+            CHECK (p78 && p78->res == 2 && p78->length() == 28 && p78->stepsPerBar() == 14, "ai drummer 2.4.6: a 7/8 riff gets a 16th-note part of its own length " + err);
+            // pick from several, FEEL kept or not, STYLE
+            auto three = AiDrummer::ideas (model, rhythm, 4, 2, o2, 3, err);
+            CHECK (three.size() == 3 && ! (three[0].pattern == three[1].pattern && three[1].pattern == three[2].pattern), "ai drummer 2.4.6: three different ideas");
+            auto oFeel = o2; oFeel.maxBars = 4; oFeel.phraseModel = nullptr;
+            auto withFeel = AiDrummer::generate (model, rhythm, 4, 2, oFeel, err);
+            oFeel.feel = false;
+            auto noFeel = AiDrummer::generate (model, rhythm, 4, 2, oFeel, err);
+            bool velOk = withFeel.has_value();
+            if (withFeel) for (int l = 0; l < Lane::count; ++l) for (int k = 0; k < withFeel->length(); ++k)
+                velOk = velOk && (withFeel->pattern[(size_t) l][(size_t) k] == 0 ? withFeel->velAt (l, k) == 0 : (withFeel->vel[(size_t) l].empty() || withFeel->velAt (l, k) > 0));
+            bool noneKept = noFeel.has_value();
+            if (noFeel) for (int l = 0; l < Lane::count; ++l) noneKept = noneKept && noFeel->vel[(size_t) l].empty() && noFeel->feel[(size_t) l].empty();
+            CHECK (velOk && noneKept, "ai drummer 2.4.6: FEEL keeps the model's loudness on each hit (and only on hits); off, the part is on the grid");
+            auto oStyle = oFeel; oStyle.style = "Rock"; oStyle.styleWeight = 50.0f; oStyle.takes = 6;
+            auto oAny = oStyle; oAny.style = {};
+            auto rock = AiDrummer::generate (model, rhythm, 4, 2, oStyle, err), any = AiDrummer::generate (model, rhythm, 4, 2, oAny, err);
+            const float mRock = rock ? AiDrummer::styleMatch (*rock, "Rock", 4, 4) : 0, mAny = any ? AiDrummer::styleMatch (*any, "Rock", 4, 4) : 1;
+            CHECK (rock && any && mRock >= mAny && mRock > 0, "ai drummer 2.4.6: STYLE picks the takes most like the genre (" + juce::String (mRock, 2) + " against " + juce::String (mAny, 2) + ")");
+            // AI HUMANIZE: the part's hits get a person's loudness and feel, nothing else changes
+            DrumPart hp = defaultDrums (4);
+            juce::String he;
+            const auto before = hp.pattern;
+            const int hits = AiDrummer::humanizePart (human, hp, he);
+            int want = 0; bool velSet = true;
+            for (int l = 0; l < Lane::count; ++l) for (int k = 0; k < hp.length(); ++k) if (hp.pattern[(size_t) l][(size_t) k]) { ++want; velSet = velSet && hp.velAt (l, k) > 0; }
+            DrumPart trip = defaultDrums (4); setGridRes (trip, 3);
+            juce::String te;
+            CHECK (hits == want && hits > 0 && velSet && hp.pattern == before && AiDrummer::humanizePart (human, trip, te) == 0 && te.isNotEmpty()
+                       && AiDrummer::humanizePart (model, hp, te) == 0,
+                   "ai drummer 2.4.6: AI HUMANIZE plays every hit (" + juce::String (hits) + ") with its own loudness and feel; 16ths only; needs the Humanize model");
+        }
+        dir.deleteRecursively(); dir4.deleteRecursively(); dirH.deleteRecursively();
 
         {
             AiDrummer::Rhythm busy { std::vector<float> (32, 0.5f), std::vector<float> (32, 0.0f) };
@@ -6549,6 +6617,75 @@ int main (int argc, char** argv)
         CHECK (part.pattern[Lane::kick][0] == Step::accent && part.pattern[Lane::snare][4] == Step::hit && part.pattern[Lane::snare][5] == Step::ghost
                && part.pattern[Lane::ohh][2] == Step::hit && part.pattern[Lane::chh][2] == Step::off && part.pattern[Lane::tom2][8] == Step::hit,
                "ai drummer: the groove becomes a pattern (accents, ghost notes, toms, one hi-hat at a time)");
+        {   // ---- 2.4.6 rules: FEEL in the part, METAL, LOCK, swing from playing, song sections
+            auto gf = g;
+            gf[0][AiDrummer::Drum::kick].offset = -0.5f;   // GrooVAE: half a half-step late
+            gf[4][AiDrummer::Drum::snare].offset = 0.2f;   // a touch early
+            const auto fp = AiDrummer::toPart (gf, 4, 1, 4, true);
+            CHECK (std::abs (fp.feelAt (Lane::kick, 0) - 0.25) < 0.01 && std::abs (fp.feelAt (Lane::snare, 4) + 0.1) < 0.01 && fp.velAt (Lane::kick, 0) == 114 && fp.feelAt (Lane::chh, 0) == 0,
+                   "ai drummer 2.4.6: the model's timing becomes each hit's feel (" + juce::String (fp.feelAt (Lane::kick, 0), 3) + " of a step late)");
+            // saved, and played: in song MIDI the kick sits a quarter of a step late
+            Project fpj;
+            fpj.riffs.push_back (fpj.makeRiff ("Feel"));
+            fpj.riffs[0].drums = fp;
+            fpj.riffs[0].drums.crashOnStart = false; fpj.riffs[0].drums.songFills = false;
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_feel_test.riffforge");
+            juce::String fe; Project fb;
+            const bool saved = saveProjectFile (fpj, file, fe) && loadProjectFile (fb, file, fe);
+            file.deleteFile();
+            fpj.song = { { fpj.riffs[0].id, 1 } };
+            const auto mf = SongMidi::drums (fpj, fpj.songSegments());
+            double firstKick = -1;
+            const int kickNote = KitLaneMap().noteFor (Lane::kick, 0, 0);
+            for (int t = 0; t < mf.getNumTracks() && firstKick < 0; ++t)
+                for (int i = 0; i < mf.getTrack (t)->getNumEvents(); ++i)
+                    if (const auto& m = mf.getTrack (t)->getEventPointer (i)->message; m.isNoteOn() && m.getNoteNumber() == kickNote) { firstKick = m.getTimeStamp(); break; }
+            const double stepTicks = mf.getTimeFormat() / 4.0;
+            auto moved = fp; setGridRes (moved, 3);
+            CHECK (saved && fb.riffs[0].drums.feel == fp.feel && std::abs (firstKick - 0.25 * stepTicks) < 1.5 && ! moved.hasFeel(),
+                   "ai drummer 2.4.6: feel is saved and played (first kick at " + juce::String (firstKick, 1) + " ticks); a new grid takes it off " + fe);
+
+            AiDrummer::Rhythm chug { std::vector<float> (16, 0.0f), std::vector<float> (16, 0.0f) };
+            for (int k : { 0, 1, 2, 3, 6, 7, 10, 11 }) chug.strength[(size_t) k] = 0.6f;
+            DrumPart mp = defaultDrums (4);
+            AiDrummer::applyMetal (mp, chug, AiDrummer::Options::Metal::chugs, 4, {});
+            bool kicksOnChugs = true;
+            for (int k = 0; k < 16; ++k) kicksOnChugs = kicksOnChugs && ((mp.pattern[Lane::kick][(size_t) k] != 0) == (chug.strength[(size_t) k] > 0 || (k % 4 == 0 && defaultDrums (4).pattern[Lane::kick][(size_t) k] != 0)));
+            DrumPart gp = defaultDrums (4), bp = defaultDrums (4);
+            AiDrummer::applyMetal (gp, chug, AiDrummer::Options::Metal::gallop, 4, {});
+            AiDrummer::applyMetal (bp, chug, AiDrummer::Options::Metal::blast, 4, {});
+            CHECK (kicksOnChugs && mp.pattern[Lane::snare][4] && mp.pattern[Lane::snare][12]
+                       && gp.pattern[Lane::kick][0] && ! gp.pattern[Lane::kick][1] && gp.pattern[Lane::kick][2] && gp.pattern[Lane::kick][3]
+                       && bp.pattern[Lane::kick][0] && bp.pattern[Lane::snare][1] && ! bp.pattern[Lane::snare][0] && bp.pattern[Lane::crash][0],
+                   "ai drummer 2.4.6: METAL: double kick on the chugs, a gallop, a blast beat (backbeat kept)");
+            DrumPart fresh = defaultDrums (4), old = defaultDrums (4);
+            for (auto& l : old.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            old.pattern[Lane::kick][5] = Step::accent;
+            std::array<bool, Lane::count> lock {}; lock[Lane::kick] = true;
+            const auto snareBefore = fresh.pattern[Lane::snare];
+            AiDrummer::keepLocked (fresh, old, lock);
+            CHECK (fresh.pattern[Lane::kick][5] == Step::accent && fresh.pattern[Lane::kick][0] == 0 && fresh.pattern[Lane::snare] == snareBefore,
+                   "ai drummer 2.4.6: LOCK keeps the locked drums as they were and the rest as written");
+            AiDrummer::Rhythm swung { std::vector<float> (32, 0.0f), std::vector<float> (32, 0.0f) }, straight = swung, shuffle = swung;
+            for (int k = 0; k < 32; ++k) { swung.strength[(size_t) k] = straight.strength[(size_t) k] = 0.6f; swung.offset[(size_t) k] = k % 2 ? 0.2f : 0.0f; }
+            for (int k = 0; k < 32; k += 4) { shuffle.strength[(size_t) k] = 0.6f; shuffle.strength[(size_t) k + 3] = 0.6f; shuffle.offset[(size_t) k + 3] = -0.33f; }
+            const auto s16 = AiDrummer::measureSwing (swung), s0 = AiDrummer::measureSwing (straight), s8 = AiDrummer::measureSwing (shuffle);
+            CHECK (s16.unit == 16 && std::abs (s16.swing - 0.6f) < 0.06f && s0.swing == 0 && s8.unit == 8 && s8.swing > 0.9f,
+                   "ai drummer 2.4.6: swing from the playing (16ths " + juce::String (s16.swing, 2) + ", straight " + juce::String (s0.swing, 2) + ", shuffle " + juce::String (s8.swing, 2) + ")");
+            DrumPart chorus = defaultDrums (4), verse = defaultDrums (4);
+            AiDrummer::applySection (chorus, AiDrummer::sectionFor ("Chorus 2"));
+            AiDrummer::applySection (verse, AiDrummer::sectionFor ("Verse"));
+            const bool onRide = std::any_of (chorus.pattern[Lane::ride].begin(), chorus.pattern[Lane::ride].end(), [] (uint8_t v) { return v != 0; })
+                             && std::none_of (chorus.pattern[Lane::chh].begin(), chorus.pattern[Lane::chh].end(), [] (uint8_t v) { return v != 0; });
+            CHECK (onRide && chorus.intensity > verse.intensity && verse.intensity < 0.5f && chorus.songFills && verse.songFills
+                       && AiDrummer::sectionFor ("Pre-chorus") == AiDrummer::Section::normal && AiDrummer::sectionFor ("Guitar solo") == AiDrummer::Section::big,
+                   "ai drummer 2.4.6: WHOLE SONG: a bigger chorus on the ride, calmer verses, fills into the next riff");
+            AiDrummer::Library::setFolderForTesting (juce::File ("/tmp/rf_models/a"));
+            CHECK (AiDrummer::Library::folder (AiDrummer::Library::drumify4).getFileName() == "a-tap2drum_4bar" && AiDrummer::Library::files (AiDrummer::Library::humanizer).size() == 6
+                       && AiDrummer::Library::sourceUrl (AiDrummer::Library::humanizer).endsWith ("/groovae_2bar_humanize") && ! AiDrummer::Library::isInstalled (AiDrummer::Library::drumify4),
+                   "ai drummer 2.4.6: the two optional models have their own folders and checked files");
+            AiDrummer::Library::setFolderForTesting ({});
+        }
     }
 
     // ------------------------------------------------------------------ 2.0: Virtual Bassist

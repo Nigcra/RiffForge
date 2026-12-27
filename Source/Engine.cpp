@@ -503,6 +503,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     if (d.enabled && r.drumGain > 0 && d.stepsPerBar() == steps && d.length() > 0)
     {
         const int patLen = d.length();   // the pattern loops through the riff (1, 2 or 4 bars)
+        const bool feel = d.hasFeel();   // 2.4.6: FEEL (hits off the grid as a player put them)
         const juce::int64 total = (juce::int64) steps * r.bars;
         const juce::int64 k0 = std::max<juce::int64> (0, (juce::int64) std::floor ((t.pos - 2 * stepDur) / stepDur));   // (a step further back: a choke lands a step after its hit)
         const juce::int64 k1 = (juce::int64) std::floor ((t.pos + n) / stepDur) + 1;   // (+1: HUMANIZE can play a hit a touch early)
@@ -511,7 +512,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             const int bar = (int) (k / steps), i = (int) (k % steps);
             const juce::int64 e = std::llround (k * stepDur + drumSwing (d, i, stepDur));
             const juce::int64 ce = std::llround ((k + 1) * stepDur + drumSwing (d, (i + 1) % steps, stepDur));   // 2.4.6: where a choked cymbal is grabbed
-            const juce::int64 slack = d.humanize > 0 ? (juce::int64) (0.013 * s.sr) : 0;
+            const juce::int64 slack = (d.humanize > 0 ? (juce::int64) (0.013 * s.sr) : 0) + (feel ? (juce::int64) (0.5 * stepDur) + 1 : 0);
             const bool chokeHere = ce >= t.pos && ce < t.pos + n;
             if (! chokeHere && (e + slack < t.pos || e - slack >= t.pos + n)) continue;
             juce::ignoreUnused (bar, patLen);
@@ -522,7 +523,8 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
                 const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff && (! inSong || crashAllowedAt (s.songPlain, t.segIndex)),
                                            inSong && songFillAt (s.song, s.songPlain, t.segIndex));
                 if (! hit.value) continue;
-                const juce::int64 he = std::max<juce::int64> (0, e + std::llround (humanTiming (d, lane, (int) k, t.segIndex) * s.sr));   // HUMANIZE
+                const juce::int64 he = std::max<juce::int64> (0, e + std::llround (humanTiming (d, lane, (int) k, t.segIndex) * s.sr   // HUMANIZE
+                                                                       + (feel ? d.feelAt (lane, (int) k) * stepDur : 0.0)));   // and FEEL
                 if (he >= t.pos && he < t.pos + n) ev[ne++] = { (int) (he - t.pos), lane, hit.velocity, (float) i / (float) steps, hit.art };
                 if (chokeHere && hit.art == Art::choke && ne < 500) ev[ne++] = { (int) (ce - t.pos), lane, 0.0f, 0.0f, 0, true };
             }

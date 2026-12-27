@@ -46,7 +46,8 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
                     const auto hit = riffStep (d, r->bars, lane, k, pass, id != prevRiff && crashAllowedAt (plain, pass), inSong && songFillAt (segs, plain, pass));   // (as the engine plays it)
                     if (! hit.value) continue;
                     // HUMANIZE (2.4.6): off the grid as it plays (seconds to ticks at the riff's tempo, in quarters)
-                    const double at = juce::jmax (0.0, onGrid + humanTiming (d, lane, k, pass) * r->bpm / 60.0 * ticksPerQuarter);
+                    const double at = juce::jmax (0.0, onGrid + humanTiming (d, lane, k, pass) * r->bpm / 60.0 * ticksPerQuarter
+                                                       + d.feelAt (lane, k) * stepTicks);   // and FEEL
                     const float vel = hit.velocity;
                     const float barPos = (float) i / (float) steps;
                     const int note = m.noteFor (lane, barPos, lane == Lane::crash ? (juce::uint32) crashes++ : 0u);

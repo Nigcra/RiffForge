@@ -456,6 +456,16 @@ static juce::var drumsToVar (const DrumPart& d)
         art->setProperty (laneKeys[l], a);
     }
     if (! art->getProperties().isEmpty()) o->setProperty ("art", art); else delete art;
+    auto* fe = new juce::DynamicObject();   // 2.4.6: FEEL off the grid (only lanes that have it)
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const auto& v = d.feel[(size_t) l];
+        if (std::none_of (v.begin(), v.end(), [] (uint8_t x) { return x != 0; })) continue;
+        juce::Array<juce::var> a;
+        for (auto x : v) a.add ((int) x);
+        fe->setProperty (laneKeys[l], a);
+    }
+    if (! fe->getProperties().isEmpty()) o->setProperty ("feel", fe); else delete fe;
     return o;
 }
 
@@ -543,6 +553,12 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
         {
             d.art[(size_t) l].assign (p.size(), 0);
             for (int i = 0; i < (int) p.size() && i < aa->size(); ++i) d.art[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[i]);
+        }
+        d.feel[(size_t) l].clear();
+        if (auto* fa = v["feel"][laneKeys[l]].getArray())
+        {
+            d.feel[(size_t) l].assign (p.size(), 0);
+            for (int i = 0; i < (int) p.size() && i < fa->size(); ++i) d.feel[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 255, (int) (*fa)[i]);
         }
     }
     resizePattern (d, steps);

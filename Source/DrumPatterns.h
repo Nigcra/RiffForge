@@ -32,6 +32,7 @@ struct DrumPattern
     int res = 4;                 // 2.4.6: steps to a beat (4 16ths, 3 or 6 triplets, 8 32nds)
     std::array<std::vector<uint8_t>, Lane::count> vel;     // 2.4.6: hits' own loudness (empty: none)
     std::array<std::vector<uint8_t>, Lane::count> art;     // 2.4.6: how hits are played (Art::; empty: none)
+    std::array<std::vector<uint8_t>, Lane::count> feel;    // 2.4.6: hits' feel off the grid (DrumPart::feel; empty: none)
     int beatUnit = 4;            // 2.4.6: x/8 grooves (beats are eighths; listed only for riffs in x/8)
     juce::String grouping;       // 2.4.6: the beat grouping it's written to ("2+2+3"; empty: the usual one)
 
