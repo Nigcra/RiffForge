@@ -101,6 +101,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         // this riff's mix: solo only counts within the riff
         const bool anySolo = r.anySolo();   // (a drummer or bassist that's off doesn't count)
         rs.gainL.assign ((size_t) nt, 0.0f); rs.gainR.assign ((size_t) nt, 0.0f);
+        rs.faderL.assign ((size_t) nt, 1.0f); rs.faderR.assign ((size_t) nt, 1.0f);
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
         {
             const auto& m = r.mix[(size_t) i];
@@ -109,6 +110,8 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
             if (only == -2 || only == -3) g = 0.0f;
             rs.gainL[(size_t) i] = g * juce::jmin (1.0f, 1.0f - m.pan);
             rs.gainR[(size_t) i] = g * juce::jmin (1.0f, 1.0f + m.pan);
+            rs.faderL[(size_t) i] = m.volume * juce::jmin (1.0f, 1.0f - m.pan);
+            rs.faderR[(size_t) i] = m.volume * juce::jmin (1.0f, 1.0f + m.pan);
         }
         rs.drumGain = only == -1 ? ((r.drumMute || (anySolo && ! r.drumSolo)) ? 0.0f : r.drumVolume)
                     : only == -2 ? r.drumVolume : 0.0f;
@@ -220,7 +223,9 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     }
     blockL = layL.data(); blockR = layR.data();
     for (auto* v : { &busL, &busR, &layL, &layR, &basL, &basR }) std::fill (v->begin(), v->begin() + n, 0.0f);
+    startLive (s);
     renderBlock (s, t, layL.data(), layR.data(), n, muteTrack, clicks);
+    liveUpTo (s, n);   // (what the layer's own take didn't bring along)
     room.process (busL.data(), busR.data(), n, s.roomLevel);
     auto addInto = [n] (std::vector<float>& to, const std::vector<float>& from) { juce::FloatVectorOperations::add (to.data(), from.data(), n); };
     const RiffSnap* fr = blockRiff >= 0 && blockRiff < (int) s.riffs.size() ? &s.riffs[(size_t) blockRiff] : nullptr;
@@ -279,6 +284,53 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     juce::FloatVectorOperations::add (L, layL.data(), n);
     juce::FloatVectorOperations::add (R, layR.data(), n);
     idle (n);
+}
+
+// ---- the live guitar through a layer's FX and plugins
+bool SongRenderer::hasLiveChain (const Snapshot& s)
+{
+    const int at = s.live.load();
+    if (at < 0 || at / kMaxLayers >= (int) s.riffs.size()) return false;
+    const auto& r = s.riffs[(size_t) (at / kMaxLayers)];
+    const auto i = (size_t) (at % kMaxLayers);
+    return i < r.layerFx.size() && i < r.layerPlugins.size() && i < r.faderL.size() && (r.layerFx[i].active() || anyPlaying (r.layerPlugins[i]));
+}
+
+void SongRenderer::startLive (const Snapshot& s)
+{
+    livePos = 0;
+    liveRiff = nullptr; liveLayer = -1;
+    const int at = s.live.load();
+    if (liveL == nullptr || at < 0 || ! hasLiveChain (s)) return;
+    liveRiff = &s.riffs[(size_t) juce::jmin (at / kMaxLayers, (int) s.riffs.size() - 1)];
+    liveLayer = at % kMaxLayers;
+}
+
+void SongRenderer::liveUpTo (const Snapshot& s, int end)
+{
+    if (liveL == nullptr || end <= livePos) return;
+    const int from = livePos, n = end - from;
+    livePos = end;
+    juce::FloatVectorOperations::copy (tmpL.data(), liveL + from, n);
+    juce::FloatVectorOperations::copy (tmpR.data(), liveR + from, n);
+    float gl = 1.0f, gr = 1.0f;
+    if (liveRiff != nullptr)
+    {
+        const auto i = (size_t) liveLayer;
+        const PlugGate gate (plugLock);   // (a mixdown has the plugins: without them for a moment)
+        laneFx (liveFx.get(), &liveRiff->layerFx[i], gate.open ? &liveRiff->layerPlugins[i] : nullptr,
+                tmpL.data(), tmpR.data(), n, liveRiff->tempo, s.plugBlock, *scratch[0]);
+        gl = liveRiff->faderL[i]; gr = liveRiff->faderR[i];
+    }
+    juce::FloatVectorOperations::addWithMultiply (blockL + from, tmpL.data(), gl, n);
+    juce::FloatVectorOperations::addWithMultiply (blockR + from, tmpR.data(), gr, n);
+}
+
+void SongRenderer::renderLive (const Snapshot& s, float* L, float* R, int n)
+{
+    blockL = L; blockR = R;
+    startLive (s);
+    for (int at = 0; at < n;) { at = juce::jmin (n, at + busSize); liveUpTo (s, at); }
 }
 
 void SongRenderer::renderDrums (float* L, float* R, int n, float gain)
@@ -388,6 +440,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
 {
     fxUsed.fill (false);
     const PlugGate gate (plugLock);   // (a mixdown has the plugins: the layers play without them for a moment)
+    if (useBus) liveUpTo (s, chunkBase);   // (before this riff's part: the count-in, or the riff before)
     // Does layer i play through its FX or its plugins here?
     const auto laneWork = [&] (int i, FxProcessor*& fx, bool& plugs)
     {
@@ -611,6 +664,13 @@ void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProces
             juce::FloatVectorOperations::multiply (L + k0, e, c);
             juce::FloatVectorOperations::multiply (R + k0, e, c);
         }
+    if (liveL != nullptr && &r == liveRiff && i == liveLayer)
+    {   // you're playing along on this layer: the guitar joins its take (each plugin has one instance per layer)
+        juce::FloatVectorOperations::add (L, liveL + chunkBase, n);
+        juce::FloatVectorOperations::add (R, liveR + chunkBase, n);
+        livePos = chunkBase + n;
+        if (liveFx != nullptr) liveFx->idle();
+    }
     if (fx != nullptr) { fx->process (r.layerFx[(size_t) i], L, R, n, r.tempo); fxUsed[(size_t) i] = true; }   // (FX sync to quarter notes)
     if (plugs) runPlugins (r.layerPlugins[(size_t) i], L, R, n, block, sc);
 }
@@ -1136,6 +1196,7 @@ void AudioEngine::projectChanged()
                              &layerPlugs, layerPlugBlock);
     renderer.ensureLayerFx (ns->fxLayers);   // (before it plays: this allocates)
     if (LaneWorkers::available && ns->parallel) renderer.ensureWorkers (juce::jmax (ns->fxLayers, ns->plugLayers));   // (so do these, the first time)
+    ns->live.store (Snapshot::liveOf (ns->indexOf (monitorRiffId), monitorLayer));
     std::shared_ptr<Snapshot> old;
     { const juce::SpinLock::ScopedLockType sl (snapLock); old = snap; snap = ns; }
     {
@@ -1152,6 +1213,15 @@ void AudioEngine::projectChanged()
         rackRiffIdx = -1;      // re-apply the playing riff's tone (it may have just changed)
     }
     if (old) graveyard.push_back (old);
+}
+
+void AudioEngine::setMonitorLayer (const juce::String& riffId, int layer)
+{
+    if (layer == monitorLayer && riffId == monitorRiffId) return;
+    monitorRiffId = riffId; monitorLayer = layer;
+    std::shared_ptr<Snapshot> s;
+    { const juce::SpinLock::ScopedLockType sl (snapLock); s = snap; }
+    if (s != nullptr) s->live.store (Snapshot::liveOf (s->indexOf (riffId), layer));
 }
 
 // ---------------------------------------------------------------- transport
@@ -1726,6 +1796,25 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
     float* pv = previewIn.getWritePointer (0);
     juce::FloatVectorOperations::clear (pv, n);
     const int preview = recActive.load() ? -1 : reampTrack.load();
+    // ---- amp rack + plugins
+    auto playRack = [&]
+    {
+        juce::FloatVectorOperations::copy (dryIn.getWritePointer (0), f0, n);
+        juce::FloatVectorOperations::copy (f1, f0, n);
+        juce::AudioBuffer<float> view (fx.getArrayOfWritePointers(), 2, n);
+        midi.clear();
+        graph->processBlock (view, midi);
+    };
+    // Monitoring through a layer with FX or plugins of its own (setMonitorLayer): the guitar goes through the rack
+    // first then, so the renderer can take it through them.
+    bool live = monitor.load() && inputOn.load() && ! (preview >= 0 && playing.load());
+    if (live)
+    {
+        const juce::SpinLock::ScopedLockType sl (snapLock);
+        live = snap != nullptr && SongRenderer::hasLiveChain (*snap);
+    }
+    if (live) playRack();
+    bool liveHeard = false;
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
         if (playing.load())
@@ -1739,8 +1828,10 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 renderer.previewTrack = preview;
                 renderer.dryOut = pv;
                 renderer.dryLead = rackLatencyNow.load();
+                if (live) { renderer.liveL = f0; renderer.liveR = f1; liveHeard = true; }
                 renderer.render (*s, transport, L, R, n, recActive.load() ? recMuted.load() : -1, true);
                 renderer.previewTrack = -1; renderer.dryOut = nullptr;
+                renderer.liveL = renderer.liveR = nullptr;
                 // tempo-synced effects follow the riff that's playing
                 const int cur = transport.curRiff >= 0 ? transport.curRiff : transport.prevRiff;
                 if (cur >= 0 && cur < (int) s->riffs.size() && s->riffs[(size_t) cur].tempo != rackTempo)
@@ -1751,19 +1842,26 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 if (transport.ended && transport.mode != PlayMode::recordOnce) { playing.store (false); transportEnded.store (true); }
             }
         }
+        else if (live)
+        {
+            std::shared_ptr<Snapshot> s;
+            { const juce::SpinLock::ScopedLockType sl (snapLock); s = snap; }
+            if (s)
+            {
+                renderer.liveL = f0; renderer.liveR = f1;
+                renderer.renderLive (*s, L, R, n);
+                renderer.liveL = renderer.liveR = nullptr;
+                liveHeard = true;
+            }
+        }
     }
-    const bool previewing = preview >= 0 && playing.load();
+    const bool previewing = ! live && preview >= 0 && playing.load();
     if (previewing) juce::FloatVectorOperations::copy (f0, pv, n);   // the layer's dry guitar, not the input
-    juce::FloatVectorOperations::copy (dryIn.getWritePointer (0), f0, n);
-    juce::FloatVectorOperations::copy (f1, f0, n);
-
-    // ---- amp rack + plugins
-    juce::AudioBuffer<float> view (fx.getArrayOfWritePointers(), 2, n);
-    midi.clear();
-    graph->processBlock (view, midi);
+    if (! live) playRack();
 
     // ---- monitoring (HEAR IT is heard whether or not the input is monitored)
-    if ((monitor.load() && inputOn.load()) || previewing)
+    // (through a layer's FX and plugins it's in the mix already)
+    if (((monitor.load() && inputOn.load()) || previewing) && ! liveHeard)
     {
         juce::FloatVectorOperations::add (L, f0, n);
         juce::FloatVectorOperations::add (R, f1, n);

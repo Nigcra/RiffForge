@@ -262,7 +262,7 @@ The window follows the classic RiffWorks layout: three hardware-style sections, 
 
 **INPUT / MONITOR (bottom)**
 - Input on/off and the input channel, with an input LED meter.
-- The guitar button turns monitoring on and off.
+- The guitar button turns monitoring on and off. You hear your guitar through the amp, the **PLUGINS** tab and the armed layer's own FX and plugins.
 - CLICK sets metronome volume. GAIN sets input gain.
 - LEVELS shows the output meter. Its style is up to you in **LOOK** under **LEVELS METER**: Classic (as before), Fine, Desk, Thin, Peak + RMS or Smooth, with how fast the level falls, how long the peak mark stays and how fast it falls after that; a preview plays a test riff while you choose. (Bloom in the Window keeps its own bars.) **LOAD** shows how hard the audio is working, green to red. If it stays near the top while you play, or your audio driver reports dropouts, RiffForge suggests what helps: a bigger buffer in SETTINGS, plugging in a laptop, or turning off amps and effects you aren't using. SETTINGS also shows how much memory the song's audio uses.
 
@@ -324,7 +324,7 @@ Add effects to what you've recorded, for mixing. There are **FX strips** in thre
 
 (In 2.4.4, RIFF FX was called LAYER FX and MASTER FX was called FX4ALL. Before that, MASTER FX was the SONG FX button.)
 
-**Plugins per lane:** the **PLUGINS** key beside **FX** opens a drawer with that lane's own plugins (VST3, AU on a Mac, or Legacy VST on Windows), after its FX. RIFF FX has one too, after its FX, on the whole riff. **+ ADD PLUGIN** adds one, **OPEN EDITOR** shows its own window, and each can be switched off, moved up or down, or removed. They're saved with the song, settings included. The **PLUGINS** tab is still the chain for your guitar while you play and record.
+**Plugins per lane:** the **PLUGINS** key beside **FX** opens a drawer with that lane's own plugins (VST3, AU on a Mac, or Legacy VST on Windows), after its FX. RIFF FX has one too, after its FX, on the whole riff. **+ ADD PLUGIN** adds one, **OPEN EDITOR** shows its own window, and each can be switched off, moved up or down, or removed. They're saved with the song, settings included. The **PLUGINS** tab is the chain for your guitar on every layer, and is recorded into your takes.
 
 **Copy FX from lane to lane:** right-click a lane (or its **⋯** menu) and choose **Copy FX and plugins**, then **Paste FX and plugins here** on another lane: both, the FX only, or the plugins only. The recording, volume and pan stay as they are.
 
@@ -332,6 +332,7 @@ Each strip has seven effects in a fixed order, with everything RiffWorks' own ef
 
 - Effects are live: nothing is written into your takes, so you can change them any time, and **Undo** takes back every change.
 - None of them delays the sound, so layers stay in time.
+- **Hear them while you play:** with the monitor on, your guitar goes through the armed layer's FX and plugins (and its volume and pan) after the amp and the **PLUGINS** tab, stopped, playing or recording (and through **RIFF FX** and **MASTER FX** while the riff plays). Takes are recorded without them, so nothing is applied twice and you can still change them afterwards. A plugin that delays its sound makes you hear yourself that much later. Disarm the layer to hear just the amp and the **PLUGINS** tab.
 - **COPY TO ALL LAYERS** in a layer's FX gives them to every other layer in the riff. (**MIX TO ALL RIFFS** copies volume, pan, mute and solo, not FX.)
 - **ALL OFF** switches a strip's effects off and keeps their settings. In RIFF FX it switches off each layer's own FX in the riff too. **ON** on a lane's FX switches its FX as a whole, the same way.
 - **PRESETS** (2.4.5) in every FX strip: twelve built in (Slapback, Dotted-eighth echo, Dub echo, Big room, Ambient swell, Wide chorus, Jet flanger, Tremolo, Tight comp, Telephone, Lo-fi, Bright and present), plus your own, saved by name in RiffForge's settings for every song.

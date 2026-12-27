@@ -30,6 +30,7 @@ struct RiffSnap
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> takes;
     std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> dries;   // the dry guitar of each take (re-amping), if it has one
     std::vector<float> gainL, gainR;   // this riff's layer mix
+    std::vector<float> faderL, faderR; // each layer's volume and pan alone, without mute and solo (the live guitar)
     float drumGain = 0.8f;
     BassPart bass;                     // the Virtual Bassist's part
     float bassGain = 0.0f;
@@ -73,6 +74,10 @@ struct Snapshot
     // more, or on its drums and its bass. plugLayers: how many layers may have plugins (the highest one + 1).
     bool parallel = false;
     int plugLayers = 0;
+    // The layer the live guitar is heard through, its FX and plugins: liveOf (riff index, layer), or -1. Unlike the
+    // rest it can change while the snapshot plays (AudioEngine::setMonitorLayer).
+    std::atomic<int> live { -1 };
+    static int liveOf (int riff, int layer) { return riff < 0 || layer < 0 || layer >= kMaxLayers ? -1 : riff * kMaxLayers + layer; }
     int indexOf (const juce::String& id) const
     {
         for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].id == id) return (int) i;
@@ -119,15 +124,16 @@ public:
         {
             riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>();
             drumFx = std::make_unique<FxProcessor>(); bassFx = std::make_unique<FxProcessor>();
+            liveFx = std::make_unique<FxProcessor>();
         }
-        for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get() }) p->prepare (sr, busSize);
+        for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get(), liveFx.get() }) p->prepare (sr, busSize);
         for (auto& p : layerFxOwned) if (p != nullptr) p->prepare (sr, busSize);
     }
     void reset()
     {
         drums.reset(); room.reset(); bassReset = true;
         // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
-        if (riffFx != nullptr) for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get() }) p->idle();
+        if (riffFx != nullptr) for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get(), liveFx.get() }) p->idle();
         for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
     }
     // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
@@ -157,6 +163,11 @@ public:
     float* dryOut = nullptr;
     // Punch-in: the muted layer is only silent in [punchFrom, punchTo) of the riff (-1: all of it)
     juce::int64 punchFrom = -1, punchTo = -1;
+    // The live guitar (after the rack), for as many samples as render() gets: heard through the FX and plugins of the
+    // layer in Snapshot::live, then its fader. If that layer's take is playing they go through together. Null: none.
+    const float* liveL = nullptr; const float* liveR = nullptr;
+    static bool hasLiveChain (const Snapshot&);   // does that layer have FX or plugins on?
+    void renderLive (const Snapshot&, float* L, float* R, int n);   // the same while nothing plays: adds it into L/R
     void allNotesOff();     // next render() starts with all notes off (after stopping)
     void idle (int n);      // a block without playback: just sends the note-offs that are due
     // Plays one drum through the plugin now (the TEST button), at the start of the next block.
@@ -185,6 +196,12 @@ private:
     static void laneFx (FxProcessor*, const FxStrip*, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, double bpm, int block, PlugScratch&);
     // Layer i's take from pos on, through its FX and its plugins, into L/R (not mixed in yet)
     void playLane (const RiffSnap&, juce::int64 pos, int i, FxProcessor* fx, bool plugs, float* L, float* R, int n, int block, PlugScratch&);
+    // The live guitar: the riff and layer it goes through (null: neither), and how much of this block is done
+    const RiffSnap* liveRiff = nullptr;
+    int liveLayer = -1, livePos = 0;
+    std::unique_ptr<FxProcessor> liveFx;   // the layer's FX while its take isn't playing
+    void startLive (const Snapshot&);
+    void liveUpTo (const Snapshot&, int end);   // on its own, from livePos to end, into blockL/R
     std::unique_ptr<LaneWorkers> workersOwned;
     std::atomic<LaneWorkers*> workers { nullptr };
     std::array<std::atomic<float*>, kMaxLayers> laneBuf {};   // a layer's own L, then R (busSize each), while lanes play at the same time
@@ -343,6 +360,9 @@ public:
     int getInputChannel() const { return inputChannel.load(); }
     void setMonitor (bool b) { monitor.store (b); }
     bool getMonitor() const { return monitor.load(); }
+    // The layer you hear yourself through while monitoring (the armed one): after the rack and PLUGINS, the guitar goes
+    // through its FX, its plugins and its fader. Takes are recorded without them: they're on the layer when it plays.
+    void setMonitorLayer (const juce::String& riffId, int layer);   // (layer -1: none)
     void setInputGain (float g) { inputGain.store (g); }
     void setMasterMute (bool b) { masterMute.store (b); }
     float takeInputPeak() { return inPeak.exchange (0.0f); }
@@ -602,6 +622,7 @@ private:
     juce::int64 recOffset = 0, recLength = 0;
     juce::int64 recDryOffset = 0;                  // the dry guitar (recBuffer channel 2) skips the rack's latency
     std::atomic<int> reampTrack { -1 };
+    juce::String monitorRiffId; int monitorLayer = -1;   // message thread (the audio thread has Snapshot::live)
     std::atomic<int> rackLatencyNow { 0 };          // processingLatency(), for the audio thread (updated by the timer)
     int processingLatency() const { return juce::jmax (0, roundTripLatency() - deviceLatency.load()); }   // rack + plugins
     juce::AudioBuffer<float> dryIn, previewIn;     // audio thread: the guitar before the rack; HEAR IT's dry guitar
