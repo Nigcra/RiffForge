@@ -878,6 +878,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::riffArrows = us->getBoolValue ("riffArrows", false);
         Theme::songLane = us->getValue ("songBoxStyle", "tape") == "lane";
         Theme::songLaneShown = us->getBoolValue ("songLaneShown", true);
+        Theme::dropSound = us->getBoolValue ("dropSound", true);   // 2.4.6
+        Theme::dragShake = us->getBoolValue ("dragShake", true);
+        Theme::dropStyle = juce::jlimit (0, 1, us->getIntValue ("dropStyle", 0));
         Theme::songTimer = juce::jlimit (0, SongTimer::numStyles - 1, us->getIntValue ("songTimer", 0));
         Theme::meterStyle = (Theme::MeterStyle) juce::jlimit (0, 5, us->getIntValue ("meterStyle", 0));
         Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
@@ -1464,6 +1467,15 @@ void MainComponent::paint (juce::Graphics& g)
             g.fillRect (rnd.nextFloat() * getWidth(), rnd.nextFloat() * getHeight(), 2.0f, 2.0f);
         }
     }
+    paintSections (g);
+    paintGlow (g);
+    paintBays (g);
+    paintFxFrame (g);
+    paintPanelsAndLettering (g);
+}
+
+void MainComponent::paintSections (juce::Graphics& g)
+{
     auto section = [&] (juce::Rectangle<int> r, Skin::Texture& tex, juce::Colour hi, juce::Colour lo, juce::uint32 seed)
     {
         if (Theme::soft())
@@ -1491,8 +1503,10 @@ void MainComponent::paint (juce::Graphics& g)
     Skin::sectionLabel (g, ioLabel, "Input");
     Skin::sectionLabel (g, monLabel, "Monitor");
 
-    paintGlow (g);
+}
 
+void MainComponent::paintBays (juce::Graphics& g)
+{
     // recessed bays
     Skin::bezel (g, transportBox.toFloat(), 10, juce::Colour (0xff17181d));
     if (! Theme::soft()) Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
@@ -1501,7 +1515,10 @@ void MainComponent::paint (juce::Graphics& g)
     Skin::bezel (g, gridBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, progressBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, contentBox.toFloat(), 8, Theme::panel);
-    paintFxFrame (g);
+}
+
+void MainComponent::paintPanelsAndLettering (juce::Graphics& g)
+{
     const bool shadows = ! Theme::glassy() && ! Theme::soft();
     const float corner = Theme::soft() ? 6.0f : Theme::modern() ? 10.0f : 8.0f;
     for (auto box : { leftPanelA, leftPanelB })
@@ -1552,6 +1569,7 @@ void MainComponent::paint (juce::Graphics& g)
     Brand::drawProjectMark (g, { (float) transportBox.getX(), (float) transportBox.getY() - 36.0f }, ! Theme::modern(), Theme::text.withAlpha (0.85f));
     for (auto& e : engravings)
         Skin::engrave (g, e.text, e.r, e.just, e.size, e.light ? Theme::text : Theme::ink);
+
 }
 
 // ================================================================ glow + tab lights
@@ -1702,8 +1720,15 @@ void MainComponent::frameTick()
         // the time, so clicks and drags lagged. The animation now gets at most about 40% of it (2.5 frames' time), and
         // while a mouse button is down (a drag, a knob, a fader) a quarter of that, so what you're doing stays quick.
         double gap = juce::jmax (hz > 0 ? 1000.0 / hz - (hz > 30 ? 2.0 : 5.0) : 1.0, (hz > 0 && hz <= 30 ? 2.5 : 1.25) * fullFrameMs);
-        if (fullFrameMs > 25.0) gap = juce::jmax (gap, 2.5 * fullFrameMs);
+        if (fullFrameMs > 25.0) gap = juce::jmax (gap, 3.3 * fullFrameMs);   // (at most about 30% of the UI's time)
+        // and when frames are slow, while you're using the mouse (moving it, or holding a button) the animation
+        // slows further, so hovering, clicking and dragging answer at once
+        const auto mouse = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+        const bool moved = mouse != lastMousePos;
+        lastMousePos = mouse;
+        if (moved) lastMouseMoveMs = now;
         if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) gap = juce::jmax (gap * 4.0, 120.0);
+        else if (fullFrameMs > 20.0 && now - lastMouseMoveMs < 300.0) gap = juce::jmax (gap * 2.0, 80.0);
         if (lastFrameMs <= 0 || now - lastFrameMs >= gap)
         {
             const float dt = lastFrameMs > 0 ? (float) juce::jmin (0.25, (now - lastFrameMs) / 1000.0) : 1.0f / 30.0f;
@@ -2641,6 +2666,7 @@ void MainComponent::showLookPanel()
     panel->onTheme = [this] (Theme::Style s) { applyTheme (s); };
     panel->onPanels = [this] (Theme::PanelStyle p) { setPanelStyle (p, Theme::seeThrough); };
     panel->onChange = [this] { lookChanged(); };
+    panel->onDropPreview = [this] { engine.playDropSound (Theme::dropStyle); };
     panel->onMeter = [this]
     {
         auto* us = st.props.getUserSettings();
@@ -2665,6 +2691,9 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("riffArrows", Theme::riffArrows);
         us->setValue ("songBoxStyle", Theme::songLane ? "lane" : "tape");
         us->setValue ("songLaneShown", Theme::songLaneShown);
+        us->setValue ("dropSound", Theme::dropSound);
+        us->setValue ("dragShake", Theme::dragShake);
+        us->setValue ("dropStyle", Theme::dropStyle);
         us->setValue ("songTimer", Theme::songTimer);
         us->setValue ("frameStyle", (int) Theme::frameStyle);
         us->setValue ("frameRiff", Theme::frameRiff);

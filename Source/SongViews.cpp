@@ -4,6 +4,59 @@
 
 #include "SongViews.h"
 
+// ================================================================ 2.4.6: a riff block in your hand
+// While a riff block (or a song part) is dragged, a copy of it floats under the mouse, lifted a little and
+// shaking slightly. JUCE's own drag image is left empty (see liftedDragImage), so this is the one you see.
+namespace
+{
+struct DragLift : juce::Component, juce::Timer
+{
+    juce::Image img;
+    juce::Point<int> grab;
+    double t0 = juce::Time::getMillisecondCounterHiRes();
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (8);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (r.translated (0, 5), 4.0f);
+        g.setOpacity (0.92f);
+        g.drawImageAt (img, 8, 8);
+    }
+    void timerCallback() override
+    {
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        auto* top = getParentComponent();
+        if (top == nullptr || ! src.isDragging()) { stopTimer(); juce::MessageManager::callAsync ([] { current().reset(); }); return; }
+        const auto at = top->getLocalPoint (nullptr, src.getScreenPosition().roundToInt()) - grab - juce::Point<int> (8, 8);
+        setTopLeftPosition (at);
+        // (a slight shake: about 7 times a second, a degree and a half each way, and a little bigger: lifted)
+        const double t = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        const float a = ! Theme::dragShake ? 0.0f : juce::degreesToRadians (1.5f) * (float) std::sin (t * juce::MathConstants<double>::twoPi * 7.0);
+        const auto c = getLocalBounds().getCentre().toFloat();
+        setTransform (juce::AffineTransform::rotation (a, c.x + (float) getX(), c.y + (float) getY())
+                          .scaled (1.04f, 1.04f, c.x + (float) getX(), c.y + (float) getY()));
+    }
+    static std::unique_ptr<DragLift>& current() { static std::unique_ptr<DragLift> d; return d; }
+};
+}
+
+// Starts the floating copy of what's dragged (img, grabbed at grab), and gives the image to pass to
+// startDragging: a transparent pixel, so JUCE's own copy doesn't show as well
+static juce::ScaledImage liftedDragImage (juce::Component& source, const juce::Image& img, juce::Point<int> grab)
+{
+    auto* top = source.getTopLevelComponent();
+    auto& d = DragLift::current();
+    d = std::make_unique<DragLift>();
+    d->img = img; d->grab = grab;
+    d->setInterceptsMouseClicks (false, false);
+    d->setSize (img.getWidth() + 16, img.getHeight() + 16);
+    if (top != nullptr) top->addAndMakeVisible (*d);
+    d->setAlwaysOnTop (true);
+    d->timerCallback();
+    d->startTimerHz (60);
+    return juce::ScaledImage (juce::Image (juce::Image::ARGB, 1, 1, true));
+}
+
 // ================================================================ RoundButton
 void RoundButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
@@ -707,8 +760,8 @@ void SongTimeline::mouseDrag (const juce::MouseEvent& e)
             liftFirst = r.first; liftCount = r.count;
             auto rc = runRect (r).getUnion (blockRects()[(size_t) r.first]).getUnion (blockRects()[(size_t) (r.first + r.count - 1)]).toNearestInt();
             auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
-            img.multiplyAllAlphas (0.75f);
-            dc->startDragging ("part:" + juce::String (r.first) + ":" + juce::String (r.count), this, juce::ScaledImage (img), true,
+            dc->startDragging ("part:" + juce::String (r.first) + ":" + juce::String (r.count), this,
+                               liftedDragImage (*this, img, e.getMouseDownPosition() - rc.getPosition()), true,
                                new juce::Point<int> (e.getMouseDownPosition() - rc.getPosition()));
         }
         return;
@@ -727,8 +780,7 @@ void SongTimeline::mouseDrag (const juce::MouseEvent& e)
         liftFirst = selected; liftCount = 1;
         auto rc = blockRects()[(size_t) selected].toNearestInt();
         auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
-        img.multiplyAllAlphas (0.8f);
-        dc->startDragging ("block:" + juce::String (selected), this, juce::ScaledImage (img), true,
+        dc->startDragging ("block:" + juce::String (selected), this, liftedDragImage (*this, img, e.getMouseDownPosition() - rc.getPosition()), true,
                            new juce::Point<int> (e.getMouseDownPosition() - rc.getPosition()));
         repaint();
     }
@@ -828,6 +880,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
         if (first >= 0 && count > 0 && first + count <= (int) song.size())
             movePart ({ first, count, song[(size_t) first].part }, at, juce::ModifierKeys::currentModifiers.isAltDown());
         slideFromOld (oldX, originsOf (songBefore, song));
+        if (Theme::dropSound) st.engine.playDropSound (Theme::dropStyle);
         return;
     }
     if (s.startsWith ("riff:"))
@@ -850,6 +903,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
     insertAt = -1;
     st.changed (R_SONG);
     slideFromOld (oldX, originsOf (songBefore, song));
+    if (Theme::dropSound && ! (song == songBefore)) st.engine.playDropSound (Theme::dropStyle);   // 2.4.6: a soft knock as it lands
 }
 
 // ================================================================ RiffGrid
@@ -1064,8 +1118,7 @@ void RiffGrid::mouseDrag (const juce::MouseEvent& e)
         dragStarted = true;
         auto rc = cellRect (pressedSlot - rowOffset * cols()).toNearestInt();
         auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
-        img.multiplyAllAlphas (0.85f);
-        dc->startDragging ("riff:" + st.project.riffs[(size_t) pressed].id, this, juce::ScaledImage (img), true,
+        dc->startDragging ("riff:" + st.project.riffs[(size_t) pressed].id, this, liftedDragImage (*this, img, e.getMouseDownPosition() - rc.getPosition()), true,
                            new juce::Point<int> (e.getMouseDownPosition() - rc.getPosition()));
     }
 }

@@ -372,6 +372,11 @@ private:
     juce::Rectangle<int> frameEdgeFor;
     bool frameShown = false;
     void paintGlow (juce::Graphics&);
+    juce::Point<float> lastMousePos;   // 2.4.6: (frameTick) the animation gives way while the mouse moves
+    double lastMouseMoveMs = 0;
+    void paintSections (juce::Graphics&);
+    void paintBays (juce::Graphics&);
+    void paintPanelsAndLettering (juce::Graphics&);
 
     // layout + decoration
     juce::Rectangle<int> songArea, riffsArea, recArea, ioArea, rail1, rail2, transportBox, fileBox, timelineBox, gridBox, contentBox,

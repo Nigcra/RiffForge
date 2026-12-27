@@ -1,5 +1,16 @@
 #include "Diagnostics.h"
 
+#if JUCE_WINDOWS && defined (_M_X64)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+ #define RIFFFORGE_UI_STACK 1
+#endif
+
 namespace Diagnostics
 {
 namespace
@@ -60,6 +71,53 @@ namespace
     std::atomic<juce::uint32> lastBeat { 0 };
     std::atomic<const char*> doing { "starting up" };
 
+   #if RIFFFORGE_UI_STACK
+    // 2.4.6: when the window stops answering, where the window's thread is stuck: the program or driver file and
+    // the offset in it, for each call (Windows, 64-bit). The thread is paused only while its addresses are read.
+    HANDLE uiThread = nullptr;
+    juce::String uiStack()
+    {
+        if (uiThread == nullptr) return {};
+        DWORD64 pcs[40] = {};
+        int count = 0;
+        if (SuspendThread (uiThread) == (DWORD) -1) return {};
+        CONTEXT ctx {};
+        ctx.ContextFlags = CONTEXT_FULL;
+        if (GetThreadContext (uiThread, &ctx))
+        {
+            for (; count < 40 && ctx.Rip != 0; ++count)
+            {
+                pcs[count] = ctx.Rip;
+                DWORD64 base = 0;
+                auto* fn = RtlLookupFunctionEntry (ctx.Rip, &base, nullptr);
+                if (fn == nullptr)
+                {   // (a leaf function, only where the thread stopped; anything else: the walk ends)
+                    if (count > 0) { ++count; break; }
+                    ctx.Rip = *(DWORD64*) ctx.Rsp; ctx.Rsp += 8; continue;
+                }
+                void* handler = nullptr; DWORD64 frame = 0;
+                RtlVirtualUnwind (UNW_FLAG_NHANDLER, base, ctx.Rip, fn, &ctx, &handler, &frame, nullptr);
+            }
+        }
+        ResumeThread (uiThread);
+        juce::String out;
+        for (int i = 0; i < count; ++i)
+        {
+            HMODULE m = nullptr;
+            wchar_t name[MAX_PATH] = {};
+            if (GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR> ((uintptr_t) pcs[i]), &m) && m != nullptr)
+            {
+                GetModuleFileNameW (m, name, MAX_PATH);
+                out << "\n  " << juce::File (juce::String (name)).getFileName() << " +0x" << juce::String::toHexString ((juce::int64) (pcs[i] - (DWORD64) m));
+            }
+            else out << "\n  0x" << juce::String::toHexString ((juce::int64) pcs[i]);
+        }
+        return out.isEmpty() ? juce::String() : "\nWhere the window's thread is:" + out;
+    }
+   #else
+    juce::String uiStack() { return {}; }
+   #endif
+
     struct Watchdog : juce::Thread
     {
         Watchdog() : juce::Thread ("RiffForge watchdog") {}
@@ -76,7 +134,7 @@ namespace
                 if (stuckAt == 0 && gap > 3000)
                 {
                     stuckAt = beat; lastNote = now;
-                    log ("The window hasn't answered for " + juce::String (gap / 1000.0, 1) + " s. It was busy " + juce::String (doing.load()) + ".");
+                    log ("The window hasn't answered for " + juce::String (gap / 1000.0, 1) + " s. It was busy " + juce::String (doing.load()) + "." + uiStack());
                 }
                 else if (stuckAt != 0 && gap < 1000)
                 {
@@ -96,7 +154,15 @@ namespace
 
 void uiBeat() { lastBeat = juce::jmax ((juce::uint32) 1, juce::Time::getMillisecondCounter()); }
 void uiDoing (const char* what) { doing = what; }
-void startWatchdog() { if (watchdog == nullptr) { watchdog = std::make_unique<Watchdog>(); watchdog->startThread (juce::Thread::Priority::low); } }
+void startWatchdog()
+{
+   #if RIFFFORGE_UI_STACK
+    if (uiThread == nullptr)   // (called on the window's thread)
+        DuplicateHandle (GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &uiThread,
+                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+   #endif
+    if (watchdog == nullptr) { watchdog = std::make_unique<Watchdog>(); watchdog->startThread (juce::Thread::Priority::low); }
+}
 void stopWatchdog() { if (watchdog != nullptr) { watchdog->stopThread (2000); watchdog.reset(); } }
 
 void setOn (bool newOn, juce::PropertiesFile* settings)

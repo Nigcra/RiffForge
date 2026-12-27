@@ -159,6 +159,7 @@ namespace LookPanels
         std::function<void (Theme::Style)> onTheme;
         std::function<void (Theme::PanelStyle)> onPanels;
         std::function<void()> onChange;   // corners, the riff bank or FX FRAME changed (save, lay out, repaint)
+        std::function<void()> onDropPreview;   // 2.4.6: play the chosen drop sound
         std::function<void()> onMeter;    // the LEVELS meter's style or speeds changed (save, repaint the meter)
 
         LookPanel()
@@ -171,6 +172,8 @@ namespace LookPanels
               meter ({ "Classic", "Fine", "Desk", "Thin", "Peak + RMS", "Smooth" }, (int) Theme::meterStyle, 100),
               frameStyle ({ "Off", "Halo", "Rails", "Electric", "Patrol" }, (int) Theme::frameStyle, 101),
               songBox ({ "Tape (in the header)", "Song lane" }, Theme::songLane ? 1 : 0, 102),
+              dragFeel ({ "Shake while held", "Drop sound" }, -1, 0),
+              dropStyle ({ "Click-in", "Chirp" }, Theme::dropStyle, 104),
               frameRate ({ "Battery saver", "Default", "Smooth", "Match my screen" }, Theme::frameRate, 103)
         {
             // 2.4.6: FRAME RATE of the animated themes and the FX FRAME
@@ -193,6 +196,24 @@ namespace LookPanels
             timerLook.setTooltip (TRANS ("The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits"));
             timerLook.onChange = [this] { Theme::songTimer = timerLook.getSelectedId() - 1; changed(); };
             addAndMakeVisible (timerLook);
+            // 2.4.6: dragging a riff block: it shakes slightly while you hold it, and clicks in when it lands (each on or off)
+            dragFeel.buttons[0]->setToggleState (Theme::dragShake, juce::dontSendNotification);
+            dragFeel.buttons[1]->setToggleState (Theme::dropSound, juce::dontSendNotification);
+            dragFeel.buttons[0]->setTooltip (TRANS ("A riff block shakes slightly while you hold it"));
+            dragFeel.buttons[1]->setTooltip (TRANS ("A sound when you drop a riff block into the song"));
+            dragFeel.onPick = [this] (int i)
+            {
+                (i == 0 ? Theme::dragShake : Theme::dropSound) = dragFeel.buttons[i]->getToggleState();
+                dropStyle.setEnabled (Theme::dropSound);
+                changed();
+            };
+            addAndMakeVisible (dragFeel);
+            // 2.4.6: which drop sound (picking one plays it)
+            dropStyle.buttons[0]->setTooltip (TRANS ("A latch-like click, as if the block snaps into place"));
+            dropStyle.buttons[1]->setTooltip (TRANS ("A snap and two quick rising notes"));
+            dropStyle.setEnabled (Theme::dropSound);
+            dropStyle.onPick = [this] (int i) { Theme::dropStyle = i; if (onDropPreview) onDropPreview(); changed(); };
+            addAndMakeVisible (dropStyle);
             const char* frameTips[] = { "No frame",
                                         "A soft glow round the layers. With both on, the colours fade into each other",
                                         "Lines along the top and bottom of the layers",
@@ -250,7 +271,7 @@ namespace LookPanels
             scrolling.onPick = [this] (int i) { Theme::riffArrows = i == 1; changed(); };
             for (auto* c : std::initializer_list<juce::Component*> { &panels, &slots, &corners, &fill, &label, &scrolling }) addAndMakeVisible (c);
             refreshEnabled();
-            setSize (960, 660);
+            setSize (960, 769);   // (2.4.6: taller for DRAGGING A RIFF BLOCK and DROP SOUND)
         }
         void paint (juce::Graphics& g) override
         {
@@ -304,6 +325,8 @@ namespace LookPanels
             card (left, "SONG BOX", left.getHeight());
             row ("WHERE THE SONG IS BUILT", songBox);
             row ("SONG LANE TIMER", timerLook, 26);
+            row ("DRAGGING A RIFF BLOCK", dragFeel);
+            row ("DROP SOUND (PICK ONE TO HEAR IT)", dropStyle);
 
             card (right, "FRAME RATE (ANIMATED THEMES AND FX FRAME)", 110);
             row ("HOW SMOOTHLY THEY MOVE", frameRate);
@@ -417,7 +440,7 @@ namespace LookPanels
         FramePreview framePreview;
         juce::ToggleButton showRiff { TRANS ("RIFF FX (cyan)") }, showMaster { TRANS ("MASTER FX (orange)") }, framePulse { TRANS ("Pulse to tempo") };
         juce::Slider frameStrength;
-        Choice songBox, frameRate;
+        Choice songBox, frameRate, dragFeel, dropStyle;
         juce::Rectangle<int> rateNote;
         juce::ComboBox timerLook;
         std::vector<std::pair<juce::Rectangle<int>, juce::String>> cards;

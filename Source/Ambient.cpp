@@ -890,7 +890,25 @@ void Ambient::drawSoftLayer (juce::Graphics& g)
         upX0[(size_t) x] = x0 * 3;   // (into the blended row, 3 values a pixel)
         upFx[(size_t) x] = loW < 2 ? 0 : (int) ((sx - (float) x0) * 256.0f + 0.5f);
     }
-    upRow.assign ((size_t) loW * 3 + 3, 0);   // (+1 pixel: a one-pixel-wide layer's right neighbour, weight 0)
+    // 2.4.6: first every soft-layer row is stretched across (loH rows, not one per window row), then each
+    // window row is a straight blend of two of those: a plain loop the compiler can vectorise. At full
+    // screen 1440p this was half of a frame's drawing.
+    const size_t rowBytes = (size_t) width * 3;
+    upRows.resize ((size_t) loH * rowBytes);
+    for (int y = 0; y < loH; ++y)
+    {
+        const auto* a = src.getLinePointer (y);
+        auto* o = upRows.data() + (size_t) y * rowBytes;
+        for (int x = 0; x < width; ++x, o += 3)
+        {
+            const int x0 = upX0[(size_t) x] / 3, f = upFx[(size_t) x], g0 = 256 - f;
+            const auto* p0 = a + x0 * sps;
+            const auto* p1 = loW > 1 ? p0 + sps : p0;
+            o[0] = (juce::uint8) ((p0[0] * g0 + p1[0] * f + 128) >> 8);
+            o[1] = (juce::uint8) ((p0[1] * g0 + p1[1] * f + 128) >> 8);
+            o[2] = (juce::uint8) ((p0[2] * g0 + p1[2] * f + 128) >> 8);
+        }
+    }
     int lastY0 = -1, lastFy = -1;
     for (int y = 0; y < height; ++y)
     {
@@ -904,28 +922,14 @@ void Ambient::drawSoftLayer (juce::Graphics& g)
             continue;
         }
         lastY0 = y0; lastFy = fy;
-        // the two source rows blended (x256), then each column across
-        const auto* a = src.getLinePointer (y0);
-        const auto* b = src.getLinePointer (y1);
-        const int wa = 256 - fy;
-        for (int x = 0; x < loW; ++x, a += sps, b += sps)
-        {
-            juce::uint16* r = upRow.data() + x * 3;
-            r[0] = (juce::uint16) (a[0] * wa + b[0] * fy);
-            r[1] = (juce::uint16) (a[1] * wa + b[1] * fy);
-            r[2] = (juce::uint16) (a[2] * wa + b[2] * fy);
-        }
-        const juce::uint16* row = upRow.data();
-        const int* xi = upX0.data();
-        const int* xf = upFx.data();
-        for (int x = 0; x < width; ++x, out += dps)
-        {
-            const juce::uint16* q = row + xi[x];
-            const unsigned f = (unsigned) xf[x], g0 = 256u - f;
-            out[0] = (juce::uint8) ((q[0] * g0 + q[3] * f + 32768u) >> 16);
-            out[1] = (juce::uint8) ((q[1] * g0 + q[4] * f + 32768u) >> 16);
-            out[2] = (juce::uint8) ((q[2] * g0 + q[5] * f + 32768u) >> 16);
-        }
+        const auto* a = upRows.data() + (size_t) y0 * rowBytes;
+        const auto* b = upRows.data() + (size_t) y1 * rowBytes;
+        const unsigned wb = (unsigned) fy, wa = 256u - wb;
+        if (dps == 3)
+            for (size_t k = 0; k < rowBytes; ++k) out[k] = (juce::uint8) ((a[k] * wa + b[k] * wb + 128u) >> 8);
+        else
+            for (int x = 0; x < width; ++x, out += dps)
+                for (int c = 0; c < 3; ++c) out[c] = (juce::uint8) ((a[x * 3 + c] * wa + b[x * 3 + c] * wb + 128u) >> 8);
     }
     juce::Graphics::ScopedSaveState ss (g);
     g.setOpacity (1.0f);
