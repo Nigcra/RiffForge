@@ -495,6 +495,10 @@ void prepareForSharing (Project&);
 juce::var importMarkForSharing (const juce::var& importedFrom);   // a copy without the RiffWorks file's name (for CloudForge)
 juce::var projectJson (const Project&, const juce::StringArray* onlyRiffs = nullptr, bool withoutPluginState = false);
 bool loadProjectFile (Project&, const juce::File&, juce::String& error);   // also reads files from the Electron version
+// 2.4.6: OLDER VERSIONS: whether a drum part is saved with a simplified copy that 2.4.5 and before understand, and that copy
+bool needsLegacyCopy (const DrumPart&);
+std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart&);
+juce::var drumsVarForTesting (const DrumPart&);   // (tests: a drum part as the song file has it)
 
 // Where a tone (NAM capture or IR id) plays in the song: "Verse · amp", "Solo · pedal 1"... (Tones window)
 juce::StringArray toneUsesInSong (const Project& p, const juce::String& toneId);

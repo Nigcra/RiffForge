@@ -412,6 +412,42 @@ static juce::var bpmVar (double bpm)
     return b == std::round (b) ? juce::var ((int) b) : juce::var (b);
 }
 
+// 2.4.6: OLDER VERSIONS: does a part need a simplified copy for them, and the copy: every lane folded into its family
+// among the first seven (toms into Tom, the second crash, china and splash into Crash...), on 4 steps a beat
+// (as 2.4.5 plays every meter: triplets and 32nds go to the nearest one)
+bool needsLegacyCopy (const DrumPart& d)
+{
+    if (d.res != 4) return true;   // (older versions play 4 steps a beat)
+    for (int l = Lane::legacyCount; l < Lane::count; ++l)
+        if (std::any_of (d.pattern[(size_t) l].begin(), d.pattern[(size_t) l].end(), [] (uint8_t v) { return v != 0; })) return true;
+    return false;
+}
+
+std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart& d)
+{
+    const int res = juce::jmax (1, d.res);
+    const bool regrid = res != 4;
+    const int len = (int) d.pattern[0].size();
+    const int beats = len / res;
+    const int outLen = regrid ? beats * 4 : len;
+    std::array<std::vector<uint8_t>, Lane::count> out;
+    for (auto& o : out) o.assign ((size_t) outLen, 0);
+    auto rank = [] (uint8_t v) { return v == Step::accent ? 3 : v == Step::hit ? 2 : v == Step::ghost ? 1 : 0; };
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        const int to = Lane::family (l);
+        for (int k = 0; k < (int) d.pattern[(size_t) l].size(); ++k)
+        {
+            const uint8_t v = d.pattern[(size_t) l][(size_t) k];
+            if (v == 0) continue;
+            const int at = regrid ? juce::jmin (outLen - 1, (int) std::lround ((double) k * 4.0 / res)) : k;   // (the nearest 16th)
+            auto& slot = out[(size_t) to][(size_t) at];
+            if (rank (v) > rank (slot)) slot = v;   // (two hits landing together: the stronger)
+        }
+    }
+    return out;
+}
+
 static juce::var drumsToVar (const DrumPart& d)
 {
     auto* o = new juce::DynamicObject();
@@ -424,18 +460,29 @@ static juce::var drumsToVar (const DrumPart& d)
     if (d.humanize > 0) o->setProperty ("humanize", d.humanize);
     if (d.part.isNotEmpty()) o->setProperty ("part", d.part);
     if (d.wholeRiff) o->setProperty ("wholeRiff", true);
-    auto* pat = new juce::DynamicObject();
-    for (int l = 0; l < Lane::count; ++l)
+    auto lanesVar = [] (const std::array<std::vector<uint8_t>, Lane::count>& lanes, bool only7)
     {
-        const auto& lp = d.pattern[(size_t) l];
-        if (l >= Lane::legacyCount && std::all_of (lp.begin(), lp.end(), [] (uint8_t v) { return v == 0; })) continue;   // 2.4.6 lanes: only when used
-        juce::Array<juce::var> a;
-        for (auto v : lp) a.add ((int) v);
-        pat->setProperty (laneKeys[l], a);
+        auto* pat = new juce::DynamicObject();
+        for (int l = 0; l < (only7 ? Lane::legacyCount : Lane::count); ++l)
+        {
+            const auto& lp = lanes[(size_t) l];
+            if (l >= Lane::legacyCount && std::all_of (lp.begin(), lp.end(), [] (uint8_t v) { return v == 0; })) continue;   // 2.4.6 lanes: only when used
+            juce::Array<juce::var> a;
+            for (auto v : lp) a.add ((int) v);
+            pat->setProperty (laneKeys[l], a);
+        }
+        return juce::var (pat);
+    };
+    // 2.4.6: OLDER VERSIONS. A part that uses the new lanes or a triplet/32nd grid is saved twice: as it is ("lanes"),
+    // and as a simplified copy older versions understand ("pattern": the 7 lanes, on 16ths), so 2.4.5 still plays it
+    if (needsLegacyCopy (d))
+    {
+        o->setProperty ("lanes", lanesVar (d.pattern, false));
+        o->setProperty ("pattern", lanesVar (legacyPattern (d), true));
     }
-    o->setProperty ("pattern", pat);
+    else o->setProperty ("pattern", lanesVar (d.pattern, false));
     // 2.4.6: GRID (only when not 16ths) and dragged loudnesses (only lanes that have them)
-    if (d.res != 4) o->setProperty ("res", d.res);
+    if (d.res != 4) o->setProperty ("res", d.res);   // (with "lanes": the grid of "lanes")
     auto* vel = new juce::DynamicObject();
     for (int l = 0; l < Lane::count; ++l)
     {
@@ -518,7 +565,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.genre = v.getProperty ("genre", {}).toString();
     if (d.patternId.isEmpty() && d.style != "Custom") d.patternId = "rf:" + d.style.toLowerCase().replace (" ", "-");
     if (d.genre.isEmpty()) if (auto p = DrumPatterns::get().findByName (d.style)) d.genre = p->genre;
-    auto pat = v["pattern"];
+    auto pat = v.hasProperty ("lanes") ? v["lanes"] : v["pattern"];   // 2.4.6: the part as it is (its "pattern" is then the older versions' copy)
     const int res = (int) v.getProperty ("res", 4);
     d.res = res == 1 || res == 2 || res == 3 || res == 6 || res == 8 ? res : 4;   // (2.4.6: 1 and 2 are 16ths in x/16 and x/8)
     steps = steps / 4 * d.res;   // (steps came as the riff's beats x 4)
@@ -548,6 +595,8 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     resizePattern (d, steps);
     return d;
 }
+
+juce::var drumsVarForTesting (const DrumPart& d) { return drumsToVar (d); }
 
 // a list of plugins (a layer's, the drums', the bass's) in the file, and back (each gets an id for this session)
 static juce::var pluginsVar (const std::vector<PluginSlotState>& list)

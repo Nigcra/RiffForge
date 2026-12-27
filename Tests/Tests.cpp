@@ -5802,6 +5802,40 @@ int main (int argc, char** argv)
                    "lanes: only used new lanes are written (older RiffForge reads the first seven as before)");
         }
         tmp.deleteFile();
+        {   // 2.4.6 OLDER VERSIONS: a part with new lanes or a triplet/32nd grid also gets a simplified copy for 2.4.5 ("pattern")
+            const auto v = drumsVarForTesting (d);
+            const auto* kick = v["pattern"]["kick"].getArray();
+            const auto* tom = v["pattern"]["tom"].getArray();
+            const auto* crash = v["pattern"]["crash"].getArray();
+            CHECK (v.hasProperty ("lanes") && ! v["pattern"].hasProperty ("tom3") && ! v["pattern"].hasProperty ("china") && v["lanes"].hasProperty ("tom3")
+                       && kick && tom && crash && (int) (*tom)[4] == Step::accent && (int) (*crash)[0] == Step::hit,
+                   "older versions: new lanes saved as they are, and folded into the first seven for 2.4.5 (tom 3 on Tom, china on Crash)");
+            DrumPart plain = defaultDrums (4);
+            const auto pv = drumsVarForTesting (plain);
+            CHECK (! pv.hasProperty ("lanes") && ! needsLegacyCopy (plain), "older versions: a part 2.4.5 can read is saved once, as before");
+            DrumPart trip = defaultDrums (4);
+            setGridRes (trip, 3);
+            for (auto& l : trip.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            trip.pattern[(size_t) Lane::snare][0] = Step::ghost;  // beat 1
+            trip.pattern[(size_t) Lane::snare][2] = Step::hit;    // last triplet of beat 1 (2/3 of a beat: nearest 16th is the 3rd)
+            trip.pattern[(size_t) Lane::kick][3] = Step::accent;  // beat 2
+            trip.pattern[(size_t) Lane::kick][(size_t) trip.pattern[0].size() - 1] = Step::hit;   // the last triplet: nearest 16th past the bar folds onto the last one
+            const auto lp = legacyPattern (trip);
+            const auto tv = drumsVarForTesting (trip);
+            const auto* tk = tv["pattern"]["kick"].getArray();
+            CHECK (needsLegacyCopy (trip) && lp[(size_t) Lane::snare].size() == trip.pattern[0].size() / 3 * 4 && lp[(size_t) Lane::snare][0] == Step::ghost
+                       && lp[(size_t) Lane::snare][3] == Step::hit && lp[(size_t) Lane::kick][4] == Step::accent && lp[(size_t) Lane::kick].back() == Step::hit
+                       && tk && tk->size() == (int) lp[(size_t) Lane::kick].size() && (int) (*tk)[4] == Step::accent,
+                   "older versions: a triplet part's copy is on 16ths, each hit on the nearest one");
+            // and 2.4.6 opens the full part, not the copy
+            Project q; q.riffs.push_back (q.makeRiff ("Trip"));
+            q.riffs[0].drums = trip;
+            auto f2 = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-legacy-test.riffforge");
+            Project qb;
+            const bool ok = saveProjectFile (q, f2, err) && loadProjectFile (qb, f2, err);
+            f2.deleteFile();
+            CHECK (ok && qb.riffs[0].drums.res == 3 && qb.riffs[0].drums.pattern == trip.pattern, "older versions: 2.4.6 opens the full part, not the copy " + err);
+        }
 
         // patterns keep them too; a drum map puts General MIDI toms and cymbals on their own lanes
         auto pat = DrumPattern::fromPart (d, 4);
