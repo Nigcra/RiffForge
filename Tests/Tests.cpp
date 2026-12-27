@@ -1312,6 +1312,72 @@ int main (int argc, char** argv)
         CHECK (repeats && starts, "riff editor: LOOP plays just the selection, round and round, from its start");
     }
 
+    // ---- 2.4.6: FILTER ENVELOPES: the filter, saving, and a layer, RIFF FX and MASTER FX swept in the renderer
+    {
+        CHECK (std::abs (FilterEnv::frequency (FilterEnv::lowPass, 0) - 20.0f) < 0.01f && std::abs (FilterEnv::frequency (FilterEnv::lowPass, 1) - 20000.0f) < 1.0f
+                   && std::abs (FilterEnv::frequency (FilterEnv::highPass, 1) - 20.0f) < 0.01f && FilterEnv::frequency (FilterEnv::bandPass, 0.5f) > 500.0f,
+               "filter envelopes: closed low-pass sits at 20 Hz, open at 20 kHz; open high-pass at 20 Hz");
+        // a sine through the filter, held at one openness
+        auto through = [] (int type, float open, float hz)
+        {
+            FilterSnap f; f.type = type; f.resonance = 0.0f; f.points = { { 0.0, open } };
+            SweepFilter sw;
+            std::vector<float> L (48000), R (48000);
+            for (int i = 0; i < 48000; ++i) L[(size_t) i] = R[(size_t) i] = std::sin ((float) i * juce::MathConstants<float>::twoPi * hz / 48000.0f);
+            for (int k = 0; k < 48000; k += 512) sw.process (f, k, 48000.0, L.data() + k, R.data() + k, juce::jmin (512, 48000 - k));
+            float peak = 0; for (int i = 24000; i < 48000; ++i) peak = juce::jmax (peak, std::abs (L[(size_t) i]));
+            return peak;
+        };
+        const float lpOpen = through (FilterEnv::lowPass, 1.0f, 5000), lpShut = through (FilterEnv::lowPass, 0.3f, 5000);
+        const float hpOpen = through (FilterEnv::highPass, 1.0f, 100), hpShut = through (FilterEnv::highPass, 0.3f, 100);
+        CHECK (lpOpen > 0.9f && lpShut < 0.05f && hpOpen > 0.9f && hpShut < 0.05f,
+               "filter envelopes: open lets the sound through, closed cuts it (low-pass on 5 kHz: " + juce::String (lpOpen, 2) + " / " + juce::String (lpShut, 3)
+                   + ", high-pass on 100 Hz: " + juce::String (hpOpen, 2) + " / " + juce::String (hpShut, 3) + ")");
+        // saving
+        Project fp = Project::createDemo();
+        fp.riffs[0].mix[0].filter.type = FilterEnv::bandPass; fp.riffs[0].mix[0].filter.resonance = 0.75f;
+        fp.riffs[0].mix[0].filter.env.add (0.0, 0.1f); fp.riffs[0].mix[0].filter.env.add (8.0, 0.9f);
+        fp.riffs[0].riffFilter.env.add (2.0, 0.4f);
+        fp.riffs[0].masterFilter.type = FilterEnv::highPass; fp.riffs[0].masterFilter.env.add (1.0, 0.5f);
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_filter_test.riffforge");
+        juce::String err; Project back;
+        const bool ok = saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+        file.deleteFile();
+        CHECK (ok && back.riffs[0].mix[0].filter == fp.riffs[0].mix[0].filter && back.riffs[0].riffFilter == fp.riffs[0].riffFilter
+                   && back.riffs[0].masterFilter == fp.riffs[0].masterFilter && ! back.riffs[0].mix[1].filter.active() && ! back.riffs[1].riffFilter.active(),
+               "filter envelopes: saved and opened (a layer's, RIFF FX's and MASTER FX's), and none where there were none " + err);
+        // in the renderer: a bright take, quieter with each kind of filter shut
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.3f * std::sin ((float) k * juce::MathConstants<float>::twoPi * 6000.0f / (float) sr));
+        p.takes["bright"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "bright";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        auto level = [&] (const Project& pp)
+        {
+            const auto s = buildSnapshot (pp, sr, pp.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            juce::AudioBuffer<float> out (2, 512 * 40);
+            out.clear();
+            for (int b = 0; b < 40; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+            return out.getRMSLevel (0, 512 * 20, 512 * 20);
+        };
+        const float plain = level (p);
+        Project a = p; a.riffs[0].mix[0].filter.env.add (0.0, 0.3f);
+        Project b = p; b.riffs[0].riffFilter.env.add (0.0, 0.3f);
+        Project c = p; c.riffs[0].masterFilter.env.add (0.0, 0.3f);
+        Project d = p; d.riffs[0].masterFilter.env.add (0.0, 1.0f);
+        const float la = level (a), lb = level (b), lc = level (c), ld = level (d);
+        CHECK (plain > 0.05f && la < plain * 0.1f && lb < plain * 0.1f && lc < plain * 0.1f && std::abs (ld - plain) < plain * 0.1f,
+               "filter envelopes: a layer's, RIFF FX's and MASTER FX's each sweep what they should; wide open changes nothing ("
+                   + juce::String (plain, 3) + ": " + juce::String (la, 3) + ", " + juce::String (lb, 3) + ", " + juce::String (lc, 3) + ", " + juce::String (ld, 3) + ")");
+    }
+
     // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
     {
         AudioEngine eng;
@@ -7517,6 +7583,9 @@ int main (int argc, char** argv)
             { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
             { "Fades of Lead",             [&] { p.riffs[0].mix[1].fadeIn = 1.0f; p.riffs[0].mix[1].fadeShape = FadeShape::fast; } },
+            { "Filter envelope of Lead",   [&] { p.riffs[0].mix[1].filter.env.add (0.0, 0.2f); } },
+            { "RIFF FX filter of Verse",   [&] { p.riffs[0].riffFilter.env.add (0.0, 0.2f); } },
+            { "MASTER FX filter of Verse", [&] { p.riffs[0].masterFilter.type = FilterEnv::highPass; p.riffs[0].masterFilter.env.add (0.0, 0.2f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },

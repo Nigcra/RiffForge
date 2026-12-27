@@ -137,6 +137,24 @@ struct Envelope
     bool operator== (const Envelope&) const = default;
 };
 
+// 2.4.6: a FILTER ENVELOPE (Riff Editor): a one-shot sweep. The line (0 closed .. 1 open) sets how open a filter
+// is across the riff: low-pass (opens up to bright), high-pass (opens down to full) or band-pass, with resonance.
+// On a layer, on the RIFF FX (the whole riff, after its FX) or on the MASTER FX (the whole mix in this riff).
+struct FilterEnv
+{
+    enum Type { lowPass = 0, highPass = 1, bandPass = 2, numTypes = 3 };
+    int type = lowPass;
+    float resonance = 0.25f;   // 0..1
+    Envelope env;
+    bool active() const { return env.active(); }
+    bool operator== (const FilterEnv&) const = default;
+    juce::var toVar() const;   // {type, res, points: [[beat, open], ...]}
+    static FilterEnv fromVar (const juce::var&);
+    // where the filter sits for an openness: low/high-pass cutoff or band-pass centre, in Hz
+    static float frequency (int type, float open);
+    static juce::StringArray typeNames();
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 // 2.4.6: the shapes a fade can have (LayerMix::fadeShape). x runs 0 (silent) to 1 (full).
@@ -174,13 +192,14 @@ struct LayerMix
     // riff change or a loop never clicks.
     float fadeIn = 0.0f, fadeOut = 0.0f;
     int fadeShape = 0;   // FadeShape::
+    FilterEnv filter;    // 2.4.6: its filter envelope in this riff (after its FX and plugins)
     // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
     // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
     // a plugin leaves, so it isn't compared: an edit inside a plugin isn't an undo step.
     std::vector<PluginSlotState> plugins;
     bool operator== (const LayerMix& o) const
     {
-        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape && filter == o.filter
             && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
     }
 };
@@ -194,6 +213,8 @@ struct Riff
     // Its place in the riff bank (0 = top left, row by row). -1: right after the riff before it, as before; moving a
     // riff gives every riff its place for good, so the bank can have free slots between riffs (Project::riffSlots).
     int slot = -1;
+    // 2.4.6: filter envelopes on the RIFF FX (this riff's layers, after its FX) and the MASTER FX (the whole mix while it plays)
+    FilterEnv riffFilter, masterFilter;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
     int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit

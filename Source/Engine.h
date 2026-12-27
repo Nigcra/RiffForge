@@ -15,6 +15,26 @@
 #include <deque>
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
+// 2.4.6: a filter envelope as the engine plays it: its line in samples from the riff's start
+struct FilterSnap
+{
+    int type = 0;
+    float resonance = 0.25f;
+    std::vector<std::pair<double, float>> points;
+    bool active() const { return ! points.empty(); }
+};
+
+// 2.4.6: the filter a filter envelope sweeps: a state-variable filter (topology-preserving), its cutoff
+// following the line every 32 samples. Stereo.
+struct SweepFilter
+{
+    float ic1[2] {}, ic2[2] {};
+    bool on = false;
+    void reset() { ic1[0] = ic1[1] = ic2[0] = ic2[1] = 0.0f; on = false; }
+    // [pos, pos + n) of the riff, in place
+    void process (const FilterSnap&, juce::int64 pos, double sampleRate, float* L, float* R, int n);
+};
+
 struct RiffSnap
 {
     juce::String id;
@@ -36,6 +56,8 @@ struct RiffSnap
     RackSettings rack;                 // this riff's guitar tone
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
+    std::vector<FilterSnap> filters;   // 2.4.6: each layer's filter envelope
+    FilterSnap riffFilter, masterFilter;
     // 2.4.6: each layer's fades at the take's start and end, in samples (at least the 2 ms declick ramp), and their shape
     struct Fade { juce::int64 in = 0, out = 0; int shape = 0; };
     std::vector<Fade> fades;
@@ -115,6 +137,7 @@ public:
     SongRenderer() { scratch[0] = std::make_unique<PlugScratch>(); }
     void prepare (double sr)
     {
+        renderSr = sr;
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
@@ -136,6 +159,8 @@ public:
         // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
         if (riffFx != nullptr) for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get() }) p->idle();
         for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
+        for (auto& f : layerFilter) f.reset();
+        riffFilter.reset(); masterFilter.reset();
     }
     // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
     // them is played (it allocates).
@@ -224,6 +249,10 @@ private:
     std::vector<float> layL, layR, basL, basR, tmpL, tmpR;
     float* outL = nullptr; float* outR = nullptr;
     int blockRiff = -1;   // the riff this block's riff FX come from (the first one in it)
+    juce::int64 blockPos = 0;   // 2.4.6: where in that riff the block starts (its filter envelopes)
+    std::array<SweepFilter, kMaxLayers> layerFilter;   // 2.4.6: filter envelopes
+    SweepFilter riffFilter, masterFilter;
+    double renderSr = 48000.0;
     std::array<std::atomic<FxProcessor*>, kMaxLayers> layerFx {};
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
