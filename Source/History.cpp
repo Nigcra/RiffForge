@@ -12,7 +12,7 @@ bool History::State::sameAs (const State& o) const
     for (size_t i = 0; i < riffs.size(); ++i)
         if (riffs[i] != o.riffs[i] && ! (*riffs[i] == *o.riffs[i])) return false;
     return song == o.song && versionName == o.versionName && versions == o.versions && drumKit == o.drumKit && bassInstrument == o.bassInstrument && drumRoom == o.drumRoom
-        && drumRoomLevel == o.drumRoomLevel && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
+        && drumRoomLevel == o.drumRoomLevel && kitMix == o.kitMix && songFx == o.songFx && songFxDrums == o.songFxDrums && songFxBass == o.songFxBass && drumNotes == o.drumNotes && drumMidiChannel == o.drumMidiChannel
         && plugins == o.plugins && drumPluginUid == o.drumPluginUid;
 }
 
@@ -25,7 +25,7 @@ void History::State::applyTo (Project& p) const
     p.song = song;
     p.versionName = versionName; p.versions = versions;
     p.drumKit = drumKit; p.bassInstrument = bassInstrument;
-    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
+    p.drumRoom = drumRoom; p.drumRoomLevel = drumRoomLevel; p.kitMix = kitMix; p.songFx = songFx; p.songFxDrums = songFxDrums; p.songFxBass = songFxBass;
     p.drumNotes = drumNotes; p.drumMidiChannel = drumMidiChannel;
     p.bpm = bpm; p.beatsPerBar = beatsPerBar;
 }
@@ -47,7 +47,7 @@ History::State History::capture (AppState& st) const
     s.song = p.song;
     s.versionName = p.versionName; s.versions = p.versions;
     s.drumKit = p.drumKit; s.bassInstrument = p.bassInstrument;
-    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
+    s.drumRoom = p.drumRoom; s.drumRoomLevel = p.drumRoomLevel; s.kitMix = p.kitMix; s.songFx = p.songFx; s.songFxDrums = p.songFxDrums; s.songFxBass = p.songFxBass;
     s.drumNotes = p.drumNotes; s.drumMidiChannel = p.drumMidiChannel;
     s.bpm = p.bpm; s.beatsPerBar = p.beatsPerBar;
     s.plugins = st.engine.pluginChain();
@@ -247,6 +247,7 @@ History::What History::describeRiff (const Riff& a, const Riff& b)
         rest = x; if (rest.intensity = y.intensity; rest == y) return what ("Drum intensity" + in, true);
         rest = x; if (rest.swing = y.swing; rest == y) return what ("Drum swing" + in, true);
         rest = x; if (rest.variation = y.variation; rest == y) return what ("Drum variation" + in, true);
+        rest = x; if (rest.humanize = y.humanize; rest == y) return what ("Drum humanize" + in, true);
         if (x.pattern != y.pattern) return what (y.style != x.style && y.style != "Custom" ? "Drum pattern " + y.style + in : "Edit the drums" + in);
         return what ("Drum settings" + in);
     }
@@ -388,6 +389,7 @@ History::What History::describe (const State& a, const State& b)
     if (a.bassInstrument != b.bassInstrument) return { "Bass " + b.bassInstrument, {} };
     if (a.drumRoom != b.drumRoom) return { "Drum room", {} };
     if (a.drumRoomLevel != b.drumRoomLevel) return { "Drum room level", {}, true };
+    if (a.kitMix != b.kitMix) return { "KIT MIXER", {}, true };
     if (! (a.songFx == b.songFx)) return { fxStep ("MASTER FX", a.songFx, b.songFx), {}, true };
     if (a.songFxDrums != b.songFxDrums || a.songFxBass != b.songFxBass) return { "MASTER FX on the drummer and bassist", {}, true };
     if (! (a.drumNotes == b.drumNotes) || a.drumMidiChannel != b.drumMidiChannel) return { "Drum plugin notes", {} };

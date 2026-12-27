@@ -330,7 +330,8 @@ public:
                     }
                     std::cerr << "RESIZE done" << std::endl;
                 });
-            if (arg == "--drum-art") drumArtForScreenshots = true;   // 2.4.6: a half-open hat, a crack, a choked crash in the drum shot
+            if (arg == "--drum-art") drumArtForScreenshots = true;
+            if (arg == "--kit-mixer") kitMixerForScreenshots = true;   // 2.4.6: HUMANIZE up, the KIT MIXER moved, and a picture of it (kit-mixer.png)   // 2.4.6: a half-open hat, a crack, a choked crash in the drum shot
             if (arg.startsWith ("--drum-grid=")) drumGridForScreenshots = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();   // 2.4.6: GRID 3, 6 or 8, with some loudnesses
             if (arg.startsWith ("--punch=") && window && window->main)
             {
@@ -801,6 +802,27 @@ public:
             if (d.length() > 3) d.pattern[(size_t) Lane::snare][(size_t) d.length() - 3] = d.pattern[(size_t) Lane::snare][(size_t) d.length() - 2] = Step::ghost;
             window->main->stateForTesting().changed (R_ALL);
         }
+        if (tab == 1 && kitMixerForScreenshots)
+        {
+            auto& st = window->main->stateForTesting();
+            st.riff().drums.humanize = 0.6f;
+            st.project.kitMix = { 2.0f, 0.0f, -4.5f, 1.0f, -6.0f };
+            st.changed (R_ALL);
+            auto mixer = makeKitMixer (st);
+            mixer->setLookAndFeel (&window->main->getLookAndFeel());
+            mixer->resized();
+            auto img = juce::Image (juce::Image::ARGB, mixer->getWidth() * 2, mixer->getHeight() * 2, true);
+            {
+                juce::Graphics g (img);
+                g.addTransform (juce::AffineTransform::scale (2.0f));
+                g.fillAll (Theme::panel);
+                mixer->paintEntireComponent (g, true);
+            }
+            juce::PNGImageFormat png;
+            auto f = dir.getChildFile ("kit-mixer.png");
+            f.deleteFile();
+            if (auto out = f.createOutputStream()) png.writeImageToStream (img, *out);
+        }
         if (tab == 1 && drumArtForScreenshots)
         {
             auto& d = window->main->stateForTesting().riff().drums;
@@ -979,7 +1001,7 @@ private:
     juce::String aiDrummerForScreenshots, bassForScreenshots;
     juce::String drumPatternForScreenshots, drumRoomForScreenshots, rackPresetForScreenshots;
     int drumGridForScreenshots = 0;
-    bool drumArtForScreenshots = false;
+    bool drumArtForScreenshots = false, kitMixerForScreenshots = false;
     std::unique_ptr<AudioEngine> engine;
     std::unique_ptr<MainWindow> window;
 };

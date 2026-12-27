@@ -19,14 +19,158 @@ bool SfzKitPlayer::load (const juce::File& sfzFile, const KitLaneMap& m, juce::S
 {
     map = m;
     loaded = false;
+    groupsTagged = false;
     if (! sfzFile.existsAsFile()) { error = "The kit file is missing: " + sfzFile.getFullPathName(); return false; }
-    if (! synth->loadSfzFile (sfzFile.getFullPathName().toStdString()) || synth->getNumRegions() == 0)
+    // 2.4.6: each drum on its own output, for the KIT MIXER; the kit as it is if that doesn't work out
+    int tagged = 0;
+    const auto text = tagOutputs (sfzFile, map, tagged);
+    if (tagged > 0 && synth->loadSfzString (sfzFile.getFullPathName().toStdString(), text) && synth->getNumRegions() > 0)
+        groupsTagged = true;
+    else if (! synth->loadSfzFile (sfzFile.getFullPathName().toStdString()) || synth->getNumRegions() == 0)
     {
         error = "This kit couldn't be read. Try deleting it and downloading it again.";
         return false;
     }
     loaded = true;
     return true;
+}
+
+namespace
+{
+    // an SFZ note: a number, or a name like c4, f#2, eb-1 (c4 = 60)
+    int sfzNote (const juce::String& v)
+    {
+        const auto t = v.trim().toLowerCase();
+        if (t.isEmpty()) return -1;
+        if (t.containsOnly ("0123456789")) return t.getIntValue();
+        static const int base[] { 9, 11, 0, 2, 4, 5, 7 };   // a b c d e f g
+        const auto c = t[0];
+        if (c < 'a' || c > 'g') return -1;
+        int n = base[c - 'a'], i = 1;
+        if (t[i] == '#') { ++n; ++i; } else if (t[i] == 'b') { --n; ++i; }
+        const auto oct = t.substring (i);
+        if (oct.isEmpty() || ! oct.containsOnly ("-0123456789")) return -1;
+        return n + (oct.getIntValue() + 1) * 12;
+    }
+
+    // the file with comments taken out, #define worked in and #include files put in (relative to the
+    // kit's own folder; an include's name can use a define)
+    using Defines = std::vector<std::pair<juce::String, juce::String>>;
+    juce::String applyDefines (juce::String line, const Defines& defs)
+    {
+        if (line.containsChar ('$')) for (auto& d : defs) line = line.replace (d.first, d.second);
+        return line;
+    }
+    void inlineSfz (const juce::File& f, const juce::File& root, juce::String& out, Defines& defs, int depth)
+    {
+        if (depth > 16 || ! f.existsAsFile()) return;
+        const auto text = f.loadFileAsString();
+        juce::String clean;
+        clean.preallocateBytes ((size_t) text.length() + 16);
+        for (int i = 0; i < text.length();)
+        {
+            if (text[i] == '/' && text[i + 1] == '/') { while (i < text.length() && text[i] != '\n') ++i; continue; }
+            if (text[i] == '/' && text[i + 1] == '*') { const int e = text.indexOf (i + 2, "*/"); i = e < 0 ? text.length() : e + 2; clean << ' '; continue; }
+            const int next = [&] { int j = i; while (j < text.length() && text[j] != '/') ++j; return j; }();
+            if (next > i) { clean << text.substring (i, next); i = next; }
+            else { clean << "/"; ++i; }
+        }
+        for (auto line : juce::StringArray::fromLines (clean))
+        {
+            const auto t = line.trim();
+            if (t.startsWith ("#define"))
+            {
+                auto rest = t.substring (7).trim();
+                const auto name = rest.upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false);
+                auto value = applyDefines (rest.substring (name.length()).trim(), defs);
+                defs.erase (std::remove_if (defs.begin(), defs.end(), [&] (auto& x) { return x.first == name; }), defs.end());   // (defined again: the new value)
+                defs.push_back ({ name, value });
+                std::stable_sort (defs.begin(), defs.end(), [] (auto& x, auto& y) { return x.first.length() > y.first.length(); });   // ($KICK2 before $KICK)
+                continue;
+            }
+            if (t.startsWith ("#include"))
+            {
+                const auto name = applyDefines (t, defs).fromFirstOccurrenceOf ("\"", false, false).upToFirstOccurrenceOf ("\"", false, false).replaceCharacter ('\\', '/');
+                inlineSfz (root.getChildFile (name), root, out, defs, depth + 1);
+                continue;
+            }
+            out << applyDefines (line, defs) << "\n";
+        }
+    }
+}
+
+std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged)
+{
+    regionsTagged = 0;
+    juce::String flat;
+    Defines defs;
+    inlineSfz (sfzFile, sfzFile.getParentDirectory(), flat, defs, 0);
+    if (flat.isEmpty()) return {};
+    // which mixer group plays each note (the notes RiffForge sends: Engine, Drums)
+    std::map<int, int> groupOf;
+    for (int lane = 0; lane < Lane::count; ++lane)
+        for (juce::uint32 h = 0; h < 4; ++h)
+            for (float pos : { 0.0f, 0.3f, 0.6f, 0.9f })
+                if (const int n = map.noteFor (lane, pos, h); n >= 0 && ! groupOf.count (n)) groupOf[n] = Lane::mixGroup (lane);
+    // headers and what each sets (a region gets its key from itself, its group, master or global)
+    juce::String out;
+    out.preallocateBytes ((size_t) flat.length() + 4096);
+    int offset = 0;
+    std::map<juce::String, juce::String> global, master, group;
+    juce::String header, body;
+    auto keyOf = [] (const juce::String& seg, std::map<juce::String, juce::String>& into)
+    {
+        for (auto* name : { "key", "lokey", "hikey" })
+        {
+            const juce::String pat = juce::String (name) + "=";
+            for (int at = seg.indexOf (pat); at >= 0; at = seg.indexOf (at + 1, pat))
+                if (at == 0 || juce::CharacterFunctions::isWhitespace (seg[at - 1]))
+                    into[name] = seg.substring (at + pat.length()).upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false)
+                                                                    .upToFirstOccurrenceOf ("\n", false, false).upToFirstOccurrenceOf ("\r", false, false);
+        }
+        const juce::String no = "note_offset=", oo = "octave_offset=";
+        if (seg.contains (no)) into["note_offset"] = seg.fromFirstOccurrenceOf (no, false, false).upToFirstOccurrenceOf (" ", false, false).trim();
+        if (seg.contains (oo)) into["octave_offset"] = seg.fromFirstOccurrenceOf (oo, false, false).upToFirstOccurrenceOf (" ", false, false).trim();
+    };
+    std::map<juce::String, juce::String> control;
+    auto flush = [&]
+    {
+        if (header == "region")
+        {
+            std::map<juce::String, juce::String> r = global;
+            for (auto& [k, v] : master) r[k] = v;
+            for (auto& [k, v] : group) r[k] = v;
+            keyOf (body, r);
+            int key = r.count ("key") ? sfzNote (r["key"]) : r.count ("lokey") ? sfzNote (r["lokey"]) : r.count ("hikey") ? sfzNote (r["hikey"]) : -1;
+            if (key >= 0) key -= control["note_offset"].getIntValue() + 12 * control["octave_offset"].getIntValue();   // (the note that's sent)
+            const auto it = groupOf.find (key);
+            const int out1 = it == groupOf.end() ? 0 : 1 + it->second;
+            if (out1 > 0) ++regionsTagged;
+            out << body << "\noutput=" << out1 << "\n";
+        }
+        else
+        {
+            if (header == "global") { global.clear(); master.clear(); group.clear(); keyOf (body, global); }
+            else if (header == "master") { master.clear(); group.clear(); keyOf (body, master); }
+            else if (header == "group") { group.clear(); keyOf (body, group); }
+            else if (header == "control") keyOf (body, control);
+            out << body;
+        }
+        body = {};
+    };
+    while (offset < flat.length())
+    {
+        const int lt = flat.indexOf (offset, "<");
+        const int gt = lt < 0 ? -1 : flat.indexOf (lt, ">");
+        if (lt < 0 || gt < 0) { body << flat.substring (offset); break; }
+        body << flat.substring (offset, lt);
+        flush();
+        header = flat.substring (lt + 1, gt).trim().toLowerCase();
+        out << "<" << header << ">";
+        offset = gt + 1;
+    }
+    flush();
+    return out.toStdString();
 }
 
 void SfzKitPlayer::prepare (double sampleRate, int block)
@@ -37,6 +181,7 @@ void SfzKitPlayer::prepare (double sampleRate, int block)
     synth->setSamplesPerBlock (maxBlock);
     bufL.assign ((size_t) maxBlock, 0.0f);
     bufR.assign ((size_t) maxBlock, 0.0f);
+    outBufs.assign (12, std::vector<float> ((size_t) maxBlock, 0.0f));
 }
 
 void SfzKitPlayer::setOffline (bool offline)
@@ -126,12 +271,15 @@ void SfzKitPlayer::render (float* L, float* R, int n, float gain)
     while (done < n)
     {
         const int chunk = juce::jmin (maxBlock, n - done);
-        std::fill (bufL.begin(), bufL.begin() + chunk, 0.0f);
-        std::fill (bufR.begin(), bufR.begin() + chunk, 0.0f);
-        float* outs[2] = { bufL.data(), bufR.data() };
-        synth->renderBlock (outs, (size_t) chunk, 1);
-        juce::FloatVectorOperations::addWithMultiply (L + done, bufL.data(), gain, chunk);
-        juce::FloatVectorOperations::addWithMultiply (R + done, bufR.data(), gain, chunk);
+        float* outs[12];
+        for (size_t c = 0; c < 12; ++c) { std::fill (outBufs[c].begin(), outBufs[c].begin() + chunk, 0.0f); outs[c] = outBufs[c].data(); }
+        synth->renderBlock (outs, (size_t) chunk, groupsTagged ? 6 : 1);
+        for (int o = 0; o < (groupsTagged ? 6 : 1); ++o)
+        {
+            const float g = gain * (o == 0 ? 1.0f : mix[(size_t) (o - 1)]);
+            juce::FloatVectorOperations::addWithMultiply (L + done, outs[2 * o], g, chunk);
+            juce::FloatVectorOperations::addWithMultiply (R + done, outs[2 * o + 1], g, chunk);
+        }
         done += chunk;
     }
 }

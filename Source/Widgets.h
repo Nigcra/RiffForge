@@ -1286,6 +1286,13 @@ public:
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle style, juce::Slider& s) override
     {
         if (style == juce::Slider::LinearBar) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, 0, 0, style, s); return; }
+        if (style == juce::Slider::LinearVertical)
+        {   // (2.4.6, the KIT MIXER's faders) the same fader turned upright: bottom = minimum
+            juce::Graphics::ScopedSaveState keep (g);
+            g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, (float) x, (float) (y + h)));
+            drawLinearSlider (g, x, y + h, h, w, (float) x + ((float) (y + h) - pos), 0, 0, juce::Slider::LinearHorizontal, s);
+            return;
+        }
         const float cy = (float) y + (float) h * 0.5f;
         if (Theme::soft())
         {

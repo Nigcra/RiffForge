@@ -411,6 +411,7 @@ static juce::var drumsToVar (const DrumPart& d)
     o->setProperty ("patternId", d.patternId); o->setProperty ("genre", d.genre); o->setProperty ("bars", d.bars);
     o->setProperty ("intensity", d.intensity);
     if (d.variation > 0) o->setProperty ("variation", d.variation);
+    if (d.humanize > 0) o->setProperty ("humanize", d.humanize);
     if (d.part.isNotEmpty()) o->setProperty ("part", d.part);
     if (d.wholeRiff) o->setProperty ("wholeRiff", true);
     auto* pat = new juce::DynamicObject();
@@ -500,6 +501,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.wholeRiff = v.getProperty ("wholeRiff", false);
     d.intensity = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("intensity", 0.5));
     d.variation = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("variation", 0.0));
+    d.humanize = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("humanize", 0.0));
     d.part = v.getProperty ("part", {}).toString();
     d.patternId = v.getProperty ("patternId", {}).toString();
     d.genre = v.getProperty ("genre", {}).toString();
@@ -608,6 +610,12 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     o->setProperty ("drumKit", p.drumKit);
     o->setProperty ("bassInstrument", p.bassInstrument);
     o->setProperty ("drumRoom", p.drumRoom); o->setProperty ("drumRoomLevel", p.drumRoomLevel);
+    if (std::any_of (p.kitMix.begin(), p.kitMix.end(), [] (float x) { return x != 0.0f; }))   // 2.4.6: KIT MIXER (dB: kick, snare, hats, toms, cymbals)
+    {
+        juce::Array<juce::var> km;
+        for (auto x : p.kitMix) km.add ((double) x);
+        o->setProperty ("kitMix", km);
+    }
     if (! (p.songFx == FxStrip())) o->setProperty ("songFx", p.songFx.toVar());
     if (! p.songFxDrums) o->setProperty ("songFxDrums", false);
     if (! p.songFxBass) o->setProperty ("songFxBass", false);
@@ -825,6 +833,9 @@ static void projectFromVar (Project& p, const juce::var& v)
     // Songs from before 1.9.5 had no room: they stay dry.
     p.drumRoom = v.getProperty ("drumRoom", "dry").toString();
     p.drumRoomLevel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("drumRoomLevel", 0.35));
+    p.kitMix = {};
+    if (auto* km = v["kitMix"].getArray())
+        for (int g = 0; g < Lane::mixCount && g < km->size(); ++g) p.kitMix[(size_t) g] = juce::jlimit (-60.0f, 12.0f, (float) (double) (*km)[g]);
     p.songFx = FxStrip::fromVar (v["songFx"]);
     p.songFxDrums = (bool) v.getProperty ("songFxDrums", true);
     p.songFxBass = (bool) v.getProperty ("songFxBass", true);

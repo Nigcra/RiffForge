@@ -59,6 +59,14 @@ public:
     void choke (int lane);
     void render (float* L, float* R, int n, float gain);
     void silence();
+    // 2.4.6: KIT MIXER gains (kick, snare, hats, toms, cymbals). The kit is loaded with each drum's
+    // sounds on an output of their own (tagOutputs), so a fader moves what's ringing too.
+    void setMix (const std::array<float, 5>& g) { mix = g; }
+    bool mixable() const { return groupsTagged; }
+    // The kit's text with every #include and #define worked in and output=N added to each region,
+    // N = 1 + the mixer group of the drum that plays it (0 for sounds no lane plays). Empty if the
+    // file couldn't be read. regionsTagged: how many regions got a group.
+    static std::string tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged);
 
     int numRegions() const;
     int numActiveVoices() const;
@@ -73,5 +81,8 @@ private:
     int maxBlock = 512;
     double rate = 48000.0;
     std::vector<float> bufL, bufR;
+    std::vector<std::vector<float>> outBufs;   // 6 stereo outputs (unmixed, then the 5 groups)
+    std::array<float, 5> mix { 1, 1, 1, 1, 1 };
+    bool groupsTagged = false;
     float level = 1.0f;
 };

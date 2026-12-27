@@ -183,9 +183,10 @@ public:
 private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
-    std::unique_ptr<Knob> variation, swing, intensity, volume;
+    std::unique_ptr<Knob> variation, swing, intensity, volume, humanize;
     juce::TextButton crash { "CRASH ON 1" }, fill { "FILL LAST BAR" }, reset { "RESET PATTERN" }, copyAll { "COPY TO ALL RIFFS" };
     juce::TextButton moreKits { "MORE KITS..." };
+    juce::TextButton mixerBtn { "KIT MIXER..." };   // 2.4.6
     juce::TextButton openPlugin { "OPEN" }, notesBtn { "NOTES..." }, testBtn { "TEST SOUND" };
     int shownNotes = -1;
     void showNoteMap();
@@ -301,3 +302,6 @@ public:
     std::function<void()> onCheckForUpdates;
     std::function<void()> onSendFeedback;
 };
+
+// 2.4.6: the KIT MIXER window (DrumPanel opens it; also for screenshots)
+std::unique_ptr<juce::Component> makeKitMixer (AppState&);

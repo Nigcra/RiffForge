@@ -41,6 +41,10 @@ PlayedStep playedStep (const DrumPart&, int lane, int k);
 // way every time it's played or exported). value 0 = nothing; velocity 0..1.
 PlayedStep riffStep (const DrumPart&, int riffBars, int lane, int k, int pass, bool newRiff);
 DrumPart defaultDrums (int beatsPerBar);
+// 2.4.6: HUMANIZE: how far off the grid the drummer plays lane's hit at step k on pass `pass`, in
+// seconds (up to about 12 ms early or late at full HUMANIZE; the same every time it's played or
+// exported). The kick and snare stay tighter than the hats and cymbals.
+double humanTiming (const DrumPart&, int lane, int k, int pass);
 double swingOffset (int step, double stepDur, float swing, int unit);
 
 // The Virtual Drummer's voice: a sampled kit (when one is set) or the classic synthesized kit,
@@ -55,6 +59,8 @@ public:
     // A downloaded kit (played by sfizz); takes over from 'kit' while set.
     void setSfzKit (SfzKitPlayer* p) { sfzKit = p; }
     const SampleKit* getKit() const { return kit; }
+    // 2.4.6: KIT MIXER gains (Lane::mix*), for hits from now on (a downloaded kit mixes what's ringing too)
+    void setMix (const std::array<float, Lane::mixCount>& g);
     // barPos: where in the bar the hit falls (0..1); fills use it to move round the toms.
     // art (2.4.6): Art:: (an open hat half open or just cracked; a cymbal to be choked later)
     void trigger (int lane, float velocity, float barPos = 0.0f, int art = 0);
@@ -94,6 +100,7 @@ private:
     const SampleKit* kit = nullptr;
     SfzKitPlayer* sfzKit = nullptr;
     juce::uint32 rnd = 0x9e3779b9u, hits = 0;
+    std::array<float, Lane::mixCount> mix { 1, 1, 1, 1, 1 };
     float rand01() { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return (float) (rnd & 0xffffff) / 16777216.0f; }
     double sr = 48000;
     std::array<Voice, 48> voices;
