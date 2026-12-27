@@ -188,7 +188,7 @@ private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
     std::unique_ptr<Knob> variation, swing, intensity, volume, humanize;
-    juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
+    juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, songFill { TRANS ("FILL INTO NEXT RIFF") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
     juce::TextButton moreKits { TRANS ("MORE KITS...") };
     juce::TextButton mixerBtn { TRANS ("KIT MIXER...") };   // 2.4.6
     juce::TextButton openPlugin { TRANS ("OPEN") }, notesBtn { TRANS ("NOTES...") }, testBtn { TRANS ("TEST SOUND") };

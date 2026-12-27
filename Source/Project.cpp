@@ -78,6 +78,15 @@ std::vector<juce::String> Project::songSegments() const
     return v;
 }
 
+std::vector<bool> Project::songPlainSegments() const
+{
+    std::vector<bool> v;
+    for (auto& b : song)
+        if (findRiff (b.riffId))
+            for (int i = 0; i < b.repeats; ++i) v.push_back (b.plain && i == b.repeats - 1);
+    return v;
+}
+
 double Project::songSeconds() const
 {
     double t = 0;
@@ -408,6 +417,7 @@ static juce::var drumsToVar (const DrumPart& d)
     auto* o = new juce::DynamicObject();
     o->setProperty ("enabled", d.enabled); o->setProperty ("style", d.style); o->setProperty ("swing", d.swing);
     o->setProperty ("unit", d.unit); o->setProperty ("crashOnStart", d.crashOnStart); o->setProperty ("fill", d.fill);
+    o->setProperty ("songFills", d.songFills);   // 2.4.6
     o->setProperty ("patternId", d.patternId); o->setProperty ("genre", d.genre); o->setProperty ("bars", d.bars);
     o->setProperty ("intensity", d.intensity);
     if (d.variation > 0) o->setProperty ("variation", d.variation);
@@ -496,6 +506,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
     d.unit = (int) v.getProperty ("unit", 16);
     d.crashOnStart = v.getProperty ("crashOnStart", true);
     d.fill = v.getProperty ("fill", false);
+    d.songFills = v.getProperty ("songFills", false);   // 2.4.6 (a part from before 2.4.6 plays as it did)
     // from 1.9.5: patterns can be 1, 2 or 4 bars long and have ghost notes; from 2.3.1 the whole riff
     d.bars = juce::jlimit (1, 64, (int) v.getProperty ("bars", 1));
     d.wholeRiff = v.getProperty ("wholeRiff", false);
@@ -764,6 +775,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         auto* bo = new juce::DynamicObject();
         bo->setProperty ("riffId", b.riffId); bo->setProperty ("repeats", b.repeats);
         if (b.part.isNotEmpty()) bo->setProperty ("part", b.part);
+        if (b.plain) bo->setProperty ("plain", true);   // 2.4.6
         song.add (bo);
     }
     o->setProperty ("song", song);
@@ -790,7 +802,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
             for (auto& b : v.song)
             {
                 if (only && ! only->contains (b.riffId)) continue;
-                if (b.part.isNotEmpty()) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part });   // (2.4.6: its song part)
+                if (b.plain) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part, true });   // (2.4.6: no fill or crash after it)
+                else if (b.part.isNotEmpty()) blocks.add (juce::Array<juce::var> { b.riffId, b.repeats, b.part });   // (2.4.6: its song part)
                 else blocks.add (juce::Array<juce::var> { b.riffId, b.repeats });
             }
             auto* vo = new juce::DynamicObject();
@@ -974,7 +987,7 @@ static void projectFromVar (Project& p, const juce::var& v)
             p.riffs.push_back (r);
         }
     if (auto* a = v["song"].getArray())
-        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)), bv["part"].toString() });
+        for (auto& bv : *a) p.song.push_back ({ bv.getProperty ("riffId", "").toString(), juce::jmax (1, (int) bv.getProperty ("repeats", 1)), bv["part"].toString(), (bool) bv.getProperty ("plain", false) });
     p.songParts.clear();
     if (auto* a = v["songParts"].getArray())
         for (auto& pv : *a)
@@ -993,8 +1006,9 @@ static void projectFromVar (Project& p, const juce::var& v)
             sv.name = vv.getProperty ("name", "Version").toString();
             if (auto* blocks = vv["song"].getArray())
                 for (auto& b : *blocks)
-                    if (auto* pair = b.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3))
-                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]), pair->size() == 3 ? (*pair)[2].toString() : juce::String() });
+                    if (auto* pair = b.getArray(); pair != nullptr && pair->size() >= 2 && pair->size() <= 4)
+                        sv.song.push_back ({ (*pair)[0].toString(), juce::jmax (1, (int) (*pair)[1]), pair->size() >= 3 ? (*pair)[2].toString() : juce::String(),
+                                             pair->size() == 4 && (bool) (*pair)[3] });
             p.versions.push_back (sv);
         }
     if (auto* a = v["plugins"].getArray())
@@ -1376,3 +1390,5 @@ SongPosition SongPosition::at (const Project& p, double seconds)
     return pos;
 }
 
+
+DrumPart drumsFromVarForTesting (const juce::var& v) { return drumsFromVar (v, 16); }

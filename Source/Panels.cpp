@@ -1419,7 +1419,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     variation->slider.setTooltip ("How much each pass of the riff varies, like a real drummer: an extra kick, ghost notes, an open hat, "
                                   "now and then a little fill. Off: the same every time. The first pass always plays as written.");
     volume = std::make_unique<Knob> ("Volume", 0.0, Riff::maxDrumVolume, 0.01, 0.8, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; }, Knob::black);
-    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &gridRes, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &gridRes, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &songFill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
     partBox.getProperties().set ("lcd", true);
     for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
     partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
@@ -1558,7 +1558,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     addChildComponent (notesBtn);
     style.getProperties().set ("lcd", true);
     unit.getProperties().set ("lcd", true);
-    for (auto* b : { &crash, &fill }) { b->getProperties().set ("led", true); b->setClickingTogglesState (true); }
+    for (auto* b : { &crash, &fill, &songFill }) { b->getProperties().set ("led", true); b->setClickingTogglesState (true); }
     unit.addItem (TRANS ("16TH SWING"), 16); unit.addItem (TRANS ("8TH SHUFFLE"), 8);
 
     enabled.setTooltip (TRANS ("Drums on/off for this riff"));
@@ -1617,6 +1617,8 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     unit.setTooltip (TRANS ("How SWING moves the notes: 16th swing, or an 8th-note shuffle. Turn SWING up to hear it."));
     crash.onClick = [this] { st.riff().drums.crashOnStart = crash.getToggleState(); st.changed (0); };
     fill.onClick = [this] { st.riff().drums.fill = fill.getToggleState(); st.changed (0); };
+    songFill.setTooltip (TRANS ("In the song: a fill on the last bar before a different riff (not on every repeat), and a crash on the new riff's first beat. Right-click a riff in the song to leave one change plain"));
+    songFill.onClick = [this] { st.riff().drums.songFills = songFill.getToggleState(); st.changed (0); };
     reset.setTooltip (TRANS ("Undo your edits: back to the pattern as it came"));
     reset.onClick = [this]
     {
@@ -1674,6 +1676,7 @@ void DrumPanel::rebuild()
     unit.setSelectedId (d.unit == 8 ? 8 : 16, juce::dontSendNotification);
     crash.setToggleState (d.crashOnStart, juce::dontSendNotification);
     fill.setToggleState (d.fill, juce::dontSendNotification);
+    songFill.setToggleState (d.songFills, juce::dontSendNotification);
     grid.repaint();
     repaint();
 }
@@ -2532,7 +2535,8 @@ void DrumPanel::resized()
     reset.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
     copyAll.setBounds (col.removeFromTop (24)); col.removeFromTop (12);
     crash.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);
+    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
+    songFill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);   // 2.4.6
     col.removeFromTop (16);                                   // "FEEL" label
     unit.setBounds (col.removeFromTop (24));
 

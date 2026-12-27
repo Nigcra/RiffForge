@@ -152,8 +152,9 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         }
         s->riffs.push_back (std::move (rs));
     }
-    for (auto& id : segs)
-        if (int idx = s->indexOf (id); idx >= 0) s->song.push_back (idx);
+    const auto plainSegs = segs == p.songSegments() ? p.songPlainSegments() : std::vector<bool>();   // 2.4.6 (a list of its own: none)
+    for (size_t k = 0; k < segs.size(); ++k)
+        if (int idx = s->indexOf (segs[k]); idx >= 0) { s->song.push_back (idx); s->songPlain.push_back (k < plainSegs.size() && plainSegs[k]); }
     if (bass != nullptr && bass->isLoaded()) s->bass = bass;
     return s;
 }
@@ -517,7 +518,9 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             for (int lane = 0; lane < Lane::count && ne < 500; ++lane)
             {
                 // at this riff's intensity, with its fill, crash and VARIATION (the pass: segIndex)
-                const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff);
+                const bool inSong = t.mode == PlayMode::song;   // 2.4.6: FILL INTO NEXT RIFF, and no crash after a block set not to
+                const auto hit = riffStep (d, r.bars, lane, (int) k, t.segIndex, t.prevRiff != t.curRiff && (! inSong || crashAllowedAt (s.songPlain, t.segIndex)),
+                                           inSong && songFillAt (s.song, s.songPlain, t.segIndex));
                 if (! hit.value) continue;
                 const juce::int64 he = std::max<juce::int64> (0, e + std::llround (humanTiming (d, lane, (int) k, t.segIndex) * s.sr));   // HUMANIZE
                 if (he >= t.pos && he < t.pos + n) ev[ne++] = { (int) (he - t.pos), lane, hit.velocity, (float) i / (float) steps, hit.art };
