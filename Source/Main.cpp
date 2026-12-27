@@ -8,6 +8,7 @@
 #include "AiDrummerBox.h"
 #include "VirtualBassist.h"
 #include "MainComponent.h"
+#include "Language.h"
 #include "Drums.h"
 #include "FxEditor.h"
 #include "CloudShare.h"
@@ -110,6 +111,9 @@ public:
                 const bool fresh = ! us->getFile().existsAsFile() && us->getAllProperties().size() == 0;
                 us->setValue ("songBoxStyle", fresh ? "lane" : "tape");
             }
+            // 2.4.6: LANGUAGE, before any screen is made
+            Language::setSettingsFolder (us->getFile().getParentDirectory());
+            Language::apply (Language::chosen (*us));
         }
         inbox = props.getUserSettings()->getFile().getParentDirectory().getChildFile ("incoming-links.txt");
         const auto link = AppLinks::findLink (commandLine);

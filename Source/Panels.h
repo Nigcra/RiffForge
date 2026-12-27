@@ -37,15 +37,15 @@ private:
     struct LayerIconView : juce::Component { juce::String icon; juce::Colour ink; void paint (juce::Graphics&) override; };
     LayerIconView reampIcon;
     void showReampIcon();
-    juce::TextButton hearIt { "HEAR IT" }, printBtn { "PRINT TONE" };
-    juce::ToggleButton withPlugins { "+ PLUGINS" };
+    juce::TextButton hearIt { TRANS ("HEAR IT") }, printBtn { TRANS ("PRINT TONE") };
+    juce::ToggleButton withPlugins { TRANS ("+ PLUGINS") };
     juce::Label reampInfo;
     juce::Rectangle<int> reampStrip;
     bool printing = false;
     static constexpr int kAllLayers = 999;
     juce::ComboBox presets;
-    juce::TextButton savePresetBtn { "SAVE" }, reloadBtn { "PREVIOUS" }, storeA { "STORE A" }, loadA { "A" }, storeB { "STORE B" }, loadB { "B" }, storeBtn { "STORE" };
-    juce::TextButton toAll { "COPY TO ALL" }, browseBtn { "TONE3000" }, myTonesBtn { "MY TONES" };
+    juce::TextButton savePresetBtn { TRANS ("SAVE") }, reloadBtn { TRANS ("PREVIOUS") }, storeA { TRANS ("STORE A") }, loadA { TRANS ("A") }, storeB { TRANS ("STORE B") }, loadB { TRANS ("B") }, storeBtn { TRANS ("STORE") };
+    juce::TextButton toAll { TRANS ("COPY TO ALL") }, browseBtn { TRANS ("TONE3000") }, myTonesBtn { TRANS ("MY TONES") };
     std::unique_ptr<juce::FileChooser> chooser;
     RackSettings previous, slotA, slotB;
     bool hasA = false, hasB = false;
@@ -63,12 +63,12 @@ private:
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> columnHeadings;   // the preset column's groups
     // AMP FORGE (2.4.3): the chain to arrange (AmpForge.h), and the clicked block's knobs under it
     bool forge = false;
-    juce::TextButton rackView { "AMP RACK" }, forgeView { "AMP FORGE" };
+    juce::TextButton rackView { TRANS ("AMP RACK") }, forgeView { TRANS ("AMP FORGE") };
     std::unique_ptr<ForgeChain> chainView;
     juce::String forgeSel = "amp";
     juce::Label forgeHint, customNote;
-    juce::TextButton openForge { "OPEN AMP FORGE" }, standardOrder { "BACK TO THE STANDARD ORDER" };
-    juce::TextButton undoBtn { "UNDO" }, redoBtn { "REDO" };   // the song's undo (History.h), next to the tone
+    juce::TextButton openForge { TRANS ("OPEN AMP FORGE") }, standardOrder { TRANS ("BACK TO THE STANDARD ORDER") };
+    juce::TextButton undoBtn { TRANS ("UNDO") }, redoBtn { TRANS ("REDO") };   // the song's undo (History.h), next to the tone
     void layoutRack();
 };
 
@@ -94,7 +94,7 @@ public:
     void closeEditorFor (juce::AudioProcessor* p) { editors.erase (p); }
 private:
     AppState& st;
-    juce::TextButton addBtn { "+ Add plugin" }, scanBtn { "Scan for plugins..." };
+    juce::TextButton addBtn { TRANS ("+ Add plugin") }, scanBtn { TRANS ("Scan for plugins...") };
     juce::Label info;
     juce::OwnedArray<juce::Component> rows;
     std::map<juce::AudioProcessor*, std::unique_ptr<juce::DocumentWindow>> editors;
@@ -172,7 +172,7 @@ private:
     LedToggle enabled;
     juce::ComboBox style, unit, kit, length, room, partBox;   // style: SESSION; partBox: PART (DrumParts)
     void choosePart (const juce::String& part);
-    juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." }, compactBtn { "COMPACT" };
+    juce::TextButton importBtn { TRANS ("IMPORT MIDI...") }, aiBtn { TRANS ("AI DRUMMER...") }, compactBtn { TRANS ("COMPACT") };
     juce::ComboBox gridRes;   // 2.4.6: GRID: 16ths, triplets, 32nds
     juce::ComboBox groupingBox;   // 2.4.6: x/8 and x/16: the beat grouping, and the click on every beat or the groups
     int gridUnit = 0;         // (the bottom number GRID's choices were made for)
@@ -188,10 +188,10 @@ private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
     std::unique_ptr<Knob> variation, swing, intensity, volume, humanize;
-    juce::TextButton crash { "CRASH ON 1" }, fill { "FILL LAST BAR" }, reset { "RESET PATTERN" }, copyAll { "COPY TO ALL RIFFS" };
-    juce::TextButton moreKits { "MORE KITS..." };
-    juce::TextButton mixerBtn { "KIT MIXER..." };   // 2.4.6
-    juce::TextButton openPlugin { "OPEN" }, notesBtn { "NOTES..." }, testBtn { "TEST SOUND" };
+    juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
+    juce::TextButton moreKits { TRANS ("MORE KITS...") };
+    juce::TextButton mixerBtn { TRANS ("KIT MIXER...") };   // 2.4.6
+    juce::TextButton openPlugin { TRANS ("OPEN") }, notesBtn { TRANS ("NOTES...") }, testBtn { TRANS ("TEST SOUND") };
     int shownNotes = -1;
     void showNoteMap();
     void showMoreNotes();
@@ -211,12 +211,12 @@ public:
 private:
     void timerCallback() override;
     AppState& st;
-    juce::ToggleButton muteOut { "Mute output while tuning" };
+    juce::ToggleButton muteOut { TRANS ("Mute output while tuning") };
     // 2.4.5: tunings, A4 calibration and a strobe (saved in the app's settings)
     juce::ComboBox tuning;
     juce::Slider a4;                  // 430..450 Hz
     juce::Label a4Label;
-    juce::TextButton strobeBtn { "STROBE" };
+    juce::TextButton strobeBtn { TRANS ("STROBE") };
     const Tuner::Tuning& currentTuning() const;
     std::vector<float> hist = std::vector<float> (16384, 0.0f), tmp = std::vector<float> (16384);
     juce::String note = "-", detail = "play a string";
@@ -252,8 +252,8 @@ private:
     void setDiagnostics (bool on);
     void updateDiagnostics();
     juce::Label diagHead, diagInfo;
-    juce::ToggleButton diagToggle { "Diagnostic log" };
-    juce::TextButton diagShow { "SHOW LOG FILE" };
+    juce::ToggleButton diagToggle { TRANS ("Diagnostic log") };
+    juce::TextButton diagShow { TRANS ("SHOW LOG FILE") };
     AppState& st;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     juce::Viewport selView;
@@ -277,27 +277,30 @@ private:
     juce::Label inHead, latHead, chanLabel, latInfo, help;
     juce::ComboBox channel;
     std::unique_ptr<Knob> gain;
-    juce::ToggleButton monitor { "Monitor input through the amp" };
+    juce::ToggleButton monitor { TRANS ("Monitor input through the amp") };
     juce::Slider offset;
     juce::Label offsetLabel;
     // 2.4.5: latency calibration (clicks out, back in), remembered for each device
-    juce::TextButton calibrate { "CALIBRATE..." }, forgetCal { "RESET TO DEFAULT" };
+    juce::TextButton calibrate { TRANS ("CALIBRATE...") }, forgetCal { TRANS ("RESET TO DEFAULT") };
     bool calWaiting = false;
     void startCalibration();
     void finishCalibration();
     void loadDeviceOffset();   // the open device's calibrated offset, if it has one, into the engine
     juce::Label updHead, updVersion;
-    juce::ToggleButton autoUpdate { "Check for updates when RiffForge starts" };
-    juce::TextButton checkNow { "CHECK NOW" };
+    juce::Label langLabel;          // 2.4.6: LANGUAGE (Language.h)
+    juce::ComboBox language;
+    juce::StringArray langCodes;    // (the menu's items: "auto", then each language's code)
+    juce::ToggleButton autoUpdate { TRANS ("Check for updates when RiffForge starts") };
+    juce::TextButton checkNow { TRANS ("CHECK NOW") };
     juce::Label communityHead, communityText;
-    juce::TextButton discord { "DISCORD" }, feedbackBtn { "FEEDBACK..." };
+    juce::TextButton discord { TRANS ("DISCORD") }, feedbackBtn { TRANS ("FEEDBACK...") };
     // foot switch (MIDI pedals)
     juce::Label footHead, footStatus;
-    juce::TextButton footSetup { "FOOT SWITCH" };
+    juce::TextButton footSetup { TRANS ("FOOT SWITCH") };
     void updateFootStatus();
     // folders: where save and export dialogs start (see Folders.h)
     juce::Label folderHead, projName, projPath, expName, expPath, recName, recPath, recNote, takName, takPath;
-    juce::TextButton projChoose { "CHOOSE" }, projDefault { "RESET" }, expChoose { "CHOOSE" }, expDefault { "RESET" }, recChoose { "CHOOSE" }, recDefault { "RESET" },
+    juce::TextButton projChoose { TRANS ("CHOOSE") }, projDefault { TRANS ("RESET") }, expChoose { TRANS ("CHOOSE") }, expDefault { TRANS ("RESET") }, recChoose { TRANS ("CHOOSE") }, recDefault { TRANS ("RESET") },
                      takChoose { "CHOOSE" }, takDefault { "OFF" };
     std::unique_ptr<juce::FileChooser> folderChooser;
     void updateFolders();

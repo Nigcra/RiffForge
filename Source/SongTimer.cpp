@@ -5,13 +5,13 @@
 #include "SongTimer.h"
 #include "Widgets.h"
 
-juce::StringArray SongTimer::styleNames() { return { "LCD", "Red LED", "Blue VFD", "Nixie tubes", "Bars and beats", "Big time (count down)" }; }
+juce::StringArray SongTimer::styleNames() { return { TRANS ("LCD"), TRANS ("Red LED"), TRANS ("Blue VFD"), TRANS ("Nixie tubes"), TRANS ("Bars and beats"), TRANS ("Big time (count down)") }; }
 
 SongTimer::SongTimer (AppState& s) : st (s)
 {
     addAndMakeVisible (hideBtn);
     hideBtn.onClick = [this] { if (onHideToggle) onHideToggle(); };
-    hideBtn.setTooltip ("Hide the Song lane to give its room to the riff you're working on (just jamming), or show it again");
+    hideBtn.setTooltip (TRANS ("Hide the Song lane to give its room to the riff you're working on (just jamming), or show it again"));
     setTooltip ("Where the song is. Right-click for the timer's look (also in LOOK > SONG BOX)");
 }
 
@@ -36,7 +36,7 @@ void SongTimer::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         juce::PopupMenu m;
-        m.addSectionHeader ("TIMER LOOK");
+        m.addSectionHeader (TRANS ("TIMER LOOK"));
         const auto names = styleNames();
         for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, names[i], true, i == look);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this] (int r)
@@ -211,7 +211,7 @@ void SongTimer::drawDisplay (juce::Graphics& g, juce::Rectangle<float> d, const 
             a.setJustification (juce::Justification::centredLeft);
             a.draw (g, in);
             g.setColour (juce::Colours::white.withAlpha (0.5f)); g.setFont (Skin::ui (9.5f));
-            g.drawText ("BAR      BEAT   16TH", labels, juce::Justification::centredLeft);
+            g.drawText (TRANS ("BAR      BEAT   16TH"), labels, juce::Justification::centredLeft);
             break;
         }
         case countdown:
@@ -246,23 +246,23 @@ void SongTimer::paint (juce::Graphics& g)
     if (now == nullptr)
     {
         g.setColour (Theme::lcd.withAlpha (0.8f));
-        g.drawText ("Drag riffs onto the Song lane", row (0), juce::Justification::centredLeft);
+        g.drawText (TRANS ("Drag riffs onto the Song lane"), row (0), juce::Justification::centredLeft);
         return;
     }
     {
         juce::AttributedString a;
         const auto f = g.getCurrentFont();
-        a.append ("NOW: ", f, juce::Colours::white.withAlpha (0.85f));
+        a.append (TRANS ("NOW:") + " ", f, juce::Colours::white.withAlpha (0.85f));
         a.append (now->name, f, hot);
-        a.append ("   bar " + juce::String (pos.barInBlock + 1) + " of " + juce::String (pos.barsInBlock), f, juce::Colours::white.withAlpha (0.85f));
+        a.append ("   " + TRANS ("bar BAR of BARS").replace ("BARS", juce::String (pos.barsInBlock)).replace ("BAR", juce::String (pos.barInBlock + 1)), f, juce::Colours::white.withAlpha (0.85f));
         a.setJustification (juce::Justification::centredLeft); a.setWordWrap (juce::AttributedString::none);
         a.draw (g, row (0));
     }
     g.setColour (juce::Colours::white.withAlpha (0.85f));
-    g.drawText ("NEXT: " + (next != nullptr ? next->name : juce::String ("(the end)")), row (1), juce::Justification::centredLeft);
+    g.drawText (TRANS ("NEXT:") + " " + (next != nullptr ? next->name : TRANS ("(the end)")), row (1), juce::Justification::centredLeft);
     g.setColour (juce::Colours::white.withAlpha (0.5f)); g.setFont (Skin::ui (juce::jmin (12.5f, line * 0.72f)));
     const auto* part = p.findPart (p.song[(size_t) pos.block].part);
-    g.drawText ((part != nullptr ? part->name.toUpperCase() + "  " : juce::String()) + juce::String ((int) p.song.size()) + (p.song.size() == 1 ? " riff, " : " riffs, ")
-                    + juce::String (pos.songBars) + " bars, " + clock (pos.total, false).trimCharactersAtStart ("0"),
+    g.drawText ((part != nullptr ? part->name.toUpperCase() + "  " : juce::String()) + TRANS (p.song.size() == 1 ? "1 riff" : "N riffs").replace ("N", juce::String ((int) p.song.size())) + ", "
+                    + TRANS ("N bars").replace ("N", juce::String (pos.songBars)) + ", " + clock (pos.total, false).trimCharactersAtStart ("0"),
                 row (2), juce::Justification::centredLeft);
 }

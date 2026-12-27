@@ -19,7 +19,7 @@ namespace LookPanels
         {
             for (int i = 0; i < names.size(); ++i)
             {
-                auto* b = buttons.add (new juce::TextButton (names[i]));
+                auto* b = buttons.add (new juce::TextButton (TRANS (names[i])));
                 b->setRadioGroupId (group);
                 b->setClickingTogglesState (true);
                 b->setToggleState (i == selected, juce::dontSendNotification);
@@ -41,7 +41,7 @@ namespace LookPanels
     {
         g.setColour (Theme::muted);
         g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-        g.drawText (text, r, juce::Justification::centredLeft, true);
+        g.drawText (TRANS (text), r, juce::Justification::centredLeft, true);
     }
 
     // ------------------------------------------------------------------------------------------- GLOW
@@ -72,7 +72,7 @@ namespace LookPanels
             intensity.setRange (1, 10, 1);
             intensity.setValue (Theme::glowLevel, juce::dontSendNotification);
             intensity.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 22);
-            intensity.setTooltip ("Glow intensity, 1 (faint) to 10 (brightest)");
+            intensity.setTooltip (TRANS ("Glow intensity, 1 (faint) to 10 (brightest)"));
             intensity.onValueChange = [this] { Theme::glowLevel = (int) intensity.getValue(); changed(); };
             addAndMakeVisible (intensity);
             setSize (560, 250);
@@ -83,7 +83,7 @@ namespace LookPanels
             auto r = getLocalBounds().reduced (16, 10);
             g.setColour (Theme::text);
             g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-            g.drawText ("GLOW: STAGE SCENES", r.removeFromTop (22), juce::Justification::centredLeft, true);
+            g.drawText (TRANS ("GLOW: STAGE SCENES"), r.removeFromTop (22), juce::Justification::centredLeft, true);
             heading (g, sceneHead, "SCENE");
             heading (g, zoneHead, "WHAT GLOWS");
             heading (g, levelHead, "INTENSITY");
@@ -181,7 +181,7 @@ namespace LookPanels
             for (int i = 0; i < timers.size(); ++i) timerLook.addItem (timers[i], i + 1);
             timerLook.setSelectedId (Theme::songTimer + 1, juce::dontSendNotification);
             timerLook.setEnabled (Theme::songLane);
-            timerLook.setTooltip ("The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits");
+            timerLook.setTooltip (TRANS ("The Song lane's timer, in the header box: LCD, red LED, blue VFD, nixie tubes, bars and beats, or the time left in big digits"));
             timerLook.onChange = [this] { Theme::songTimer = timerLook.getSelectedId() - 1; changed(); };
             addAndMakeVisible (timerLook);
             const char* frameTips[] = { "No frame",
@@ -197,9 +197,9 @@ namespace LookPanels
             showRiff.setToggleState (Theme::frameRiff, juce::dontSendNotification);
             showMaster.setToggleState (Theme::frameMaster, juce::dontSendNotification);
             framePulse.setToggleState (Theme::framePulse, juce::dontSendNotification);
-            showRiff.setTooltip ("Light the frame in RIFF FX's colour while the shown riff's RIFF FX are on");
-            showMaster.setTooltip ("Light the frame in MASTER FX's colour while MASTER FX are on");
-            framePulse.setTooltip ("Pulse on every beat while playing (stopped, it breathes slowly)");
+            showRiff.setTooltip (TRANS ("Light the frame in RIFF FX's colour while the shown riff's RIFF FX are on"));
+            showMaster.setTooltip (TRANS ("Light the frame in MASTER FX's colour while MASTER FX are on"));
+            framePulse.setTooltip (TRANS ("Pulse on every beat while playing (stopped, it breathes slowly)"));
             showRiff.onClick = [this] { Theme::frameRiff = showRiff.getToggleState(); frameChanged(); };
             showMaster.onClick = [this] { Theme::frameMaster = showMaster.getToggleState(); frameChanged(); };
             framePulse.onClick = [this] { Theme::framePulse = framePulse.getToggleState(); frameChanged(); };
@@ -207,7 +207,7 @@ namespace LookPanels
             frameStrength.setSliderStyle (juce::Slider::LinearHorizontal);
             frameStrength.setRange (1, 10, 1);
             frameStrength.setValue (Theme::frameStrength, juce::dontSendNotification);
-            frameStrength.setTooltip ("How bright the frame is, 1 (faint) to 10 (brightest)");
+            frameStrength.setTooltip (TRANS ("How bright the frame is, 1 (faint) to 10 (brightest)"));
             frameStrength.onValueChange = [this] { Theme::frameStrength = (int) frameStrength.getValue(); frameChanged(); };
             addAndMakeVisible (frameStrength);
             const char* meterTips[] = { "As it always was: 18 LEDs of 3.3 dB that fall fast, no peak mark",
@@ -249,14 +249,14 @@ namespace LookPanels
             auto r = getLocalBounds().reduced (16, 10);
             g.setColour (Theme::text);
             g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-            g.drawText ("LOOK", r.removeFromTop (22), juce::Justification::centredLeft, true);
+            g.drawText (TRANS ("LOOK"), r.removeFromTop (22), juce::Justification::centredLeft, true);
             for (auto& [box, title] : cards)
             {
                 g.setColour (Theme::panel2); g.fillRoundedRectangle (box.toFloat(), 8.0f);
                 g.setColour (Theme::line2); g.drawRoundedRectangle (box.toFloat().reduced (0.5f), 8.0f, 1.0f);
                 g.setColour (Theme::accent); g.fillRoundedRectangle ((float) box.getX() + 14.0f, (float) box.getY() + 12.0f, 3.0f, 14.0f, 1.5f);
                 g.setColour (Theme::text); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-                g.drawText (title, box.getX() + 24, box.getY() + 8, box.getWidth() - 40, 22, juce::Justification::centredLeft, true);
+                g.drawText (TRANS (title), box.getX() + 24, box.getY() + 8, box.getWidth() - 40, 22, juce::Justification::centredLeft, true);
             }
             for (auto& [box, text] : heads) heading (g, box, text);
         }
@@ -398,7 +398,7 @@ namespace LookPanels
         LedMeter preview { 2, 18 };
         Choice frameStyle;
         FramePreview framePreview;
-        juce::ToggleButton showRiff { "RIFF FX (cyan)" }, showMaster { "MASTER FX (orange)" }, framePulse { "Pulse to tempo" };
+        juce::ToggleButton showRiff { TRANS ("RIFF FX (cyan)") }, showMaster { TRANS ("MASTER FX (orange)") }, framePulse { TRANS ("Pulse to tempo") };
         juce::Slider frameStrength;
         Choice songBox;
         juce::ComboBox timerLook;

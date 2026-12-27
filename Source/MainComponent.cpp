@@ -63,7 +63,7 @@ static void paintMonitorTile (juce::Graphics& g, juce::Rectangle<float> r, bool 
     g.setColour (fill); g.fillPath (details, place);
     auto t = r.withTrimmedLeft (20.0f + size).withSizeKeepingCentre (juce::jmax (0.0f, r.getWidth() - 20.0f - size), 35.0f);
     g.setColour (ink);
-    g.setFont (Skin::ui (14.0f, true)); g.drawText ("Monitor", t.removeFromTop (19.0f), juce::Justification::centredLeft);
+    g.setFont (Skin::ui (14.0f, true)); g.drawText (TRANS ("Monitor"), t.removeFromTop (19.0f), juce::Justification::centredLeft);
     g.setFont (Skin::ui (12.0f));       g.drawText (on ? "On" : "Off", t, juce::Justification::centredLeft);
 }
 
@@ -435,17 +435,17 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
 
     // ---------------- SONG section
-    bRewind.setTooltip ("Back to the start of the song");
-    bSongStop.setTooltip ("Stop (Esc)");
-    bSongPlay.setTooltip ("Play or pause the song (play again carries on where it paused; stop goes back to the start)");
-    bForward.setTooltip ("Skip to the next block of the song");
+    bRewind.setTooltip (TRANS ("Back to the start of the song"));
+    bSongStop.setTooltip (TRANS ("Stop (Esc)"));
+    bSongPlay.setTooltip (TRANS ("Play or pause the song (play again carries on where it paused; stop goes back to the start)"));
+    bForward.setTooltip (TRANS ("Skip to the next block of the song"));
     bRewind.onClick = [this] { songPaused = {}; if (engine.isPlaying() && engine.mode() == PlayMode::song) playSong (0); else { engine.stop(); { timeline.setPlayhead (0); songTimer.setTime (timeline.playheadSeconds()); } } };
     bSongStop.onClick = [this] { songPaused = {}; engine.stop(); };
     bSongPlay.onClick = [this] { toggleSongPause(); };
     bForward.onClick = [this] { songPaused = {}; const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
     bNew.onClick = [this] { cmdNew(); };
     bRecents.onClick = [this] { showRecentsWindow(); };
-    bRecents.setTooltip ("Your recent songs: open one, show it in its folder, or tidy the list");
+    bRecents.setTooltip (TRANS ("Your recent songs: open one, show it in its folder, or tidy the list"));
     bOpen.onClick = [this] { cmdOpen(); };
     bSave.onClick = [this] { cmdSave (false); };
     bSaveAs.onClick = [this] { cmdSave (true); };
@@ -454,9 +454,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bRef.onClick = [this] { if (bRef.popup) showReferenceMenu(); else toggleReference(); };
     bRef.setTooltip ("REFERENCE TRACK: a finished song to compare yours with. Click to load one; then click to switch between your song and it "
                      "(it plays from the same place, as loud as your mix). Right-click for more");
-    bHelp.setTooltip ("Help and feedback: the RiffForge user guide, the RiffForge Discord, or send feedback to the RiffForge team");
-    bNew.setTooltip ("New project (Ctrl/Cmd+N)"); bOpen.setTooltip ("Open project (Ctrl/Cmd+O)"); bSave.setTooltip ("Save (Ctrl/Cmd+S)");
-    bMix.setTooltip ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)");
+    bHelp.setTooltip (TRANS ("Help and feedback: the RiffForge user guide, the RiffForge Discord, or send feedback to the RiffForge team"));
+    bNew.setTooltip (TRANS ("New project (Ctrl/Cmd+N)")); bOpen.setTooltip (TRANS ("Open project (Ctrl/Cmd+O)")); bSave.setTooltip (TRANS ("Save (Ctrl/Cmd+S)"));
+    bMix.setTooltip (TRANS ("Render the song to WAV / FLAC / OGG, with optional stems (Ctrl/Cmd+E)"));
     {
         // The file keys carry icons, in three bars: NEW | RECENTS | OPEN, SAVE | SAVE AS..., and MIX DOWN in the
         // accent colour. HELP / SUPPORT is a ? key with a menu arrow at the end of the row.
@@ -495,11 +495,11 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bExportRiff.onClick = [this] { cmdShareRiff(); };
     bDuplicate.onClick = [this] { duplicateRiff(); };
     // 2.4.5: SORT tidies the riff bank: by name, in song order, or just closing the gaps
-    bSortRiffs.setTooltip ("Tidy the riff bank: sort the riffs by name or song order, or close the gaps. One Undo puts it back");
+    bSortRiffs.setTooltip (TRANS ("Tidy the riff bank: sort the riffs by name or song order, or close the gaps. One Undo puts it back"));
     bSortRiffs.onClick = [this]
     {
         juce::PopupMenu m;
-        m.addSectionHeader ("Sort the riff bank (no gaps)");
+        m.addSectionHeader (TRANS ("Sort the riff bank (no gaps)"));
         m.addItem (1, "By name (Riff 2 before Riff 10)", st.project.riffs.size() > 1);
         m.addItem (2, "By song order (riffs not in the song go last)", st.project.riffs.size() > 1);
         m.addItem (3, "Close gaps only (keep the order)", ! st.project.riffs.empty());
@@ -510,14 +510,14 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
                              sp->st.sortRiffs (r == 1 ? Project::RiffSort::byName : r == 2 ? Project::RiffSort::bySong : Project::RiffSort::closeGaps);
                          });
     };
-    bImport.setTooltip ("Bring riffs (with their tracks) in from another project or a shared riff file");
-    bExportRiff.setTooltip ("Save the selected riff as its own file to send to a bandmate");
+    bImport.setTooltip (TRANS ("Bring riffs (with their tracks) in from another project or a shared riff file"));
+    bExportRiff.setTooltip (TRANS ("Save the selected riff as its own file to send to a bandmate"));
     grid.onCreate = [this] { createRiff(); };
     gridScroll.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     gridScroll.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     gridScroll.getProperties().set ("knob", "black");
     gridScroll.getProperties().set ("ticks", true);
-    gridScroll.setTooltip ("Scroll the riff bank");
+    gridScroll.setTooltip (TRANS ("Scroll the riff bank"));
     gridScroll.onValueChange = [this] { grid.setRowOffset ((int) std::lround (gridScroll.getValue())); updateRiffPager(); };
     // 2.4.4: double-click a riff to play it (another one while it plays: that one instead)
     grid.onPlay = [this] (const juce::String& id)
@@ -529,8 +529,8 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     grid.onScrolled = [this] { gridScroll.setValue (grid.getRowOffset(), juce::dontSendNotification); updateRiffPager(); };
     bRiffUp.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb2"));
     bRiffDown.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xbc"));
-    bRiffUp.setTooltip ("The previous page of riffs");
-    bRiffDown.setTooltip ("The next page of riffs");
+    bRiffUp.setTooltip (TRANS ("The previous page of riffs"));
+    bRiffDown.setTooltip (TRANS ("The next page of riffs"));
     bRiffUp.onClick = [this] { grid.pageBy (-1); };
     bRiffDown.onClick = [this] { grid.pageBy (1); };
     riffPage.setJustificationType (juce::Justification::centred);
@@ -539,7 +539,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     for (auto* c : std::initializer_list<juce::Component*> { &bImport, &bCreate, &bDelete, &bExportRiff, &bDuplicate, &bSortRiffs, &grid, &gridScroll, &bRiffUp, &bRiffDown, &riffPage }) addAndMakeVisible (c);
 
     // ---------------- RIFF RECORDER section
-    rStop.setTooltip ("Stop (Esc)"); rPlay.setTooltip ("Loop the selected riff (Space)"); rRec.setTooltip ("Record the armed track (R)");
+    rStop.setTooltip (TRANS ("Stop (Esc)")); rPlay.setTooltip (TRANS ("Loop the selected riff (Space)")); rRec.setTooltip (TRANS ("Record the armed track (R)"));
     rStop.onClick = [this] { engine.stop(); };
     rPlay.onClick = [this] { if (engine.isPlaying() && engine.mode() == PlayMode::loop) engine.stop(); else { songPaused = {}; playRiff(); } };
     rRec.onClick = [this] { toggleRecord(); };
@@ -554,22 +554,22 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         st.changed (R_RIFFS | R_SONG | R_DRUMS, false);
         if (riffName.hasKeyboardFocus (false)) grabKeyboardFocus();
     };
-    tempo.setTooltip ("Tempo - drag or scroll (hold Shift for 0.1 steps), or double-click to type one like 117.25");
+    tempo.setTooltip (TRANS ("Tempo - drag or scroll (hold Shift for 0.1 steps), or double-click to type one like 117.25"));
     tempo.onChange = [this] (double v) { setBpm (v); };
-    length.setTooltip ("Riff length in bars");
+    length.setTooltip (TRANS ("Riff length in bars"));
     length.onChange = [this] (double v) { st.riff().bars = (int) v; fitWholeRiff (st.riff().drums, (int) v); st.changed (R_EDITOR | R_RIFFS | R_SONG | R_DRUMS); };
-    signature.setTooltip ("Beats per bar");
+    signature.setTooltip (TRANS ("Beats per bar"));
     signature.onChange = [this] (double v) { setMeter ((int) v); };
-    riffGain.setTooltip ("RIFF GAIN: the whole riff louder or softer, after its RIFF FX, without changing its mix (drag or scroll, Shift for 0.1 dB, double-click to type)");
+    riffGain.setTooltip (TRANS ("RIFF GAIN: the whole riff louder or softer, after its RIFF FX, without changing its mix (drag or scroll, Shift for 0.1 dB, double-click to type)"));
     riffGain.onChange = [this] (double v) { st.riff().gain = juce::Decibels::decibelsToGain ((float) v); st.changed (0); };
     for (auto* cb : { &leadIn, &armSel, &takesSel }) cb->getProperties().set ("lcd", true);
-    sigUnit.setTooltip ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes");
+    sigUnit.setTooltip (TRANS ("The bottom number: beats are quarter notes (/4), eighths (/8) or 16ths (/16). The tempo always counts quarter notes"));
     sigUnit.onChange = [this] (double v) { setUnit (4 << juce::jlimit (0, 2, (int) v)); };
-    leadIn.addItem ("NONE", 1);
+    leadIn.addItem (TRANS ("NONE"), 1);
     for (int b = 1; b <= 4; ++b) leadIn.addItem (juce::String (b) + (b == 1 ? " BAR" : " BARS"), b + 1);   // (short: the STICKS key sits beside it)
-    leadIn.setTooltip ("Count you in before recording starts (on the click, or on the drummer's sticks: STICKS)");
+    leadIn.setTooltip (TRANS ("Count you in before recording starts (on the click, or on the drummer's sticks: STICKS)"));
     leadIn.onChange = [this] { st.project.countInBars = leadIn.getSelectedId() - 1; st.changed (0, false); };
-    takesSel.addItem ("SINGLE", 1); takesSel.addItem ("LOOP", 2);
+    takesSel.addItem (TRANS ("SINGLE"), 1); takesSel.addItem (TRANS ("LOOP"), 2);
     takesSel.setTooltip ("SINGLE: record one pass of the riff.\n"
                          "LOOP: keep recording pass after pass until you press stop. The first take goes on the armed layer "
                          "and each extra take on a new layer. MUTE (next to it) mutes the takes so you only hear the riff; "
@@ -582,7 +582,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     };
     ledKey (tSticks, Theme::accent);
     tSticks.setClickingTogglesState (false);
-    tSticks.setTooltip ("Count in on the drummer's sticks (lit), or on the click");
+    tSticks.setTooltip (TRANS ("Count in on the drummer's sticks (lit), or on the click"));
     tSticks.onClick = [this]
     {
         const bool on = ! tSticks.getToggleState();
@@ -602,7 +602,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     tMetro.setClickingTogglesState (false);
     tMetro.onClick = [this] { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); };
     tTap.onClick = [this] { showTapTempo(); };
-    tTap.setTooltip ("Open the Tap Tempo window: tap along to set the tempo");
+    tTap.setTooltip (TRANS ("Open the Tap Tempo window: tap along to set the tempo"));
     notes.setMultiLine (true, true);
     notes.setReturnKeyStartsNewLine (true);
     notes.getProperties().set ("notes", true);
@@ -738,7 +738,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     const juce::StringArray tabNames { "LAYERS", "VIRTUAL DRUMMER", "VIRTUAL BASSIST", "AMP RACK", "PLUGINS", "TUNER", "SETTINGS" };
     for (int i = 0; i < tabNames.size(); ++i)
     {
-        auto* b = tabButtons.add (tabNames[i] == "SETTINGS" ? new CogTabButton (tabNames[i]) : new juce::TextButton (tabNames[i]));
+        auto* b = tabButtons.add (tabNames[i] == "SETTINGS" ? new CogTabButton (TRANS (tabNames[i])) : new juce::TextButton (TRANS (tabNames[i])));
         b->getProperties().set ("tab", true);
         b->setRadioGroupId (77);
         b->setClickingTogglesState (true);
@@ -780,15 +780,15 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     laneScroll.getProperties().set ("knob", "black");
     laneScroll.getProperties().set ("ticks", true);
     laneScroll.setRange (0, 1, 0.001);
-    laneScroll.setTooltip ("Scroll the layers");
+    laneScroll.setTooltip (TRANS ("Scroll the layers"));
     laneScroll.onValueChange = [this]
     {
         const int maxY = juce::jmax (0, lanes.getHeight() - lanesView.getHeight());
         lanesView.setViewPosition (0, (int) std::lround (laneScroll.getValue() * maxY));
     };
-    bDeleteAll.setTooltip ("Clear every recorded track in this riff");
-    bUnsoloAll.setTooltip ("Turn off solo on every layer, in every riff");
-    bMixToAll.setTooltip ("Give every riff's layers the volume, pan, mute and solo of this riff's layer with the same name (and its drum lane settings)");
+    bDeleteAll.setTooltip (TRANS ("Clear every recorded track in this riff"));
+    bUnsoloAll.setTooltip (TRANS ("Turn off solo on every layer, in every riff"));
+    bMixToAll.setTooltip (TRANS ("Give every riff's layers the volume, pan, mute and solo of this riff's layer with the same name (and its drum lane settings)"));
     bMixToAll.onClick = [this]
     {
         const auto& src = st.riff();
@@ -819,7 +819,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bUndo.onClick = [this] { undo (false); };
     bRedo.onClick = [this] { undo (true); };
     bHistory.onClick = [this] { showHistory(); };
-    bHistory.setTooltip ("Everything you've done since the song was opened: click a step to go back (or forward) to it");
+    bHistory.setTooltip (TRANS ("Everything you've done since the song was opened: click a step to go back (or forward) to it"));
     addChildComponent (tLoopMute);
     addAndMakeVisible (tSticks);
     for (auto* c : std::initializer_list<juce::Component*> { &rStop, &rPlay, &rRec, &riffName, &tempo, &length, &signature, &sigUnit, &riffGain, &leadIn, &armSel, &takesSel,
@@ -829,12 +829,12 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
 
     // ---------------- INPUT / MONITOR strip
     ledKey (bInput, Theme::ok);
-    bInput.setTooltip ("Turn your guitar input on or off");
+    bInput.setTooltip (TRANS ("Turn your guitar input on or off"));
     bInput.onClick = [this] { toggleInput(); };
     inChannel.getProperties().set ("lcd", true);
-    inChannel.setTooltip ("Which input your guitar is plugged into");
+    inChannel.setTooltip (TRANS ("Which input your guitar is plugged into"));
     inChannel.onChange = [this] { const int id = inChannel.getSelectedId(); if (id > 0 && id != 999) { engine.setInputChannel (id == 1000 ? -1 : id - 1); refresh (R_SETUP); } };
-    bMonitor.setTooltip ("Monitor: hear your guitar through the amp and plugins");
+    bMonitor.setTooltip (TRANS ("Monitor: hear your guitar through the amp and plugins"));
     bMonitor.onClick = [this] { engine.setMonitor (bMonitor.getToggleState()); refresh (R_SETUP); };
     clickKnob = std::make_unique<Knob> ("Click", 0.0, 1.0, 0.01, 0.5, [] (double v) { return juce::String ((int) std::lround (v * 100)) + "%"; });
     clickKnob->setValue (engine.getClickLevel());
@@ -849,18 +849,18 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     themeSel.getProperties().set ("lcd", true);
     for (auto s : Theme::allStyles()) themeSel.addItem (Theme::nameOf (s), (int) s);
     themeSel.setSelectedId ((int) Theme::style, juce::dontSendNotification);
-    themeSel.setTooltip ("Theme - same layout, different look");
+    themeSel.setTooltip (TRANS ("Theme - same layout, different look"));
     themeSel.onChange = [this] { applyTheme ((Theme::Style) themeSel.getSelectedId()); };
     bPanels.onClick = [this] { showPanelPicker(); };
     // 2.4.4: THEME and PANELS are in the LOOK window; GLOW is ON / OFF over its scene and intensity
-    bLook.setTooltip ("Look: theme, panels, corners and the riff bank");
+    bLook.setTooltip (TRANS ("Look: theme, panels, corners and the riff bank"));
     bLook.onClick = [this] { showLookPanel(); };
     bLook.getProperties().set ("lcd", true);
     addAndMakeVisible (bLook);
     glowToggle.setClickingTogglesState (true);
-    glowToggle.setTooltip ("Glow on or off: light up the riff bank, meters, monitor and input");
+    glowToggle.setTooltip (TRANS ("Glow on or off: light up the riff bank, meters, monitor and input"));
     glowToggle.onClick = [this] { setGlow (glowToggle.getToggleState(), Theme::glowLevel); };
-    bGlowScene.setTooltip ("Glow: the stage scene, what glows and how brightly");
+    bGlowScene.setTooltip (TRANS ("Glow: the stage scene, what glows and how brightly"));
     bGlowScene.onClick = [this] { showGlowPanel(); };
     glowLevel.onChange = [this] (double v) { setGlow (Theme::glowOn, (int) v); };
     addAndMakeVisible (glowToggle);
@@ -1010,7 +1010,7 @@ void MainComponent::applyRefresh (int f)
         armSel.clear (juce::dontSendNotification);
         if (st.armed >= 0) st.armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, st.armed);
         for (int i = 0; i < r.numLayers(); ++i) armSel.addItem (juce::String (i + 1) + "  " + r.names[(size_t) i].toUpperCase(), i + 1);
-        armSel.addItem ("NONE", kNoArm);
+        armSel.addItem (TRANS ("NONE"), kNoArm);
         armSel.setSelectedId (st.armed < 0 ? kNoArm : st.armed + 1, juce::dontSendNotification);
         const int before = lanes.getNumLayers();
         lanes.rebuild();
@@ -1035,8 +1035,8 @@ void MainComponent::applyRefresh (int f)
         inChannel.clear (juce::dontSendNotification);
         auto names = engine.activeInputNames();
         for (int i = 0; i < names.size(); ++i) inChannel.addItem (names[i].toUpperCase(), i + 1);
-        if (names.size() > 1) inChannel.addItem ("MIX 1+2", 1000);
-        if (names.isEmpty()) inChannel.addItem ("NO INPUT", 999);
+        if (names.size() > 1) inChannel.addItem (TRANS ("MIX 1+2"), 1000);
+        if (names.isEmpty()) inChannel.addItem (TRANS ("NO INPUT"), 999);
         const int ch = engine.getInputChannel();
         inChannel.setSelectedId (names.isEmpty() ? 999 : ch < 0 ? 1000 : juce::jmin (ch, names.size() - 1) + 1, juce::dontSendNotification);
         bMonitor.setToggleState (engine.getMonitor(), juce::dontSendNotification);
@@ -1583,7 +1583,7 @@ void MainComponent::paintOverChildren (juce::Graphics& g)
         g.setColour (Theme::rec); g.fillRoundedRectangle (tag, 3.0f);
         g.setColour (juce::Colours::white);
         g.setFont (Skin::font (9.0f, true));
-        g.drawText ("PUNCH", tag, juce::Justification::centred);
+        g.drawText (TRANS ("PUNCH"), tag, juce::Justification::centred);
     }
     Diagnostics::uiDoing ("waiting for clicks and keys");
     if (paintStartMs <= 0) return;
@@ -2776,7 +2776,7 @@ void MainComponent::chooseDrumPlugin()
         return;
     }
     juce::PopupMenu m;
-    m.addSectionHeader ("Play the Virtual Drummer through...");
+    m.addSectionHeader (TRANS ("Play the Virtual Drummer through..."));
     juce::KnownPluginList::addToMenu (m, PluginScan::withMenuNames (*instruments), juce::KnownPluginList::sortByManufacturer);
     m.addSeparator();
     m.addItem (-2, "Scan for plugins...");
@@ -3916,7 +3916,7 @@ struct ImportList : juce::Component
         addSong.setBounds (0, y + 8, getWidth(), 26);
     }
     juce::OwnedArray<juce::ToggleButton> boxes; juce::StringArray ids;
-    juce::ToggleButton addSong { "Add them to the end of the song" };
+    juce::ToggleButton addSong { TRANS ("Add them to the end of the song") };
 };
 
 struct StemsToggle : juce::Component
@@ -3941,9 +3941,9 @@ struct StemsToggle : juce::Component
         dry.setBounds (r.removeFromTop (28));
         midi.setBounds (r.removeFromTop (28));
     }
-    juce::ToggleButton t { "Also export stems (one full-length file per layer name, + drums)" };
-    juce::ToggleButton dry { "Dry stems too (the clean guitar, no amp or effects)" };
-    juce::ToggleButton midi { "Drums as MIDI too" };
+    juce::ToggleButton t { TRANS ("Also export stems (one full-length file per layer name, + drums)") };
+    juce::ToggleButton dry { TRANS ("Dry stems too (the clean guitar, no amp or effects)") };
+    juce::ToggleButton midi { TRANS ("Drums as MIDI too") };
 };
 }
 
@@ -4499,7 +4499,7 @@ void MainComponent::showReferenceMenu()
 {
     const auto file = juce::File (st.project.referenceFile);
     juce::PopupMenu m;
-    m.addSectionHeader ("REFERENCE TRACK");
+    m.addSectionHeader (TRANS ("REFERENCE TRACK"));
     if (refLoaded)
     {
         m.addItem (1, "Listen to it (A/B)", true, engine.referenceOn());

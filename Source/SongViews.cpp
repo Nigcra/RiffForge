@@ -86,7 +86,7 @@ static constexpr float kRulerH = 18.0f;
 
 SongTimeline::SongTimeline (AppState& s) : st (s)
 {
-    versionBtn.setButtonText ("VERSION");
+    versionBtn.setButtonText (TRANS ("VERSION"));
     versionBtn.onClick = [this] { showVersionMenu(); };
     setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
 
@@ -112,7 +112,7 @@ void SongTimeline::showVersionMenu()
 {
     auto& p = st.project;
     juce::PopupMenu m;
-    m.addSectionHeader ("SONG VERSIONS");
+    m.addSectionHeader (TRANS ("SONG VERSIONS"));
     auto blocksText = [] (const std::vector<SongBlock>& s) { return "  (" + juce::String ((int) s.size()) + (s.size() == 1 ? " block)" : " blocks)"); };
     m.addItem (1000, p.versionName + blocksText (p.song), true, true);
     for (int i = 0; i < (int) p.versions.size(); ++i) m.addItem (1001 + i, p.versions[(size_t) i].name + blocksText (p.versions[(size_t) i].song));
@@ -307,7 +307,7 @@ void SongTimeline::addPart (int block, const juce::String& name)
 void SongTimeline::newPartMenu (int block)
 {
     juce::PopupMenu m;
-    m.addSectionHeader ("NEW PART");
+    m.addSectionHeader (TRANS ("NEW PART"));
     const auto names = SongPart::usualNames();
     for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, names[i]);
     m.addSeparator();
@@ -373,7 +373,7 @@ void SongTimeline::partMenu (int ri)
     }
     m.addSectionHeader (sp->name.toUpperCase());
     m.addItem (1, "Rename...");
-    m.addSubMenu ("Colour", colours);
+    m.addSubMenu (TRANS ("Colour"), colours);
     m.addItem (2, "Copy part to the end of the song");
     m.addItem (3, "Play from this part");
     m.addSeparator();
@@ -480,7 +480,7 @@ void SongTimeline::paint (juce::Graphics& g)
         {
             g.setColour ((Theme::modern() ? Theme::muted : Theme::lcd).withAlpha (0.55f));
             g.setFont (Skin::ui (11.0f));
-            g.drawText ("Double-click here to name a part of the song (Intro, Verse, Chorus...)", row.reduced (8, 0), juce::Justification::centredLeft);
+            g.drawText (TRANS ("Double-click here to name a part of the song (Intro, Verse, Chorus...)"), row.reduced (8, 0), juce::Justification::centredLeft);
         }
         for (auto& run : runs)
         {
@@ -510,7 +510,7 @@ void SongTimeline::paint (juce::Graphics& g)
     {
         g.setColour (Theme::modern() ? Theme::muted : Theme::lcd);
         g.setFont (Skin::font (13.0f, true));
-        g.drawText ("Drag Riffs Here To Build A Song", track.reduced (10, 0), juce::Justification::centredLeft);
+        g.drawText (TRANS ("Drag Riffs Here To Build A Song"), track.reduced (10, 0), juce::Justification::centredLeft);
     }
     for (size_t i = 0; i < rects.size(); ++i)
     {
@@ -680,7 +680,7 @@ void SongTimeline::showBlockMenu (int idx)
     const int cur = st.project.song[(size_t) idx].repeats;
     for (int k = 1; k <= 16; ++k) reps.addItem (100 + k, juce::String (k) + (k == 1 ? " time" : " times"), true, k == cur);
     m.addItem (1, "Play from here");
-    m.addSubMenu ("Repeats", reps);
+    m.addSubMenu (TRANS ("Repeats"), reps);
     m.addItem (2, "Duplicate block");
     m.addItem (3, "Select this riff");
     m.addSeparator();
@@ -802,7 +802,7 @@ void RiffGrid::paint (juce::Graphics& g)
                 if (slot == addSlot)
                 {
                     g.setColour (Theme::muted); g.setFont (Skin::font (nameSize - 1.5f));
-                    g.drawText ("+ Add riff", cell, juce::Justification::centred, false);
+                    g.drawText (TRANS ("+ Add riff"), cell, juce::Justification::centred, false);
                 }
                 continue;
             }
@@ -1048,17 +1048,17 @@ RiffProgress::RiffProgress (AppState& s) : st (s)
 {
     punchBtn.setClickingTogglesState (false);
     punchBtn.setColour (juce::TextButton::buttonOnColourId, Theme::rec);
-    punchBtn.setTooltip ("PUNCH: record just part of the armed layer. Sets a punch range (a bar) to drag into place on the tape, or clears it");
+    punchBtn.setTooltip (TRANS ("PUNCH: record just part of the armed layer. Sets a punch range (a bar) to drag into place on the tape, or clears it"));
     punchBtn.onClick = [this] { punchKey(); };
-    clearBtn.setTooltip ("Clear the punch-in: recording replaces the whole riff again");
+    clearBtn.setTooltip (TRANS ("Clear the punch-in: recording replaces the whole riff again"));
     clearBtn.onClick = [this] { if (st.engine.isRecording()) return; st.punch = {}; cleared(); };
     addAndMakeVisible (punchBtn); addAndMakeVisible (clearBtn);
     leadBox.getProperties().set ("lcd", true);
-    leadBox.addItem ("RIFF START", 1);
-    leadBox.addItem ("1 BAR BEFORE", 2);
-    leadBox.addItem ("2 BARS BEFORE", 3);
+    leadBox.addItem (TRANS ("RIFF START"), 1);
+    leadBox.addItem (TRANS ("1 BAR BEFORE"), 2);
+    leadBox.addItem (TRANS ("2 BARS BEFORE"), 3);
     leadBox.setSelectedId (punchLeadIn (st) + 1, juce::dontSendNotification);
-    leadBox.setTooltip ("LEAD IN for punch-in: where the riff starts playing before the punch (after any count-in). Recording stops a beat after the punch");
+    leadBox.setTooltip (TRANS ("LEAD IN for punch-in: where the riff starts playing before the punch (after any count-in). Recording stops a beat after the punch"));
     leadBox.onChange = [this] { st.props.getUserSettings()->setValue ("punchLeadIn", leadBox.getSelectedId() - 1); };
     addAndMakeVisible (leadBox);
     refresh();
