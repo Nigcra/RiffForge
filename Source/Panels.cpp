@@ -11,6 +11,7 @@
 #include "GroovePacks.h"
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
+#include "GuitarPro.h"
 #include "Panels.h"
 #include "VstFormat.h"
 #include "PluginScanner.h"
@@ -1419,7 +1420,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     variation->slider.setTooltip ("How much each pass of the riff varies, like a real drummer: an extra kick, ghost notes, an open hat, "
                                   "now and then a little fill. Off: the same every time. The first pass always plays as written.");
     volume = std::make_unique<Knob> ("Volume", 0.0, Riff::maxDrumVolume, 0.01, 0.8, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; }, Knob::black);
-    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &gridRes, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &gridRes, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &songFill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
     partBox.getProperties().set ("lcd", true);
     for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
     partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
@@ -1558,7 +1559,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     addChildComponent (notesBtn);
     style.getProperties().set ("lcd", true);
     unit.getProperties().set ("lcd", true);
-    for (auto* b : { &crash, &fill }) { b->getProperties().set ("led", true); b->setClickingTogglesState (true); }
+    for (auto* b : { &crash, &fill, &songFill }) { b->getProperties().set ("led", true); b->setClickingTogglesState (true); }
     unit.addItem (TRANS ("16TH SWING"), 16); unit.addItem (TRANS ("8TH SHUFFLE"), 8);
 
     enabled.setTooltip (TRANS ("Drums on/off for this riff"));
@@ -1581,6 +1582,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9008) later ([] (DrumPanel& p) { p.importInstantDrummer(); });
         else if (id == 9009) later ([] (DrumPanel& p) { p.importSongMidi(); });
         else if (id == 9010) later ([] (DrumPanel& p) { p.importHydrogen(); });
+        else if (id == 9011) later ([] (DrumPanel& p) { p.importGuitarPro(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1617,6 +1619,8 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     unit.setTooltip (TRANS ("How SWING moves the notes: 16th swing, or an 8th-note shuffle. Turn SWING up to hear it."));
     crash.onClick = [this] { st.riff().drums.crashOnStart = crash.getToggleState(); st.changed (0); };
     fill.onClick = [this] { st.riff().drums.fill = fill.getToggleState(); st.changed (0); };
+    songFill.setTooltip (TRANS ("In the song: a fill on the last bar before a different riff (not on every repeat), and a crash on the new riff's first beat. Right-click a riff in the song to leave one change plain"));
+    songFill.onClick = [this] { st.riff().drums.songFills = songFill.getToggleState(); st.changed (0); };
     reset.setTooltip (TRANS ("Undo your edits: back to the pattern as it came"));
     reset.onClick = [this]
     {
@@ -1674,6 +1678,7 @@ void DrumPanel::rebuild()
     unit.setSelectedId (d.unit == 8 ? 8 : 16, juce::dontSendNotification);
     crash.setToggleState (d.crashOnStart, juce::dontSendNotification);
     fill.setToggleState (d.fill, juce::dontSendNotification);
+    songFill.setToggleState (d.songFills, juce::dontSendNotification);
     grid.repaint();
     repaint();
 }
@@ -1756,6 +1761,7 @@ void DrumPanel::fillPatternList()
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9009, "Import a whole song's drums (MIDI)...");
     root->addItem (9010, "Import Hydrogen patterns or songs...");
+    root->addItem (9011, TRANS ("Import Guitar Pro drums... (GP3-GP8 tabs)"));
     root->addItem (9008, "Import your InstantDrummer sessions... (RiffWorks export)");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
@@ -1933,15 +1939,22 @@ void DrumPanel::importSongMidi()
             juce::String err;
             auto split = MidiDrums::splitSong (f, err);
             if (! split) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't split " + f.getFileName(), err); return; }
-            const auto title = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+            sp->installSongSplit (*split, f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim(), f.getFileName());
+        });
+}
+
+// a whole song's drums, split into grooves: a pack named after the song
+void DrumPanel::installSongSplit (const MidiDrums::SongSplit& split, const juce::String& title, const juce::String& fileName)
+{
+            juce::String err;
             juce::String slug;
             for (auto ch : title.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) slug << juce::String::charToString (ch); else if (! slug.endsWithChar ('-')) slug << "-";
             const auto packId = "song-" + slug.trimCharactersAtEnd ("-").substring (0, 40);
             juce::Array<juce::var> patterns;
             juce::StringArray layout;
-            for (int k = 0; k < (int) split->grooves.size(); ++k)
+            for (int k = 0; k < (int) split.grooves.size(); ++k)
             {
-                auto p = split->grooves[(size_t) k];
+                auto p = split.grooves[(size_t) k];
                 const auto letter = juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (k, 25)));
                 p.id = packId + ":" + letter.toLowerCase();
                 p.name = title + " " + letter;
@@ -1949,22 +1962,85 @@ void DrumPanel::importSongMidi()
                 p.source = "user";
                 patterns.add (p.toVar());
             }
-            for (auto& s : split->sections)
+            for (auto& s : split.sections)
                 layout.add (juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (s.groove, 25))) + " (bars " + juce::String (s.fromBar + 1) + "-" + juce::String (s.fromBar + s.bars) + ")");
             DrumPatterns::InstalledPack info;
-            info.id = packId; info.name = title; info.credit = "Imported from " + f.getFileName(); info.licence = "your own file";
+            info.id = packId; info.name = title; info.credit = "Imported from " + fileName; info.licence = "your own file";
             auto* o = new juce::DynamicObject();
             o->setProperty ("patterns", patterns);
             if (! DrumPatterns::get().installPack (info, juce::JSON::toString (juce::var (o)), err))
             {
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + f.getFileName(), err);
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + fileName, err);
                 return;
             }
-            sp->fillPatternList();
-            if (auto first = DrumPatterns::get().find (packId + ":a")) sp->choosePattern (*first);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split->grooves.size()) + " grooves",
-                juce::String (split->bars) + " bars at " + juce::String (split->bpm) + " BPM" + (split->map != "General MIDI" ? ", read as " + split->map + " notes" : juce::String()) + ".\n\n"
+            fillPatternList();
+            if (auto first = DrumPatterns::get().find (packId + ":a")) choosePattern (*first);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split.grooves.size()) + " grooves",
+                juce::String (split.bars) + " bars at " + juce::String (split.bpm) + " BPM" + (split.map != "General MIDI" ? ", read as " + split.map + " notes" : juce::String()) + ".\n\n"
                 + "The song: " + layout.joinIntoString (", ") + ".\n\nEach groove is in this menu under \"" + title + "\". Groove A is playing in this riff.");
+}
+
+// 2.4.6: a Guitar Pro tab's drum track (GP3-8). A long one becomes a pack of its grooves, like a
+// whole song's MIDI; a short one becomes a pattern in My Patterns.
+void DrumPanel::importGuitarPro()
+{
+    chooser = std::make_unique<juce::FileChooser> (TRANS ("Import Guitar Pro drums"), juce::File::getSpecialLocation (juce::File::userHomeDirectory), GuitarPro::wildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (sp == nullptr || ! f.existsAsFile()) return;
+            juce::String err;
+            auto score = GuitarPro::read (f, err);
+            if (! score) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), err); return; }
+            const auto drums = score->drumTracks();
+            if (drums.empty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("No drums in this tab"),
+                    f.getFileName() + ": " + TRANS ("none of its tracks is a drum track."));
+                return;
+            }
+            auto s = std::make_shared<GuitarPro::Score> (std::move (*score));
+            auto go = [sp, s, f] (int track)
+            {
+                if (sp == nullptr) return;
+                const auto midi = GuitarPro::drumMidi (*s, track);
+                auto title = s->title.isNotEmpty() ? s->title : f.getFileNameWithoutExtension();
+                if (s->drumTracks().size() > 1) title << " (" << s->tracks[(size_t) track].name << ")";
+                juce::String e;
+                if (auto split = MidiDrums::splitSong (midi, f.getFileName(), e, "gm"))
+                {
+                    sp->installSongSplit (*split, title.trim(), f.getFileName());
+                    return;
+                }
+                juce::String note;
+                auto p = MidiDrums::importMidi (midi, title.trim(), e, note, "gm");
+                if (! p) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), e); return; }
+                p->genre = "My Patterns";
+                p->credit = s->format + " tab";
+                const auto id = DrumPatterns::get().addUser (*p, e);
+                sp->fillPatternList();
+                if (auto got = DrumPatterns::get().find (id))
+                {
+                    sp->choosePattern (*got);
+                    sp->st.say (TRANS ("Imported") + " " + got->name + (note.isNotEmpty() ? " (" + note + ")" : juce::String()));
+                }
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), e);
+            };
+            if (drums.size() == 1) { go (drums.front()); return; }
+            // several drum tracks: which one
+            auto* aw = new juce::AlertWindow (TRANS ("Which drum track?"), f.getFileName() + " " + TRANS ("has more than one drum track."), juce::MessageBoxIconType::NoIcon, sp.getComponent());
+            juce::StringArray names;
+            for (int t : drums) names.add (s->tracks[(size_t) t].name.isNotEmpty() ? s->tracks[(size_t) t].name : TRANS ("Track") + " " + juce::String (t + 1));
+            aw->addComboBox ("track", names, TRANS ("Track"));
+            aw->addButton (TRANS ("IMPORT"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+            aw->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([aw, drums, go] (int r)
+            {
+                if (r != 1) return;
+                const int i = aw->getComboBoxComponent ("track") != nullptr ? aw->getComboBoxComponent ("track")->getSelectedItemIndex() : 0;
+                go (drums[(size_t) juce::jlimit (0, (int) drums.size() - 1, i)]);
+            }), true);
         });
 }
 
@@ -2117,38 +2193,47 @@ void DrumPanel::drumsFromAudio()
             {
                 double sr = 0, loopBpm = 0; juce::String err;
                 std::shared_ptr<juce::AudioBuffer<float>> mono (DrumsFromAudio::read (f, sr, err, &loopBpm).release());
-                // a REX loop says its tempo, and starts on the bar
-                const double bpm = mono ? (loopBpm > 0 ? loopBpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
-                const double start = mono ? (loopBpm > 0 ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
-                juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err]
+                // a REX loop says its tempo, and starts on the bar; 2.4.6: so does a WAV/AIFF loop with an ACID or
+                // Apple Loops chunk (one named "... 96bpm" says its tempo, but may not start on the bar)
+                const auto info = AudioImport::isLoopFile (f) ? AudioImport::TempoInfo() : AudioImport::tempoInfo (f);
+                const bool chunk = info.bpm > 0 && info.from != "its name";
+                const double bpm = mono ? (loopBpm > 0 ? loopBpm : info.bpm > 0 ? info.bpm : DrumsFromAudio::estimateTempo (*mono, sr)) : 0.0;
+                const double start = mono ? (loopBpm > 0 || chunk ? 0.0 : DrumsFromAudio::firstHit (*mono, sr)) : 0.0;
+                juce::MessageManager::callAsync ([sp, f, mono, sr, bpm, start, err, info]
                 {
                     if (sp == nullptr) return;
                     if (mono == nullptr) { sp->st.say (err); return; }
-                    sp->askDrumsFromAudio (f, mono, sr, bpm, start);
+                    sp->askDrumsFromAudio (f, mono, sr, bpm, start, info.bpm > 0 ? info.from : juce::String(), info.denominator == 4 ? info.numerator : 0);
                 });
             });
         });
 }
 
-void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::AudioBuffer<float>> mono, double sr, double detected, double start)
+void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::AudioBuffer<float>> mono, double sr, double detected, double start,
+                                   const juce::String& tempoFrom, int numerator)
 {
     const auto& r = st.riff();
     const auto seconds = mono->getNumSamples() / sr;
+    const bool loop = AudioImport::isLoopFile (f) || tempoFrom.isNotEmpty();
     auto* aw = new juce::AlertWindow ("Drums from audio: " + f.getFileNameWithoutExtension(),
         (AudioImport::isLoopFile (f) ? "A REX loop at " + juce::String (detected, 2) + " BPM (played twice here, " + juce::String (seconds, 1) + " seconds). "
                                       + "Check its time signature, "
+        : tempoFrom.isNotEmpty() ? "A loop at " + juce::String (detected, 2) + " BPM (from " + tempoFrom + "), " + juce::String (seconds, 1) + " seconds. Check its time signature, "
         : juce::String (seconds, 1) + " seconds of audio. "
         + (detected > 0 ? "It sounds like about " + juce::String (detected, 1) + " BPM. Check it (half or double is a common mix-up) and its time signature, "
                         : juce::String ("The tempo couldn't be worked out: type it in, with its time signature, ")))
-        + "then RiffForge transcribes it into " + r.name + "'s drum part. Drums on their own work best.",
+        + "then RiffForge transcribes it into " + r.name + "'s drum part, or puts the loop itself in a new layer at " + r.name + "'s tempo. Drums on their own work best.",
         juce::MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("bpm", (detected > 0 ? juce::String (detected, 1) : Project::bpmText (r.bpm)), "Its tempo (BPM)");
     juce::StringArray sigs; for (int b = 1; b <= 16; ++b) sigs.add (juce::String (b) + " / 4");
     aw->addComboBox ("sig", sigs, "Time signature");
-    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, r.beatsPerBar - 1));
+    aw->getComboBoxComponent ("sig")->setSelectedItemIndex (juce::jlimit (0, 15, (numerator > 0 ? numerator : r.beatsPerBar) - 1));
     aw->addComboBox ("start", { "At the first hit (" + juce::String (start, 2) + " s in)", "At the very start of the file" }, "Bar 1 starts");
     aw->addComboBox ("tempo", { "Keep " + r.name + " at " + Project::bpmText (r.bpm) + " BPM", "Set " + r.name + " to the recording's tempo" }, "This riff");
-    aw->addButton ("TRANSCRIBE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    // 2.4.6: drum loops can also be used as they are, as audio (stretched to the riff's tempo)
+    aw->addComboBox ("use", { TRANS ("The drum part (transcribed, plays at any tempo)"), TRANS ("A new layer (the loop itself, at the riff's tempo)"), TRANS ("Both") }, TRANS ("Use it as"));
+    aw->getComboBoxComponent ("use")->setEnabled (loop);
+    aw->addButton (TRANS ("IMPORT"), 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([sp = juce::Component::SafePointer<DrumPanel> (this), aw, f, mono, sr, start] (int res)
     {
@@ -2157,6 +2242,10 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
         const int beats = aw->getComboBoxComponent ("sig")->getSelectedItemIndex() + 1;
         const double from = aw->getComboBoxComponent ("start")->getSelectedItemIndex() == 0 ? start : 0.0;
         const bool setTempo = aw->getComboBoxComponent ("tempo")->getSelectedItemIndex() == 1;
+        const int use = aw->getComboBoxComponent ("use")->isEnabled() ? aw->getComboBoxComponent ("use")->getSelectedItemIndex() : 0;
+        if (setTempo && use > 0 && bpm > 0) { sp->st.riff().bpm = Project::clampBpm (bpm); sp->st.changed (R_TRANSPORT | R_EDITOR); }
+        if (use > 0) sp->drumLoopToLayer (f);   // (at the riff's tempo, after any change above)
+        if (use == 1) return;
         const auto riffId = sp->st.selRiff;
         const int riffBars = sp->st.riff().bars;
         sp->st.say ("Transcribing " + f.getFileName() + "...");
@@ -2190,6 +2279,40 @@ void DrumPanel::askDrumsFromAudio (const juce::File& f, std::shared_ptr<juce::Au
             });
         });
     }), true);
+}
+
+// 2.4.6: a drum loop (REX, or WAV/AIFF that says its tempo) as audio in a new layer, at the riff's tempo,
+// repeated through the riff (as a layer's own import does, Lanes.cpp)
+void DrumPanel::drumLoopToLayer (const juce::File& f)
+{
+    const auto& riff = st.riff();
+    const auto riffId = riff.id;
+    const double bpm = riff.bpm, seconds = st.project.riffSeconds (riff);
+    juce::Thread::launch ([sp = juce::Component::SafePointer<DrumPanel> (this), f, riffId, bpm, seconds]
+    {
+        juce::String err;
+        std::shared_ptr<AudioImport::Audio> a (AudioImport::read (f, bpm, seconds, err).release());
+        juce::MessageManager::callAsync ([sp, f, riffId, a, err]
+        {
+            if (sp == nullptr) return;
+            auto& st = sp->st;
+            if (a == nullptr) { st.say (err); return; }
+            auto* r = st.project.findRiff (riffId);
+            if (r == nullptr) return;
+            const int at = Project::addLayer (*r, f.getFileNameWithoutExtension());
+            if (at < 0) { st.say (r->name + " already has " + juce::String (kMaxLayers) + " layers"); return; }
+            Take t;
+            t.sampleRate = a->sampleRate;
+            t.audio = std::make_shared<const juce::AudioBuffer<float>> (a->audio);
+            const auto id = newId();
+            st.project.takes[id] = std::move (t);
+            r->takes[(size_t) at] = id;
+            st.history.name ("Drum loop " + f.getFileName());
+            st.changed (R_EDITOR | R_RIFFS);
+            st.sayWithUndo ("Put the loop " + f.getFileName() + " in " + r->layerName (at)
+                            + (a->loopBpm > 0 ? ": " + juce::String (a->loopBpm, 2) + " BPM, playing at " + Project::bpmText (r->bpm) + " BPM" : juce::String()));
+        });
+    });
 }
 
 // The whole arrangement's drums as one MIDI file (SongMidi.h), to play with another drum plugin
@@ -2532,7 +2655,8 @@ void DrumPanel::resized()
     reset.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
     copyAll.setBounds (col.removeFromTop (24)); col.removeFromTop (12);
     crash.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
-    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);
+    fill.setBounds (col.removeFromTop (24)); col.removeFromTop (6);
+    songFill.setBounds (col.removeFromTop (24)); col.removeFromTop (10);   // 2.4.6
     col.removeFromTop (16);                                   // "FEEL" label
     unit.setBounds (col.removeFromTop (24));
 
@@ -2784,6 +2908,7 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
     else v = (uint8_t) (v == Step::off ? Step::hit : v == Step::hit ? Step::accent : Step::off);
     if (auto& lv = st.riff().drums.vel[(size_t) lane]; step < (int) lv.size()) lv[(size_t) step] = 0;   // (a new hit: as its step says)
     if (auto& la = st.riff().drums.art[(size_t) lane]; step < (int) la.size()) la[(size_t) step] = 0;
+    if (auto& lf = st.riff().drums.feel[(size_t) lane]; step < (int) lf.size()) lf[(size_t) step] = 0;   // (2.4.6: and on the grid)
     dragValue = v; lastLane = lane; lastStep = step;
     repaint();
     if (onEdit) onEdit();

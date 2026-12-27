@@ -170,8 +170,17 @@ namespace LookPanels
               scrolling ({ "Dial (smooth scroll)", "Arrows (page by page)" }, Theme::riffArrows ? 1 : 0, 99),
               meter ({ "Classic", "Fine", "Desk", "Thin", "Peak + RMS", "Smooth" }, (int) Theme::meterStyle, 100),
               frameStyle ({ "Off", "Halo", "Rails", "Electric", "Patrol" }, (int) Theme::frameStyle, 101),
-              songBox ({ "Tape (in the header)", "Song lane" }, Theme::songLane ? 1 : 0, 102)
+              songBox ({ "Tape (in the header)", "Song lane" }, Theme::songLane ? 1 : 0, 102),
+              frameRate ({ "Battery saver", "Default", "Smooth", "Match my screen" }, Theme::frameRate, 103)
         {
+            // 2.4.6: FRAME RATE of the animated themes and the FX FRAME
+            const char* rateTips[] = { "15 frames a second: the lightest on a laptop's battery",
+                                       "About 30 frames a second, as RiffForge has always drawn them",
+                                       "60 frames a second: smoother movement",
+                                       "As fast as your screen shows them (120 or 144 Hz screens)" };
+            for (int i = 0; i < frameRate.buttons.size(); ++i) frameRate.buttons[i]->setTooltip (TRANS (rateTips[i]));
+            frameRate.onPick = [this] (int i) { Theme::frameRate = i; changed(); };
+            addAndMakeVisible (frameRate);
             // 2.4.6: SONG BOX: where the song is built, and the Song lane's timer
             songBox.buttons[0]->setTooltip ("The song as a strip of riffs in the header box, as before");
             songBox.buttons[1]->setTooltip ("The song on a full-width lane under the header, with song parts (Intro, Verse...) and a timer in the header box");
@@ -259,6 +268,8 @@ namespace LookPanels
                 g.drawText (TRANS (title), box.getX() + 24, box.getY() + 8, box.getWidth() - 40, 22, juce::Justification::centredLeft, true);
             }
             for (auto& [box, text] : heads) heading (g, box, text);
+            g.setColour (Theme::muted); g.setFont (juce::FontOptions (11.5f));
+            g.drawText (TRANS ("Never at the sound's expense: if LOAD climbs, it drops back to Default and says so"), rateNote, juce::Justification::centredLeft, true);
         }
         void resized() override
         {
@@ -294,6 +305,9 @@ namespace LookPanels
             row ("WHERE THE SONG IS BUILT", songBox);
             row ("SONG LANE TIMER", timerLook, 26);
 
+            card (right, "FRAME RATE (ANIMATED THEMES AND FX FRAME)", 110);
+            row ("HOW SMOOTHLY THEY MOVE", frameRate);
+            rateNote = r.removeFromTop (16);
             card (right, "LEVELS METER", 196);
             row ("STYLE (THE PREVIEW PLAYS A TEST RIFF)", meter);
             preview.setBounds (r.removeFromTop (22));
@@ -400,7 +414,8 @@ namespace LookPanels
         FramePreview framePreview;
         juce::ToggleButton showRiff { TRANS ("RIFF FX (cyan)") }, showMaster { TRANS ("MASTER FX (orange)") }, framePulse { TRANS ("Pulse to tempo") };
         juce::Slider frameStrength;
-        Choice songBox;
+        Choice songBox, frameRate;
+        juce::Rectangle<int> rateNote;
         juce::ComboBox timerLook;
         std::vector<std::pair<juce::Rectangle<int>, juce::String>> cards;
         juce::Random random;

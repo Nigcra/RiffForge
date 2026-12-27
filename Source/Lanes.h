@@ -25,7 +25,9 @@ public:
     double totalBeats() const;
     juce::Rectangle<int> virtualBody (juce::Rectangle<int> shown) const;   // the whole riff's width, placed so the view shows
     void repaintLanes();
-    int snapDiv = 4;      // where a selection snaps: 4 = 16ths of a beat, 2 = 8ths, 1 = beats, 0 = anywhere
+    int snapDiv = 4;      // where a selection snaps: 4 = 16ths of a beat, 2 = 8ths, 1 = beats, 0 = anywhere, 5 = 2.4.6: where notes start (else 16ths)
+    static constexpr int snapNotes = 5;
+    double gridBeats() const { return snapDiv == 1 ? 1.0 : snapDiv == 2 ? 0.5 : 0.25; }   // (quantize and nudge use it)
     std::function<void()> onSelection;   // the selection changed
     void rebuild();
     void setPlayhead (double progress, bool recording);   // progress < 0 hides it
@@ -37,7 +39,7 @@ public:
     int preferredHeight() const
     {
         const int drawerH = drawer != nullptr ? drawer->preferredHeight() : 0;
-        if (editor) return juce::jmax (laneH(), laneH() * st.riff().numLayers()) + drawerH;
+        if (editor) return juce::jmax (laneH(), laneH() * st.riff().numLayers()) + drawerH + 2 * filterRowH;   // (2.4.6: + the RIFF FX and MASTER FX filter lanes)
         return rowH() * (st.riff().numLayers() + virtualRows + (st.riff().fxOff ? 0 : 1)) + 52 + drawerH;
     }
     double playProgress() const { return overlay.progress; }   // 0..1 through the riff, < 0 while it isn't playing
@@ -61,11 +63,16 @@ public:
     // and mutes them, with undo (bounceLayers in Engine.h)
     void bounce (int layer);
     std::set<int> envShown;   // 2.4.5: layers whose volume envelope is open for editing (VOL)
+    std::set<int> filterShown;   // 2.4.6: layers whose filter envelope is open for editing (instead of the volume's)
+    static constexpr int filterRowH = 54;   // 2.4.6: the editor's RIFF FX FILTER and MASTER FX FILTER lanes
     // 2.4.5: the part of a layer selected for editing (drag across a lane), in beats of the riff. from == to: just a
     // place to paste at. It's the selected riff's; it goes when another riff is chosen.
     struct EditSel { juce::String riffId; int layer = -1; double from = 0, to = 0; bool range() const { return to > from; } };
     EditSel sel;
-    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone };
+    enum class Edit { cut, copy, paste, silence, gain, fadeIn, fadeOut, selectNone,
+                      nudge,       // 2.4.6: amount = beats (later if positive)
+                      nudgeMs,     // 2.4.6: amount = milliseconds
+                      quantize };  // 2.4.6: amount = strength 0..1, to the SNAP grid (16ths when SNAP is off or NOTES)
     // Does it to the selection (paste: at its start), with undo. False if there's no selection it can use.
     bool edit (Edit, float db = 0.0f);
     bool hasSelection() const;   // a range on a layer of the selected riff
@@ -93,6 +100,7 @@ private:
     };
     GhostLane addLayerBtn;
     std::unique_ptr<juce::Component> busRow;   // RIFF FX, as a lane of its own after the layers
+    std::unique_ptr<juce::Component> riffFilterRow, masterFilterRow;   // 2.4.6 (the editor): filter envelopes on RIFF FX and MASTER FX
     int virtualRows = 0;   // the drum and bass lanes shown (they come first)
     int drumRow = -1, bassRow = -1;   // which rows they are (-1: not shown)
     int rowOf (int lane) const;       // the row of a layer, or of the drums or bass (LayerDrawer's codes); -1: none

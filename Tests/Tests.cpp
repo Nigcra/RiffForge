@@ -58,6 +58,7 @@
 #include "Brand.h"
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
+#include "GuitarPro.h"
 #include "Language.h"
 #include "Lyrics.h"
 
@@ -530,6 +531,34 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    if (argc == 3 && juce::String (argv[1]) == "--guitar-pro")
+    {   // 2.4.6 check tool: what the Guitar Pro reader finds in a tab
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::String err;
+        auto s = GuitarPro::read (juce::File (argv[2]), err);
+        if (! s) { std::cout << "ERROR " << err << "\n"; return 1; }
+        const auto order = GuitarPro::playOrder (s->bars);
+        std::cout << s->format << " \"" << s->title << "\" by \"" << s->artist << "\", " << s->bpm << " BPM, " << s->bars.size() << " bars, plays " << order.size() << "\n";
+        for (size_t t = 0; t < s->tracks.size(); ++t)
+        {
+            auto& tr = s->tracks[t];
+            std::map<int, int> notes;
+            for (auto& h : tr.hits) ++notes[h.note];
+            std::cout << "  track " << t << " \"" << tr.name << "\"" << (tr.drums ? " DRUMS " : " ") << tr.hits.size() << " hits";
+            for (auto& [n, c] : notes) std::cout << " " << n << ":" << c;
+            std::cout << "\n";
+            if (tr.drums)
+            {
+                const auto mf = GuitarPro::drumMidi (*s, (int) t);
+                int ons = 0;
+                for (int k = 0; k < mf.getNumTracks(); ++k) for (auto* e : *mf.getTrack (k)) if (e->message.isNoteOn()) ++ons;
+                juce::String e2, note;
+                auto split = MidiDrums::splitSong (mf, "x", e2, "gm");
+                std::cout << "    midi " << ons << " notes; " << (split ? juce::String ((int) split->grooves.size()) + " grooves over " + juce::String (split->bars) + " bars" : "no split: " + e2) << "\n";
+            }
+        }
+        return 0;
+    }
     if (argc >= 4 && juce::String (argv[1]) == "--lyrics")
     {   // 2.4.6 check tool: Transcribe lyrics on a WAV with a model file: --lyrics <model.bin> <vocals.wav> [language] [cpu]
         juce::ScopedJuceInitialiser_GUI gui;
@@ -813,28 +842,40 @@ int main (int argc, char** argv)
         }
         return 0;
     }
-    // --ai-song <model folder> <song.riffforge> <variation> <seed>: what the AI Drummer hears and writes for every riff.
-    if (argc == 6 && juce::String (argv[1]) == "--ai-song")
+    // --ai-song <model folder> <song.riffforge> <variation> <seed> [style] [metal 0-3] [max bars]: what the AI Drummer
+    // hears and writes for every riff (2.4.6: with tap2drum_4bar / groovae_2bar_humanize beside the model folder, those too)
+    if (argc >= 6 && juce::String (argv[1]) == "--ai-song")
     {
         juce::ScopedJuceInitialiser_GUI init;
-        AiDrummer::Model m; juce::String err;
+        AiDrummer::Model m, four, human; juce::String err, e2;
         if (! m.load (juce::File (argv[2]), err)) { std::cout << err << "\n"; return 1; }
+        const bool haveFour = four.load (juce::File (argv[2]).getSiblingFile ("tap2drum_4bar"), e2);
+        const bool haveHuman = human.load (juce::File (argv[2]).getSiblingFile ("groovae_2bar_humanize"), e2) && human.isHumanizer();
+        std::cout << "4-bar model: " << (haveFour ? "yes" : "no") << ", humanize model: " << (haveHuman ? "yes" : "no") << "\n";
         Project p;
         if (! loadProjectFile (p, juce::File (argv[3]), err)) { std::cout << err << "\n"; return 1; }
         for (auto& r : p.riffs)
         {
-            const auto rhythm = AiDrummer::listen (p, r, -1);
+            const auto rhythm = AiDrummer::listen (p, r, -1, argc > 8 ? juce::jlimit (1, 64, juce::String (argv[8]).getIntValue()) : 4);
             AiDrummer::Options o; o.variation = juce::String (argv[4]).getFloatValue(); o.seed = juce::String (argv[5]).getLargeIntValue();
+            if (argc > 6) o.style = juce::String (argv[6]) == "-" ? juce::String() : juce::String (argv[6]);
+            if (argc > 7) o.metal = (AiDrummer::Options::Metal) juce::jlimit (0, 3, juce::String (argv[7]).getIntValue());
+            if (argc > 8) o.maxBars = juce::jlimit (1, 64, juce::String (argv[8]).getIntValue());
+            if (haveFour) o.phraseModel = &four;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
             auto part = AiDrummer::generate (m, rhythm, r.beatsPerBar, r.bars, o, err);
+            std::cout << "(" << juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 0) << " ms";
+            if (part) std::cout << ", swing " << part->swing << " /" << part->unit << ", style match " << AiDrummer::styleMatch (*part, o.style, r.beatsPerBar, 4);
+            if (part && haveHuman) { auto h = *part; juce::String he; std::cout << ", humanized " << AiDrummer::humanizePart (human, h, he) << " hits " << he; }
+            std::cout << ")\n";
             std::cout << "== " << r.name << "  " << r.bpm << " BPM " << r.beatsPerBar << "/4, " << r.bars << " bars, " << r.numTakes() << " layers\n";
             juce::String riff = "riff  ";
             for (int s2 = 0; s2 < rhythm.numSteps(); ++s2) riff << (rhythm.strength[(size_t) s2] > 0 ? juce::String (juce::jmin (9, (int) (rhythm.strength[(size_t) s2] * 10))) : juce::String (s2 % 4 == 0 ? "-" : " "));
             std::cout << riff << "\n";
             if (! part) { std::cout << err << "\n"; continue; }
-            const char* names[] = { "crash ", "ride  ", "ohh   ", "chh   ", "tom   ", "snare ", "kick  " };
             for (int l = 0; l < Lane::count; ++l)
             {
-                juce::String row = names[l]; bool any = false;
+                juce::String row = juce::String (Lane::keys[l]).paddedRight (' ', 7); bool any = false;
                 for (auto v : part->pattern[(size_t) l]) { row << (v == Step::accent ? "X" : v == Step::hit ? "x" : v == Step::ghost ? "o" : "."); any |= v != Step::off; }
                 if (any) std::cout << row << "\n";
             }
@@ -1302,6 +1343,98 @@ int main (int argc, char** argv)
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
+    // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.05f + 0.3f * (float) k / (float) len);   // (a ramp: where it is shows in the level)
+        p.takes["ramp"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "ramp";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+        SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+        Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+        const int from = 24000, to = 24000 + 7000;   // (not a whole number of blocks)
+        t.loopFrom = from; t.loopTo = to;
+        juce::AudioBuffer<float> out (2, 512 * 60);
+        out.clear();
+        for (int b = 0; b < 60; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+        bool repeats = out.getMagnitude (0, 0, 7000) > 0.01f;
+        for (int k = 100; k < 7000 - 100 && repeats; k += 37) repeats = std::abs (out.getSample (0, k) - out.getSample (0, k + 7000)) < 1.0e-5f && std::abs (out.getSample (0, k) - out.getSample (0, k + 14000)) < 1.0e-5f;
+        const bool starts = out.getSample (0, 200) < out.getSample (0, 6800);   // (it climbs through the loop, from loopFrom, not from the top)
+        CHECK (repeats && starts, "riff editor: LOOP plays just the selection, round and round, from its start");
+    }
+
+    // ---- 2.4.6: FILTER ENVELOPES: the filter, saving, and a layer, RIFF FX and MASTER FX swept in the renderer
+    {
+        CHECK (std::abs (FilterEnv::frequency (FilterEnv::lowPass, 0) - 20.0f) < 0.01f && std::abs (FilterEnv::frequency (FilterEnv::lowPass, 1) - 20000.0f) < 1.0f
+                   && std::abs (FilterEnv::frequency (FilterEnv::highPass, 1) - 20.0f) < 0.01f && FilterEnv::frequency (FilterEnv::bandPass, 0.5f) > 500.0f,
+               "filter envelopes: closed low-pass sits at 20 Hz, open at 20 kHz; open high-pass at 20 Hz");
+        // a sine through the filter, held at one openness
+        auto through = [] (int type, float open, float hz)
+        {
+            FilterSnap f; f.type = type; f.resonance = 0.0f; f.points = { { 0.0, open } };
+            SweepFilter sw;
+            std::vector<float> L (48000), R (48000);
+            for (int i = 0; i < 48000; ++i) L[(size_t) i] = R[(size_t) i] = std::sin ((float) i * juce::MathConstants<float>::twoPi * hz / 48000.0f);
+            for (int k = 0; k < 48000; k += 512) sw.process (f, k, 48000.0, L.data() + k, R.data() + k, juce::jmin (512, 48000 - k));
+            float peak = 0; for (int i = 24000; i < 48000; ++i) peak = juce::jmax (peak, std::abs (L[(size_t) i]));
+            return peak;
+        };
+        const float lpOpen = through (FilterEnv::lowPass, 1.0f, 5000), lpShut = through (FilterEnv::lowPass, 0.3f, 5000);
+        const float hpOpen = through (FilterEnv::highPass, 1.0f, 100), hpShut = through (FilterEnv::highPass, 0.3f, 100);
+        CHECK (lpOpen > 0.9f && lpShut < 0.05f && hpOpen > 0.9f && hpShut < 0.05f,
+               "filter envelopes: open lets the sound through, closed cuts it (low-pass on 5 kHz: " + juce::String (lpOpen, 2) + " / " + juce::String (lpShut, 3)
+                   + ", high-pass on 100 Hz: " + juce::String (hpOpen, 2) + " / " + juce::String (hpShut, 3) + ")");
+        // saving
+        Project fp = Project::createDemo();
+        fp.riffs[0].mix[0].filter.type = FilterEnv::bandPass; fp.riffs[0].mix[0].filter.resonance = 0.75f;
+        fp.riffs[0].mix[0].filter.env.add (0.0, 0.1f); fp.riffs[0].mix[0].filter.env.add (8.0, 0.9f);
+        fp.riffs[0].riffFilter.env.add (2.0, 0.4f);
+        fp.riffs[0].masterFilter.type = FilterEnv::highPass; fp.riffs[0].masterFilter.env.add (1.0, 0.5f);
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_filter_test.riffforge");
+        juce::String err; Project back;
+        const bool ok = saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+        file.deleteFile();
+        CHECK (ok && back.riffs[0].mix[0].filter == fp.riffs[0].mix[0].filter && back.riffs[0].riffFilter == fp.riffs[0].riffFilter
+                   && back.riffs[0].masterFilter == fp.riffs[0].masterFilter && ! back.riffs[0].mix[1].filter.active() && ! back.riffs[1].riffFilter.active(),
+               "filter envelopes: saved and opened (a layer's, RIFF FX's and MASTER FX's), and none where there were none " + err);
+        // in the renderer: a bright take, quieter with each kind of filter shut
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.3f * std::sin ((float) k * juce::MathConstants<float>::twoPi * 6000.0f / (float) sr));
+        p.takes["bright"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "bright";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        auto level = [&] (const Project& pp)
+        {
+            const auto s = buildSnapshot (pp, sr, pp.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            juce::AudioBuffer<float> out (2, 512 * 40);
+            out.clear();
+            for (int b = 0; b < 40; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+            return out.getRMSLevel (0, 512 * 20, 512 * 20);
+        };
+        const float plain = level (p);
+        Project a = p; a.riffs[0].mix[0].filter.env.add (0.0, 0.3f);
+        Project b = p; b.riffs[0].riffFilter.env.add (0.0, 0.3f);
+        Project c = p; c.riffs[0].masterFilter.env.add (0.0, 0.3f);
+        Project d = p; d.riffs[0].masterFilter.env.add (0.0, 1.0f);
+        const float la = level (a), lb = level (b), lc = level (c), ld = level (d);
+        CHECK (plain > 0.05f && la < plain * 0.1f && lb < plain * 0.1f && lc < plain * 0.1f && std::abs (ld - plain) < plain * 0.1f,
+               "filter envelopes: a layer's, RIFF FX's and MASTER FX's each sweep what they should; wide open changes nothing ("
+                   + juce::String (plain, 3) + ": " + juce::String (la, 3) + ", " + juce::String (lb, 3) + ", " + juce::String (lc, 3) + ", " + juce::String (ld, 3) + ")");
+    }
+
     // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
     {
         AudioEngine eng;
@@ -1407,12 +1540,51 @@ int main (int argc, char** argv)
         for (auto* r : { &a, &b })
         {
             auto& d = r->drums;
-            d = DrumPart(); d.bars = 1; d.swing = 0; d.fill = false; d.crashOnStart = true; d.intensity = 0.5f;
+            d = DrumPart(); d.bars = 1; d.swing = 0; d.fill = false; d.songFills = false; d.crashOnStart = true; d.intensity = 0.5f;
             for (auto& lane : d.pattern) lane.assign ((size_t) (r->beatsPerBar * 4), Step::off);
             d.pattern[Lane::kick][0] = Step::accent;
             d.pattern[Lane::snare][4] = Step::ghost;
         }
         p.song = { { a.id, 2 }, { b.id, 1 } };
+        {   // 2.4.6: FILL INTO NEXT RIFF: a fill only on the last pass before the riff changes, and none where a change is set plain
+            Project q = p;
+            for (auto& r : q.riffs) r.drums.songFills = true;
+            auto snaresIn = [] (const juce::MidiFile& f, double from, double to)
+            {
+                int n = 0;
+                const auto* t = f.getTrack (0);
+                for (int i = 0; i < t->getNumEvents(); ++i)
+                {
+                    const auto& m = t->getEventPointer (i)->message;
+                    if (m.isNoteOn() && m.getNoteNumber() == 38 && m.getTimeStamp() >= from && m.getTimeStamp() < to) ++n;
+                }
+                return n;
+            };
+            const auto f1 = SongMidi::drums (q, q.songSegments());
+            const double tpq = f1.getTimeFormat();   // (A: 2 bars of 4/4 a pass)
+            const int firstPass = snaresIn (f1, 7 * tpq, 8 * tpq), secondPass = snaresIn (f1, 15 * tpq, 16 * tpq);
+            q.song[0].plain = true;
+            const auto f2 = SongMidi::drums (q, q.songSegments());
+            const int plainPass = snaresIn (f2, 15 * tpq, 16 * tpq);
+            CHECK (firstPass == 0 && secondPass >= 2 && plainPass == 0,
+                   "song fills: a fill only before the riff changes (not on the repeat), and none at a plain change (" + juce::String (firstPass) + ", " + juce::String (secondPass) + ", " + juce::String (plainPass) + ")");
+            const std::vector<bool> plain { false, true, false };
+            const std::vector<int> segs { 0, 0, 1 }, segs2 { 0, 1, 1 };
+            CHECK (! songFillAt (segs, {}, 0) && songFillAt (segs, {}, 1) && ! songFillAt (segs, {}, 2) && ! songFillAt (segs, plain, 1)
+                       && crashAllowedAt (plain, 1) && ! crashAllowedAt (plain, 2) && songFillAt (segs2, plain, 0),
+                   "song fills: which passes get one, and the crash after a plain change is left out");
+            // saving: the flag, and blocks set plain (in the song and in a version); a part from before 2.4.6 opens with it off
+            q.versions.push_back ({ "Live", q.song });
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_songfills_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (q, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            DrumPart old;
+            auto v = juce::JSON::parse (R"({"enabled":true,"style":"Rock","fill":false})");
+            const auto parsed = drumsFromVarForTesting (v);
+            CHECK (ok && back.song == q.song && back.song[0].plain && back.versions.size() == 1 && back.versions[0].song[0].plain && back.riffs[0].drums.songFills && ! parsed.songFills && old.songFills,
+                   "song fills: saved and opened; a new part has it on, one saved before 2.4.6 off " + err);
+        }
         const auto mf = SongMidi::drums (p, p.songSegments());
         const auto* tr = mf.getTrack (0);
         int tempos = 0, sigs = 0, markers = 0, kicks = 0, snares = 0, crashes = 0;
@@ -2174,7 +2346,7 @@ int main (int argc, char** argv)
             resizePattern (r->drums, r->beatsPerBar * 4);
             for (auto& lane : r->drums.pattern) std::fill (lane.begin(), lane.end(), (uint8_t) 0);
             r->drums.pattern[Lane::kick][0] = 2;                     // one kick at the top of every bar
-            r->drums.crashOnStart = false; r->drums.fill = false; r->drums.swing = 0;
+            r->drums.crashOnStart = false; r->drums.fill = false; r->drums.songFills = false; r->drums.swing = 0;
         }
         CHECK (std::abs (q.riffSeconds (verse) - 8.0) < 1e-9 && std::abs (q.riffSeconds (chorus) - 2.4) < 1e-9, "riff lengths use each riff's own tempo and metre");
         juce::AudioBuffer<float> b;
@@ -2924,6 +3096,60 @@ int main (int argc, char** argv)
                    "layer edit: pasting into an empty layer");
             auto other = clip; other.sampleRate = 44100;
             CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
+        }
+        // 2.4.6: nudge
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, 48000);
+            a->clear();
+            for (int ch = 0; ch < 2; ++ch) for (int i = 10000; i < 20000; ++i) a->setSample (ch, i, 0.5f);
+            t.audio = a;
+            const auto later = LayerEdit::nudge (t, 10000, 20000, 3000, 480, 48000);
+            CHECK (later.audio->getNumSamples() == 48000 && std::abs (later.audio->getSample (0, 11000)) < 1.0e-6f && std::abs (later.audio->getSample (0, 22000) - 0.5f) < 1.0e-6f
+                       && std::abs (later.audio->getSample (0, 15000) - 0.5f) < 1.0e-6f && std::abs (later.audio->getSample (1, 23500)) < 1.0e-6f,
+                   "riff editor: nudge later moves the part and leaves silence where it was");
+            const auto early = LayerEdit::nudge (t, 10000, 20000, -12000, 480, 48000);
+            CHECK (std::abs (early.audio->getSample (0, 5000) - 0.5f) < 1.0e-6f && std::abs (early.audio->getSample (0, 9000)) < 1.0e-6f && std::abs (early.audio->getSample (0, 15000)) < 1.0e-6f,
+                   "riff editor: nudged before the start, the part is cut off there");
+        }
+        // 2.4.6: where notes start, and audio quantize (120 BPM: a 16th is 6000 samples at 48 kHz)
+        {
+            const int n = 96000;
+            const int starts[] { 6000 + 700, 18000 - 500, 30000 + 1200, 42000, 54000 - 900, 66000 + 300, 78000 - 1400 };
+            auto pluck = [&] (const int* at, int count)
+            {
+                Take t; t.sampleRate = sr;
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+                a->clear();
+                juce::Random rnd (3);
+                for (int k = 0; k < count; ++k)
+                    for (int i = 0; i < 9000 && at[k] + i < n; ++i)
+                    {
+                        const float env = std::exp (-(float) i / 2500.0f);
+                        const float v = env * (0.4f * std::sin ((float) i * 0.07f) + (i < 200 ? 0.3f * (rnd.nextFloat() * 2 - 1) : 0.0f));
+                        for (int ch = 0; ch < 2; ++ch) a->addSample (ch, at[k] + i, v);
+                    }
+                t.audio = a;
+                return t;
+            };
+            const auto t = pluck (starts, 7);
+            const auto on = LayerEdit::onsets (t, 0, n);
+            bool close = on.size() == 7;
+            juce::String seen;
+            for (size_t k = 0; k < on.size(); ++k) { seen << (int) on[k] << " "; if (k < 7) close = close && std::abs ((int) on[k] - starts[k]) <= 72; }
+            CHECK (close, "riff editor: note starts found within 1.5 ms (" + seen.trim() + ")");
+            int moved = 0;
+            const auto q = LayerEdit::quantize (t, 0, n, 6000.0, 1.0f, 240, &moved);
+            const auto qon = LayerEdit::onsets (q, 0, n);
+            bool onGrid = qon.size() == 7;
+            for (auto s : qon) onGrid = onGrid && std::abs ((int) (s % 6000 > 3000 ? s % 6000 - 6000 : s % 6000)) <= 72;
+            CHECK (moved == 6 && onGrid, "riff editor: quantize 100% puts every note on the 16ths (" + juce::String (moved) + " moved)");
+            const auto h = LayerEdit::quantize (t, 0, n, 6000.0, 0.5f, 240, &moved);
+            const auto hon = LayerEdit::onsets (h, 0, n);
+            CHECK (hon.size() == 7 && std::abs ((int) hon[0] - (6000 + 350)) <= 72 && std::abs ((int) hon[6] - (78000 - 700)) <= 72,
+                   "riff editor: quantize 50% moves each note halfway, keeping some of the feel");
+            const auto none = LayerEdit::quantize (pluck (starts + 3, 1), 0, n, 6000.0, 1.0f, 240, &moved);
+            CHECK (moved == 0, "riff editor: a note already on the grid isn't moved");
         }
     }
 
@@ -4474,6 +4700,32 @@ int main (int argc, char** argv)
             file.deleteFile();
             CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
         }
+        // 2.4.6: Riff Editor fades: the shapes, saving, and the level they give a take
+        {
+            bool ends = true;
+            for (int s = 0; s < FadeShape::count; ++s) ends = ends && FadeShape::gain (s, 0) == 0.0f && std::abs (FadeShape::gain (s, 1) - 1.0f) < 1.0e-6f;
+            CHECK (ends && FadeShape::gain (FadeShape::slow, 0.5f) < FadeShape::gain (FadeShape::linear, 0.5f) && FadeShape::gain (FadeShape::linear, 0.5f) < FadeShape::gain (FadeShape::fast, 0.5f),
+                   "fades: every shape runs from silent to full; slow stays quieter than linear, fast louder");
+            Project fp = Project::createDemo();
+            fp.riffs[0].mix[0].fadeIn = 1.0f; fp.riffs[0].mix[0].fadeOut = 0.5f; fp.riffs[0].mix[0].fadeShape = FadeShape::slow;
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_fades_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.riffs[0].mix[0] == fp.riffs[0].mix[0] && back.riffs[0].mix.size() > 1 && back.riffs[0].mix[1].fadeIn == 0 && back.riffs[0].mix[1].fadeOut == 0,
+                   "fades: saved and opened, and layers without fades have none " + err);
+            // a take 1000 samples long, 100 in, 200 out, linear: silent at the start, full in the middle, closing at the end
+            RiffSnap::Fade f { 100, 200, FadeShape::linear };
+            std::vector<float> g (1000, 1.0f);
+            for (int p0 = 0; p0 < 1000; p0 += 64) RiffSnap::fadeInto (f, 1000, p0, juce::jmin (64, 1000 - p0), g.data() + p0);
+            CHECK (g[0] == 0.0f && std::abs (g[50] - 0.5f) < 1.0e-4f && g[100] == 1.0f && g[799] == 1.0f && std::abs (g[900] - 0.5f) < 1.0e-4f && g[999] < 0.01f,
+                   "fades: a take's level follows its fade in and out, also when played in pieces");
+            // with no fades set, only the declick: 2 ms at each end of the riff
+            RiffSnap::Fade d { 96, 96, FadeShape::linear };
+            std::vector<float> h (48000, 1.0f);
+            RiffSnap::fadeInto (d, 48000, 0, 48000, h.data());
+            CHECK (h[0] == 0.0f && h[96] == 1.0f && h[47903] == 1.0f && h[47999] < 0.02f, "fades: no clicks where a riff starts and ends (2 ms)");
+        }
         // 2.4.6: LANGUAGE: translation files, the choice, and text a file doesn't have staying in English
         {
             const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_lang_test");
@@ -4706,6 +4958,44 @@ int main (int argc, char** argv)
         }
         // damaged: cut short, and one claiming an enormous length (refused before using gigabytes)
         CHECK (AudioImport::readLoop (rx2.getData(), rx2.getSize() / 2, err) == nullptr && err.isNotEmpty(), "rex: a cut-short file is refused with a reason");
+        {   // 2.4.6: WAV loops with an ACID chunk say their tempo, and follow the riff's (stretched, repeated)
+            const double sr = 44100, loopBpm = 100;
+            const int len = (int) std::lround (8 * 60.0 / loopBpm * sr);   // 2 bars of 4/4 at 100 BPM
+            juce::AudioBuffer<float> clicks (2, len);
+            clicks.clear();
+            for (int b = 0; b < 8; ++b) for (int i = 0; i < 400; ++i) for (int c = 0; c < 2; ++c) clicks.setSample (c, (int) (b * 60.0 / loopBpm * sr) + i, 0.8f * std::exp (-i / 60.0f));
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf acid loop test.wav");
+            {
+                juce::StringPairArray meta;
+                meta.set (juce::WavAudioFormat::acidBeats, "8"); meta.set (juce::WavAudioFormat::acidTempo, "100");
+                meta.set (juce::WavAudioFormat::acidNumerator, "4"); meta.set (juce::WavAudioFormat::acidDenominator, "4");
+                meta.set (juce::WavAudioFormat::acidStretch, "1");
+                wav.deleteFile();
+                juce::WavAudioFormat fmt;
+                std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::FileOutputStream (wav), sr, 2, 24, meta, 0));
+                if (w) w->writeFromAudioSampleBuffer (clicks, 0, len);
+            }
+            const auto info = AudioImport::tempoInfo (wav);
+            const auto fast = AudioImport::read (wav, 120.0, 0, err), filled = AudioImport::read (wav, 120.0, 10.0, err), same = AudioImport::read (wav, 100.0, 0, err), plain = AudioImport::read (wav, 0, 0, err);
+            wav.deleteFile();
+            CHECK (std::abs (info.bpm - 100) < 0.01 && info.beats == 8 && info.numerator == 4 && info.denominator == 4 && info.from == "ACID",
+                   "loops 2.4.6: a WAV's ACID chunk gives its tempo, beats and time signature (" + juce::String (info.bpm, 2) + " BPM)");
+            CHECK (fast && fast->stretched && std::abs (fast->audio.getNumSamples() - len * 100.0 / 120.0) < 2 && fast->loopBars == 2
+                       && filled && filled->audio.getNumSamples() == (int) std::ceil (10.0 * sr) && same && same->audio.getNumSamples() == len && plain && ! plain->stretched,
+                   "loops 2.4.6: a tempo-tagged WAV is stretched to the riff's tempo and repeated through it (" + juce::String (fast ? fast->audio.getNumSamples() : 0) + " samples)");
+            // where it's stretched to 120 BPM the hits land on 120's beats (the second beat at 0.5 s)
+            int peakAt = 0; float peak = 0;
+            if (fast) for (int i = (int) (0.4 * sr); i < (int) (0.6 * sr); ++i) if (std::abs (fast->audio.getSample (0, i)) > peak) { peak = std::abs (fast->audio.getSample (0, i)); peakAt = i; }
+            CHECK (std::abs (peakAt / sr - 0.5) < 0.012, "loops 2.4.6: the stretched loop's beats land on the riff's (" + juce::String (peakAt / sr, 3) + " s)");
+            juce::StringPairArray apple;
+            apple.set (juce::AiffAudioFormat::appleBeats, "16"); apple.set (juce::AiffAudioFormat::appleNumerator, "4"); apple.set (juce::AiffAudioFormat::appleDenominator, "4");
+            juce::StringPairArray shot; shot.set (juce::WavAudioFormat::acidBeats, "1"); shot.set (juce::WavAudioFormat::acidOneShot, "1"); shot.set (juce::WavAudioFormat::acidTempo, "120");
+            const auto a = AudioImport::tempoFromMetadata (apple, 8.0), s = AudioImport::tempoFromMetadata (shot, 0.5);
+            CHECK (std::abs (a.bpm - 120) < 0.01 && a.from == "Apple Loops" && s.bpm == 0 && s.oneShot
+                       && AudioImport::tempoFromName ("Funk Groove 96bpm").bpm == 96 && AudioImport::tempoFromName ("drums_BPM_140_v2").bpm == 140
+                       && AudioImport::tempoFromName ("Kick 808").bpm == 0 && AudioImport::tempoFromName ("120 BPM Rock").bpm == 120,
+                   "loops 2.4.6: Apple Loops beats, one-shots left alone, and a tempo in the name");
+        }
         {
             juce::MemoryBlock bomb (rx2);
             auto* d = static_cast<juce::uint8*> (bomb.getData());
@@ -5607,6 +5897,40 @@ int main (int argc, char** argv)
                    "lanes: only used new lanes are written (older RiffForge reads the first seven as before)");
         }
         tmp.deleteFile();
+        {   // 2.4.6 OLDER VERSIONS: a part with new lanes or a triplet/32nd grid also gets a simplified copy for 2.4.5 ("pattern")
+            const auto v = drumsVarForTesting (d);
+            const auto* kick = v["pattern"]["kick"].getArray();
+            const auto* tom = v["pattern"]["tom"].getArray();
+            const auto* crash = v["pattern"]["crash"].getArray();
+            CHECK (v.hasProperty ("lanes") && ! v["pattern"].hasProperty ("tom3") && ! v["pattern"].hasProperty ("china") && v["lanes"].hasProperty ("tom3")
+                       && kick && tom && crash && (int) (*tom)[4] == Step::accent && (int) (*crash)[0] == Step::hit,
+                   "older versions: new lanes saved as they are, and folded into the first seven for 2.4.5 (tom 3 on Tom, china on Crash)");
+            DrumPart plain = defaultDrums (4);
+            const auto pv = drumsVarForTesting (plain);
+            CHECK (! pv.hasProperty ("lanes") && ! needsLegacyCopy (plain), "older versions: a part 2.4.5 can read is saved once, as before");
+            DrumPart trip = defaultDrums (4);
+            setGridRes (trip, 3);
+            for (auto& l : trip.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            trip.pattern[(size_t) Lane::snare][0] = Step::ghost;  // beat 1
+            trip.pattern[(size_t) Lane::snare][2] = Step::hit;    // last triplet of beat 1 (2/3 of a beat: nearest 16th is the 3rd)
+            trip.pattern[(size_t) Lane::kick][3] = Step::accent;  // beat 2
+            trip.pattern[(size_t) Lane::kick][(size_t) trip.pattern[0].size() - 1] = Step::hit;   // the last triplet: nearest 16th past the bar folds onto the last one
+            const auto lp = legacyPattern (trip);
+            const auto tv = drumsVarForTesting (trip);
+            const auto* tk = tv["pattern"]["kick"].getArray();
+            CHECK (needsLegacyCopy (trip) && lp[(size_t) Lane::snare].size() == trip.pattern[0].size() / 3 * 4 && lp[(size_t) Lane::snare][0] == Step::ghost
+                       && lp[(size_t) Lane::snare][3] == Step::hit && lp[(size_t) Lane::kick][4] == Step::accent && lp[(size_t) Lane::kick].back() == Step::hit
+                       && tk && tk->size() == (int) lp[(size_t) Lane::kick].size() && (int) (*tk)[4] == Step::accent,
+                   "older versions: a triplet part's copy is on 16ths, each hit on the nearest one");
+            // and 2.4.6 opens the full part, not the copy
+            Project q; q.riffs.push_back (q.makeRiff ("Trip"));
+            q.riffs[0].drums = trip;
+            auto f2 = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-legacy-test.riffforge");
+            Project qb;
+            const bool ok = saveProjectFile (q, f2, err) && loadProjectFile (qb, f2, err);
+            f2.deleteFile();
+            CHECK (ok && qb.riffs[0].drums.res == 3 && qb.riffs[0].drums.pattern == trip.pattern, "older versions: 2.4.6 opens the full part, not the copy " + err);
+        }
 
         // patterns keep them too; a drum map puts General MIDI toms and cymbals on their own lanes
         auto pat = DrumPattern::fromPart (d, 4);
@@ -6032,6 +6356,118 @@ int main (int argc, char** argv)
                "hydrogen: drums by their names");
     }
 
+    // ---- 2.4.6: Guitar Pro drum tracks (made-up tabs, written here)
+    {
+        // a GP7-style score: one guitar, one drum kit; bars 1-2 repeat once with alternate endings, bar 4 is the "Chorus"
+        auto gpif = [] (int extraBars)
+        {
+            juce::String mb = "<MasterBar><Time>4/4</Time><Repeat start=\"true\" end=\"false\" count=\"0\"/><Section><Text>Verse</Text></Section><Bars>0 0</Bars></MasterBar>"
+                              "<MasterBar><Time>4/4</Time><AlternateEndings>1</AlternateEndings><Repeat start=\"false\" end=\"true\" count=\"2\"/><Bars>0 1</Bars></MasterBar>"
+                              "<MasterBar><Time>4/4</Time><AlternateEndings>2</AlternateEndings><Bars>0 2</Bars></MasterBar>"
+                              "<MasterBar><Time>3/4</Time><Section><Text>Chorus</Text></Section><Bars>0 3</Bars></MasterBar>";
+            for (int i = 0; i < extraBars; ++i) mb << "<MasterBar><Time>4/4</Time><Bars>0 " << (i % 2 == 0 ? 1 : 2) << "</Bars></MasterBar>";
+            return juce::String ("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF><GPVersion>7.6</GPVersion><Score><Title><![CDATA[Test Song]]></Title><Artist><![CDATA[RiffForge]]></Artist></Score>"
+                "<MasterTrack><Automations><Automation><Type>Tempo</Type><Bar>0</Bar><Value>140 2</Value></Automation></Automations></MasterTrack>"
+                "<Tracks><Track id=\"0\"><Name>Guitar</Name><InstrumentSet><Type>electricGuitar</Type></InstrumentSet></Track>"
+                "<Track id=\"1\"><Name>Drums</Name><InstrumentSet><Type>drumKit</Type><Elements>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>38</OutputMidiNumber></Articulation><Articulation><OutputMidiNumber>37</OutputMidiNumber></Articulation></Articulations></Element>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>42</OutputMidiNumber></Articulation></Articulations></Element>"
+                "</Elements></InstrumentSet></Track></Tracks>"
+                "<MasterBars>") + mb + "</MasterBars>"
+                "<Bars><Bar id=\"0\"><Voices>-1 -1 -1 -1</Voices></Bar><Bar id=\"1\"><Voices>0 -1 -1 -1</Voices></Bar><Bar id=\"2\"><Voices>1 -1 -1 -1</Voices></Bar><Bar id=\"3\"><Voices>2 -1 -1 -1</Voices></Bar></Bars>"
+                "<Voices><Voice id=\"0\"><Beats>0 1 0 1 0 1 0 1</Beats></Voice><Voice id=\"1\"><Beats>2 3</Beats></Voice><Voice id=\"2\"><Beats>4 1 1</Beats></Voice></Voices>"
+                "<Beats><Beat id=\"0\"><Dynamic>F</Dynamic><Rhythm ref=\"0\"/><Notes>0 2</Notes></Beat><Beat id=\"1\"><Rhythm ref=\"0\"/><Notes>2</Notes></Beat>"
+                "<Beat id=\"2\"><Dynamic>FF</Dynamic><Rhythm ref=\"1\"/><Notes>1 3</Notes></Beat><Beat id=\"3\"><Rhythm ref=\"1\"/><Notes>4</Notes></Beat>"
+                "<Beat id=\"4\"><Rhythm ref=\"0\"/><Notes>0</Notes></Beat></Beats>"
+                "<Notes><Note id=\"0\"><InstrumentArticulation>0</InstrumentArticulation></Note><Note id=\"1\"><InstrumentArticulation>1</InstrumentArticulation></Note>"
+                "<Note id=\"2\"><InstrumentArticulation>3</InstrumentArticulation></Note><Note id=\"3\"><InstrumentArticulation>3</InstrumentArticulation><AntiAccent>Normal</AntiAccent></Note>"
+                "<Note id=\"4\"><InstrumentArticulation>2</InstrumentArticulation><Tie origin=\"false\" destination=\"true\"/></Note></Notes>"
+                "<Rhythms><Rhythm id=\"0\"><NoteValue>Eighth</NoteValue></Rhythm><Rhythm id=\"1\"><NoteValue>Half</NoteValue></Rhythm></Rhythms></GPIF>";
+        };
+        juce::String err;
+        auto s = GuitarPro::readGpif (gpif (0), err);
+        CHECK (s && s->title == "Test Song" && s->artist == "RiffForge" && s->bpm == 140 && s->bars.size() == 4 && s->tracks.size() == 2
+               && ! s->tracks[0].drums && s->drumTracks() == std::vector<int> { 1 }, "guitar pro: a GP7 score's title, tempo, bars and drum track " + err);
+        if (s)
+        {
+            // bar 2: 4 kicks + 8 hats; bar 3: a loud snare, a ghost hat, a tied snare (left out); bar 4: a kick and 2 hats
+            auto& hits = s->tracks[1].hits;
+            int kicks = 0, hats = 0, snares = 0, ghost = 0, loud = 0;
+            for (auto& h : hits) { kicks += h.note == 36; hats += h.note == 42; snares += h.note == 38; ghost += h.note == 42 && h.velocity < 60; loud += h.note == 38 && h.velocity == 111; }
+            CHECK (hits.size() == 4 + 8 + 2 + 1 + 2 && kicks == 5 && hats == 11 && snares == 1 && ghost == 1 && loud == 1,
+                   "guitar pro: kit pieces by articulation, dynamics, a ghost note, and the tied note left out (" + juce::String ((int) hits.size()) + " hits)");
+            CHECK (GuitarPro::playOrder (s->bars) == std::vector<int> ({ 0, 1, 0, 2, 3 }), "guitar pro: a repeat with first and second endings plays 1 2 1 3 4");
+            const auto mf = GuitarPro::drumMidi (*s, 1);
+            int ons = 0, sigs = 0, markers = 0; double last = 0;
+            for (auto* e : *mf.getTrack (0))
+            {
+                ons += e->message.isNoteOn() && e->message.getChannel() == 10;
+                sigs += e->message.isTimeSignatureMetaEvent();
+                markers += e->message.isTextMetaEvent() && e->message.getMetaEventType() == 6;
+                if (e->message.isNoteOn()) last = juce::jmax (last, e->message.getTimeStamp());
+            }
+            // plays bars 1 (empty), 2, 1, 3, then the 3/4 bar from quarter 16: its last hat at 17
+            CHECK (ons == 12 + 2 + 3 && sigs == 2 && markers == 3 && std::abs (last - 17.0 * 960) < 1,
+                   "guitar pro: drums as General MIDI, repeats played out, with time signatures and section markers (" + juce::String (ons) + " notes)");
+            CHECK (GuitarPro::drumMidi (*s, 0).getNumTracks() == 0, "guitar pro: a guitar track gives no drums");
+
+            juce::String note, e2;
+            auto p = MidiDrums::importMidi (mf, "Test Song", e2, note, "gm");
+            CHECK (p && p->name == "Test Song", "guitar pro: a short drum track imports as a pattern " + e2);
+        }
+        // a long tab splits into grooves, like a whole song's MIDI
+        if (auto big = GuitarPro::readGpif (gpif (16), err))
+        {
+            juce::String e2;
+            auto split = MidiDrums::splitSong (GuitarPro::drumMidi (*big, 1), "big.gp", e2, "gm");
+            CHECK (split && ! split->grooves.empty() && split->bpm == 140, "guitar pro: a long drum track splits into grooves " + e2);
+        }
+        else CHECK (false, "guitar pro: a long tab reads " + err);
+
+        // GP6: score.gpif in the little file system, plain (BCFS) and compressed (BCFZ)
+        const auto xml = gpif (0).toStdString();
+        std::vector<uint8_t> fsys (3 * 0x1000 + xml.size(), 0);
+        auto put32 = [&] (size_t at, int v) { for (int i = 0; i < 4; ++i) fsys[at + (size_t) i] = (uint8_t) ((uint32_t) v >> (8 * i)); };
+        put32 (0x1000, 2);
+        std::memcpy (&fsys[0x1004], "score.gpif", 10);
+        put32 (0x1000 + 0x8c, (int) xml.size());
+        put32 (0x1000 + 0x94, 2);
+        std::memcpy (&fsys[0x2000], xml.data(), xml.size());
+        std::vector<uint8_t> bcfs { 'B', 'C', 'F', 'S' };
+        bcfs.insert (bcfs.end(), fsys.begin(), fsys.end());
+        auto plain = GuitarPro::unpackGpx (bcfs.data(), bcfs.size(), err);
+        CHECK (plain && plain->toString() == gpif (0), "guitar pro: a GP6 file system gives up its score " + err);
+        // compress: a copy of the 4 bytes before when they repeat, else up to 3 bytes as they are
+        std::vector<uint8_t> z { 'B', 'C', 'F', 'Z', 0, 0, 0, 0 };
+        for (int i = 0; i < 4; ++i) z[4 + (size_t) i] = (uint8_t) ((uint32_t) bcfs.size() >> (8 * i));
+        int nbits = 0; uint8_t cur = 0;
+        auto bit = [&] (int b) { cur = (uint8_t) ((cur << 1) | (b & 1)); if (++nbits == 8) { z.push_back (cur); cur = 0; nbits = 0; } };
+        auto bits = [&] (int v, int n) { for (int i = n - 1; i >= 0; --i) bit ((v >> i) & 1); };
+        auto reversed = [&] (int v, int n) { for (int i = 0; i < n; ++i) bit ((v >> i) & 1); };
+        int copies = 0;
+        for (size_t at = 0; at < bcfs.size();)
+        {
+            if (at >= 4 && at + 4 <= bcfs.size() && std::memcmp (&bcfs[at], &bcfs[at - 4], 4) == 0)
+            { bit (1); bits (4, 4); reversed (4, 4); reversed (4, 4); at += 4; ++copies; continue; }
+            const int n = (int) juce::jmin ((size_t) 3, bcfs.size() - at);
+            bit (0); reversed (n, 2);
+            for (int i = 0; i < n; ++i) bits (bcfs[at + (size_t) i], 8);
+            at += (size_t) n;
+        }
+        while (nbits != 0) bit (0);
+        auto unz = GuitarPro::unpackGpx (z.data(), z.size(), err);
+        CHECK (copies > 100 && unz && unz->toString() == gpif (0), "guitar pro: a compressed GP6 file unpacks " + err);
+
+        // damaged and wrong files say so, and don't crash
+        const char cut[] = "\x18" "FICHIER GUITAR PRO v5.00" "\0\0\0\0\0\0\x05\0\0\0\x04" "ab";
+        juce::String e3, e4, e5;
+        CHECK (! GuitarPro::readBinary (cut, sizeof (cut) - 1, e3) && e3.contains ("damaged"), "guitar pro: a cut-short file is damaged: " + e3);
+        CHECK (! GuitarPro::readBinary ("\x05hello and some more bytes here", 30, e4) && e4.isNotEmpty(), "guitar pro: not a tab: " + e4);
+        CHECK (! GuitarPro::unpackGpx ("BCFZ\xff\xff\0\0\xff\xff\xff", 11, e5), "guitar pro: a broken GP6 file: " + e5);
+        CHECK (GuitarPro::gp6DrumNote (0, 0) == 36 && GuitarPro::gp6DrumNote (1, 2) == 37 && GuitarPro::gp6DrumNote (10, 2) == 46 && GuitarPro::gp6DrumNote (15, 2) == 53
+               && GuitarPro::gp6DrumNote (16, 0) == 52, "guitar pro: GP6 drum kit pieces as General MIDI");
+    }
     // ---- 2.4.6: Transcribe lyrics (the parts around whisper.cpp; a real model is a download, so it's checked by hand)
     {
         const std::vector<Lyrics::Line> lines { { 12.4, 17.0, "Riding down the highway" }, { 75.255, 80.0, "Forge it in the fire" } };
@@ -6529,6 +6965,11 @@ int main (int argc, char** argv)
         AiDrummer::Model model;
         juce::String err;
         CHECK (model.load (dir, err) && model.isLoaded() && model.stepsPerChunk() == 32, "ai drummer: loads a Magenta.js checkpoint (split, quantised shards) " + err);
+        // 2.4.6: copies for the 4-bar and Humanize models (same layers; their config says what they are)
+        const auto dir4 = dir.getSiblingFile (dir.getFileName() + "-4bar"), dirH = dir.getSiblingFile (dir.getFileName() + "-human");
+        dir.copyDirectoryTo (dir4); dir.copyDirectoryTo (dirH);
+        dir4.getChildFile ("config.json").replaceWithText (R"({"type":"MusicVAE","dataConverter":{"type":"GrooveConverter","args":{"numSteps":64,"tapify":true}}})");
+        dirH.getChildFile ("config.json").replaceWithText (R"({"type":"MusicVAE","dataConverter":{"type":"GrooveConverter","args":{"numSteps":32,"humanize":true}}})");
         {
             juce::String e2;
             AiDrummer::Model broken;
@@ -6556,7 +6997,58 @@ int main (int argc, char** argv)
                "ai drummer: 1-bar riffs, long riffs (first 4 bars) and 3/4 riffs get parts of the right length");
         CHECK (! AiDrummer::generate (model, AiDrummer::Rhythm { std::vector<float> (32, 0.0f), std::vector<float> (32, 0.0f) }, 4, 2, o, err) && err.isNotEmpty(),
                "ai drummer: says so when there's nothing to listen to");
-        dir.deleteRecursively();
+        {   // ---- 2.4.6: the AI Drummer upgrade
+            AiDrummer::Options o2; o2.variation = 0.3f; o2.seed = 5; o2.takes = 2;
+            AiDrummer::Rhythm r8 { std::vector<float> (128, 0.0f), std::vector<float> (128, 0.0f) };
+            for (int s2 = 0; s2 < 128; ++s2) if (s2 % 4 == 0 || s2 % 8 == 6) r8.strength[(size_t) s2] = s2 % 4 == 0 ? 0.8f : 0.5f;
+            o2.maxBars = 64;
+            auto whole = AiDrummer::generate (model, r8, 4, 8, o2, err);
+            AiDrummer::Model four, human;
+            juce::String e4, eh;
+            const bool fourOk = four.load (dir4, e4) && four.stepsPerChunk() == 64 && ! four.isHumanizer();
+            const bool humanOk = human.load (dirH, eh) && human.isHumanizer() && ! model.isHumanizer();
+            o2.phraseModel = &four;
+            auto phrased = AiDrummer::generate (model, r8, 4, 8, o2, err);
+            CHECK (whole && whole->bars == 8 && whole->length() == 128 && fourOk && humanOk && phrased && phrased->length() == 128,
+                   "ai drummer 2.4.6: a whole 8-bar riff in one part, also in 4-bar phrases; the 4-bar and Humanize models load " + e4 + eh);
+            // x/8: 16th notes at 2 steps a beat, groups of 2+2+3
+            AiDrummer::Rhythm r78 { std::vector<float> (28, 0.0f), std::vector<float> (28, 0.0f) };
+            for (int s2 : { 0, 4, 8, 14, 18, 22 }) r78.strength[(size_t) s2] = 0.8f;
+            auto o3 = o2; o3.phraseModel = nullptr; o3.stepsPerBeat = 2; o3.grouping = { 2, 2, 3 }; o3.maxBars = 4;
+            auto p78 = AiDrummer::generate (model, r78, 7, 2, o3, err);
+            CHECK (p78 && p78->res == 2 && p78->length() == 28 && p78->stepsPerBar() == 14, "ai drummer 2.4.6: a 7/8 riff gets a 16th-note part of its own length " + err);
+            // pick from several, FEEL kept or not, STYLE
+            auto three = AiDrummer::ideas (model, rhythm, 4, 2, o2, 3, err);
+            CHECK (three.size() == 3 && ! (three[0].pattern == three[1].pattern && three[1].pattern == three[2].pattern), "ai drummer 2.4.6: three different ideas");
+            auto oFeel = o2; oFeel.maxBars = 4; oFeel.phraseModel = nullptr;
+            auto withFeel = AiDrummer::generate (model, rhythm, 4, 2, oFeel, err);
+            oFeel.feel = false;
+            auto noFeel = AiDrummer::generate (model, rhythm, 4, 2, oFeel, err);
+            bool velOk = withFeel.has_value();
+            if (withFeel) for (int l = 0; l < Lane::count; ++l) for (int k = 0; k < withFeel->length(); ++k)
+                velOk = velOk && (withFeel->pattern[(size_t) l][(size_t) k] == 0 ? withFeel->velAt (l, k) == 0 : (withFeel->vel[(size_t) l].empty() || withFeel->velAt (l, k) > 0));
+            bool noneKept = noFeel.has_value();
+            if (noFeel) for (int l = 0; l < Lane::count; ++l) noneKept = noneKept && noFeel->vel[(size_t) l].empty() && noFeel->feel[(size_t) l].empty();
+            CHECK (velOk && noneKept, "ai drummer 2.4.6: FEEL keeps the model's loudness on each hit (and only on hits); off, the part is on the grid");
+            auto oStyle = oFeel; oStyle.style = "Rock"; oStyle.styleWeight = 50.0f; oStyle.takes = 6;
+            auto oAny = oStyle; oAny.style = {};
+            auto rock = AiDrummer::generate (model, rhythm, 4, 2, oStyle, err), any = AiDrummer::generate (model, rhythm, 4, 2, oAny, err);
+            const float mRock = rock ? AiDrummer::styleMatch (*rock, "Rock", 4, 4) : 0, mAny = any ? AiDrummer::styleMatch (*any, "Rock", 4, 4) : 1;
+            CHECK (rock && any && mRock >= mAny && mRock > 0, "ai drummer 2.4.6: STYLE picks the takes most like the genre (" + juce::String (mRock, 2) + " against " + juce::String (mAny, 2) + ")");
+            // AI HUMANIZE: the part's hits get a person's loudness and feel, nothing else changes
+            DrumPart hp = defaultDrums (4);
+            juce::String he;
+            const auto before = hp.pattern;
+            const int hits = AiDrummer::humanizePart (human, hp, he);
+            int want = 0; bool velSet = true;
+            for (int l = 0; l < Lane::count; ++l) for (int k = 0; k < hp.length(); ++k) if (hp.pattern[(size_t) l][(size_t) k]) { ++want; velSet = velSet && hp.velAt (l, k) > 0; }
+            DrumPart trip = defaultDrums (4); setGridRes (trip, 3);
+            juce::String te;
+            CHECK (hits == want && hits > 0 && velSet && hp.pattern == before && AiDrummer::humanizePart (human, trip, te) == 0 && te.isNotEmpty()
+                       && AiDrummer::humanizePart (model, hp, te) == 0,
+                   "ai drummer 2.4.6: AI HUMANIZE plays every hit (" + juce::String (hits) + ") with its own loudness and feel; 16ths only; needs the Humanize model");
+        }
+        dir.deleteRecursively(); dir4.deleteRecursively(); dirH.deleteRecursively();
 
         {
             AiDrummer::Rhythm busy { std::vector<float> (32, 0.5f), std::vector<float> (32, 0.0f) };
@@ -6606,6 +7098,75 @@ int main (int argc, char** argv)
         CHECK (part.pattern[Lane::kick][0] == Step::accent && part.pattern[Lane::snare][4] == Step::hit && part.pattern[Lane::snare][5] == Step::ghost
                && part.pattern[Lane::ohh][2] == Step::hit && part.pattern[Lane::chh][2] == Step::off && part.pattern[Lane::tom2][8] == Step::hit,
                "ai drummer: the groove becomes a pattern (accents, ghost notes, toms, one hi-hat at a time)");
+        {   // ---- 2.4.6 rules: FEEL in the part, METAL, LOCK, swing from playing, song sections
+            auto gf = g;
+            gf[0][AiDrummer::Drum::kick].offset = -0.5f;   // GrooVAE: half a half-step late
+            gf[4][AiDrummer::Drum::snare].offset = 0.2f;   // a touch early
+            const auto fp = AiDrummer::toPart (gf, 4, 1, 4, true);
+            CHECK (std::abs (fp.feelAt (Lane::kick, 0) - 0.25) < 0.01 && std::abs (fp.feelAt (Lane::snare, 4) + 0.1) < 0.01 && fp.velAt (Lane::kick, 0) == 114 && fp.feelAt (Lane::chh, 0) == 0,
+                   "ai drummer 2.4.6: the model's timing becomes each hit's feel (" + juce::String (fp.feelAt (Lane::kick, 0), 3) + " of a step late)");
+            // saved, and played: in song MIDI the kick sits a quarter of a step late
+            Project fpj;
+            fpj.riffs.push_back (fpj.makeRiff ("Feel"));
+            fpj.riffs[0].drums = fp;
+            fpj.riffs[0].drums.crashOnStart = false; fpj.riffs[0].drums.songFills = false;
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_feel_test.riffforge");
+            juce::String fe; Project fb;
+            const bool saved = saveProjectFile (fpj, file, fe) && loadProjectFile (fb, file, fe);
+            file.deleteFile();
+            fpj.song = { { fpj.riffs[0].id, 1 } };
+            const auto mf = SongMidi::drums (fpj, fpj.songSegments());
+            double firstKick = -1;
+            const int kickNote = KitLaneMap().noteFor (Lane::kick, 0, 0);
+            for (int t = 0; t < mf.getNumTracks() && firstKick < 0; ++t)
+                for (int i = 0; i < mf.getTrack (t)->getNumEvents(); ++i)
+                    if (const auto& m = mf.getTrack (t)->getEventPointer (i)->message; m.isNoteOn() && m.getNoteNumber() == kickNote) { firstKick = m.getTimeStamp(); break; }
+            const double stepTicks = mf.getTimeFormat() / 4.0;
+            auto moved = fp; setGridRes (moved, 3);
+            CHECK (saved && fb.riffs[0].drums.feel == fp.feel && std::abs (firstKick - 0.25 * stepTicks) < 1.5 && ! moved.hasFeel(),
+                   "ai drummer 2.4.6: feel is saved and played (first kick at " + juce::String (firstKick, 1) + " ticks); a new grid takes it off " + fe);
+
+            AiDrummer::Rhythm chug { std::vector<float> (16, 0.0f), std::vector<float> (16, 0.0f) };
+            for (int k : { 0, 1, 2, 3, 6, 7, 10, 11 }) chug.strength[(size_t) k] = 0.6f;
+            DrumPart mp = defaultDrums (4);
+            AiDrummer::applyMetal (mp, chug, AiDrummer::Options::Metal::chugs, 4, {});
+            bool kicksOnChugs = true;
+            for (int k = 0; k < 16; ++k) kicksOnChugs = kicksOnChugs && ((mp.pattern[Lane::kick][(size_t) k] != 0) == (chug.strength[(size_t) k] > 0 || (k % 4 == 0 && defaultDrums (4).pattern[Lane::kick][(size_t) k] != 0)));
+            DrumPart gp = defaultDrums (4), bp = defaultDrums (4);
+            AiDrummer::applyMetal (gp, chug, AiDrummer::Options::Metal::gallop, 4, {});
+            AiDrummer::applyMetal (bp, chug, AiDrummer::Options::Metal::blast, 4, {});
+            CHECK (kicksOnChugs && mp.pattern[Lane::snare][4] && mp.pattern[Lane::snare][12]
+                       && gp.pattern[Lane::kick][0] && ! gp.pattern[Lane::kick][1] && gp.pattern[Lane::kick][2] && gp.pattern[Lane::kick][3]
+                       && bp.pattern[Lane::kick][0] && bp.pattern[Lane::snare][1] && ! bp.pattern[Lane::snare][0] && bp.pattern[Lane::crash][0],
+                   "ai drummer 2.4.6: METAL: double kick on the chugs, a gallop, a blast beat (backbeat kept)");
+            DrumPart fresh = defaultDrums (4), old = defaultDrums (4);
+            for (auto& l : old.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            old.pattern[Lane::kick][5] = Step::accent;
+            std::array<bool, Lane::count> lock {}; lock[Lane::kick] = true;
+            const auto snareBefore = fresh.pattern[Lane::snare];
+            AiDrummer::keepLocked (fresh, old, lock);
+            CHECK (fresh.pattern[Lane::kick][5] == Step::accent && fresh.pattern[Lane::kick][0] == 0 && fresh.pattern[Lane::snare] == snareBefore,
+                   "ai drummer 2.4.6: LOCK keeps the locked drums as they were and the rest as written");
+            AiDrummer::Rhythm swung { std::vector<float> (32, 0.0f), std::vector<float> (32, 0.0f) }, straight = swung, shuffle = swung;
+            for (int k = 0; k < 32; ++k) { swung.strength[(size_t) k] = straight.strength[(size_t) k] = 0.6f; swung.offset[(size_t) k] = k % 2 ? 0.2f : 0.0f; }
+            for (int k = 0; k < 32; k += 4) { shuffle.strength[(size_t) k] = 0.6f; shuffle.strength[(size_t) k + 3] = 0.6f; shuffle.offset[(size_t) k + 3] = -0.33f; }
+            const auto s16 = AiDrummer::measureSwing (swung), s0 = AiDrummer::measureSwing (straight), s8 = AiDrummer::measureSwing (shuffle);
+            CHECK (s16.unit == 16 && std::abs (s16.swing - 0.6f) < 0.06f && s0.swing == 0 && s8.unit == 8 && s8.swing > 0.9f,
+                   "ai drummer 2.4.6: swing from the playing (16ths " + juce::String (s16.swing, 2) + ", straight " + juce::String (s0.swing, 2) + ", shuffle " + juce::String (s8.swing, 2) + ")");
+            DrumPart chorus = defaultDrums (4), verse = defaultDrums (4);
+            AiDrummer::applySection (chorus, AiDrummer::sectionFor ("Chorus 2"));
+            AiDrummer::applySection (verse, AiDrummer::sectionFor ("Verse"));
+            const bool onRide = std::any_of (chorus.pattern[Lane::ride].begin(), chorus.pattern[Lane::ride].end(), [] (uint8_t v) { return v != 0; })
+                             && std::none_of (chorus.pattern[Lane::chh].begin(), chorus.pattern[Lane::chh].end(), [] (uint8_t v) { return v != 0; });
+            CHECK (onRide && chorus.intensity > verse.intensity && verse.intensity < 0.5f && chorus.songFills && verse.songFills
+                       && AiDrummer::sectionFor ("Pre-chorus") == AiDrummer::Section::normal && AiDrummer::sectionFor ("Guitar solo") == AiDrummer::Section::big,
+                   "ai drummer 2.4.6: WHOLE SONG: a bigger chorus on the ride, calmer verses, fills into the next riff");
+            AiDrummer::Library::setFolderForTesting (juce::File ("/tmp/rf_models/a"));
+            CHECK (AiDrummer::Library::folder (AiDrummer::Library::drumify4).getFileName() == "a-tap2drum_4bar" && AiDrummer::Library::files (AiDrummer::Library::humanizer).size() == 6
+                       && AiDrummer::Library::sourceUrl (AiDrummer::Library::humanizer).endsWith ("/groovae_2bar_humanize") && ! AiDrummer::Library::isInstalled (AiDrummer::Library::drumify4),
+                   "ai drummer 2.4.6: the two optional models have their own folders and checked files");
+            AiDrummer::Library::setFolderForTesting ({});
+        }
     }
 
     // ------------------------------------------------------------------ 2.0: Virtual Bassist
@@ -7506,6 +8067,10 @@ int main (int argc, char** argv)
             { "New song part Intro",       [&] { p.songParts.push_back ({ "sp1", "Intro", 0 }); p.song[0].part = "sp1"; } },
             { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
+            { "Fades of Lead",             [&] { p.riffs[0].mix[1].fadeIn = 1.0f; p.riffs[0].mix[1].fadeShape = FadeShape::fast; } },
+            { "Filter envelope of Lead",   [&] { p.riffs[0].mix[1].filter.env.add (0.0, 0.2f); } },
+            { "RIFF FX filter of Verse",   [&] { p.riffs[0].riffFilter.env.add (0.0, 0.2f); } },
+            { "MASTER FX filter of Verse", [&] { p.riffs[0].masterFilter.type = FilterEnv::highPass; p.riffs[0].masterFilter.env.add (0.0, 0.2f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatsPerBar = 3; resizePattern (p.riffs[0].drums, 12); } },
             { "Time signature of Verse",   [&] { p.riffs[0].beatUnit = 8; } },

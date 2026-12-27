@@ -62,6 +62,9 @@ struct DrumPart
     int unit = 16;             // 16 = 16th swing, 8 = 8th-note shuffle
     bool crashOnStart = true;
     bool fill = false;
+    // 2.4.6: FILL INTO NEXT RIFF: in the song, a fill on the last bar before a different riff (not on every repeat), and
+    // the crash on beat one of the new riff. On for new parts; songs from before 2.4.6 open with it off (they sound as they did).
+    bool songFills = true;
     int bars = 1;              // the pattern's length: 1, 2 or 4 bars looped through the riff, or the whole riff (up to 64)
     bool wholeRiff = false;    // WHOLE RIFF: the part is as long as its riff, and follows the riff's length
     float intensity = 0.5f;    // how hard the drummer plays it: 0 calm, 0.5 as written, 1 all-out
@@ -79,6 +82,19 @@ struct DrumPart
     // 2.4.6: how each hit is played (Art::; open hat and cymbal lanes). Empty, or as long as the lane.
     std::array<std::vector<uint8_t>, Lane::count> art;
     int artAt (int lane, int k) const { const auto& v = art[(size_t) lane]; return k >= 0 && k < (int) v.size() ? v[(size_t) k] : 0; }
+    // 2.4.6: FEEL: how early or late each hit sits off the grid, as the AI Drummer (or its Humanize
+    // model) heard a player put it. 0 = on the grid, else (value - 128) / 256 of a step (about +-half
+    // a step). Empty, or as long as the lane. Plays always; HUMANIZE adds its own on top.
+    std::array<std::vector<uint8_t>, Lane::count> feel;
+    double feelAt (int lane, int k) const
+    {
+        const auto& v = feel[(size_t) lane];
+        if (v.empty()) return 0;
+        const auto x = v[(size_t) (k % (int) v.size())];
+        return x == 0 ? 0.0 : (x - 128) / 256.0;
+    }
+    bool hasFeel() const { for (auto& v : feel) for (auto x : v) if (x) return true; return false; }
+    static uint8_t feelValue (double steps) { const int x = juce::jlimit (1, 255, 128 + (int) std::lround (steps * 256.0)); return (uint8_t) (x == 128 ? 0 : x); }
     int length() const { return (int) pattern[0].size(); }
     int stepsPerBar() const { return bars > 0 ? length() / bars : length(); }
     bool operator== (const DrumPart&) const = default;   // (undo compares the song with how it was: History.h)
@@ -137,8 +153,43 @@ struct Envelope
     bool operator== (const Envelope&) const = default;
 };
 
+// 2.4.6: a FILTER ENVELOPE (Riff Editor): a one-shot sweep. The line (0 closed .. 1 open) sets how open a filter
+// is across the riff: low-pass (opens up to bright), high-pass (opens down to full) or band-pass, with resonance.
+// On a layer, on the RIFF FX (the whole riff, after its FX) or on the MASTER FX (the whole mix in this riff).
+struct FilterEnv
+{
+    enum Type { lowPass = 0, highPass = 1, bandPass = 2, numTypes = 3 };
+    int type = lowPass;
+    float resonance = 0.25f;   // 0..1
+    Envelope env;
+    bool active() const { return env.active(); }
+    bool operator== (const FilterEnv&) const = default;
+    juce::var toVar() const;   // {type, res, points: [[beat, open], ...]}
+    static FilterEnv fromVar (const juce::var&);
+    // where the filter sits for an openness: low/high-pass cutoff or band-pass centre, in Hz
+    static float frequency (int type, float open);
+    static juce::StringArray typeNames();
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
+// 2.4.6: the shapes a fade can have (LayerMix::fadeShape). x runs 0 (silent) to 1 (full).
+namespace FadeShape
+{
+    enum { equalPower = 0, linear = 1, slow = 2, fast = 3, count = 4 };
+    inline float gain (int shape, float x)
+    {
+        x = juce::jlimit (0.0f, 1.0f, x);
+        switch (shape)
+        {
+            case linear: return x;
+            case slow:   return x * x;                                // (stays quiet, then comes up)
+            case fast:   return 1.0f - (1.0f - x) * (1.0f - x);       // (comes up quickly)
+            default:     return std::sin (x * juce::MathConstants<float>::halfPi);
+        }
+    }
+}
+
 struct LayerMix
 {
     // 2.4.6: the layer's permanent id. It never changes once made, goes with the layer wherever it
@@ -152,13 +203,19 @@ struct LayerMix
     FxStrip fx;          // 2.4.4: Layer FX, on this layer's recorded sound (goes with the layer, like its icon)
     Envelope env;        // 2.4.5: its volume envelope in this riff (before its FX, so echoes ring on)
     bool fxOff = false;  // its FX switched off as a whole (each effect keeps its settings and whether it's on)
+    // 2.4.6: FADES (Riff Editor): a fade in at the layer's start and out at its end in this riff, in beats (0: none),
+    // and their shape. Without them every take still gets a 2 ms ramp at the riff's edges (AudioEngine), so a
+    // riff change or a loop never clicks.
+    float fadeIn = 0.0f, fadeOut = 0.0f;
+    int fadeShape = 0;   // FadeShape::
+    FilterEnv filter;    // 2.4.6: its filter envelope in this riff (after its FX and plugins)
     // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
     // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
     // a plugin leaves, so it isn't compared: an edit inside a plugin isn't an undo step.
     std::vector<PluginSlotState> plugins;
     bool operator== (const LayerMix& o) const
     {
-        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape && filter == o.filter
             && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
     }
 };
@@ -172,6 +229,8 @@ struct Riff
     // Its place in the riff bank (0 = top left, row by row). -1: right after the riff before it, as before; moving a
     // riff gives every riff its place for good, so the bank can have free slots between riffs (Project::riffSlots).
     int slot = -1;
+    // 2.4.6: filter envelopes on the RIFF FX (this riff's layers, after its FX) and the MASTER FX (the whole mix while it plays)
+    FilterEnv riffFilter, masterFilter;
     int bars = 4;
     double bpm = 120;   // each riff has its own tempo (2.4.0: to 0.01 BPM, so RiffWorks tempos come across exactly)
     int beatsPerBar = 4;   // and time signature: beatsPerBar / beatUnit
@@ -249,6 +308,7 @@ struct SongBlock
 {
     juce::String riffId; int repeats = 1;
     juce::String part;   // 2.4.6: the song part (SongPart::id) this block is in; empty: none
+    bool plain = false;  // 2.4.6: no fill and no crash going from this block into the next (the drummer just carries on)
     bool operator== (const SongBlock&) const = default;
 };
 
@@ -371,6 +431,7 @@ struct Project
     double riffSeconds (const Riff& r) const { return r.bars * r.beatsPerBar * 60.0 / r.beatBpm(); }
     double songSeconds() const;
     std::vector<juce::String> songSegments() const;   // riff ids, repeats expanded
+    std::vector<bool> songPlainSegments() const;      // 2.4.6: lined up with songSegments(): no fill or crash after this one (SongBlock::plain)
     // A new riff, with no layers yet (like RiffWorks: recording makes the first). With 'like', it
     // has that riff's drum and bass lane levels and tone.
     Riff makeRiff (const juce::String& name, const Riff* like = nullptr) const;
@@ -432,6 +493,7 @@ struct SongPosition
 };
 
 juce::String newId();
+DrumPart drumsFromVarForTesting (const juce::var&);   // (tests: a drum part as the song file has it)
 // 2.4.6: a layer's permanent id ("L" + 32 hex digits: unique across songs and computers)
 juce::String newLayerId();
 
@@ -449,6 +511,10 @@ void prepareForSharing (Project&);
 juce::var importMarkForSharing (const juce::var& importedFrom);   // a copy without the RiffWorks file's name (for CloudForge)
 juce::var projectJson (const Project&, const juce::StringArray* onlyRiffs = nullptr, bool withoutPluginState = false);
 bool loadProjectFile (Project&, const juce::File&, juce::String& error);   // also reads files from the Electron version
+// 2.4.6: OLDER VERSIONS: whether a drum part is saved with a simplified copy that 2.4.5 and before understand, and that copy
+bool needsLegacyCopy (const DrumPart&);
+std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart&);
+juce::var drumsVarForTesting (const DrumPart&);   // (tests: a drum part as the song file has it)
 
 // Where a tone (NAM capture or IR id) plays in the song: "Verse · amp", "Solo · pedal 1"... (Tones window)
 juce::StringArray toneUsesInSong (const Project& p, const juce::String& toneId);

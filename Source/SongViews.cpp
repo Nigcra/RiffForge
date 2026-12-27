@@ -683,6 +683,9 @@ void SongTimeline::showBlockMenu (int idx)
     m.addSubMenu (TRANS ("Repeats"), reps);
     m.addItem (2, "Duplicate block");
     m.addItem (3, "Select this riff");
+    // 2.4.6: FILL INTO NEXT RIFF: the drummer's fill before the next riff and its crash, or not, at this change
+    const bool last = idx + 1 >= (int) st.project.song.size();
+    m.addItem (5, TRANS ("Drum fill and crash into the next riff"), ! last, ! st.project.song[(size_t) idx].plain && ! last);
     m.addSeparator();
     m.addItem (4, "Remove from song");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, idx] (int r)
@@ -694,6 +697,7 @@ void SongTimeline::showBlockMenu (int idx)
         else if (r == 2) { song.insert (song.begin() + idx + 1, song[(size_t) idx]); st.changed (R_SONG); }
         else if (r == 3 && st.selectRiff) st.selectRiff (song[(size_t) idx].riffId);
         else if (r == 4) { song.erase (song.begin() + idx); selected = -1; st.changed (R_SONG); }
+        else if (r == 5) { song[(size_t) idx].plain = ! song[(size_t) idx].plain; st.changed (R_SONG); }
     });
 }
 

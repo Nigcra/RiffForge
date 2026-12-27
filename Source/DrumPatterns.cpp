@@ -75,6 +75,14 @@ juce::var DrumPattern::toVar() const
             ao->setProperty (laneKey[i], a);
         }
     if (! ao->getProperties().isEmpty()) o->setProperty ("art", ao); else delete ao;
+    auto* fo = new juce::DynamicObject();
+    for (int i = 0; i < Lane::count; ++i)
+        if (std::any_of (feel[(size_t) i].begin(), feel[(size_t) i].end(), [] (uint8_t v) { return v != 0; }))
+        {
+            juce::Array<juce::var> a; for (auto v : feel[(size_t) i]) a.add ((int) v);
+            fo->setProperty (laneKey[i], a);
+        }
+    if (! fo->getProperties().isEmpty()) o->setProperty ("feel", fo); else delete fo;
     return o;
 }
 
@@ -116,6 +124,11 @@ std::optional<DrumPattern> DrumPattern::fromVar (const juce::var& v)
             p.art[(size_t) i].assign ((size_t) len, 0);
             for (int k = 0; k < len && k < aa->size(); ++k) p.art[(size_t) i][(size_t) k] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[k]);
         }
+        if (auto* fa = v["feel"][laneKey[i]].getArray())
+        {
+            p.feel[(size_t) i].assign ((size_t) len, 0);
+            for (int k = 0; k < len && k < fa->size(); ++k) p.feel[(size_t) i][(size_t) k] = (uint8_t) juce::jlimit (0, 255, (int) (*fa)[k]);
+        }
     }
     return p;
 }
@@ -138,10 +151,13 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
         const auto& sv = vel[(size_t) l];
         auto& da = d.art[(size_t) l];
         const auto& sa = art[(size_t) l];
+        auto& df = d.feel[(size_t) l];
+        const auto& sf = feel[(size_t) l];
         dst.assign ((size_t) (riffSpb * bars), 0);
-        dv.clear(); da.clear();
+        dv.clear(); da.clear(); df.clear();
         if (! sv.empty()) dv.assign (dst.size(), 0);
         if (! sa.empty()) da.assign (dst.size(), 0);
+        if (! sf.empty()) df.assign (dst.size(), 0);
         // other time signatures: each bar is cut short, or repeats from its start to fill
         for (int b = 0; b < bars; ++b)
             for (int i = 0; i < riffSpb; ++i)
@@ -150,6 +166,7 @@ void DrumPattern::applyTo (DrumPart& d, int riffBeats) const
                 dst[(size_t) (b * riffSpb + i)] = steps[(size_t) l][from];
                 if (! sv.empty() && from < sv.size()) dv[(size_t) (b * riffSpb + i)] = sv[from];
                 if (! sa.empty() && from < sa.size()) da[(size_t) (b * riffSpb + i)] = sa[from];
+                if (! sf.empty() && from < sf.size()) df[(size_t) (b * riffSpb + i)] = sf[from];
             }
     }
 }
@@ -161,7 +178,7 @@ DrumPattern DrumPattern::fromPart (const DrumPart& d, int riffBeats, int riffBea
     p.name = d.style; p.genre = d.genre; p.swing = d.swing; p.unit = d.unit;
     p.beats = riffBeats; p.bars = juce::jmax (1, d.bars);
     p.steps = d.pattern;
-    p.res = d.res; p.vel = d.vel; p.art = d.art;
+    p.res = d.res; p.vel = d.vel; p.art = d.art; p.feel = d.feel;
     return p;
 }
 
@@ -519,6 +536,11 @@ std::optional<SongSplit> splitSong (const juce::File& f, juce::String& error, co
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
+    return splitSong (mf, f.getFileName(), error, mapId, phraseBars);
+}
+
+std::optional<SongSplit> splitSong (const juce::MidiFile& mf, const juce::String& fileName, juce::String& error, const juce::String& mapId, int phraseBars)
+{
     DrumMap map = DrumMaps::generalMidi();
     if (mapId == "auto") map = DrumMaps::guess (mf).map;
     else if (auto m = DrumMaps::find (mapId)) map = *m;
@@ -532,7 +554,7 @@ std::optional<SongSplit> splitSong (const juce::File& f, juce::String& error, co
         for (auto& c : grid.cells) c.erase (c.begin(), c.begin() + first * grid.stepsPerBar());
         grid.bars -= first;
     }
-    if (grid.bars < phraseBars * 2) { error = f.getFileName() + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
+    if (grid.bars < phraseBars * 2) { error = fileName + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
     auto split = splitGrid (grid, phraseBars);
     split.bpm = (int) std::lround (perf->bpm);
     split.map = map.name;
@@ -545,6 +567,11 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
+    return importMidi (mf, f.getFileNameWithoutExtension(), error, note, mapId);
+}
+
+std::optional<DrumPattern> importMidi (const juce::MidiFile& mf, const juce::String& name, juce::String& error, juce::String& note, const juce::String& mapId)
+{
     // 2.4.6: whose drum notes (a plugin's map, or General MIDI)
     DrumMap map = DrumMaps::generalMidi();
     if (mapId == "auto") map = DrumMaps::guess (mf).map;
@@ -563,7 +590,7 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
     const auto loop = findLoop (grid, 4);
     auto p = cut (grid, loop);
     p.bpm = (int) std::lround (perf->bpm);
-    p.name = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+    p.name = name.replaceCharacter ('_', ' ').trim();
     p.source = "user";
     if (grid.bars > loop.bars())
         note = "used the main groove (" + juce::String (loop.bars()) + (loop.bars() == 1 ? " bar" : " bars") + ") from its " + juce::String (grid.bars) + " bars";

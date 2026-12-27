@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #pragma once
+#include "Language.h"
 #include "Widgets.h"
 #include "RecentList.h"
 #include "Brand.h"
@@ -24,6 +25,11 @@ public:
     void setUpdateState (UpdateState, const juce::String& version = {});
     UpdateState getUpdateState() const { return updateState; }
     juce::String currentVersion;               // shown under the update button
+    // 2.4.6: LANGUAGE, at the bottom (the same setting as Settings > APP & HELP): the Welcome screen
+    // changes to it straight away; onLanguage saves it (the main window follows the next time RiffForge starts)
+    void setLanguages (const std::vector<Language::Info>&, const juce::String& chosen);
+    std::function<void (const juce::String& codeOrAuto)> onLanguage;
+    void retranslate();
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -43,6 +49,9 @@ private:
     juce::TextButton updateBtn;
     juce::TextButton newBtn { "NEW PROJECT" }, openBtn { "OPEN PROJECT..." };
     juce::TextButton riffWorksBtn { "IMPORT FROM RIFFWORKS..." };
+    juce::ComboBox language;
+    juce::StringArray langCodes;
+    bool languageChanged = false;
 
     // The RiffWorks menu: bigger text and rows, so it matches the big buttons above it
     struct BigMenuLook : RFLook

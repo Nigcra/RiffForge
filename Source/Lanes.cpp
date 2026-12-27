@@ -195,6 +195,41 @@ struct RowBase : juce::Component, juce::SettableTooltipClient
     float barX = 36.0f;  // Bloom in the Window: where its colour bar stands
 };
 
+// 2.4.6: the filter envelopes' right-click menu (a layer's, RIFF FX's and MASTER FX's)
+namespace FilterPresets
+{
+    enum { openOver = 1, closeOver, riser, dropIn, reset, hide, deletePoint, typeBase = 20, resBase = 40 };
+    void fill (juce::PopupMenu& m, juce::PopupMenu& type, juce::PopupMenu& res, const FilterEnv& f, bool onPoint)
+    {
+        const auto names = FilterEnv::typeNames();
+        for (int i = 0; i < names.size(); ++i) type.addItem (typeBase + i, names[i], true, f.type == i);
+        for (int i = 0; i <= 4; ++i) res.addItem (resBase + i, juce::String (i * 25) + "%" + (i == 0 ? TRANS ("  (smooth)") : i == 4 ? TRANS ("  (it sings)") : juce::String()), true, juce::roundToInt (f.resonance * 4) == i);
+        m.addSubMenu (TRANS ("Filter"), type);
+        m.addSubMenu (TRANS ("Resonance"), res);
+        m.addSeparator();
+        m.addItem (openOver, TRANS ("Open over the riff"));
+        m.addItem (closeOver, TRANS ("Close over the riff"));
+        m.addItem (riser, TRANS ("Riser into the next riff (opens over the last bar)"));
+        m.addItem (dropIn, TRANS ("Drop in (closed for the first bar, then open)"));
+        m.addSeparator();
+        m.addItem (deletePoint, TRANS ("Delete this point"), onPoint);
+        m.addItem (reset, TRANS ("Remove the filter envelope"), f.active());
+    }
+    void apply (int r, FilterEnv& f, const Riff& riff)
+    {
+        const double total = juce::jmax (1, riff.bars * riff.beatsPerBar), bar = juce::jmax (1, riff.beatsPerBar);
+        if (r >= typeBase && r < typeBase + FilterEnv::numTypes) { f.type = r - typeBase; if (! f.active()) { f.env.add (0.0, 0.3f); f.env.add (total, 1.0f); } return; }
+        if (r >= resBase && r <= resBase + 4) { f.resonance = (float) (r - resBase) * 0.25f; return; }
+        if (r == reset) { f.env.points.clear(); return; }
+        if (r == openOver || r == closeOver || r == riser || r == dropIn) f.env.points.clear();
+        if (r == openOver) { f.env.add (0.0, 0.1f); f.env.add (total, 1.0f); }
+        else if (r == closeOver) { f.env.add (0.0, 1.0f); f.env.add (total, 0.1f); }
+        else if (r == riser) { f.env.add (0.0, 0.15f); f.env.add (juce::jmax (0.0, total - bar), 0.15f); f.env.add (total, 1.0f); }
+        else if (r == dropIn) { f.env.add (0.0, 0.15f); f.env.add (juce::jmin (total, bar) - 0.0625, 0.15f); f.env.add (juce::jmin (total, bar), 1.0f); }
+    }
+}
+std::unique_ptr<juce::Component> makeFilterRow (AppState&, LanesComponent&, bool master);
+
 juce::String slotShort (const juce::String& id)
 {
     return id == "mod" ? juce::String ("MOD") : id == "comp" ? juce::String ("COMP") : FxStrip::slotName (id).toUpperCase();
@@ -687,11 +722,19 @@ struct TrackRow : RowBase
         juce::Graphics::ScopedSaveState keep (g);
         g.reduceClipRegion (realBody());
         paintSelection (g);
+        if (owner.editor && hasClip()) paintFades (g);
         if (hasClip()) paintEnvelope (g);
     }
     bool onEnvelope (const juce::MouseEvent& e) const { return e.eventComponent == this && envOpen() && hasClip() && realBody().contains (e.getPosition()); }
     void mouseDown (const juce::MouseEvent& e) override
     {
+        fadeDrag = 0;
+        if (const int h = fadeHandleAt (e); h != 0)
+        {   // 2.4.6: FADES: drag a handle at the top corner of the take (right-click: the shape)
+            if (e.mods.isPopupMenu()) { showFadeMenu (h); return; }
+            fadeDrag = h;
+            return;
+        }
         if (onEnvelope (e))
         {
             if (e.mods.isPopupMenu()) { showEnvMenu (e); return; }
@@ -727,6 +770,16 @@ struct TrackRow : RowBase
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0)
+        {
+            auto& mx = st.riff().mix[(size_t) index];
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            if (fadeDrag == 1) mx.fadeIn = (float) juce::jlimit (0.0, totalBeats() - mx.fadeOut, b);
+            else mx.fadeOut = (float) juce::jlimit (0.0, totalBeats() - mx.fadeIn, totalBeats() - b);
+            setTooltip ((fadeDrag == 1 ? TRANS ("Fade in") : TRANS ("Fade out")) + ": " + juce::String (fadeDrag == 1 ? mx.fadeIn : mx.fadeOut, 2) + " " + TRANS ("beats"));
+            repaint();
+            return;
+        }
         if (selecting && e.eventComponent == this)
         {
             const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
@@ -740,16 +793,22 @@ struct TrackRow : RowBase
         const double lo = dragging > 0 ? pts[(size_t) dragging - 1].beat : 0.0, hi = dragging + 1 < (int) pts.size() ? pts[(size_t) dragging + 1].beat : totalBeats();
         pts[(size_t) dragging].beat = juce::jlimit (lo, hi, beatAt ((float) e.x, ! e.mods.isShiftDown()));
         pts[(size_t) dragging].gain = gainAt ((float) e.y);
-        setTooltip (juce::String (juce::roundToInt (pts[(size_t) dragging].gain * 100.0f)) + "%");
+        if (filterMode())
+        {
+            const float hz = FilterEnv::frequency (st.riff().mix[(size_t) index].filter.type, pts[(size_t) dragging].gain);
+            setTooltip (hz >= 1000 ? juce::String (hz / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz");
+        }
+        else setTooltip (juce::String (juce::roundToInt (pts[(size_t) dragging].gain * 100.0f)) + "%");
         repaint();
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (fadeDrag != 0) { fadeDrag = 0; setTooltip (rowTip()); envChanged ("Fades of"); return; }
         if (selecting) { selecting = false; setTooltip (rowTip()); return; }
         if (dragging < 0 || e.eventComponent != this) return;
         dragging = -1;
         setTooltip (rowTip());
-        envChanged ("Volume envelope of");
+        envChanged (envName());
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
@@ -765,7 +824,7 @@ struct TrackRow : RowBase
         if (i < 0) return;
         env().points.erase (env().points.begin() + i);
         dragging = -1;
-        envChanged ("Volume envelope of");
+        envChanged (envName());
     }
 
     // Put `take` into riff/track. what: what that was, for the message and for undo.
@@ -782,7 +841,7 @@ struct TrackRow : RowBase
     juce::String rowTip() const
     {
         return owner.editor ? juce::String ("Drag across a layer to select part of it (cut, copy, paste, volume, fades: right-click it). Right-click elsewhere for the layer menu")
-                            : juce::String ("Right-click for this layer's menu, and Edit in the layer editor... to cut, copy, paste, fade or change its volume envelope");
+                            : juce::String ("Right-click for this layer's menu, and Edit in the Riff Editor... to cut, copy, paste, fade or change its volume envelope");
     }
 
     // 2.4.5: the selected part of this layer (or where a paste goes)
@@ -827,6 +886,19 @@ struct TrackRow : RowBase
         const int ms = st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
         for (int c : LayerEdit::crossfadeChoices()) xf.addItem (30 + c, juce::String (c) + " ms", true, c == ms);
         m.addSubMenu ("Crossfade when pasting", xf);
+        // 2.4.6: nudge and audio quantize
+        juce::PopupMenu nudge, quant;
+        nudge.addItem (50, TRANS ("Earlier by a 16th  (Alt+Left)"), has);
+        nudge.addItem (51, TRANS ("Later by a 16th  (Alt+Right)"), has);
+        nudge.addItem (52, TRANS ("Earlier by 5 ms  (Ctrl+Alt+Left)"), has);
+        nudge.addItem (53, TRANS ("Later by 5 ms  (Ctrl+Alt+Right)"), has);
+        nudge.addItem (54, TRANS ("Earlier by 1 ms"), has);
+        nudge.addItem (55, TRANS ("Later by 1 ms"), has);
+        m.addSubMenu (TRANS ("Nudge"), nudge, has);
+        const float strengths[] { 1.0f, 0.75f, 0.5f, 0.25f };
+        for (int i = 0; i < 4; ++i)
+            quant.addItem (60 + i, juce::String (juce::roundToInt (strengths[i] * 100)) + "%" + (i == 2 ? TRANS ("  (keeps half the feel)") : juce::String()), has);
+        m.addSubMenu (TRANS ("Quantize the notes to the grid") + " (" + (owner.snapDiv == 1 ? TRANS ("beats") : owner.snapDiv == 2 ? TRANS ("8ths") : TRANS ("16ths")) + ")", quant, has);
         m.addSeparator();
         m.addItem (40, "Select none  (Esc)");
         m.addItem (41, "Layer menu...");
@@ -837,6 +909,9 @@ struct TrackRow : RowBase
             else if (r == 3) owner.edit (E::paste);
             else if (r == 4) owner.edit (E::silence);
             else if (r >= 10 && r < 17) owner.edit (E::gain, steps[r - 10]);
+            else if (r == 50 || r == 51) owner.edit (E::nudge, r == 50 ? -0.25f : 0.25f);
+            else if (r >= 52 && r <= 55) owner.edit (E::nudgeMs, (r == 52 ? -5.0f : r == 53 ? 5.0f : r == 54 ? -1.0f : 1.0f));
+            else if (r >= 60 && r < 64) { const float q[] { 1.0f, 0.75f, 0.5f, 0.25f }; owner.edit (E::quantize, q[r - 60]); }
             else if (r == 20) owner.edit (E::fadeIn);
             else if (r == 21) owner.edit (E::fadeOut);
             else if (r >= 30 && r < 1000) st.props.getUserSettings()->setValue ("editCrossfadeMs", r - 30);
@@ -874,7 +949,7 @@ struct TrackRow : RowBase
         }
         else
         {
-            juce::PopupMenu::Item open ("Edit in the layer editor...");
+            juce::PopupMenu::Item open (TRANS ("Edit in the Riff Editor..."));
             open.itemID = 13;
             open.setColour (Theme::accent);
             m.addItem (std::move (open));
@@ -898,7 +973,8 @@ struct TrackRow : RowBase
         m.addItem (14, "Duplicate layer", st.riff().numLayers() < kMaxLayers);
         m.addItem (4, "Delete layer" + juce::String (has ? "..." : ""), true);
         m.addItem (8, "Icon...", true);
-        if (owner.editor) m.addItem (9, "Volume envelope", has, envOpen());
+        if (owner.editor) m.addItem (9, "Volume envelope", has, envOpen() && ! filterMode());
+        if (owner.editor) m.addItem (15, TRANS ("Filter envelope"), has, filterMode());   // 2.4.6
         m.addItem (5, "Add new layer", st.riff().numLayers() < kMaxLayers);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, has, beat] (int r)
         {
@@ -921,7 +997,13 @@ struct TrackRow : RowBase
             else if (r == 7) owner.chooseAudioFor (index);
             else if (r == 10) owner.bounce (index);
             else if (r == 8) owner.pickIcon (index);
-            else if (r == 9) { envBtn.setToggleState (! envOpen(), juce::dontSendNotification); envBtn.onClick(); }
+            else if (r == 9) { owner.filterShown.erase (index); envBtn.setToggleState (! owner.envShown.count (index), juce::dontSendNotification); envBtn.onClick(); }
+            else if (r == 15)
+            {   // 2.4.6: the filter envelope instead of the volume envelope (one at a time on a lane)
+                if (filterMode()) owner.filterShown.erase (index);
+                else { owner.filterShown.insert (index); owner.envShown.erase (index); envBtn.setToggleState (false, juce::dontSendNotification); }
+                repaint();
+            }
             else if (r == 14) st.duplicateLayer (index);
             else if (r == 4) st.deleteLayer (index);
             else if (r == 5) st.addLayer();
@@ -1016,8 +1098,10 @@ struct TrackRow : RowBase
     // ---- 2.4.5: the volume envelope (VOL): a line over the take, points to add, drag and delete
     int dragging = -1;   // the point being dragged
     bool selecting = false; double selAnchor = 0;   // 2.4.5: dragging out a selection
-    bool envOpen() const { return owner.envShown.count (index) > 0; }
-    Envelope& env() { return st.riff().mix[(size_t) index].env; }
+    bool envOpen() const { return owner.envShown.count (index) > 0 || filterMode(); }
+    bool filterMode() const { return owner.filterShown.count (index) > 0; }   // 2.4.6: the filter envelope is the one open
+    Envelope& env() { return filterMode() ? st.riff().mix[(size_t) index].filter.env : st.riff().mix[(size_t) index].env; }
+    juce::String envName() const { return filterMode() ? "Filter envelope of" : "Volume envelope of"; }
     double totalBeats() const { return juce::jmax (1, st.riff().bars * st.riff().beatsPerBar); }
     juce::Rectangle<float> envArea() const { return bodyArea().toFloat().reduced (0.0f, 6.0f).withTrimmedRight (2.0f); }
     float xOf (double beat) const { const auto a = envArea(); return a.getX() + (float) (beat / totalBeats()) * a.getWidth(); }
@@ -1027,7 +1111,27 @@ struct TrackRow : RowBase
         const auto a = envArea();
         const double b = juce::jlimit (0.0, totalBeats(), (double) (x - a.getX()) / a.getWidth() * totalBeats());
         const int div = owner.snapDiv;
+        if (snap && div == LanesComponent::snapNotes)
+        {   // 2.4.6: SNAP NOTES: to the nearest note start within a 16th, else to the 16th
+            const auto& on = noteBeats();
+            double best = std::round (b * 4) / 4, gap = 0.25;
+            for (double o : on) if (std::abs (o - b) < gap) { gap = std::abs (o - b); best = o; }
+            return best;
+        }
         return snap && div > 0 ? std::round (b * div) / div : b;   // (to a 16th of a beat, or the editor's SNAP; Shift: anywhere)
+    }
+    // 2.4.6: where this layer's notes start, in beats (found once per take)
+    mutable juce::String notesOf; mutable std::vector<double> notesAt;
+    const std::vector<double>& noteBeats() const
+    {
+        if (notesOf == takeId) return notesAt;
+        notesOf = takeId; notesAt.clear();
+        const auto it = st.project.takes.find (takeId);
+        if (takeId.isEmpty() || it == st.project.takes.end() || it->second.audio == nullptr) return notesAt;
+        const auto& r = st.riff();
+        const double perBeat = st.project.riffSeconds (r) * it->second.sampleRate / totalBeats();
+        for (auto s : LayerEdit::onsets (it->second, 0, it->second.audio->getNumSamples())) notesAt.push_back ((double) s / perBeat);
+        return notesAt;
     }
     float gainAt (float y) const { const auto a = envArea(); return juce::jlimit (0.0f, 1.0f, (a.getBottom() - y) / a.getHeight()); }
     int pointNear (juce::Point<float> p) const
@@ -1039,7 +1143,14 @@ struct TrackRow : RowBase
     }
     void paintEnvelope (juce::Graphics& g)
     {
-        const auto& e = st.riff().mix[(size_t) index].env;
+        const bool filt = filterMode();
+        const auto& e = filt ? st.riff().mix[(size_t) index].filter.env : st.riff().mix[(size_t) index].env;
+        if (! filt && st.riff().mix[(size_t) index].filter.active())
+        {   // 2.4.6: a filter envelope that isn't open: a small tag, so it's not forgotten
+            const auto a = envArea();
+            g.setColour (Theme::layerFx.withAlpha (0.85f)); g.setFont (Skin::font (10.0f, true));
+            g.drawText (TRANS ("FILTER"), juce::Rectangle<float> (a.getRight() - 54.0f, a.getY() + 2.0f, 50.0f, 12.0f), juce::Justification::centredRight);
+        }
         if (! e.active() && ! envOpen()) return;
         const auto a = envArea();
         const bool open = envOpen();
@@ -1052,7 +1163,7 @@ struct TrackRow : RowBase
             return std::abs (a.getFloatRed() - b.getFloatRed()) + std::abs (a.getFloatGreen() - b.getFloatGreen())
                  + std::abs (a.getFloatBlue() - b.getFloatBlue()) + std::abs (a.getPerceivedBrightness() - b.getPerceivedBrightness());
         };
-        auto pick = Theme::accent;
+        auto pick = filt ? Theme::layerFx : Theme::accent;   // (2.4.6: the filter's line is cyan)
         if (apart (pick, lane) < 0.7f) pick = Theme::text;
         if (apart (pick, lane) < 0.7f) pick = lane.getPerceivedBrightness() > 0.55f ? juce::Colours::black : juce::Colours::white;
         const auto col = open ? pick : Theme::mix (pick, Theme::muted, 0.5f).withAlpha (0.8f);
@@ -1081,6 +1192,85 @@ struct TrackRow : RowBase
                 g.setColour (edge.withAlpha (0.85f)); g.drawEllipse (juce::Rectangle<float> (10.0f, 10.0f).withCentre (c), 1.6f);
             }
     }
+    // ---- 2.4.6: FADES: a handle at each top corner of the take; drag it in to fade in or out, right-click for the shape
+    int fadeDrag = 0;   // 1: the fade in's handle, 2: the fade out's
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int h = fadeHandleAt (e);
+        setMouseCursor (h != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        if (h != 0) setTooltip (TRANS ("Drag to fade this layer in or out (right-click for the fade's shape)"));
+        else if (owner.editor) setTooltip (rowTip());
+    }
+    juce::Point<float> fadeHandle (int which) const
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        return { which == 1 ? xOf (mx.fadeIn) : xOf (totalBeats() - mx.fadeOut), a.getY() + 1.0f };
+    }
+    int fadeHandleAt (const juce::MouseEvent& e) const
+    {
+        if (! owner.editor || ! hasClip() || e.eventComponent != this || ! realBody().contains (e.getPosition())) return 0;
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            if (std::abs (e.position.x - c.x) <= 7.0f && e.position.y - c.y <= 12.0f && e.position.y >= c.y - 6.0f) return h;
+        }
+        return 0;
+    }
+    void paintFades (juce::Graphics& g)
+    {
+        const auto& mx = st.riff().mix[(size_t) index];
+        const auto a = envArea();
+        const auto col = Theme::modern() ? Theme::accent : juce::Colour (0xfff5c542);
+        auto curve = [&] (bool in, float len)
+        {
+            if (len <= 0) return;
+            const float x0 = in ? a.getX() : xOf (totalBeats() - len), x1 = in ? xOf (len) : a.getRight();
+            juce::Path p, shade;
+            for (int k = 0; k <= 32; ++k)
+            {
+                const float t = (float) k / 32.0f, x = x0 + (x1 - x0) * t;
+                const float gain = FadeShape::gain (mx.fadeShape, in ? t : 1.0f - t);
+                const float y = a.getBottom() - gain * a.getHeight();
+                if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            shade = p;
+            shade.lineTo (x1, a.getY()); shade.lineTo (x0, a.getY()); shade.closeSubPath();
+            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillPath (shade);   // (what's faded away, darkened)
+            g.setColour (col); g.strokePath (p, juce::PathStrokeType (1.6f));
+        };
+        curve (true, mx.fadeIn);
+        curve (false, mx.fadeOut);
+        for (int h : { 1, 2 })
+        {
+            const auto c = fadeHandle (h);
+            const auto box = juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ c.x + (h == 1 ? 4.5f : -4.5f), c.y + 4.5f });
+            g.setColour (col.withAlpha (fadeDrag == h ? 1.0f : 0.85f)); g.fillRect (box);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRect (box, 1.0f);
+        }
+    }
+    void showFadeMenu (int which)
+    {
+        auto& mx = st.riff().mix[(size_t) index];
+        juce::PopupMenu m;
+        m.addSectionHeader (TRANS ("Fades:") + " " + st.riff().layerName (index));
+        const char* shapes[] { "Equal power (smooth)", "Linear", "Slow (stays quiet longer)", "Fast (comes up quickly)" };
+        for (int s = 0; s < FadeShape::count; ++s) m.addItem (10 + s, TRANS (shapes[s]), true, mx.fadeShape == s);
+        m.addSeparator();
+        m.addItem (1, which == 1 ? TRANS ("Remove the fade in") : TRANS ("Remove the fade out"), (which == 1 ? mx.fadeIn : mx.fadeOut) > 0);
+        m.addItem (2, TRANS ("Fade in over the first beat, out over the last"));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, which] (int r)
+        {
+            if (index >= (int) st.riff().mix.size()) return;
+            auto& x = st.riff().mix[(size_t) index];
+            if (r >= 10) x.fadeShape = r - 10;
+            else if (r == 1) (which == 1 ? x.fadeIn : x.fadeOut) = 0.0f;
+            else if (r == 2) { x.fadeIn = 1.0f; x.fadeOut = 1.0f; }
+            else return;
+            envChanged ("Fades of");
+        });
+    }
+
     void envChanged (const juce::String& what)
     {
         st.history.name (what + " " + st.riff().layerName (index));
@@ -1089,6 +1279,24 @@ struct TrackRow : RowBase
     }
     void showEnvMenu (const juce::MouseEvent& e)
     {
+        if (filterMode())
+        {   // 2.4.6: the filter envelope's menu
+            juce::PopupMenu m, type, res;
+            m.addSectionHeader (TRANS ("Filter envelope") + ": " + st.riff().layerName (index));
+            FilterPresets::fill (m, type, res, st.riff().mix[(size_t) index].filter, pointNear (e.position) >= 0);
+            m.addItem (FilterPresets::hide, TRANS ("Hide the filter envelope"));
+            const int near = pointNear (e.position);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, near] (int r)
+            {
+                if (r <= 0 || index >= st.riff().numLayers()) return;
+                auto& f = st.riff().mix[(size_t) index].filter;
+                if (r == FilterPresets::hide) { owner.filterShown.erase (index); repaint(); return; }
+                if (r == FilterPresets::deletePoint) { if (near >= 0 && near < (int) f.env.points.size()) f.env.points.erase (f.env.points.begin() + near); }
+                else FilterPresets::apply (r, f, st.riff());
+                envChanged ("Filter envelope of");
+            });
+            return;
+        }
         const double beat = beatAt ((float) e.x, false);
         const int bpb = st.riff().beatsPerBar;
         const double beatStart = std::floor (beat), barStart = std::floor (beat / bpb) * bpb;
@@ -1118,6 +1326,141 @@ struct TrackRow : RowBase
         });
     }
 };
+
+// 2.4.6 (the Riff Editor): a filter envelope on RIFF FX or MASTER FX, as a slim lane under the layers. Click to add a
+// point, drag points, double-click one to delete it; right-click for the filter, its resonance and ready-made sweeps.
+struct FilterRow : RowBase
+{
+    FilterRow (AppState& s, LanesComponent& o, bool m) : RowBase (s), owner (o), master (m)
+    {
+        accent = master ? Theme::fx4all : Theme::layerFx;
+        setTooltip (master ? TRANS ("MASTER FX FILTER: a filter sweep on the whole mix while this riff plays. Click to draw it; right-click for the filter and ready-made sweeps")
+                           : TRANS ("RIFF FX FILTER: a filter sweep on this riff's layers, after RIFF FX. Click to draw it; right-click for the filter and ready-made sweeps"));
+    }
+    LanesComponent& owner;
+    bool master;
+    int dragging = -1;
+    FilterEnv& filt() { return master ? st.riff().masterFilter : st.riff().riffFilter; }
+    const FilterEnv& filt() const { return master ? st.riff().masterFilter : st.riff().riffFilter; }
+    double total() const { return juce::jmax (1, st.riff().bars * st.riff().beatsPerBar); }
+    juce::Rectangle<float> area() const { return bodyArea().toFloat().reduced (0.0f, 5.0f); }
+    float xOf (double b) const { const auto a = area(); return a.getX() + (float) (b / total()) * a.getWidth(); }
+    float yOf (float v) const { const auto a = area(); return a.getBottom() - v * a.getHeight(); }
+    double beatAt (float x, bool snap) const
+    {
+        const auto a = area();
+        const double b = juce::jlimit (0.0, total(), (double) (x - a.getX()) / a.getWidth() * total());
+        return snap ? std::round (b * 4) / 4 : b;
+    }
+    float valueAt (float y) const { const auto a = area(); return juce::jlimit (0.0f, 1.0f, (a.getBottom() - y) / a.getHeight()); }
+    int pointNear (juce::Point<float> p) const
+    {
+        const auto& pts = filt().env.points;
+        for (int i = 0; i < (int) pts.size(); ++i) if (p.getDistanceFrom ({ xOf (pts[(size_t) i].beat), yOf (pts[(size_t) i].gain) }) < 7.0f) return i;
+        return -1;
+    }
+    bool hasClip() const override { return true; }
+    void paint (juce::Graphics& g) override
+    {
+        RowBase::paint (g);
+        auto head = getLocalBounds().removeFromLeft (hw()).reduced (12, 6);
+        const auto ink = Theme::isLight ? accent.darker (0.9f) : accent;
+        g.setColour (ink); g.setFont (Skin::font (11.5f, true));
+        g.drawText (Theme::label (master ? TRANS ("MASTER FX FILTER") : TRANS ("RIFF FX FILTER")), head.removeFromTop (head.getHeight() / 2), juce::Justification::bottomLeft);
+        g.setColour (Theme::muted); g.setFont (Skin::font (10.5f));
+        const auto& f = filt();
+        const char* short_[] { "LOW-PASS", "HIGH-PASS", "BAND-PASS" };
+        g.drawText (f.active() ? TRANS (short_[juce::jlimit (0, 2, f.type)]) + "  " + TRANS ("RES") + " " + juce::String (juce::roundToInt (f.resonance * 100)) + "%" : TRANS ("off (click the lane to draw one)"),
+                    head, juce::Justification::topLeft);
+    }
+    void paintBody (juce::Graphics& g, juce::Rectangle<int>) override
+    {
+        const auto& e = filt().env;
+        const auto a = area();
+        const auto ink = Theme::isLight ? accent.darker (0.6f) : accent;
+        if (! e.active())
+        {
+            g.setColour (ink.withAlpha (0.35f));
+            const float dash[] { 4.0f, 4.0f };
+            g.drawDashedLine ({ a.getX(), a.getY(), a.getRight(), a.getY() }, dash, 2, 1.2f);
+            return;
+        }
+        juce::Path line;
+        line.startNewSubPath (a.getX(), yOf (e.points.front().gain));
+        for (auto& pt : e.points) line.lineTo (xOf (pt.beat), yOf (pt.gain));
+        line.lineTo (a.getRight(), yOf (e.points.back().gain));
+        juce::Path wash (line);
+        wash.lineTo (a.getRight(), a.getBottom()); wash.lineTo (a.getX(), a.getBottom()); wash.closeSubPath();
+        g.setColour (ink.withAlpha (0.14f)); g.fillPath (wash);
+        g.setColour (ink); g.strokePath (line, juce::PathStrokeType (2.0f));
+        for (int i = 0; i < (int) e.points.size(); ++i)
+        {
+            const juce::Point<float> c { xOf (e.points[(size_t) i].beat), yOf (e.points[(size_t) i].gain) };
+            g.setColour (i == dragging ? Theme::text : ink); g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (c));
+        }
+    }
+    void changed (const juce::String& what)
+    {
+        st.history.name (what + " " + st.riff().name);
+        st.changed (0);
+        repaint();
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! realBody().contains (e.getPosition())) return;
+        if (e.mods.isPopupMenu()) { showMenu (e); return; }
+        dragging = pointNear (e.position);
+        if (dragging < 0)
+        {
+            const double b = beatAt ((float) e.x, ! e.mods.isShiftDown());
+            filt().env.add (b, valueAt ((float) e.y));
+            const auto& pts = filt().env.points;
+            for (int i = 0; i < (int) pts.size(); ++i) if (std::abs (pts[(size_t) i].beat - b) < 1.0e-6) dragging = i;
+        }
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto& pts = filt().env.points;
+        if (dragging < 0 || dragging >= (int) pts.size()) return;
+        const double lo = dragging > 0 ? pts[(size_t) dragging - 1].beat : 0.0, hi = dragging + 1 < (int) pts.size() ? pts[(size_t) dragging + 1].beat : total();
+        pts[(size_t) dragging].beat = juce::jlimit (lo, hi, beatAt ((float) e.x, ! e.mods.isShiftDown()));
+        pts[(size_t) dragging].gain = valueAt ((float) e.y);
+        const float hz = FilterEnv::frequency (filt().type, pts[(size_t) dragging].gain);
+        setTooltip (hz >= 1000 ? juce::String (hz / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz");
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dragging < 0) return;
+        dragging = -1;
+        changed (master ? "MASTER FX filter of" : "RIFF FX filter of");
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const int i = pointNear (e.position);
+        if (i < 0) return;
+        filt().env.points.erase (filt().env.points.begin() + i);
+        dragging = -1;
+        changed (master ? "MASTER FX filter of" : "RIFF FX filter of");
+    }
+    void showMenu (const juce::MouseEvent& e)
+    {
+        juce::PopupMenu m, type, res;
+        m.addSectionHeader (master ? TRANS ("MASTER FX FILTER") : TRANS ("RIFF FX FILTER"));
+        FilterPresets::fill (m, type, res, filt(), pointNear (e.position) >= 0);
+        const int near = pointNear (e.position);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this, near] (int r)
+        {
+            if (r <= 0) return;
+            if (r == FilterPresets::deletePoint) { if (near >= 0 && near < (int) filt().env.points.size()) filt().env.points.erase (filt().env.points.begin() + near); }
+            else FilterPresets::apply (r, filt(), st.riff());
+            changed (master ? "MASTER FX filter of" : "RIFF FX filter of");
+        });
+    }
+};
+
+std::unique_ptr<juce::Component> makeFilterRow (AppState& s, LanesComponent& o, bool master) { return std::make_unique<FilterRow> (s, o, master); }
 
 // RIFF FX as a lane of its own, after the layers and built like theirs: ON where they have REC, a sum sign for
 // the icon, D and B (the drums and the bass through it too) where they have M and S, and its FX key.
@@ -1327,6 +1670,29 @@ bool LanesComponent::edit (Edit what, float db)
             sel.to = juce::jmin ((double) (r.bars * r.beatsPerBar), sel.from + clipBeats);
             break;
         }
+        case Edit::nudge: case Edit::nudgeMs:
+        {
+            const juce::int64 by = what == Edit::nudge ? (juce::int64) std::llround (db * perBeat) : (juce::int64) std::llround (db * sr / 1000.0);
+            const int ms = (int) st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
+            out = LayerEdit::nudge (take, from, to, by, (int) std::lround (sr * ms / 1000.0), riffLen);
+            const double total = r.bars * r.beatsPerBar, shiftBeats = (double) by / perBeat;
+            const double nf = juce::jlimit (0.0, total, sel.from + shiftBeats), nt = juce::jlimit (0.0, total, sel.to + shiftBeats);
+            if (nt > nf) { sel.from = nf; sel.to = nt; }   // (the selection moves with it, so it can be nudged again)
+            did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name + " "
+                + (what == Edit::nudge ? (db > 0 ? TRANS ("a 16th later") : TRANS ("a 16th earlier")) : juce::String (std::abs (db), 0) + (db > 0 ? TRANS (" ms later") : TRANS (" ms earlier")));
+            if (what == Edit::nudge && std::abs (db - 0.25) > 1.0e-9 && std::abs (db + 0.25) > 1.0e-9)
+                did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name;
+            break;
+        }
+        case Edit::quantize:
+        {
+            const int ms = 5;   // (short joins: the notes' attacks stay sharp)
+            int moved = 0;
+            out = LayerEdit::quantize (take, from, to, gridBeats() * perBeat, db, (int) std::lround (sr * ms / 1000.0), &moved);
+            if (moved == 0) { st.say (TRANS ("Nothing to quantize: no notes found off the grid in the selection")); return true; }
+            did = TRANS ("Quantized N notes of").replace ("N", juce::String (moved)) + " " + name + " (" + juce::String (juce::roundToInt (db * 100)) + "%)";
+            break;
+        }
         case Edit::copy: case Edit::selectNone: break;
     }
     const auto id = newId();
@@ -1484,8 +1850,8 @@ void LanesComponent::importAudio (const juce::File& f, int layer)
             st.history.name ("Import " + f.getFileName());
             st.changed (R_EDITOR | R_RIFFS);
             juce::String what = "Imported " + f.getFileName() + " into " + r->layerName (at);
-            if (a->loopBpm > 0)
-                what << juce::String (juce::CharPointer_UTF8 (" â ")) << "a REX loop at " << juce::String (a->loopBpm, 2)
+            if (a->loopBpm > 0)   // (2.4.6: plain ASCII; the dash here showed as garbled text)
+                what << ": " << (a->stretched ? "a loop at " : "a REX loop at ") << juce::String (a->loopBpm, 2)
                      << " BPM, playing at " << Project::bpmText (r->bpm) << " BPM";
             else if (a->audio.getNumSamples() < (int) (seconds * a->sampleRate) - 1)
                 what << " (shorter than the riff)";
@@ -1601,6 +1967,13 @@ void LanesComponent::rebuild()
     if (! r.fxOff && ! editor) { busRow = std::make_unique<RiffFxRow> (st, *this); addAndMakeVisible (*busRow); }   // (RIFF FX on: its lane)
     for (auto* c : rows) if (auto* rb = dynamic_cast<RowBase*> (c)) rb->lanes = this;
     if (auto* rb = dynamic_cast<RowBase*> (busRow.get())) rb->lanes = this;
+    riffFilterRow = nullptr; masterFilterRow = nullptr;
+    if (editor)
+    {   // 2.4.6: the RIFF FX and MASTER FX filter envelopes, as two slim lanes under the layers
+        riffFilterRow = makeFilterRow (st, *this, false); addAndMakeVisible (*riffFilterRow);
+        masterFilterRow = makeFilterRow (st, *this, true); addAndMakeVisible (*masterFilterRow);
+        for (auto* c : { riffFilterRow.get(), masterFilterRow.get() }) if (auto* rb = dynamic_cast<RowBase*> (c)) rb->lanes = this;
+    }
     if (editor) viewFrom = juce::jlimit (0.0, juce::jmax (0.0, totalBeats() - (viewBeats > 0 ? viewBeats : totalBeats())), viewFrom);
     addLayerBtn.setEnabled (r.numLayers() < kMaxLayers);
     addLayerBtn.hint = r.numLayers() == 0 ? "or press Record (R): your first take makes one" : juce::String();
@@ -1711,6 +2084,8 @@ void LanesComponent::resized()
     overlay.bottom = y;
     closeDrawerKey.setVisible (false);
     if (busRow != nullptr) { busRow->setBounds (0, y, getWidth(), rowH()); y += rowH(); }
+    for (auto* c : { riffFilterRow.get(), masterFilterRow.get() })
+        if (c != nullptr) { c->setBounds (0, y, getWidth(), filterRowH); y += filterRowH; }
     if (drawer != nullptr && drawer->layer == LayerDrawer::riffFx)   // RIFF FX: under its lane
     {
         drawer->setBounds (0, y, getWidth(), drawer->preferredHeight());
