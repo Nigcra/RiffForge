@@ -217,6 +217,8 @@ public:
                 const int page = arg.fromFirstOccurrenceOf ("=", false, false).getIntValue();
                 juce::Timer::callAfterDelay (300, [this, page] { if (window && window->main) window->main->showDrumPageForTesting (page); });
             }
+            if (arg.startsWith ("--frame-rate=") && window && window->main)   // 2.4.6: LOOK > FRAME RATE (0 battery saver .. 3 match my screen)
+                window->main->setFrameRateForTesting (arg.fromFirstOccurrenceOf ("=", false, false).getIntValue());
             if (arg == "--ui-probe" && window && window->main)   // developer aid: how quickly the window answers, full screen on an animated theme
                 juce::Timer::callAfterDelay (2500, [this]
                 {
