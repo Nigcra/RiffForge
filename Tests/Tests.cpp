@@ -5412,6 +5412,96 @@ int main (int argc, char** argv)
     }
 
 
+    // ---- 2.4.6: the 16 drum lanes
+    {
+        // where each lane plays on a kit, and what stands in when the kit hasn't got that drum
+        KitLaneMap gm;
+        CHECK (gm.noteFor (Lane::tom1, 0, 0) == 50 && gm.noteFor (Lane::tom5, 0, 0) == 41 && gm.noteFor (Lane::china, 0, 0) == 52
+               && gm.noteFor (Lane::splash, 0, 0) == 55 && gm.noteFor (Lane::bell, 0, 0) == 53 && gm.noteFor (Lane::pedal, 0, 0) == 44 && gm.noteFor (Lane::crash2, 0, 0) == 57,
+               "lanes: General MIDI notes for the new drums");
+        CHECK (gm.noteFor (Lane::crash, 0, 0) == 49 && gm.noteFor (Lane::crash, 0, 1) == 57 && gm.noteFor (Lane::tom, 0.95f, 0) == gm.tomFloor,
+               "lanes: the first seven play as before (crashes alternate, the old tom lane walks down the kit)");
+        KitLaneMap three = gm;
+        three.china = -1; three.rideBell = -1; three.hatPedal = -1;
+        three.toms[0] = 48; three.toms[1] = 47; three.toms[2] = -1; three.toms[3] = 43; three.toms[4] = -1;
+        CHECK (three.noteFor (Lane::tom3, 0, 0) == 43 && three.noteFor (Lane::tom5, 0, 0) == 43 && three.noteFor (Lane::china, 0, 0) == 57
+               && three.noteFor (Lane::bell, 0, 0) == three.ride && three.noteFor (Lane::pedal, 0, 0) == three.hatClosed,
+               "lanes: a drum the kit hasn't got plays the nearest one it has");
+        CHECK (! three.hasOwn (Lane::tom3) && three.hasOwn (Lane::tom1) && ! three.hasOwn (Lane::china) && three.hasOwn (Lane::kick),
+               "lanes: which drums a kit has of its own");
+        const auto* croc = KitLibrary::find ("Crocell Kit");
+        const auto* aasi = KitLibrary::find ("The Aasimonster");
+        CHECK (croc && croc->map.china == 52 && croc->map.splash == 55 && croc->map.toms[4] == 41 && aasi && aasi->map.toms[2] == 45 && ! aasi->map.hasOwn (Lane::splash),
+               "lanes: the metal kits' chinas, splashes and toms");
+        for (int l = 0; l < Lane::count; ++l)
+            CHECK (Lane::family (l) < Lane::legacyCount && (l >= Lane::legacyCount || Lane::family (l) == l), "lanes: every lane has a family among the first seven");
+
+        // saved with the song: the new lanes only when they have hits; songs from before open with them empty
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Fill"));
+        auto& d = p.riffs[0].drums;
+        d.pattern[(size_t) Lane::tom3][4] = Step::accent;
+        d.pattern[(size_t) Lane::china][0] = Step::hit;
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-lanes-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err;
+        p.drumNotes.toms[2] = -1; p.drumNotes.china = 77;
+        CHECK (saveProjectFile (p, tmp, err), "lanes: song saved");
+        Project back;
+        CHECK (loadProjectFile (back, tmp, err) && back.riffs[0].drums.pattern[(size_t) Lane::tom3][4] == Step::accent && back.riffs[0].drums.pattern[(size_t) Lane::china][0] == Step::hit
+               && back.riffs[0].drums.pattern[(size_t) Lane::splash].size() == back.riffs[0].drums.pattern[(size_t) Lane::kick].size()
+               && back.drumNotes.toms[2] == -1 && back.drumNotes.china == 77,
+               "lanes: new lanes and the plugin's notes for them come back after saving");
+        {
+            juce::String json;
+            juce::ZipFile zip (tmp);
+            for (int i = 0; i < zip.getNumEntries(); ++i)
+                if (zip.getEntry (i)->filename.endsWith ("project.json"))
+                    if (std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (i)); in) json = in->readEntireStreamAsString();
+            if (json.isEmpty()) json = tmp.loadFileAsString();
+            CHECK (json.contains ("\"tom3\"") && json.contains ("\"china\"") && ! json.contains ("\"splash\":[") && json.contains ("\"kick\""),
+                   "lanes: only used new lanes are written (older RiffForge reads the first seven as before)");
+        }
+        tmp.deleteFile();
+
+        // patterns keep them too; a drum map puts General MIDI toms and cymbals on their own lanes
+        auto pat = DrumPattern::fromPart (d, 4);
+        pat.id = "user:lanes";
+        auto pv = DrumPattern::fromVar (pat.toVar());
+        CHECK (pv && pv->steps[(size_t) Lane::tom3][4] == Step::accent && pv->steps[(size_t) Lane::china][0] == Step::hit, "lanes: patterns keep the new lanes");
+        const auto& gmMap = DrumMaps::generalMidi();
+        CHECK (gmMap.laneFor (50) == Lane::tom1 && gmMap.laneFor (41) == Lane::tom5 && gmMap.laneFor (44) == Lane::pedal && gmMap.laneFor (52) == Lane::china
+               && gmMap.laneFor (53) == Lane::bell && gmMap.laneFor (57) == Lane::crash2 && gmMap.laneFor (42) == Lane::chh,
+               "lanes: General MIDI notes read onto the 16 lanes");
+        CHECK (Hydrogen::laneForName ("Tom Hi") == Lane::tom1 && Hydrogen::laneForName ("Floor Tom") == Lane::tom4 && Hydrogen::laneForName ("China") == Lane::china
+               && Hydrogen::laneForName ("Hi-Hat Pedal") == Lane::pedal && Hydrogen::laneForName ("Crash 2") == Lane::crash2,
+               "lanes: Hydrogen instruments by name");
+
+        // they play: the classic kit has a sound for every lane, and the hits come out of the riff
+        DrumSynth syn; syn.prepare (48000);
+        bool allSound = true;
+        for (int l = 0; l < Lane::count; ++l)
+        {
+            syn.reset();
+            std::vector<float> L (24000, 0.0f), R (24000, 0.0f);
+            syn.trigger (l, 1.0f);
+            syn.render (L.data(), R.data(), 24000, 1.0f, 0.0f);
+            float pk = 0; for (auto v : L) pk = juce::jmax (pk, std::abs (v));
+            allSound &= pk > 0.01f;
+        }
+        CHECK (allSound, "lanes: the classic kit plays every lane");
+        CHECK (riffStep (d, 1, Lane::tom3, 4, 0, false).value == Step::accent && riffStep (d, 1, Lane::china, 0, 0, false).value == Step::hit,
+               "lanes: the new lanes' hits are played");
+        // a MIDI file of the song sends the toms on their own notes
+        {
+            auto mf = SongMidi::drums (back, { back.riffs[0].id });
+            bool tom45 = false, china52 = false;
+            for (int t = 0; t < mf.getNumTracks(); ++t)
+                for (auto* e : *mf.getTrack (t))
+                    if (e->message.isNoteOn()) { tom45 |= e->message.getNoteNumber() == 45; china52 |= e->message.getNoteNumber() == 52; }
+            CHECK (tom45 && china52, "lanes: MIDI export plays the low tom on 45 and the china on 52");
+        }
+    }
+
     // ---- 2.4.6: permanent riff and layer ids
     {
         Project p;
@@ -5488,12 +5578,13 @@ int main (int argc, char** argv)
                                   "<patternSequence><group><patternID>verse</patternID></group><group><patternID>verse</patternID></group><group><patternID>chorus</patternID></group></patternSequence></song>";
         auto s = Hydrogen::parse (song, "demo.h2song", err);
         CHECK (s && s->name == "Demo" && s->bpm == 115 && s->patterns.size() == 2 && s->patterns[1].name == "chorus" && s->patterns[1].bpm == 115
-               && s->patterns[0].steps[Lane::snare][4] != 0 && s->patterns[1].steps[Lane::ride][0] != 0 && s->sequence.joinIntoString (",") == "verse,verse,chorus",
+               && s->patterns[0].steps[Lane::snare][4] != 0 && s->patterns[1].steps[Lane::bell][0] != 0 && s->sequence.joinIntoString (",") == "verse,verse,chorus",
                "hydrogen: a song's patterns, tempo and order, by its own instrument names");
         CHECK (! Hydrogen::parse ("<notxml", "x.h2song", err) && err.isNotEmpty() && ! Hydrogen::parse ("<song><bpm>90</bpm></song>", "e.h2song", err),
                "hydrogen: broken and empty files are refused");
-        CHECK (Hydrogen::laneForName ("Hat Pedal") == Lane::chh && Hydrogen::laneForName ("Hi-hat Open") == Lane::ohh && Hydrogen::laneForName ("China") == Lane::crash
-               && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
+        CHECK (Hydrogen::laneForName ("Hat Pedal") == Lane::pedal && Hydrogen::laneForName ("Hi-hat Open") == Lane::ohh && Hydrogen::laneForName ("China") == Lane::china
+               && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom4
+               && Hydrogen::laneForName ("Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
                "hydrogen: drums by their names");
     }
 
@@ -5989,7 +6080,7 @@ int main (int argc, char** argv)
         g[8][AiDrummer::Drum::midTom] = { true, 0.5f, 0 };
         const auto part = AiDrummer::toPart (g, 4, 1);
         CHECK (part.pattern[Lane::kick][0] == Step::accent && part.pattern[Lane::snare][4] == Step::hit && part.pattern[Lane::snare][5] == Step::ghost
-               && part.pattern[Lane::ohh][2] == Step::hit && part.pattern[Lane::chh][2] == Step::off && part.pattern[Lane::tom][8] == Step::hit,
+               && part.pattern[Lane::ohh][2] == Step::hit && part.pattern[Lane::chh][2] == Step::off && part.pattern[Lane::tom2][8] == Step::hit,
                "ai drummer: the groove becomes a pattern (accents, ghost notes, toms, one hi-hat at a time)");
     }
 

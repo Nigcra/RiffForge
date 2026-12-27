@@ -81,6 +81,13 @@ public:
         };
         hide (*this);
     }
+    // 2.4.6: a punch range for screenshots (--punch=FROM-TO, in beats; the armed layer is the first)
+    void setPunchForTesting (double from, double to)
+    {
+        st.punch = { st.selRiff, from, to };
+        if (st.armed < 0 && st.riff().numLayers() > 0) st.armed = 0;
+        progress.refresh(); lanes.repaintLanes(); repaint();
+    }
     void selectRiffForTesting (const juce::String& name)
     {
         for (auto& r : st.project.riffs) if (r.name == name && st.selectRiff) { st.selectRiff (r.id); return; }
@@ -224,6 +231,7 @@ private:
     struct LoopSession { juce::String riffId, takeName; std::vector<juce::String> newLayers; bool mute = true; } loopSession;
     void loopTake (const juce::String& riffId, int track, int pass, const juce::String& takeId);
     struct PendingPunch { juce::String riffId; juce::int64 from = 0, to = 0; } pendingPunch;   // samples
+    void lineUpTape();
     void punchIn (const juce::String& riffId, int track, const juce::String& passId, const juce::String& old);
     juce::String lastLanesRiff;
     // the song's play/pause: where it paused (segment, samples into it) and the song it was then

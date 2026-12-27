@@ -11,7 +11,9 @@ using namespace rf;
 // Lane order: crash, ride, ohh, chh, tom, snare, kick
 const char* laneLabel (int lane)
 {
-    static const char* names[] = { "Crash", "Ride", "Open Hat", "Hi-Hat", "Tom", "Snare", "Kick" };
+    static const char* names[] = { "Crash", "Ride", "Open Hat", "Hi-Hat", "Tom", "Snare", "Kick",
+                                   "Crash 2", "China", "Splash", "Ride Bell", "Hat Pedal", "High Tom", "Mid Tom", "Low Tom", "Floor Tom", "Floor Tom 2" };
+    static_assert (sizeof (names) / sizeof (names[0]) == Lane::count);
     return names[juce::jlimit (0, Lane::count - 1, lane)];
 }
 
@@ -80,7 +82,7 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
             for (int j = 0; j < len && ! eighths; j += 2) eighths = L[(size_t) j] != 0;
             if (eighths) v = Step::off;
         }
-        if (lane == Lane::tom && calm > 0.8f) v = Step::off;
+        if (Lane::isTom (lane) && calm > 0.8f) v = Step::off;
         // open hats close up
         if (calm > 0.6f)
         {
@@ -163,7 +165,7 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
         else if (lane == Lane::kick && ! v && i % 2 == 0 && i % 4 != 0 && ! at (Lane::snare) && chance (pass, k, lane, 5) < 0.08f * x) { v = 1; varied = true; }   // an extra kick
     }
     if (! v) return {};
-    if (inFill || varied || vel <= 0 || lane == Lane::crash) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
+    if (inFill || varied || vel <= 0 || Lane::isCrash (lane)) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
     if (x > 0 && pass > 0) vel = juce::jlimit (0.05f, 1.0f, vel * (1.0f + (chance (pass, k, lane, 6) - 0.5f) * 0.3f * x));   // a touch of dynamics
     return { v, vel };
 }
@@ -234,6 +236,17 @@ static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 
         case Lane::ride:  return pick ({ 51, 59, 53 });
         case Lane::crash: return (hit & 1) ? pick ({ 57, 49 }) : pick ({ 49, 57 });     // alternate the two crashes
         case Lane::tom:   return barPos < 0.5f ? pick ({ 48, 45, 47 }) : barPos < 0.9f ? pick ({ 45, 47, 41 }) : pick ({ 41, 43 });
+        // 2.4.6 lanes: their own General MIDI note, else the nearest drum the kit has
+        case Lane::crash2: return pick ({ 57, 49 });
+        case Lane::china:  return pick ({ 52, 49, 57 });
+        case Lane::splash: return pick ({ 55, 49, 57 });
+        case Lane::bell:   return pick ({ 53, 51, 59 });
+        case Lane::pedal:  return pick ({ 44, 42 });
+        case Lane::tom1:   return pick ({ 50, 48, 47 });
+        case Lane::tom2:   return pick ({ 48, 47, 45 });
+        case Lane::tom3:   return pick ({ 45, 47, 43 });
+        case Lane::tom4:   return pick ({ 43, 41, 45 });
+        case Lane::tom5:   return pick ({ 41, 43 });
         default: return -1;
     }
 }
@@ -306,9 +319,10 @@ void DrumSynth::trigger (int lane, float vel, float barPos)
     v.lane = lane; v.vel = vel; v.age = 0;
     auto decay = [this] (double seconds) { return (float) std::exp (std::log (1.0e-4) / (seconds * sr)); };
     auto sweep = [this] (double f0, double f1, double seconds) { return std::pow (f1 / f0, 1.0 / (seconds * sr)); };
-    v.nf1.copyCoefficients (laneF1[(size_t) lane]);
-    v.nf2.copyCoefficients (laneF2[(size_t) lane]);
-    switch (lane)
+    const int fam = Lane::family (lane);   // the classic kit plays the 2.4.6 lanes as variations of the first seven
+    v.nf1.copyCoefficients (laneF1[(size_t) fam]);
+    v.nf2.copyCoefficients (laneF2[(size_t) fam]);
+    switch (fam)
     {
         case Lane::kick:
             v.freq = 165; v.freqEnd = 48; v.freqMul = sweep (165, 48, 0.09);
@@ -321,19 +335,36 @@ void DrumSynth::trigger (int lane, float vel, float barPos)
             v.toneAmp = 0.55f * vel; v.toneDecay = decay (0.1);
             v.length = (int) (0.3 * sr); break;
         case Lane::chh:
+            if (lane == Lane::pedal) { v.noiseAmp = 0.3f * vel; v.noiseDecay = decay (0.03); v.length = (int) (0.06 * sr); break; }
             v.noiseAmp = 0.35f * vel * 2.0f; v.noiseDecay = decay (0.045); v.length = (int) (0.08 * sr); break;
         case Lane::ohh:
             v.noiseAmp = 0.3f * vel * 2.0f; v.noiseDecay = decay (0.32); v.length = (int) (0.4 * sr); break;
         case Lane::ride:
+            if (lane == Lane::bell)
+            {
+                v.noiseAmp = 0.12f * vel; v.noiseDecay = decay (0.4);
+                v.freq = v.freqEnd = 2350; v.square = true; v.useToneFilter = true; v.tf.copyCoefficients (rideTone);
+                v.toneAmp = 0.35f * vel; v.toneDecay = decay (0.9);
+                v.length = (int) (1.0 * sr); break;
+            }
             v.noiseAmp = 0.28f * vel * 1.5f; v.noiseDecay = decay (0.6);
             v.freq = v.freqEnd = 3150; v.square = true; v.useToneFilter = true; v.tf.copyCoefficients (rideTone);
             v.toneAmp = 0.12f * vel * 2.0f; v.toneDecay = decay (0.5);
             v.length = (int) (0.7 * sr); break;
         case Lane::crash:
-            v.noiseAmp = 0.4f * vel; v.noiseDecay = decay (1.6); v.length = (int) (1.8 * sr); break;
+        {
+            const double len = lane == Lane::splash ? 0.6 : lane == Lane::china ? 1.2 : lane == Lane::crash2 ? 1.9 : 1.6;
+            v.noiseAmp = (lane == Lane::china ? 0.48f : lane == Lane::splash ? 0.32f : 0.4f) * vel;
+            v.noiseDecay = decay (len); v.length = (int) ((len + 0.2) * sr); break;
+        }
         case Lane::tom:
-            v.freq = 190; v.freqEnd = 105; v.freqMul = sweep (190, 105, 0.3);
+        {
+            // the five toms of 2.4.6 step down from the high tom; the old tom lane plays as it always has
+            static const double top[] = { 240, 205, 175, 145, 120 };
+            const double f0 = lane == Lane::tom ? 190 : top[lane - Lane::tom1], f1 = f0 * 105.0 / 190.0;
+            v.freq = f0; v.freqEnd = f1; v.freqMul = sweep (f0, f1, 0.3);
             v.toneAmp = 0.85f * vel; v.toneDecay = decay (0.35); v.length = (int) (0.4 * sr); break;
+        }
         default: v.lane = -1; break;
     }
 }

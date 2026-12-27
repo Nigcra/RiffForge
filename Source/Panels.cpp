@@ -1339,7 +1339,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     variation->slider.setTooltip ("How much each pass of the riff varies, like a real drummer: an extra kick, ghost notes, an open hat, "
                                   "now and then a little fill. Off: the same every time. The first pass always plays as written.");
     volume = std::make_unique<Knob> ("Volume", 0.0, Riff::maxDrumVolume, 0.01, 0.8, [] (double v) { return juce::String (20 * std::log10 (juce::jmax (v, 0.001)), 1) + " dB"; }, Knob::black);
-    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &enabled, &style, &unit, &partBox, &kit, &length, &importBtn, &aiBtn, &compactBtn, &room, &roomLevel, swing.get(), intensity.get(), variation.get(), volume.get(), &crash, &fill, &reset, &copyAll, &moreKits, &grid }) addAndMakeVisible (c);
     partBox.getProperties().set ("lcd", true);
     for (int i = 0; i < DrumParts::names().size(); ++i) partBox.addItem (DrumParts::names()[i].toUpperCase(), i + 1);
     partBox.setTooltip ("PART: the part of the song the drummer plays, made from the session's groove: a sparse Intro, the Verse groove, "
@@ -1357,6 +1357,17 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
     importBtn.onClick = [this] { importMidi(); };
     aiBtn.setTooltip ("Play a riff, and the AI Drummer writes a drum part that follows it");
     aiBtn.onClick = [this] { showAiDrummer(); };
+    // 2.4.6: COMPACT folds the 16 lanes back to the seven of before (kept in the app's settings)
+    grid.compact = st.props.getUserSettings()->getBoolValue ("drumGridCompact", false);
+    compactBtn.setClickingTogglesState (true);
+    compactBtn.setToggleState (grid.compact, juce::dontSendNotification);
+    compactBtn.setTooltip ("COMPACT: the seven drum lanes of before (crashes, toms and hats each on one lane). Off: every drum on a lane of its own");
+    compactBtn.onClick = [this]
+    {
+        grid.compact = compactBtn.getToggleState();
+        st.props.getUserSettings()->setValue ("drumGridCompact", grid.compact);
+        grid.repaint();
+    };
     // the room the drummer plays in (for the whole song)
     room.getProperties().set ("lcd", true);
     for (int i = 0; i < (int) DrumRoom::rooms().size(); ++i)
@@ -2138,19 +2149,52 @@ void DrumPanel::showNoteMap()
     aw->addTextEditor ("ch", juce::String (st.project.drumMidiChannel), "MIDI channel (1-16)");
     if (auto* te = aw->getTextEditor ("ch")) te->setInputRestrictions (2, "0123456789");
     aw->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("More drums...", 3);
     aw->addButton ("General MIDI", 2);
     aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int r)
     {
         auto& map = st.project.drumNotes;
         if (r == 2) { map = KitLaneMap(); st.project.drumMidiChannel = 1; st.changed (R_DRUMS); st.say ("Drum notes set to General MIDI, channel 1"); return; }
-        if (r != 1) return;
+        if (r != 1 && r != 3) return;
         auto get = [aw] (const char* k, int def) { auto t = aw->getTextEditorContents (k).trim(); return t.isEmpty() ? def : juce::jlimit (0, 127, t.getIntValue()); };
         map.kick = get ("kick", map.kick); map.snare = get ("snare", map.snare); map.hatClosed = get ("chh", map.hatClosed);
         map.hatOpen = get ("ohh", map.hatOpen); map.ride = get ("ride", map.ride); map.crash1 = get ("c1", map.crash1);
         map.crash2 = get ("c2", map.crash2); map.tomHigh = get ("t1", map.tomHigh); map.tomMid = get ("t2", map.tomMid);
         map.tomFloor = get ("t3", map.tomFloor);
         st.project.drumMidiChannel = juce::jlimit (1, 16, get ("ch", st.project.drumMidiChannel));
+        st.changed (R_DRUMS);
+        if (r == 3) juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<DrumPanel> (this)] { if (sp) sp->showMoreNotes(); });
+    }), true);
+}
+
+// 2.4.6: the notes for the china, splash, ride bell, hat pedal and the five toms (blank: the plugin's kit hasn't got it)
+void DrumPanel::showMoreNotes()
+{
+    auto* aw = new juce::AlertWindow ("More drum plugin notes",
+        "The notes for the drums of the full drum grid. Leave a box empty if the plugin's kit hasn't got that drum: "
+        "its lane is hidden and the nearest drum plays instead.",
+        juce::MessageBoxIconType::NoIcon, this);
+    auto& m = st.project.drumNotes;
+    struct F { const char* key; const char* label; int* ref; };
+    const F fields[] = { { "china", "China", &m.china }, { "splash", "Splash", &m.splash }, { "bell", "Ride bell", &m.rideBell },
+                         { "pedal", "Hi-hat pedal", &m.hatPedal }, { "t1", "High tom", &m.toms[0] }, { "t2", "Mid tom", &m.toms[1] },
+                         { "t3", "Low tom", &m.toms[2] }, { "t4", "Floor tom", &m.toms[3] }, { "t5", "Floor tom 2", &m.toms[4] } };
+    for (auto& f : fields)
+    {
+        aw->addTextEditor (f.key, *f.ref >= 0 ? juce::String (*f.ref) : juce::String(), f.label);
+        if (auto* te = aw->getTextEditor (f.key)) te->setInputRestrictions (3, "0123456789");
+    }
+    aw->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    aw->enterModalState (true, juce::ModalCallbackFunction::create ([this, aw] (int r)
+    {
+        if (r != 1) return;
+        auto& map = st.project.drumNotes;
+        auto get = [aw] (const char* k) { auto t = aw->getTextEditorContents (k).trim(); return t.isEmpty() ? -1 : juce::jlimit (0, 127, t.getIntValue()); };
+        map.china = get ("china"); map.splash = get ("splash"); map.rideBell = get ("bell"); map.hatPedal = get ("pedal");
+        const char* tk[] = { "t1", "t2", "t3", "t4", "t5" };
+        for (int i = 0; i < 5; ++i) map.toms[i] = get (tk[i]);
         st.changed (R_DRUMS);
     }), true);
 }
@@ -2340,7 +2384,8 @@ void DrumPanel::resized()
     auto tb = toolbar();
     length.setBounds (tb.removeFromLeft (96)); tb.removeFromLeft (8);
     importBtn.setBounds (tb.removeFromLeft (124)); tb.removeFromLeft (8);
-    aiBtn.setBounds (tb.removeFromLeft (122));
+    aiBtn.setBounds (tb.removeFromLeft (122)); tb.removeFromLeft (8);
+    compactBtn.setBounds (tb.removeFromLeft (84));
     roomLevel.setBounds (tb.removeFromRight (juce::jmin (130, juce::jmax (60, tb.getWidth() / 4))));
     tb.removeFromRight (6);
     room.setBounds (tb.removeFromRight (170));
@@ -2374,6 +2419,50 @@ void DrumPanel::Grid::turnPage (int delta)
     repaint();
 }
 
+// 2.4.6: does the song's kit have a drum of its own for this lane? (Else a stand-in plays it.)
+static bool kitHasOwn (const Project& p, int lane)
+{
+    if (lane < Lane::legacyCount) return true;
+    if (p.drumKit == Kits::pluginKit) return p.drumNotes.hasOwn (lane);
+    if (p.drumKit == Kits::classic) return true;    // the classic kit makes every drum
+    if (auto* k = Kits::get (p.drumKit)) return k->hasKey (Lane::gmNote[lane]);
+    if (auto* d = KitLibrary::find (p.drumKit)) return d->map.hasOwn (lane);
+    return true;
+}
+
+static const char* gridLabel (int lane)
+{
+    static const char* names[] = { "CRASH", "RIDE", "OPEN HAT", "HI-HAT", "TOMS", "SNARE", "KICK",
+                                   "CRASH 2", "CHINA", "SPLASH", "BELL", "PEDAL", "HIGH TOM", "MID TOM", "LOW TOM", "FLOOR", "FLOOR 2" };
+    return names[juce::jlimit (0, Lane::count - 1, lane)];
+}
+
+std::vector<int> DrumPanel::Grid::rows() const
+{
+    if (compact) return { std::begin (Lane::compactOrder), std::end (Lane::compactOrder) };
+    const auto& d = st.riff().drums;
+    auto used = [&d] (int l) { auto& p = d.pattern[(size_t) l]; return std::any_of (p.begin(), p.end(), [] (uint8_t v) { return v != 0; }); };
+    std::vector<int> r;
+    for (int l : Lane::fullOrder)
+    {
+        if (kitHasOwn (st.project, l) || used (l)) r.push_back (l);
+        if (l == Lane::tom5 && used (Lane::tom)) r.push_back (Lane::tom);   // a pattern from before 2.4.6: its toms walk round the kit
+    }
+    return r;
+}
+
+int DrumPanel::Grid::shown (int lane, int step) const
+{
+    const auto& d = st.riff().drums;
+    const int own = d.pattern[(size_t) lane][(size_t) step];
+    if (! compact || own) return own;
+    auto rank = [] (int x) { return x == Step::accent ? 3 : x == Step::hit ? 2 : x == Step::ghost ? 1 : 0; };
+    int v = 0;   // the strongest hit of the family's other drums
+    for (int l = Lane::legacyCount; l < Lane::count; ++l)
+        if (Lane::family (l) == lane && rank (d.pattern[(size_t) l][(size_t) step]) > rank (v)) v = d.pattern[(size_t) l][(size_t) step];
+    return v;
+}
+
 void DrumPanel::Grid::paint (juce::Graphics& g)
 {
     const auto& d = st.riff().drums;
@@ -2381,19 +2470,22 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
     const int steps = juce::jmin (d.length() - first, barsShown() * spb);   // the steps on this page
     if (steps <= 0) return;
     auto area = cellArea();
-    const float rowH = (float) area.getHeight() / Lane::count;
+    const auto lanes = rows();
+    const float rowH = (float) area.getHeight() / (float) juce::jmax (1, (int) lanes.size());
     const float colW = (float) area.getWidth() / (barsShown() * spb);
     const float labelSize = juce::jlimit (7.5f, 11.0f, rowH * 0.85f);   // smaller rows, smaller labels
     g.setFont (Theme::soft() ? Skin::ui (labelSize) : juce::Font (juce::FontOptions (labelSize, juce::Font::bold)));
-    for (int l = 0; l < Lane::count; ++l)
+    for (int row = 0; row < (int) lanes.size(); ++row)
     {
-        const float y = (float) area.getY() + l * rowH;
+        const int l = lanes[(size_t) row];
+        const float y = (float) area.getY() + row * rowH;
         g.setColour (Theme::muted);
-        g.drawText (Theme::label (juce::String (laneLabel (l)).toUpperCase()), 0, (int) y, 64, (int) rowH, juce::Justification::centredRight);
+        g.drawFittedText (Theme::label (compact ? juce::String (laneLabel (l)).toUpperCase() : juce::String (gridLabel (l))), 0, (int) y, 64, (int) rowH,
+                          juce::Justification::centredRight, 1, 0.8f);
         for (int i = 0; i < steps; ++i)
         {
             auto cell = juce::Rectangle<float> ((float) area.getX() + i * colW, y, colW, rowH).reduced (colW > 14 ? 1.5f : 1.0f);
-            const int v = d.pattern[(size_t) l][(size_t) (first + i)];
+            const int v = shown (l, first + i);
             const bool barStart = i % spb == 0 && i > 0;
             if (barStart) cell.removeFromLeft (2.0f);   // a gap between bars
             if (v == Step::ghost)
@@ -2453,9 +2545,12 @@ bool DrumPanel::Grid::cellAt (juce::Point<float> pt, int& lane, int& step) const
     const int spb = juce::jmax (1, d.stepsPerBar()), first = paged() ? firstBar * spb : 0, shown = barsShown() * spb;
     auto area = cellArea();
     if (d.length() <= 0 || ! area.toFloat().contains (pt)) return false;
-    lane = (int) ((pt.y - (float) area.getY()) / ((float) area.getHeight() / Lane::count));
+    const auto lanes = rows();
+    const int row = (int) ((pt.y - (float) area.getY()) / ((float) area.getHeight() / (float) juce::jmax (1, (int) lanes.size())));
+    if (row < 0 || row >= (int) lanes.size()) return false;
+    lane = lanes[(size_t) row];
     step = first + (int) ((pt.x - (float) area.getX()) / ((float) area.getWidth() / shown));
-    return lane >= 0 && lane < Lane::count && step >= first && step < juce::jmin (d.length(), first + shown);
+    return step >= first && step < juce::jmin (d.length(), first + shown);
 }
 
 void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
@@ -2468,7 +2563,18 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
         for (bool next : { false, true })
             if (pageArrow (next).expanded (2).contains (e.position)) { turnPage (next ? 1 : -1); return; }
     if (! cellAt (e.position, lane, step)) return;
-    auto& v = st.riff().drums.pattern[(size_t) lane][(size_t) step];
+    auto& pat = st.riff().drums.pattern;
+    if (compact && pat[(size_t) lane][(size_t) step] == Step::off && shown (lane, step) != 0)
+    {
+        // COMPACT, on a hit of another drum of the family (a china on the crash lane...): clear it
+        for (int l = Lane::legacyCount; l < Lane::count; ++l)
+            if (Lane::family (l) == lane) pat[(size_t) l][(size_t) step] = Step::off;
+        dragValue = Step::off; lastLane = lane; lastStep = step;
+        repaint();
+        if (onEdit) onEdit();
+        return;
+    }
+    auto& v = pat[(size_t) lane][(size_t) step];
     if (e.mods.isPopupMenu() || e.mods.isAltDown()) v = v == Step::ghost ? Step::off : Step::ghost;
     else v = (uint8_t) (v == Step::off ? Step::hit : v == Step::hit ? Step::accent : Step::off);
     dragValue = v; lastLane = lane; lastStep = step;

@@ -47,25 +47,61 @@ void SfzKitPlayer::setOffline (bool offline)
 int SfzKitPlayer::numRegions() const { return synth->getNumRegions(); }
 int SfzKitPlayer::numActiveVoices() const { return synth->getNumActiveVoices(); }
 
+int KitLaneMap::noteFor (int lane, float barPos, juce::uint32 hits) const
+{
+    auto or_ = [] (int own, int instead) { return own >= 0 ? own : instead; };
+    switch (lane)
+    {
+        case Lane::kick:   return kick;
+        case Lane::snare:  return snare;
+        case Lane::chh:    return hatClosed;
+        case Lane::ohh:    return hatOpen;
+        case Lane::ride:   return ride;
+        case Lane::crash:  return (hits & 1) ? crash2 : crash1;
+        case Lane::tom:    return barPos < 0.5f ? tomHigh : barPos < 0.9f ? tomMid : tomFloor;
+        case Lane::crash2: return or_ (crash2, crash1);
+        case Lane::china:  return or_ (china, crash2 >= 0 ? crash2 : crash1);
+        case Lane::splash: return or_ (splash, crash1);
+        case Lane::bell:   return or_ (rideBell, ride);
+        case Lane::pedal:  return or_ (hatPedal, hatClosed);
+        default: break;
+    }
+    if (lane >= Lane::tom1 && lane <= Lane::tom5)
+    {
+        const int i = lane - Lane::tom1;
+        if (toms[i] >= 0) return toms[i];
+        // the nearest tom the kit has, then the three the old tom lane uses
+        for (int d = 1; d < 5; ++d)
+        {
+            if (i + d < 5 && toms[i + d] >= 0) return toms[i + d];
+            if (i - d >= 0 && toms[i - d] >= 0) return toms[i - d];
+        }
+        return i < 2 ? tomHigh : i < 3 ? tomMid : tomFloor;
+    }
+    return -1;
+}
+
+bool KitLaneMap::hasOwn (int lane) const
+{
+    switch (lane)
+    {
+        case Lane::crash2: return crash2 >= 0 && crash2 != crash1;
+        case Lane::china:  return china >= 0;
+        case Lane::splash: return splash >= 0;
+        case Lane::bell:   return rideBell >= 0 && rideBell != ride;
+        case Lane::pedal:  return hatPedal >= 0 && hatPedal != hatClosed;
+        default: break;
+    }
+    if (lane >= Lane::tom1 && lane <= Lane::tom5) return toms[lane - Lane::tom1] >= 0;
+    return lane >= 0 && lane < Lane::count;
+}
+
 void SfzKitPlayer::trigger (int lane, int vel, float barPos, juce::uint32 hit)
 {
     if (! loaded) return;
-    int note = -1;
-    switch (lane)
-    {
-        case Lane::kick:  note = map.kick; break;
-        case Lane::snare: note = map.snare; break;
-        case Lane::chh:
-            if (map.hatCC >= 0) synth->cc (0, map.hatCC, map.hatClosedValue);
-            note = map.hatClosed; break;
-        case Lane::ohh:
-            if (map.hatCC >= 0) synth->cc (0, map.hatCC, map.hatOpenValue);
-            note = map.hatOpen; break;
-        case Lane::ride:  note = map.ride; break;
-        case Lane::crash: note = (hit & 1) ? map.crash2 : map.crash1; break;
-        case Lane::tom:   note = barPos < 0.5f ? map.tomHigh : barPos < 0.9f ? map.tomMid : map.tomFloor; break;
-        default: break;
-    }
+    if (map.hatCC >= 0 && (lane == Lane::chh || lane == Lane::pedal)) synth->cc (0, map.hatCC, map.hatClosedValue);
+    if (map.hatCC >= 0 && lane == Lane::ohh) synth->cc (0, map.hatCC, map.hatOpenValue);
+    const int note = map.noteFor (lane, barPos, hit);
     if (note < 0) return;
     // No note-off: drum hits ring out on their own (and some kits' cymbals aren't one-shots,
     // so a note-off would cut them short).

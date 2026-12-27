@@ -396,7 +396,8 @@ DrumPart toPart (const std::vector<GrooveStep>& groove, int beats, int bars)
     p.crashOnStart = false;   // the model decides its own crashes
     const int steps = beats * 4 * bars;
     for (auto& lane : p.pattern) lane.assign ((size_t) steps, Step::off);
-    static const int laneFor[Drum::count] = { Lane::kick, Lane::snare, Lane::chh, Lane::ohh, Lane::tom, Lane::tom, Lane::tom, Lane::crash, Lane::ride };
+    // 2.4.6: its three toms on their own lanes (low = the floor tom)
+    static const int laneFor[Drum::count] = { Lane::kick, Lane::snare, Lane::chh, Lane::ohh, Lane::tom4, Lane::tom2, Lane::tom1, Lane::crash, Lane::ride };
     for (int s = 0; s < steps && s < (int) groove.size(); ++s)
         for (int d = 0; d < Drum::count; ++d)
         {

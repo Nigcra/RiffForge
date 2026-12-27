@@ -1229,9 +1229,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 const auto perf = DrumTranscriber::transcribe (segs, r.sampleRate, r.tempo, r.beats);
                 std::array<int, Lane::count> perLane {};
                 for (auto& h : perf.hits) ++perLane[(size_t) h.lane];
-                static const char* laneNames[] = { "crash", "ride", "open hat", "closed hat", "tom", "snare", "kick" };
+                static const char* laneNames[] = { "crash", "ride", "open hat", "closed hat", "tom", "snare", "kick",
+                                                    "crash 2", "china", "splash", "ride bell", "hat pedal", "high tom", "mid tom", "low tom", "floor tom", "floor tom 2" };
                 juce::String counts;
-                for (int l = Lane::count - 1; l >= 0; --l) counts << laneNames[l] << " " << perLane[(size_t) l] << (l > 0 ? ", " : "");
+                for (int l = Lane::legacyCount - 1; l >= 0; --l) counts << laneNames[l] << " " << perLane[(size_t) l] << (l > 0 ? ", " : "");
                 log ("Drums in " + id + ": " + juce::String ((int) segs.size()) + " passes, " + juce::String ((int) perf.hits.size()) + " hits (" + counts + ")");
                 // the whole riff as played (a riff over 64 bars is split into parts, each with its own bars of it)
                 if (auto pat = DrumTranscriber::wholeRiff (perf, r.beats, r.bars))
@@ -1239,7 +1240,7 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                     transcribed[id] = *pat;
                     log ("  whole riff: " + juce::String (pat->bars) + (pat->bars == 1 ? " bar" : " bars") + (pat->swing > 0 ? ", swing " + juce::String (pat->swing, 2) : juce::String())
                          + " (first 4 bars below)");
-                    for (int l = Lane::count - 1; l >= 0; --l)
+                    for (int l = Lane::legacyCount - 1; l >= 0; --l)
                         log ("    " + juce::String (laneNames[l]).paddedRight (' ', 10)
                              + PatternText::encode (std::vector<uint8_t> (pat->steps[(size_t) l].begin(), pat->steps[(size_t) l].begin() + juce::jmin ((int) pat->steps[(size_t) l].size(), 4 * r.beats * 4))));
                 }
@@ -1306,9 +1307,10 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                 bounceDrumRms[id] = std::sqrt (e / juce::jmax ((double) 1, (double) mono.size())) / scale;
                 log ("Drum stem for " + r.title + ": " + stem.getFileName() + " (" + found + "), " + juce::String ((int) perf.hits.size()) + " hits, the exported takes at "
                      + juce::String (scale, 2) + "x");
-                for (int l = Lane::count - 1; l >= 0; --l)
+                for (int l = Lane::legacyCount - 1; l >= 0; --l)
                 {
-                    static const char* laneNames[] = { "crash", "ride", "open hat", "closed hat", "tom", "snare", "kick" };
+                    static const char* laneNames[] = { "crash", "ride", "open hat", "closed hat", "tom", "snare", "kick",
+                                                    "crash 2", "china", "splash", "ride bell", "hat pedal", "high tom", "mid tom", "low tom", "floor tom", "floor tom 2" };
                     log ("    " + juce::String (laneNames[l]).paddedRight (' ', 10)
                          + PatternText::encode (std::vector<uint8_t> (pat->steps[(size_t) l].begin(), pat->steps[(size_t) l].begin() + juce::jmin ((int) pat->steps[(size_t) l].size(), 4 * r.beats * 4))));
                 }

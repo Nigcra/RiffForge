@@ -11,7 +11,33 @@
 
 constexpr int kMaxLayers = 99;   // layers per riff (2.4.0; was 16 for the whole song)
 
-namespace Lane { enum { crash, ride, ohh, chh, tom, snare, kick, count }; }
+// Drum lanes. The first seven are the lanes every song before 2.4.6 has (and keep their place in
+// the file); 2.4.6 adds a second crash, china, splash, ride bell, hat pedal and five toms of their own.
+// "tom" stays: it is the old single tom lane, which spreads its hits round the kit's toms in fills.
+namespace Lane
+{
+    enum { crash, ride, ohh, chh, tom, snare, kick,
+           crash2, china, splash, bell, pedal, tom1, tom2, tom3, tom4, tom5, count };
+    constexpr int legacyCount = 7;     // the lanes before 2.4.6 (COMPACT shows these)
+    // the family a lane belongs to, among the first seven: where it folds in COMPACT, and what a
+    // kit without that drum plays instead
+    constexpr int family (int l)
+    {
+        return l == crash2 || l == china || l == splash ? crash : l == bell ? ride : l == pedal ? chh
+             : l >= tom1 && l <= tom5 ? tom : l;
+    }
+    constexpr bool isTom (int l) { return l == tom || (l >= tom1 && l <= tom5); }
+    constexpr bool isCrash (int l) { return family (l) == crash; }
+    // the 16 lanes top to bottom in the full grid (the old tom lane goes under them when it has hits)
+    inline constexpr int fullOrder[] = { china, splash, crash, crash2, ride, bell, ohh, chh, pedal,
+                                         tom1, tom2, tom3, tom4, tom5, snare, kick };
+    inline constexpr int compactOrder[] = { crash, ride, ohh, chh, tom, snare, kick };
+    // the key in song and pattern files, and the General MIDI note it plays (the old tom lane: none of its own)
+    inline constexpr const char* keys[] = { "crash", "ride", "ohh", "chh", "tom", "snare", "kick",
+                                            "crash2", "china", "splash", "bell", "pedal", "tom1", "tom2", "tom3", "tom4", "tom5" };
+    inline constexpr int gmNote[] = { 49, 51, 46, 42, -1, 38, 36, 57, 52, 55, 53, 44, 50, 48, 45, 43, 41 };
+    static_assert (sizeof (keys) / sizeof (keys[0]) == count && sizeof (gmNote) / sizeof (gmNote[0]) == count);
+}
 
 // Drum steps: off, hit, accent, ghost (a quiet hit)
 namespace Step { enum : uint8_t { off = 0, hit = 1, accent = 2, ghost = 3 }; }

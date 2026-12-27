@@ -43,18 +43,7 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
                     if (! hit.value) continue;
                     const float vel = hit.velocity;
                     const float barPos = (float) i / (float) steps;
-                    int note = -1;
-                    switch (lane)
-                    {
-                        case Lane::kick:  note = m.kick; break;
-                        case Lane::snare: note = m.snare; break;
-                        case Lane::chh:   note = m.hatClosed; break;
-                        case Lane::ohh:   note = m.hatOpen; break;
-                        case Lane::ride:  note = m.ride; break;
-                        case Lane::crash: note = (crashes++ & 1) ? m.crash2 : m.crash1; break;
-                        case Lane::tom:   note = barPos < 0.5f ? m.tomHigh : barPos < 0.9f ? m.tomMid : m.tomFloor; break;
-                        default: break;
-                    }
+                    const int note = m.noteFor (lane, barPos, lane == Lane::crash ? (juce::uint32) crashes++ : 0u);
                     if (note < 0 || note > 127) continue;
                     const auto velocity = (juce::uint8) juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f));
                     seq.addEvent (juce::MidiMessage::noteOn (channel, note, velocity), at);

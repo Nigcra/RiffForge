@@ -998,7 +998,8 @@ void MainComponent::applyRefresh (int f)
         lastLanesRiff = r.id;
         if (! sameRiff) laneScroll.setValue (0.0);                                              // another riff: its own layers, from the top
         else if (r.numLayers() > before && before > 0) laneScroll.setValue (1.0);   // show the new layer (and the add button)
-        progress.repaint();
+        progress.refresh();
+        lanes.repaintLanes();
         grid.repaint();
     }
     if (f & R_AMP) ampPanel->rebuild();
@@ -1274,10 +1275,12 @@ void MainComponent::resized()
 
         auto right = a.removeFromRight (110);
         a.removeFromLeft (12); a.removeFromRight (10);
+        // 2.4.6 (layout B): the tabs on top, then the tape and punch row right above the lanes
+        auto tabsRow = a.removeFromTop (30);
+        a.removeFromTop (6);
         progressBox = a.removeFromTop (44);
         progress.setBounds (progressBox.reduced (4));
-        a.removeFromTop (8);
-        auto tabsRow = a.removeFromTop (30);
+        a.removeFromTop (4);
         // each tab as wide as its label (+ room for the status light), shrunk evenly if space is short
         // 2.4.4: the SETTINGS cog at the right-hand edge, MASTER FX after TUNER
         tabButtons.getLast()->setBounds (tabsRow.removeFromRight (52));
@@ -1298,10 +1301,10 @@ void MainComponent::resized()
         const int avail = tabsRow.getWidth() - 6 * ((int) row.size() - 1);
         const float squeeze = total > avail ? (float) avail / (float) total : 1.0f;
         for (size_t i = 0; i < row.size(); ++i) { row[i]->setBounds (tabsRow.removeFromLeft ((int) ((float) widths[i] * squeeze))); tabsRow.removeFromLeft (6); }
-        a.removeFromTop (8);
         contentBox = a;
         for (auto* p : tabPanels) p->setBounds (contentBox.reduced (6));
         sizeLanes();
+        lineUpTape();
 
         // REF and VERSION above UNDO / REDO: one below the other, or in a low window two small keys side by side with
         // only their icons (the keys above then move up a little too)
@@ -4238,6 +4241,15 @@ void MainComponent::showLayer (int layer)
 
 // The layer list grows with the number of layers; it used to be sized only when the window was,
 // so layers past the ones that fit (and the add button) were drawn out of reach.
+// 2.4.6: the tape's ruler starts and ends where the lanes' waveforms do, so a beat on the ruler is right above it
+void MainComponent::lineUpTape()
+{
+    if (lanes.getWidth() <= lanes.headW) { progress.setWaveColumn (-1, -1); return; }
+    const auto l = getLocalPoint (&lanes, juce::Point<int> (lanes.headW, 0)).x - progress.getX();
+    const auto r = getLocalPoint (&lanes, juce::Point<int> (lanes.getWidth(), 0)).x - progress.getX();
+    progress.setWaveColumn (l, r);
+}
+
 void MainComponent::sizeLanes()
 {
     lanes.setSize (lanesView.getWidth() - lanesView.getScrollBarThickness(), lanes.preferredHeight());

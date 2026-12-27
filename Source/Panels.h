@@ -134,6 +134,12 @@ private:
         int dragValue = -1, lastLane = -1, lastStep = -1;   // painting along a lane by dragging
         std::function<void()> onEdit;
         juce::Rectangle<int> cellArea() const { return getLocalBounds().withTrimmedLeft (70).withTrimmedTop (st.riff().drums.bars > 1 ? 14 : 0); }
+        // 2.4.6: the lanes shown, top to bottom. Full: the 16 lanes, less the drums the kit hasn't got
+        // (unless they have hits), and the old single tom lane when it has hits. COMPACT: the seven
+        // lanes of before, each showing its whole family (crash: both crashes, china and splash...).
+        bool compact = false;
+        std::vector<int> rows() const;
+        int shown (int lane, int step) const;   // the step as the row shows it
     };
     juce::Rectangle<int> faceplate() const;
     juce::Rectangle<int> screen() const;
@@ -161,11 +167,13 @@ private:
     LedToggle enabled;
     juce::ComboBox style, unit, kit, length, room, partBox;   // style: SESSION; partBox: PART (DrumParts)
     void choosePart (const juce::String& part);
-    juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." };
+    juce::TextButton importBtn { "IMPORT MIDI..." }, aiBtn { "AI DRUMMER..." }, compactBtn { "COMPACT" };
 public:
     void showAiDrummer();   // the AI DRUMMER pop-up (also used for screenshots)
     std::unique_ptr<juce::Component> aiDrummerForTesting();
     void showDrumPageForTesting (int page) { grid.firstBar = juce::jmax (0, page - 1) * Grid::barsPerPage; grid.repaint(); }
+    std::vector<int> drumRowsForTesting() const { return grid.rows(); }
+    void setCompactForTesting (bool c) { grid.compact = c; grid.repaint(); }
 private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
@@ -175,6 +183,7 @@ private:
     juce::TextButton openPlugin { "OPEN" }, notesBtn { "NOTES..." }, testBtn { "TEST SOUND" };
     int shownNotes = -1;
     void showNoteMap();
+    void showMoreNotes();
     Grid grid { st };
     Skin::Texture colTex;
 };

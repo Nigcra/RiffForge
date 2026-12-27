@@ -106,20 +106,38 @@ private:
 };
 
 // The riff "tape": bar/beat ruler for the selected riff with a moving playhead.
+// 2.4.6 (layout B): it sits right above the lanes, its ruler lined up with the waveforms (setWaveColumn), with
+// PUNCH, the punch range in words and CLEAR to its left.
 class RiffProgress : public juce::Component, public juce::TooltipClient
 {
 public:
-    explicit RiffProgress (AppState& s) : st (s) {}
+    explicit RiffProgress (AppState& s);
     void set (double progress, bool recording, bool countIn) { if (progress != prog || recording != rec || countIn != count) { prog = progress; rec = recording; count = countIn; repaint(); } }
     void paint (juce::Graphics&) override;
-    // Punch-in: drag across the tape to choose the beats to record; click it to clear them.
+    void resized() override;
+    // Punch-in: drag across the tape to choose the beats to record; drag its edges to resize it or its
+    // middle to move it. CLEAR (or PUNCH again) clears it; a click on the tape no longer does.
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     juce::String getTooltip() override;
+    // where the lanes' waveforms start and end, in this component's x (left < 0: no lanes to line up with)
+    void setWaveColumn (int left, int right) { if (left != waveL || right != waveR) { waveL = left; waveR = right; resized(); repaint(); } }
+    void refresh() { punchBtn.setToggleState (st.punch.activeFor (st.selRiff), juce::dontSendNotification); clearBtn.setEnabled (st.punch.activeFor (st.selRiff)); repaint(); }
+    juce::String punchText() const;   // "Rhythm L, 2.2 to 2.3"
 private:
     double beatAt (float x, bool roundUp) const;
-    juce::Rectangle<float> tapeArea() const { return getLocalBounds().toFloat().reduced (6, 5); }
+    juce::Rectangle<float> tapeArea() const;
+    float xOf (double beat) const;
+    enum class Drag { none, make, from, to, move };
+    Drag hitTest (float x) const;
+    void punchKey();
+    void cleared();
     AppState& st; double prog = -1; bool rec = false, count = false;
+    int waveL = -1, waveR = -1;
+    juce::TextButton punchBtn { "PUNCH" }, clearBtn { "CLEAR" };
+    juce::Rectangle<int> readout;
     bool dragging = false; double dragStart = 0;
+    Drag drag = Drag::none; double grabFrom = 0, grabTo = 0;
 };
