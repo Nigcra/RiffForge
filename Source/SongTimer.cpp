@@ -301,7 +301,9 @@ void SongTimer::drawDisplay (juce::Graphics& g, juce::Rectangle<float> d, const 
                 g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jmin (w.getHeight() * 0.7f, w.getWidth() * 1.45f), juce::Font::bold)));
                 g.setColour (last ? Theme::accent : Theme::text);
                 const int dgt = digits.substring (i, i + 1).getIntValue();
-                const float roll = last ? (float) tenthFrac * w.getHeight() * 0.0f + w.getHeight() * 0.38f : 0.0f;   // mockup: the last wheel shown mid-roll
+                // the tenths wheel turns over in the last third of each tenth, like a counter's wheel clicking on
+                const float t3 = juce::jlimit (0.0f, 1.0f, ((float) tenthFrac - 0.67f) / 0.33f);
+                const float roll = last ? t3 * t3 * (3.0f - 2.0f * t3) * w.getHeight() : 0.0f;
                 g.drawText (juce::String (dgt), w.translated (0, -roll), juce::Justification::centred, false);
                 if (last) g.drawText (juce::String ((dgt + 1) % 10), w.translated (0, w.getHeight() - roll), juce::Justification::centred, false);
                 g.restoreState();

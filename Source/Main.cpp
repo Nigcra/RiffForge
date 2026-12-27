@@ -110,6 +110,8 @@ public:
             {
                 const bool fresh = ! us->getFile().existsAsFile() && us->getAllProperties().size() == 0;
                 us->setValue ("songBoxStyle", fresh ? "lane" : "tape");
+                // (Marcus: the Song map timer for new installs; an install from before keeps the LCD it has)
+                if (! us->containsKey ("songTimer")) us->setValue ("songTimer", fresh ? (int) SongTimer::songMap : (int) SongTimer::lcd);
             }
             // 2.4.6: LANGUAGE, before any screen is made
             Language::setSettingsFolder (us->getFile().getParentDirectory());
