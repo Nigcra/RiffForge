@@ -20,7 +20,8 @@ class Ambient
 {
 public:
     enum class Kind { none, backdrop, snow, fire, rain, storm, petals, leaves, moon, city, meteors, aurora, synthwave,
-                      ocean, desert, lava, street };   // 2.4.6: Deep Blue, Desert Highway, Lava Flow, Rainy Street
+                      ocean, desert, lava, street,     // 2.4.6: Deep Blue, Desert Highway, Lava Flow, Rainy Street
+                      doom, kaiju };                   // 2.4.6: "doom is many things...", Minus Zero
 
     struct Colours { juce::Colour bg, accent, accent2, extra; };
 
@@ -86,7 +87,21 @@ private:
     void buildSynthScene();
     bool isSky() const { return kind == Kind::moon || kind == Kind::city || kind == Kind::meteors || kind == Kind::aurora || kind == Kind::synthwave || isScene(); }
     // 2.4.6's scenes (AmbientScenes.cpp): built and drawn the way the sky scenes are
-    bool isScene() const { return kind == Kind::ocean || kind == Kind::desert || kind == Kind::lava || kind == Kind::street; }
+    bool isScene() const { return kind == Kind::ocean || kind == Kind::desert || kind == Kind::lava || kind == Kind::street || isScene2(); }
+    // the two after those (AmbientScenes2.cpp), hooked in at the top of each of the functions below
+    bool isScene2() const { return kind == Kind::doom || kind == Kind::kaiju; }
+    void buildScene2();
+    juce::Colour sceneSky2 (float y) const;
+    void addSceneBase2 (bool frosted);
+    void addSceneSoft2 (bool frosted);
+    void stepScene2 (float dt);
+    void drawSceneBack2 (juce::Graphics&);
+    void drawSceneFront2 (juce::Graphics&);
+    struct Blast { float x = 0, y = 0, angle = 0, speed = 0, curve = 0, age = 0, life = 1; };
+    juce::Point<float> blastAt (const Blast&, float age) const;
+    std::vector<Blast> blasts;               // magic thrown across the sky ("doom is many things...")
+    float nextBlast = 1.0f;
+    float glowCycle() const;                 // the light under the sea building, flaring and fading (Minus Zero)
     void buildScene();                       // (from buildSky)
     juce::Colour sceneSky (float y) const;   // the background, top to bottom
     void addSceneBase (bool frosted);        // glows that stay put (worked out once per size)
