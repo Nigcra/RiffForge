@@ -4436,6 +4436,38 @@ int main (int argc, char** argv)
             file.deleteFile();
             CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
         }
+        // 2.4.6: SONG PARTS (the Song lane) and where the song is (the timer)
+        {
+            Project sp = Project::createDemo();
+            const auto a = sp.riffs[0].id, b = sp.riffs[1].id;
+            sp.song = { { a, 1, "p1" }, { b, 2, "p1" }, { a, 1, "p2" }, { b, 1 } };
+            sp.songParts = { { "p1", "Verse", 1 }, { "p2", "Chorus", 2 }, { "p3", "Unused", 3 } };
+            sp.versions = { { "Live", { { a, 1, "p2" } } } };
+            sp.dropUnusedParts();
+            CHECK (sp.songParts.size() == 2 && sp.findPart ("p2") != nullptr && sp.findPart ("p3") == nullptr, "song parts: a part no block uses is dropped (one only in another version stays)");
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_parts_test.riffforge");
+            juce::String err; Project back;
+            const bool ok = saveProjectFile (sp, file, err) && loadProjectFile (back, file, err);
+            file.deleteFile();
+            CHECK (ok && back.song == sp.song && back.songParts == sp.songParts && back.versions == sp.versions, "song parts: saved and opened with the song, and in its versions " + err);
+            Project plain = Project::createDemo(), plainBack;
+            const bool ok2 = saveProjectFile (plain, file, err) && loadProjectFile (plainBack, file, err);
+            file.deleteFile();
+            CHECK (ok2 && plainBack.songParts.empty(), "song parts: a song without them is as before");
+
+            // the timer: the block, bar and beat at a moment
+            Project tp = Project::createDemo();
+            tp.riffs[0].bars = 4; tp.riffs[0].bpm = 120; tp.riffs[0].beatsPerBar = 4; tp.riffs[0].beatUnit = 4;   // 2 s a bar
+            tp.riffs[1].bars = 2; tp.riffs[1].bpm = 60; tp.riffs[1].beatsPerBar = 3; tp.riffs[1].beatUnit = 4;    // 3 s a bar
+            tp.song = { { tp.riffs[0].id, 2 }, { tp.riffs[1].id, 1 } };
+            const auto p0 = SongPosition::at (tp, 0), p1 = SongPosition::at (tp, 11.0), p2 = SongPosition::at (tp, 16.0 + 4.0), pEnd = SongPosition::at (tp, 999);
+            CHECK (p0.block == 0 && p0.songBar == 0 && p0.beat == 0 && p0.barsInBlock == 8 && p0.songBars == 10 && std::abs (p0.total - 22.0) < 1e-9,
+                   "song timer: the start (8 bars of the first block with its repeat, 10 in all, 22 s)");
+            CHECK (p1.block == 0 && p1.barInBlock == 5 && p1.songBar == 5 && p1.beat == 2 && p1.sixteenth == 0, "song timer: 11 s in is bar 6, beat 3");
+            CHECK (p2.block == 1 && p2.barInBlock == 1 && p2.songBar == 9 && p2.beat == 1 && p2.barsInBlock == 2, "song timer: into the next riff, at its own tempo and meter");
+            CHECK (pEnd.block == 1 && pEnd.seconds == pEnd.total, "song timer: past the end stays at the end");
+            CHECK (SongPosition::at (Project(), 3.0).block == -1, "song timer: no song, no block");
+        }
         // 2.4.5: latency calibration: clicks out, back in; the delay found from what came in
         {
             const double csr = 48000;
@@ -7299,7 +7331,7 @@ int main (int argc, char** argv)
         auto go = [&] (bool redo) { auto s = h.step (st, redo); if (s) { s->state.applyTo (p); h.restored (st); } return s; };
         auto same = [] (const Project& a, const Project& b)
         {
-            return a.riffs == b.riffs && a.song == b.song && a.versionName == b.versionName && a.versions == b.versions && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
+            return a.riffs == b.riffs && a.song == b.song && a.songParts == b.songParts && a.versionName == b.versionName && a.versions == b.versions && a.drumKit == b.drumKit && a.bassInstrument == b.bassInstrument && a.drumRoom == b.drumRoom
                 && a.drumRoomLevel == b.drumRoomLevel && a.drumNotes == b.drumNotes && a.drumMidiChannel == b.drumMidiChannel;
         };
 
@@ -7318,6 +7350,7 @@ int main (int argc, char** argv)
             { "Rename Verse",              [&] { p.riffs[0].name = "Opening"; } },
             { "Tempo of Verse",            [&] { p.riffs[0].bpm = 97.5; } },
             { "RIFF GAIN of Verse",        [&] { p.riffs[0].gain = 0.5f; } },
+            { "New song part Intro",       [&] { p.songParts.push_back ({ "sp1", "Intro", 0 }); p.song[0].part = "sp1"; } },
             { "New version Radio edit",    [&] { p.versions.insert (p.versions.begin(), { p.versionName, p.song }); p.versionName = "Radio edit"; } },
             { "Volume envelope of Lead",   [&] { p.riffs[0].mix[1].env.add (2.0, 0.3f); } },
             { "Length of Verse",           [&] { p.riffs[0].bars = 7; fitWholeRiff (p.riffs[0].drums, 7); } },

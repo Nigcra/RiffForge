@@ -105,6 +105,11 @@ namespace Theme
     enum class RiffLabel { name = 0, bars = 1, time = 2 };
     inline RiffLabel riffLabel = RiffLabel::name;
     inline bool riffArrows = false;                             // page arrows instead of the SCROLL dial
+    // 2.4.6 (LOOK > SONG BOX): the song in the header box as before (tape) or on the Song lane under the header,
+    // with a timer in the header box in one of six looks (SongTimer::Style)
+    inline bool songLane = false;
+    inline bool songLaneShown = true;                           // HIDE SONG LANE
+    inline int songTimer = 0;
     // The LEVELS meter (LOOK window): how its LEDs are laid out, and how fast the level and the held peak fall.
     // Classic is the meter as it always was (18 LEDs, falls at 63 dB/s, no peak mark), so the speeds don't touch it.
     // Bloom in the Window keeps its own fine bars.

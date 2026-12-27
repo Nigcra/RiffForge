@@ -365,6 +365,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         }
     };
     timeline.onSeek = [this] (double s, bool done) { seekSong (s, done); };
+    addChildComponent (songTimer);
+    songTimer.onHideToggle = [this] { Theme::songLaneShown = ! Theme::songLaneShown; lookChanged (true); resized(); repaint(); };
+    songTimer.onStyleChosen = [this] (int s) { Theme::songTimer = s; lookChanged (true); };
     st.showTab = [this] (const juce::String& n) { showTab (n); };
     st.switchOn = [this] (const juce::String& what)   // + DRUMMER / + BASSIST under the lanes
     {
@@ -436,7 +439,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     bSongStop.setTooltip ("Stop (Esc)");
     bSongPlay.setTooltip ("Play or pause the song (play again carries on where it paused; stop goes back to the start)");
     bForward.setTooltip ("Skip to the next block of the song");
-    bRewind.onClick = [this] { songPaused = {}; if (engine.isPlaying() && engine.mode() == PlayMode::song) playSong (0); else { engine.stop(); timeline.setPlayhead (0); } };
+    bRewind.onClick = [this] { songPaused = {}; if (engine.isPlaying() && engine.mode() == PlayMode::song) playSong (0); else { engine.stop(); { timeline.setPlayhead (0); songTimer.setTime (timeline.playheadSeconds()); } } };
     bSongStop.onClick = [this] { songPaused = {}; engine.stop(); };
     bSongPlay.onClick = [this] { toggleSongPause(); };
     bForward.onClick = [this] { songPaused = {}; const int b = currentBlock(); if (b + 1 < (int) st.project.song.size()) playSong (b + 1); };
@@ -872,6 +875,9 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::riffFill = (Theme::RiffFill) juce::jlimit (0, 2, us->getIntValue ("riffFill", 0));
         Theme::riffLabel = (Theme::RiffLabel) juce::jlimit (0, 2, us->getIntValue ("riffLabel", 0));
         Theme::riffArrows = us->getBoolValue ("riffArrows", false);
+        Theme::songLane = us->getValue ("songBoxStyle", "tape") == "lane";
+        Theme::songLaneShown = us->getBoolValue ("songLaneShown", true);
+        Theme::songTimer = juce::jlimit (0, SongTimer::numStyles - 1, us->getIntValue ("songTimer", 0));
         Theme::meterStyle = (Theme::MeterStyle) juce::jlimit (0, 5, us->getIntValue ("meterStyle", 0));
         Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
         Theme::meterHold = (float) juce::jlimit (0.0, 4.0, us->getDoubleValue ("meterHold", 1.5));
@@ -988,6 +994,7 @@ void MainComponent::applyRefresh (int f)
     }
     if (f & (R_RIFFS | R_SONG))
     {
+        songTimer.repaint();
         gridScroll.setRange (0, juce::jmax (1, grid.maxRowOffset()), 1);
         gridScroll.setEnabled (grid.maxRowOffset() > 0);
         updateRiffPager();
@@ -1101,7 +1108,10 @@ void MainComponent::resized()
     const int labelW = cards ? 27 : 24, railH = cards ? 8 : 12;
 
     // ---- SONG
-    songArea = r.removeFromTop (150);
+    songArea = r.removeFromTop (Theme::songLane && Theme::songLaneShown ? 150 + kSongLaneH : 150);
+    laneBox = {};
+    if (Theme::songLane && Theme::songLaneShown)
+        laneBox = songArea.withTrimmedLeft (labelW).withTrimmedTop (150 - 4).reduced (10, 0).withTrimmedBottom (8);
     rail1 = r.removeFromTop (railH);
     ioArea = r.removeFromBottom (70);
     if (cards) r.removeFromBottom (railH);
@@ -1110,8 +1120,8 @@ void MainComponent::resized()
     recArea = r;
 
     {
-        auto a = songArea;
-        songLabel = a.removeFromLeft (labelW);
+        auto a = songArea.withHeight (150);
+        songLabel = songArea.withWidth (labelW); a.removeFromLeft (labelW);
         a.reduce (10, 10);
         brandBox = a.removeFromRight (344);
         {
@@ -1185,7 +1195,22 @@ void MainComponent::resized()
         }
         a.removeFromTop (8);
         timelineBox = a;
-        timeline.setBounds (timelineBox.reduced (5));
+        // 2.4.6: SONG LANE: the header box is the timer; the song gets the lane under the header
+        timeline.setLaneMode (Theme::songLane);
+        songTimer.setVisible (Theme::songLane);
+        songTimer.setStyle (Theme::songTimer);
+        songTimer.setLaneShown (Theme::songLaneShown);
+        if (Theme::songLane)
+        {
+            songTimer.setBounds (timelineBox.reduced (5));
+            timeline.setVisible (Theme::songLaneShown);
+            if (Theme::songLaneShown) timeline.setBounds (laneBox.reduced (5));
+        }
+        else
+        {
+            timeline.setVisible (true);
+            timeline.setBounds (timelineBox.reduced (5));
+        }
     }
     // ---- RIFFS
     {
@@ -1466,6 +1491,7 @@ void MainComponent::paint (juce::Graphics& g)
     Skin::bezel (g, transportBox.toFloat(), 10, juce::Colour (0xff17181d));
     if (! Theme::soft()) Skin::bezel (g, fileBox.toFloat(), 6, juce::Colour (0xff17181d));
     Skin::bezel (g, timelineBox.toFloat(), 6, juce::Colour (0xff07080c));
+    if (! laneBox.isEmpty()) Skin::bezel (g, laneBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, gridBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, progressBox.toFloat(), 6, juce::Colour (0xff07080c));
     Skin::bezel (g, contentBox.toFloat(), 8, Theme::panel);
@@ -1861,7 +1887,7 @@ void MainComponent::timerCallback()
         grid.setLive ({});
         drumPanel->setPlayStep (-1);
         bassPanel->setPlayStep (-1);
-        timeline.setPlayhead (songPaused.seg >= 0 ? pausedAt : -1.0);   // paused: the playhead stays where it stopped
+        { timeline.setPlayhead (songPaused.seg >= 0 ? pausedAt : -1.0); songTimer.setTime (timeline.playheadSeconds()); }   // paused: the playhead stays where it stopped
         return;
     }
     if (pos.countIn) { progress.set (0, true, true); return; }
@@ -1883,9 +1909,9 @@ void MainComponent::timerCallback()
         double t = 0;
         auto segs = st.project.songSegments();
         for (int i = 0; i < pos.segIndex && i < (int) segs.size(); ++i) t += st.project.riffSeconds (*st.project.findRiff (segs[(size_t) i]));
-        timeline.setPlayhead (t + pos.seconds);
+        { timeline.setPlayhead (t + pos.seconds); songTimer.setTime (timeline.playheadSeconds()); }
     }
-    else timeline.setPlayhead (-1);
+    else { timeline.setPlayhead (-1); songTimer.setTime (timeline.playheadSeconds()); }
 }
 
 // ================================================================ transport actions
@@ -1908,7 +1934,7 @@ void MainComponent::toggleSongPause()
         for (int i = 0; i < pos.segIndex && i < (int) songPaused.segs.size(); ++i)
             if (auto* r = st.project.findRiff (songPaused.segs[(size_t) i])) t += st.project.riffSeconds (*r);
         pausedAt = t + pos.seconds;
-        timeline.setPlayhead (pausedAt);
+        { timeline.setPlayhead (pausedAt); songTimer.setTime (timeline.playheadSeconds()); }
         return;
     }
     // carry on, if the song's still the one that was paused
@@ -1951,7 +1977,7 @@ void MainComponent::seekSong (double seconds, bool done)
     if (engine.isPlaying()) engine.stop();
     songPaused = { seg, samples, segs };
     pausedAt = t + into;
-    timeline.setPlayhead (pausedAt);
+    { timeline.setPlayhead (pausedAt); songTimer.setTime (timeline.playheadSeconds()); }
 }
 
 void MainComponent::playSong (int fromBlock)
@@ -2560,6 +2586,9 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("riffFill", (int) Theme::riffFill);
         us->setValue ("riffLabel", (int) Theme::riffLabel);
         us->setValue ("riffArrows", Theme::riffArrows);
+        us->setValue ("songBoxStyle", Theme::songLane ? "lane" : "tape");
+        us->setValue ("songLaneShown", Theme::songLaneShown);
+        us->setValue ("songTimer", Theme::songTimer);
         us->setValue ("frameStyle", (int) Theme::frameStyle);
         us->setValue ("frameRiff", Theme::frameRiff);
         us->setValue ("frameMaster", Theme::frameMaster);

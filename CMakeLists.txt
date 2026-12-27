@@ -137,6 +137,7 @@ target_sources(RiffForge PRIVATE
     Source/Lanes.cpp
     Source/LayerDrawer.cpp
     Source/SongViews.cpp
+    Source/SongTimer.cpp
     Source/StartScreen.cpp
     Source/RecentList.cpp
     Source/Recovery.cpp
