@@ -62,7 +62,34 @@
 #include "Language.h"
 #include "Lyrics.h"
 
+#include <execinfo.h>
+#include <unistd.h>
 static int failures = 0;
+
+// --bench: heap allocations on the audio thread are counted while this is set (the check tool only)
+static thread_local bool countAllocs = false;   // (this thread only: the loaders' threads aren't counted)
+static std::atomic<long long> allocCount { 0 };
+void* operator new (std::size_t n)
+{
+    if (countAllocs)
+    {
+        allocCount.fetch_add (1, std::memory_order_relaxed);
+        if (std::getenv ("RF_BENCH_TRACE") != nullptr && allocCount.load() <= 12)
+        {   // (where: RF_BENCH_TRACE=1 prints the first few)
+            countAllocs = false;
+            void* frames[24]; const int k = backtrace (frames, 24);
+            ::write (2, "---- alloc\n", 11); backtrace_symbols_fd (frames, k, 2);
+            countAllocs = true;
+        }
+    }
+    if (void* p = std::malloc (n == 0 ? 1 : n)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (std::size_t n) { return operator new (n); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
 
 // Simulated audio device with known latency, so the realtime record path can be tested headless.
@@ -722,6 +749,54 @@ int main (int argc, char** argv)
         return 0;
     }
     // --render <song.riffforge> <only> <out.wav>: the whole song (-1), one layer (0..), drums (-2) or bass (-3), 44.1 kHz.
+    if (argc >= 3 && juce::String (argv[1]) == "--bench")
+    {   // 2.4.6 optimisation check tool: --bench <song.riffforge> [seconds]: how hard a song works the audio thread, and the render
+        juce::ScopedJuceInitialiser_GUI gui;
+        Project proj; juce::String err;
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        if (! loadProjectFile (proj, juce::File (argv[2]), err)) { std::cout << err << "\n"; return 1; }
+        std::cout << "load: " << juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 1) << " ms, " << proj.riffs.size() << " riffs\n";
+        proj.countInBars = 0;
+        const double seconds = argc >= 4 ? juce::String (argv[3]).getDoubleValue() : 60.0;
+        {
+            AudioEngine eng;
+            FakeDevice dev;
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+            inBuf.clear();
+            t0 = juce::Time::getMillisecondCounterHiRes();
+            eng.play (PlayMode::song, proj.song.empty() ? proj.riffs[0].id : proj.song[0].riffId);
+            std::cout << "play starts: " << juce::String (juce::Time::getMillisecondCounterHiRes() - t0, 1) << " ms\n";
+            for (int i = 0; i < 400; ++i)   // (warm up: the snapshot arrives, kits and caches fill)
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            std::vector<double> ms;
+            const int blocks = (int) (seconds * 48000.0 / 256.0);
+            allocCount = 0;
+            for (int i = 0; i < blocks; ++i)
+            {
+                const auto a = juce::Time::getMillisecondCounterHiRes();
+                countAllocs = true;
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+                countAllocs = false;
+                ms.push_back (juce::Time::getMillisecondCounterHiRes() - a);
+            }
+            eng.stop();
+            std::sort (ms.begin(), ms.end());
+            double sum = 0; for (auto v : ms) sum += v;
+            const double budget = 256.0 / 48.0;
+            std::cout << "audio thread, " << blocks << " blocks of 256 at 48 kHz (budget " << juce::String (budget, 2) << " ms):\n"
+                      << "  average " << juce::String (sum / (double) ms.size(), 3) << " ms (" << juce::String (100.0 * sum / (double) ms.size() / budget, 1) << "% load), "
+                      << "99th " << juce::String (ms[ms.size() * 99 / 100], 3) << " ms, worst " << juce::String (ms.back(), 3) << " ms\n"
+                      << "  heap allocations " << (long long) allocCount.load() << "\n";
+        }
+        juce::AudioBuffer<float> out;
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        if (! renderOffline (proj, proj.songSegments(), -1, 44100, out)) { std::cout << "render failed\n"; return 1; }
+        const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, len = out.getNumSamples() / 44100.0;
+        std::cout << "render: " << juce::String (len, 1) << " s of song in " << juce::String (took, 2) << " s (" << juce::String (len / juce::jmax (0.001, took), 1) << "x real time)\n";
+        return 0;
+    }
     if (argc == 5 && juce::String (argv[1]) == "--render")
     {
         juce::ScopedJuceInitialiser_GUI init;

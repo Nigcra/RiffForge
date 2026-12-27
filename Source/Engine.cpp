@@ -61,6 +61,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
         rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
+        rs.rackPlan = AmpRackProcessor::planFor (r.rack); rs.rackAmpsOn = AmpRackProcessor::ampsOnFor (r.rack);
         rs.fx = r.fxOff || r.fxMute ? FxStrip() : r.fx;   // (switched off or muted: as if it had nothing on)
         rs.drumFx = r.drumFxOff ? FxStrip() : r.drumFx;
         rs.bassFx = r.bassFxOff ? FxStrip() : r.bassFx;
@@ -623,7 +624,15 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             if (bt >= t.pos && (group || ! r.clickGroups)) ev[ne++] = { (int) (bt - t.pos), -1, beat == 0 ? 1.0f : group && r.beatUnit != 4 ? 0.5f : 0.0f };   // 2.4.6: group starts accented
         }
     }
-    std::stable_sort (ev, ev + ne, [] (const Ev& a, const Ev& b) { return a.off != b.off ? a.off < b.off : (a.choke && ! b.choke); });   // (a grab before a new hit at the same moment)
+    // in time order, a grab before a new hit at the same moment. (An insertion sort: stable like std::stable_sort,
+    // which asks the heap for a buffer, on the audio thread, every block; a block holds a handful of hits.)
+    for (int i = 1; i < ne; ++i)
+    {
+        const Ev x = ev[i];
+        int j = i;
+        for (; j > 0 && (x.off != ev[j - 1].off ? x.off < ev[j - 1].off : (x.choke && ! ev[j - 1].choke)); --j) ev[j] = ev[j - 1];
+        ev[j] = x;
+    }
     drums.setKit (s.drumKit);
     drums.setSfzKit (s.sfzKit.get());
     drums.setMix (s.kitGain);
@@ -1880,7 +1889,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 { rackTempo = s->riffs[(size_t) cur].tempo; rackProc->setTempo (rackTempo); }
                 // ...and so does the guitar's tone (AMP RACK tones are per riff)
                 if (cur >= 0 && cur < (int) s->riffs.size() && cur != rackRiffIdx)
-                { rackRiffIdx = cur; rackProc->setSettings (s->riffs[(size_t) cur].rack); rackFollowsPlayback.store (true); }
+                { rackRiffIdx = cur; const auto& rr = s->riffs[(size_t) cur]; rackProc->setSettings (rr.rack, rr.rackPlan, rr.rackAmpsOn); rackFollowsPlayback.store (true); }
                 if (transport.ended && transport.mode != PlayMode::recordOnce) { playing.store (false); transportEnded.store (true); }
             }
         }

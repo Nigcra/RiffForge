@@ -97,6 +97,12 @@ public:
     AmpRackProcessor();
 
     void setSettings (const RackSettings& s);
+    // 2.4.6: the chain as stages, worked out ahead (planFor reads the chain's names, which allocates). With
+    // ampsOn from ampsOnFor, setSettings (s, plan, ampsOn) is the audio thread's way to switch riffs' tones.
+    struct Plan { std::array<juce::uint8, 24> stages {}; int count = 0; };
+    static Plan planFor (const RackSettings&);
+    static int ampsOnFor (const RackSettings&);
+    void setSettings (const RackSettings& s, const Plan& plan, int ampsOn);
     RackSettings getSettings() const;
     void setTempo (double bpm) { tempo.store (bpm); dirty.store (true); }
     // The delay the rack adds with these settings at the current rate (the pedals' captures change it).
@@ -163,8 +169,6 @@ private:
     int nextGen = 1, maxBlockSize = 512;
     // ---- the chain as stages, in order (AMP FORGE, 2.4.3), worked out off the audio thread
     enum Stage : juce::uint8 { stGate = 0, stComp = 1, stPedal = 10, stAmp = 30, stCab = 40, stChorus = 50, stDelay = 51, stReverb = 52 };
-    struct Plan { std::array<juce::uint8, 24> stages {}; int count = 0; };
-    static Plan planFor (const RackSettings&);
     // an amp (classic model or capture) and a cab (classic voicing or IR): two of each for AMP FORGE
     struct AmpStage
     {

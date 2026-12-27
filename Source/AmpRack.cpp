@@ -406,16 +406,23 @@ AmpRackProcessor::Plan AmpRackProcessor::planFor (const RackSettings& s)
     return p;
 }
 
-void AmpRackProcessor::setSettings (const RackSettings& s)
+void AmpRackProcessor::setSettings (const RackSettings& s) { setSettings (s, planFor (s), ampsOnFor (s)); }
+
+int AmpRackProcessor::ampsOnFor (const RackSettings& s)
 {
-    const auto newPlan = planFor (s);
+    const auto c = s.chain();
+    return (c.contains ("amp") && s.amp.on ? 1 : 0) + (c.contains ("amp2") && s.amp2.on ? 1 : 0);
+}
+
+void AmpRackProcessor::setSettings (const RackSettings& s, const Plan& newPlan, int ampsOn)
+{
     { const juce::SpinLock::ScopedLockType l (lock); pending = s; pendingPlan = newPlan; }
     dirty.store (true);
     // pedals playing captures add resampling delay at rates other than 48 kHz: say so, so takes still line up
     // (riffs switch their rack from the audio thread mid-song: only the message thread tells the host)
     if (prepared.load())
     {
-        const int lat = latencyFor (s);
+        const int lat = fixedLatency() * juce::jmax (1, ampsOn) + PedalChain::latencyFor (s.pedals, sr);
         reportedLatency.store (lat);
         if (lat != getLatencySamples() && juce::MessageManager::existsAndIsCurrentThread()) setLatencySamples (lat);
     }
@@ -425,9 +432,7 @@ int AmpRackProcessor::latencyFor (const RackSettings& s) const
 {
     // every amp in the chain is padded to the same delay (so takes line up whichever amp plays), and
     // pedals playing captures add their resampling
-    const auto c = s.chain();
-    const int ampsOn = (c.contains ("amp") && s.amp.on ? 1 : 0) + (c.contains ("amp2") && s.amp2.on ? 1 : 0);
-    return fixedLatency() * juce::jmax (1, ampsOn) + PedalChain::latencyFor (s.pedals, sr);
+    return fixedLatency() * juce::jmax (1, ampsOnFor (s)) + PedalChain::latencyFor (s.pedals, sr);
 }
 
 RackSettings AmpRackProcessor::getSettings() const

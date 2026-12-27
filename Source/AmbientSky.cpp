@@ -641,12 +641,7 @@ void Ambient::drawGrid (juce::Graphics& g)
 void Ambient::paintSky (juce::Graphics& g, bool frosted)
 {
     renderSoft (frosted);
-    {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.setOpacity (1.0f);
-        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-        g.drawImage (lo, 0, 0, width, height, 0, 0, loW, loH);
-    }
+    drawSoftLayer (g);
     if (frosted) return;              // the foreground is already in the blurred soft layer
     drawStars (g);
     if (isScene()) drawSceneBack (g);

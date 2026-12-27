@@ -54,6 +54,7 @@ struct RiffSnap
     BassPart bass;                     // the Virtual Bassist's part
     float bassGain = 0.0f;
     RackSettings rack;                 // this riff's guitar tone
+    AmpRackProcessor::Plan rackPlan; int rackAmpsOn = 0;   // (worked out here, so switching tones mid-song doesn't allocate)
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
     std::vector<FilterSnap> filters;   // 2.4.6: each layer's filter envelope
