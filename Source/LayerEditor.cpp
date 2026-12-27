@@ -66,8 +66,9 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     tool (snap, "Where a selection snaps (hold Shift while dragging for anywhere)", [this]
     {
         juce::PopupMenu m;
-        const std::pair<int, const char*> choices[] { { 4, "16ths of a beat" }, { 2, "8ths of a beat" }, { 1, "Beats" }, { 0, "Off (anywhere)" } };
-        for (auto& [d, name] : choices) m.addItem (d + 1, name, true, lanes.snapDiv == d);
+        const std::pair<int, const char*> choices[] { { 4, "16ths of a beat" }, { 2, "8ths of a beat" }, { 1, "Beats" },
+                                                      { LanesComponent::snapNotes, "Notes (where they start; else 16ths)" }, { 0, "Off (anywhere)" } };
+        for (auto& [d, name] : choices) m.addItem (d + 1, TRANS (name), true, lanes.snapDiv == d);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&snap), [this] (int r)
         {
             if (r > 0) { lanes.snapDiv = r - 1; st.props.getUserSettings()->setValue ("editSnap", lanes.snapDiv); updateButtons(); }
@@ -81,7 +82,12 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     tool (create, "Make a new riff", [this] { if (bank.onCreate) bank.onCreate(); });
     tool (prev, "The riff before this one in the bank", [this] { stepRiff (-1); });
     tool (next, "The riff after this one in the bank", [this] { stepRiff (1); });
-    lanes.snapDiv = juce::jlimit (0, 4, st.props.getUserSettings()->getIntValue ("editSnap", 4));
+    lanes.snapDiv = juce::jlimit (0, 5, st.props.getUserSettings()->getIntValue ("editSnap", 4));
+    // 2.4.6: LOOP: play just the selected part round and round while editing it
+    loopSel.setClickingTogglesState (true);
+    loopSel.setTooltip (TRANS ("LOOP: the riff's play key plays just the selected part, round and round, while you edit it"));
+    loopSel.onClick = [this] { updateLoop(); };
+    addAndMakeVisible (loopSel);
 
     zoom.setSliderStyle (juce::Slider::LinearHorizontal);
     zoom.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -137,7 +143,7 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
     }
-    lanes.onSelection = [this] { updateStatus(); };
+    lanes.onSelection = [this] { updateStatus(); updateLoop(); };
     // a layer's FX or PLUGINS drawer opened, closed or grew: the lanes are that much taller, and it scrolls into view
     lanes.onHeightChanged = [this] { resized(); };
     lanes.onShowArea = [this] (juce::Rectangle<int> a)
@@ -151,7 +157,7 @@ LayerEditor::LayerEditor (AppState& s) : lanes (s, true), bank (s), st (s)
     refresh (R_EDITOR | R_RIFFS);
 }
 
-LayerEditor::~LayerEditor() { hbar.removeListener (this); }
+LayerEditor::~LayerEditor() { hbar.removeListener (this); st.engine.setLoopRange (0, 0); }   // (LOOP ends with the editor)
 
 void LayerEditor::setTransport (bool songPlaying, bool riffPlaying)
 {
@@ -183,11 +189,19 @@ void LayerEditor::refresh (int flags)
     updateStatus();
 }
 
+void LayerEditor::updateLoop()
+{
+    const auto& r = st.riff();
+    const bool on = loopSel.getToggleState() && lanes.hasSelection();
+    const double perBeat = st.project.riffSeconds (r) / juce::jmax (1, r.bars * r.beatsPerBar);
+    st.engine.setLoopRange (on ? lanes.sel.from * perBeat : 0.0, on ? lanes.sel.to * perBeat : 0.0);
+}
+
 void LayerEditor::updateButtons()
 {
     xfade.setButtonText ("CROSSFADE " + juce::String (st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10)) + " MS");
     const int d = lanes.snapDiv;
-    snap.setButtonText (juce::String ("SNAP ") + (d == 4 ? "1/16" : d == 2 ? "1/8" : d == 1 ? "BEAT" : "OFF"));
+    snap.setButtonText (TRANS ("SNAP") + " " + (d == 4 ? "1/16" : d == 2 ? "1/8" : d == 1 ? TRANS ("BEAT") : d == LanesComponent::snapNotes ? TRANS ("NOTES") : TRANS ("OFF")));
     const auto& riffs = st.project.riffs;
     int at = 0;
     for (size_t i = 0; i < riffs.size(); ++i) if (riffs[i].id == st.selRiff) at = (int) i;
@@ -324,7 +338,7 @@ void LayerEditor::resized()
         auto put = [&t] (juce::Component& c, int w, int gapAfter = 6) { c.setBounds (t.removeFromLeft (w)); t.removeFromLeft (gapAfter); };
         put (cut, 52); put (copy, 58); put (paste, 62, 16);
         put (silence, 78); put (volume, 78); put (fadeIn, 72); put (fadeOut, 80); put (xfade, 128, 16);
-        put (snap, 96); put (undo, 62, 16);
+        put (snap, 104); put (loopSel, 56); put (undo, 62, 16);
         fit.setBounds (t.removeFromRight (84)); t.removeFromRight (10);
         zoomIn.setBounds (t.removeFromRight (30)); t.removeFromRight (6);
         zoom.setBounds (t.removeFromRight (juce::jlimit (80, 160, t.getWidth() - 90))); t.removeFromRight (6);

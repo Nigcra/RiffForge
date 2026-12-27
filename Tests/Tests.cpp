@@ -1286,6 +1286,32 @@ int main (int argc, char** argv)
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
+    // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.05f + 0.3f * (float) k / (float) len);   // (a ramp: where it is shows in the level)
+        p.takes["ramp"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "ramp";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+        SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+        Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+        const int from = 24000, to = 24000 + 7000;   // (not a whole number of blocks)
+        t.loopFrom = from; t.loopTo = to;
+        juce::AudioBuffer<float> out (2, 512 * 60);
+        out.clear();
+        for (int b = 0; b < 60; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+        bool repeats = out.getMagnitude (0, 0, 7000) > 0.01f;
+        for (int k = 100; k < 7000 - 100 && repeats; k += 37) repeats = std::abs (out.getSample (0, k) - out.getSample (0, k + 7000)) < 1.0e-5f && std::abs (out.getSample (0, k) - out.getSample (0, k + 14000)) < 1.0e-5f;
+        const bool starts = out.getSample (0, 200) < out.getSample (0, 6800);   // (it climbs through the loop, from loopFrom, not from the top)
+        CHECK (repeats && starts, "riff editor: LOOP plays just the selection, round and round, from its start");
+    }
+
     // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
     {
         AudioEngine eng;
@@ -2908,6 +2934,60 @@ int main (int argc, char** argv)
                    "layer edit: pasting into an empty layer");
             auto other = clip; other.sampleRate = 44100;
             CHECK (! LayerEdit::paste (base, other, 0, xf, 48000, out, err) && err.contains ("44.1"), "layer edit: a part at another sample rate isn't pasted");
+        }
+        // 2.4.6: nudge
+        {
+            Take t; t.sampleRate = sr;
+            auto a = std::make_shared<juce::AudioBuffer<float>> (2, 48000);
+            a->clear();
+            for (int ch = 0; ch < 2; ++ch) for (int i = 10000; i < 20000; ++i) a->setSample (ch, i, 0.5f);
+            t.audio = a;
+            const auto later = LayerEdit::nudge (t, 10000, 20000, 3000, 480, 48000);
+            CHECK (later.audio->getNumSamples() == 48000 && std::abs (later.audio->getSample (0, 11000)) < 1.0e-6f && std::abs (later.audio->getSample (0, 22000) - 0.5f) < 1.0e-6f
+                       && std::abs (later.audio->getSample (0, 15000) - 0.5f) < 1.0e-6f && std::abs (later.audio->getSample (1, 23500)) < 1.0e-6f,
+                   "riff editor: nudge later moves the part and leaves silence where it was");
+            const auto early = LayerEdit::nudge (t, 10000, 20000, -12000, 480, 48000);
+            CHECK (std::abs (early.audio->getSample (0, 5000) - 0.5f) < 1.0e-6f && std::abs (early.audio->getSample (0, 9000)) < 1.0e-6f && std::abs (early.audio->getSample (0, 15000)) < 1.0e-6f,
+                   "riff editor: nudged before the start, the part is cut off there");
+        }
+        // 2.4.6: where notes start, and audio quantize (120 BPM: a 16th is 6000 samples at 48 kHz)
+        {
+            const int n = 96000;
+            const int starts[] { 6000 + 700, 18000 - 500, 30000 + 1200, 42000, 54000 - 900, 66000 + 300, 78000 - 1400 };
+            auto pluck = [&] (const int* at, int count)
+            {
+                Take t; t.sampleRate = sr;
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, n);
+                a->clear();
+                juce::Random rnd (3);
+                for (int k = 0; k < count; ++k)
+                    for (int i = 0; i < 9000 && at[k] + i < n; ++i)
+                    {
+                        const float env = std::exp (-(float) i / 2500.0f);
+                        const float v = env * (0.4f * std::sin ((float) i * 0.07f) + (i < 200 ? 0.3f * (rnd.nextFloat() * 2 - 1) : 0.0f));
+                        for (int ch = 0; ch < 2; ++ch) a->addSample (ch, at[k] + i, v);
+                    }
+                t.audio = a;
+                return t;
+            };
+            const auto t = pluck (starts, 7);
+            const auto on = LayerEdit::onsets (t, 0, n);
+            bool close = on.size() == 7;
+            juce::String seen;
+            for (size_t k = 0; k < on.size(); ++k) { seen << (int) on[k] << " "; if (k < 7) close = close && std::abs ((int) on[k] - starts[k]) <= 72; }
+            CHECK (close, "riff editor: note starts found within 1.5 ms (" + seen.trim() + ")");
+            int moved = 0;
+            const auto q = LayerEdit::quantize (t, 0, n, 6000.0, 1.0f, 240, &moved);
+            const auto qon = LayerEdit::onsets (q, 0, n);
+            bool onGrid = qon.size() == 7;
+            for (auto s : qon) onGrid = onGrid && std::abs ((int) (s % 6000 > 3000 ? s % 6000 - 6000 : s % 6000)) <= 72;
+            CHECK (moved == 6 && onGrid, "riff editor: quantize 100% puts every note on the 16ths (" + juce::String (moved) + " moved)");
+            const auto h = LayerEdit::quantize (t, 0, n, 6000.0, 0.5f, 240, &moved);
+            const auto hon = LayerEdit::onsets (h, 0, n);
+            CHECK (hon.size() == 7 && std::abs ((int) hon[0] - (6000 + 350)) <= 72 && std::abs ((int) hon[6] - (78000 - 700)) <= 72,
+                   "riff editor: quantize 50% moves each note halfway, keeping some of the feel");
+            const auto none = LayerEdit::quantize (pluck (starts + 3, 1), 0, n, 6000.0, 1.0f, 240, &moved);
+            CHECK (moved == 0, "riff editor: a note already on the grid isn't moved");
         }
     }
 

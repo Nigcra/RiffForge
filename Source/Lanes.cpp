@@ -846,6 +846,19 @@ struct TrackRow : RowBase
         const int ms = st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
         for (int c : LayerEdit::crossfadeChoices()) xf.addItem (30 + c, juce::String (c) + " ms", true, c == ms);
         m.addSubMenu ("Crossfade when pasting", xf);
+        // 2.4.6: nudge and audio quantize
+        juce::PopupMenu nudge, quant;
+        nudge.addItem (50, TRANS ("Earlier by a 16th  (Alt+Left)"), has);
+        nudge.addItem (51, TRANS ("Later by a 16th  (Alt+Right)"), has);
+        nudge.addItem (52, TRANS ("Earlier by 5 ms  (Ctrl+Alt+Left)"), has);
+        nudge.addItem (53, TRANS ("Later by 5 ms  (Ctrl+Alt+Right)"), has);
+        nudge.addItem (54, TRANS ("Earlier by 1 ms"), has);
+        nudge.addItem (55, TRANS ("Later by 1 ms"), has);
+        m.addSubMenu (TRANS ("Nudge"), nudge, has);
+        const float strengths[] { 1.0f, 0.75f, 0.5f, 0.25f };
+        for (int i = 0; i < 4; ++i)
+            quant.addItem (60 + i, juce::String (juce::roundToInt (strengths[i] * 100)) + "%" + (i == 2 ? TRANS ("  (keeps half the feel)") : juce::String()), has);
+        m.addSubMenu (TRANS ("Quantize the notes to the grid") + " (" + (owner.snapDiv == 1 ? TRANS ("beats") : owner.snapDiv == 2 ? TRANS ("8ths") : TRANS ("16ths")) + ")", quant, has);
         m.addSeparator();
         m.addItem (40, "Select none  (Esc)");
         m.addItem (41, "Layer menu...");
@@ -856,6 +869,9 @@ struct TrackRow : RowBase
             else if (r == 3) owner.edit (E::paste);
             else if (r == 4) owner.edit (E::silence);
             else if (r >= 10 && r < 17) owner.edit (E::gain, steps[r - 10]);
+            else if (r == 50 || r == 51) owner.edit (E::nudge, r == 50 ? -0.25f : 0.25f);
+            else if (r >= 52 && r <= 55) owner.edit (E::nudgeMs, (r == 52 ? -5.0f : r == 53 ? 5.0f : r == 54 ? -1.0f : 1.0f));
+            else if (r >= 60 && r < 64) { const float q[] { 1.0f, 0.75f, 0.5f, 0.25f }; owner.edit (E::quantize, q[r - 60]); }
             else if (r == 20) owner.edit (E::fadeIn);
             else if (r == 21) owner.edit (E::fadeOut);
             else if (r >= 30 && r < 1000) st.props.getUserSettings()->setValue ("editCrossfadeMs", r - 30);
@@ -1046,7 +1062,27 @@ struct TrackRow : RowBase
         const auto a = envArea();
         const double b = juce::jlimit (0.0, totalBeats(), (double) (x - a.getX()) / a.getWidth() * totalBeats());
         const int div = owner.snapDiv;
+        if (snap && div == LanesComponent::snapNotes)
+        {   // 2.4.6: SNAP NOTES: to the nearest note start within a 16th, else to the 16th
+            const auto& on = noteBeats();
+            double best = std::round (b * 4) / 4, gap = 0.25;
+            for (double o : on) if (std::abs (o - b) < gap) { gap = std::abs (o - b); best = o; }
+            return best;
+        }
         return snap && div > 0 ? std::round (b * div) / div : b;   // (to a 16th of a beat, or the editor's SNAP; Shift: anywhere)
+    }
+    // 2.4.6: where this layer's notes start, in beats (found once per take)
+    mutable juce::String notesOf; mutable std::vector<double> notesAt;
+    const std::vector<double>& noteBeats() const
+    {
+        if (notesOf == takeId) return notesAt;
+        notesOf = takeId; notesAt.clear();
+        const auto it = st.project.takes.find (takeId);
+        if (takeId.isEmpty() || it == st.project.takes.end() || it->second.audio == nullptr) return notesAt;
+        const auto& r = st.riff();
+        const double perBeat = st.project.riffSeconds (r) * it->second.sampleRate / totalBeats();
+        for (auto s : LayerEdit::onsets (it->second, 0, it->second.audio->getNumSamples())) notesAt.push_back ((double) s / perBeat);
+        return notesAt;
     }
     float gainAt (float y) const { const auto a = envArea(); return juce::jlimit (0.0f, 1.0f, (a.getBottom() - y) / a.getHeight()); }
     int pointNear (juce::Point<float> p) const
@@ -1423,6 +1459,29 @@ bool LanesComponent::edit (Edit what, float db)
             // (the pasted part is the selection now, so it can be moved on or changed straight away)
             const double clipBeats = (double) st.editClip.audio->getNumSamples() / perBeat;
             sel.to = juce::jmin ((double) (r.bars * r.beatsPerBar), sel.from + clipBeats);
+            break;
+        }
+        case Edit::nudge: case Edit::nudgeMs:
+        {
+            const juce::int64 by = what == Edit::nudge ? (juce::int64) std::llround (db * perBeat) : (juce::int64) std::llround (db * sr / 1000.0);
+            const int ms = (int) st.props.getUserSettings()->getIntValue ("editCrossfadeMs", 10);
+            out = LayerEdit::nudge (take, from, to, by, (int) std::lround (sr * ms / 1000.0), riffLen);
+            const double total = r.bars * r.beatsPerBar, shiftBeats = (double) by / perBeat;
+            const double nf = juce::jlimit (0.0, total, sel.from + shiftBeats), nt = juce::jlimit (0.0, total, sel.to + shiftBeats);
+            if (nt > nf) { sel.from = nf; sel.to = nt; }   // (the selection moves with it, so it can be nudged again)
+            did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name + " "
+                + (what == Edit::nudge ? (db > 0 ? TRANS ("a 16th later") : TRANS ("a 16th earlier")) : juce::String (std::abs (db), 0) + (db > 0 ? TRANS (" ms later") : TRANS (" ms earlier")));
+            if (what == Edit::nudge && std::abs (db - 0.25) > 1.0e-9 && std::abs (db + 0.25) > 1.0e-9)
+                did = TRANS ("Nudged") + " " + where + " " + TRANS ("of") + " " + name;
+            break;
+        }
+        case Edit::quantize:
+        {
+            const int ms = 5;   // (short joins: the notes' attacks stay sharp)
+            int moved = 0;
+            out = LayerEdit::quantize (take, from, to, gridBeats() * perBeat, db, (int) std::lround (sr * ms / 1000.0), &moved);
+            if (moved == 0) { st.say (TRANS ("Nothing to quantize: no notes found off the grid in the selection")); return true; }
+            did = TRANS ("Quantized N notes of").replace ("N", juce::String (moved)) + " " + name + " (" + juce::String (juce::roundToInt (db * 100)) + "%)";
             break;
         }
         case Edit::copy: case Edit::selectNone: break;

@@ -363,16 +363,20 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
             else idx = t.loopRiff;
             if (idx < 0 || idx >= (int) s.riffs.size() || s.riffs[(size_t) idx].length <= 0) { t.ended = true; continue; }
             t.curRiff = idx; t.pos = 0;
+            if (t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.startAt <= 0) t.startAt = t.loopFrom;   // 2.4.6: LOOP (the selection)
             if (t.startAt > 0) { t.pos = juce::jmin (t.startAt, (juce::int64) juce::jmax (0, s.riffs[(size_t) idx].length - 1)); t.startAt = 0; }
         }
         const auto& r = s.riffs[(size_t) t.curRiff];
-        const int chunk = (int) std::min<juce::int64> (n - done, r.length - t.pos);
+        const bool ranged = t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.loopTo < r.length;
+        if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; continue; }   // (round to its start)
+        const int chunk = (int) std::min<juce::int64> (n - done, (ranged ? t.loopTo : r.length) - t.pos);
         chunkBase = done;
         if (blockRiff < 0) blockRiff = t.curRiff;
         pluginGain = r.drumGain;
         renderSegmentChunk (s, t, r, L + done, R + done, chunk, muteTrack, clicks);
         t.pos += chunk; done += chunk;
         if (t.pos >= r.length) { t.prevRiff = t.curRiff; t.curRiff = -1; ++t.segIndex; t.pos = 0; }
+        else if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; }
     }
 }
 
@@ -1211,6 +1215,11 @@ bool AudioEngine::play (PlayMode m, const juce::String& riffId, int startSegment
         transport.loopRiff = juce::jmax (0, s->indexOf (riffId));
         transport.segIndex = startSegment;
         transport.startAt = juce::jmax ((juce::int64) 0, startAt);
+        if (m == PlayMode::loop && loopRangeTo > loopRangeFrom)
+        {
+            transport.loopFrom = (juce::int64) std::llround (loopRangeFrom * s->sr);
+            transport.loopTo = (juce::int64) std::llround (loopRangeTo * s->sr);
+        }
         if (startAt > 0 && m == PlayMode::song && startSegment > 0 && startSegment - 1 < (int) s->song.size())
             transport.prevRiff = s->song[(size_t) (startSegment - 1)];   // (so a resumed riff doesn't crash as if it had just started)
         renderer.reset();
@@ -1303,6 +1312,18 @@ void AudioEngine::setLoopHearTakes (bool hear)
     recHearTakes.store (hear);
     if (recLoop && recActive.load() && recLoopPasses > 0)
         recMuted.store (hear ? -1 : recTrack);   // take 1 is on the armed layer, kept silent while muted
+}
+
+void AudioEngine::setLoopRange (double fromSeconds, double toSeconds)
+{
+    loopRangeFrom = juce::jmax (0.0, fromSeconds);
+    loopRangeTo = toSeconds > fromSeconds ? toSeconds : 0.0;
+    std::shared_ptr<Snapshot> s;
+    { const juce::SpinLock::ScopedLockType sl (snapLock); s = snap; }
+    const juce::SpinLock::ScopedLockType tl (transportLock);
+    if (transport.mode != PlayMode::loop || recActive.load()) return;
+    transport.loopFrom = loopRangeTo > 0 ? (juce::int64) std::llround (loopRangeFrom * s->sr) : 0;
+    transport.loopTo = loopRangeTo > 0 ? (juce::int64) std::llround (loopRangeTo * s->sr) : 0;
 }
 
 void AudioEngine::setLoopRiff (const juce::String& id)
