@@ -2788,6 +2788,7 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
     else v = (uint8_t) (v == Step::off ? Step::hit : v == Step::hit ? Step::accent : Step::off);
     if (auto& lv = st.riff().drums.vel[(size_t) lane]; step < (int) lv.size()) lv[(size_t) step] = 0;   // (a new hit: as its step says)
     if (auto& la = st.riff().drums.art[(size_t) lane]; step < (int) la.size()) la[(size_t) step] = 0;
+    if (auto& lf = st.riff().drums.feel[(size_t) lane]; step < (int) lf.size()) lf[(size_t) step] = 0;   // (2.4.6: and on the grid)
     dragValue = v; lastLane = lane; lastStep = step;
     repaint();
     if (onEdit) onEdit();

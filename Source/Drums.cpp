@@ -43,6 +43,7 @@ void fitWholeRiff (DrumPart& d, int riffBars)
     for (auto& p : d.pattern) fit (p);
     for (auto& v : d.vel) if (! v.empty()) fit (v);
     for (auto& v : d.art) if (! v.empty()) fit (v);
+    for (auto& v : d.feel) if (! v.empty()) fit (v);
     d.bars = riffBars;
 }
 
@@ -62,6 +63,7 @@ void resizePattern (DrumPart& d, int stepsPerBar)
     };
     for (auto& v : d.vel) if (! v.empty()) resize (v);
     for (auto& v : d.art) if (! v.empty()) resize (v);
+    for (auto& v : d.feel) if (! v.empty()) resize (v);
     for (auto& p : d.pattern) resize (p);
 }
 
@@ -78,6 +80,7 @@ void setGridRes (DrumPart& d, int res)
         auto& p = d.pattern[(size_t) l];
         auto& v = d.vel[(size_t) l];
         auto& a = d.art[(size_t) l];
+        d.feel[(size_t) l].clear();   // (a new grid: the hits move, so their feel no longer fits)
         if (! v.empty()) nv.assign ((size_t) newLen, 0);
         if (! a.empty()) na.assign ((size_t) newLen, 0);
         for (int k = 0; k < len && k < (int) p.size(); ++k)

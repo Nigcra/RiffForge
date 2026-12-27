@@ -7,6 +7,8 @@
 #include <random>
 #include <mutex>
 #include "Http.h"
+#include "Drums.h"
+#include "DrumPatterns.h"
 
 namespace AiDrummer
 {
@@ -212,6 +214,7 @@ struct Model::Impl
     Dense mu, zToState, outProject;
     std::vector<Lstm> dec;
     int steps = 32, depth = 27, zDims = 0;
+    bool humanizer = false;   // 2.4.6: GrooVAE Humanize (hits in, a person's loudness and timing out)
 
     // TensorFlow.js weights: weights_manifest.json names each tensor, its shape and how it's
     // stored; the tensors follow one another through the group's shard files.
@@ -266,6 +269,7 @@ struct Model::Impl
         const auto conv = config["dataConverter"];
         if (conv["type"].toString() != "GrooveConverter") { error = "this isn't a GrooVAE model"; return false; }
         steps = (int) conv["args"].getProperty ("numSteps", 32);
+        humanizer = (bool) conv["args"].getProperty ("humanize", false);
 
         std::map<juce::String, std::pair<std::vector<int>, std::vector<float>>> w;
         if (! readWeights (folder, w, error)) return false;
@@ -310,7 +314,8 @@ struct Model::Impl
         return both * mu.kernel + mu.bias;
     }
 
-    std::vector<GrooveStep> decode (const Vec& z, float temperature, std::mt19937& rng) const
+    // force: 2.4.6, the hits to play (the Humanize model: its hits are ours, it adds the loudness and timing)
+    std::vector<GrooveStep> decode (const Vec& z, float temperature, std::mt19937& rng, const std::vector<GrooveStep>* force = nullptr) const
     {
         const Vec init = (z * zToState.kernel + zToState.bias).array().tanh();
         std::vector<Vec> c, h;
@@ -335,7 +340,8 @@ struct Model::Impl
             for (int d = 0; d < Drum::count; ++d)
             {
                 const float p = temperature > 0 ? sig (o[d] / temperature) : sig (o[d]);
-                const bool on = temperature > 0 ? p > uni (rng) : p > 0.5f;
+                const bool on = force != nullptr ? (s < (int) force->size() && (*force)[(size_t) s][(size_t) d].on)
+                              : temperature > 0 ? p > uni (rng) : p > 0.5f;
                 const float vel = sig (o[Drum::count + d]), off = std::tanh (o[2 * Drum::count + d]);
                 st[(size_t) d] = { on, vel, off };
                 prev[d] = on ? 1.0f : 0.0f;
@@ -353,6 +359,25 @@ Model::~Model() = default;
 bool Model::load (const juce::File& f, juce::String& e) { auto fresh = std::make_unique<Impl>(); if (! fresh->load (f, e)) return false; impl = std::move (fresh); return true; }
 bool Model::isLoaded() const { return ! impl->dec.empty(); }
 int Model::stepsPerChunk() const { return impl->steps; }
+bool Model::isHumanizer() const { return isLoaded() && impl->humanizer; }
+
+std::vector<GrooveStep> Model::humanize (const std::vector<GrooveStep>& hits) const
+{
+    if (! isLoaded()) return {};
+    // As Magenta's GrooveConverter(humanize=True): the hits, no loudness, no timing
+    std::vector<Vec> x;
+    for (int s = 0; s < impl->steps; ++s)
+    {
+        Vec v = Vec::Zero (impl->depth);
+        if (s < (int) hits.size())
+            for (int d = 0; d < Drum::count; ++d) if (hits[(size_t) s][(size_t) d].on) v[d] = 1.0f;
+        x.push_back (v);
+    }
+    std::mt19937 rng (1);
+    std::vector<GrooveStep> force (hits);
+    force.resize ((size_t) impl->steps);
+    return impl->decode (impl->encode (x), 0.0f, rng, &force);
+}
 
 std::vector<GrooveStep> Model::drumify (const Rhythm& taps, float variation, juce::int64 seed) const
 {
@@ -386,31 +411,69 @@ std::vector<GrooveStep> Model::drumify (const Rhythm& taps, float variation, juc
 }
 
 // ======================================================================== part
-DrumPart toPart (const std::vector<GrooveStep>& groove, int beats, int bars)
+int drumForLane (int lane)
+{
+    switch (Lane::family (lane))
+    {
+        case Lane::kick:  return Drum::kick;
+        case Lane::snare: return Drum::snare;
+        case Lane::ohh:   return Drum::openHat;
+        case Lane::chh:   return Drum::closedHat;
+        case Lane::ride:  return Drum::ride;
+        case Lane::crash: return Drum::crash;
+        default: break;
+    }
+    return lane == Lane::tom1 ? Drum::highTom : lane == Lane::tom4 || lane == Lane::tom5 ? Drum::lowTom : Drum::midTom;
+}
+
+DrumPart toPart (const std::vector<GrooveStep>& groove, int beats, int bars) { return toPart (groove, beats, bars, 4, false); }
+
+DrumPart toPart (const std::vector<GrooveStep>& groove, int beats, int bars, int res, bool keepFeel)
 {
     DrumPart p;
     p.style = "AI Drummer";
     p.patternId = "ai:drummer";
     p.genre = "AI";
     p.bars = bars;
+    p.res = juce::jlimit (1, 4, res);
     p.crashOnStart = false;   // the model decides its own crashes
-    const int steps = beats * 4 * bars;
+    const int steps = beats * p.res * bars;
     for (auto& lane : p.pattern) lane.assign ((size_t) steps, Step::off);
+    if (keepFeel) { for (auto& v : p.vel) v.assign ((size_t) steps, 0); for (auto& f : p.feel) f.assign ((size_t) steps, 0); }
     // 2.4.6: its three toms on their own lanes (low = the floor tom)
     static const int laneFor[Drum::count] = { Lane::kick, Lane::snare, Lane::chh, Lane::ohh, Lane::tom4, Lane::tom2, Lane::tom1, Lane::crash, Lane::ride };
+    auto rank = [] (uint8_t x) { return x == Step::accent ? 3 : x == Step::hit ? 2 : x == Step::ghost ? 1 : 0; };
     for (int s = 0; s < steps && s < (int) groove.size(); ++s)
         for (int d = 0; d < Drum::count; ++d)
         {
             const auto& hit = groove[(size_t) s][(size_t) d];
             if (! hit.on) continue;
             const uint8_t v = hit.velocity < 0.33f ? Step::ghost : hit.velocity > 0.78f ? Step::accent : Step::hit;
-            auto& cell = p.pattern[(size_t) laneFor[d]][(size_t) s];
-            auto rank = [] (uint8_t x) { return x == Step::accent ? 3 : x == Step::hit ? 2 : x == Step::ghost ? 1 : 0; };
-            if (rank (v) > rank (cell)) cell = v;
+            const auto lane = (size_t) laneFor[d];
+            auto& cell = p.pattern[lane][(size_t) s];
+            if (rank (v) > rank (cell))
+            {
+                cell = v;
+                if (keepFeel)
+                {
+                    p.vel[lane][(size_t) s] = (uint8_t) juce::jlimit (1, 127, (int) std::lround (hit.velocity * 127.0f));
+                    // GrooVAE's offset: -1..1, how early in half steps (Magenta: start = (step - offset / 2) * step length)
+                    p.feel[lane][(size_t) s] = std::abs (hit.offset) < 0.04f ? (uint8_t) 0 : DrumPart::feelValue (-hit.offset * 0.5);
+                }
+            }
         }
     // An open and a closed hat on the same step: a drummer plays one.
     for (int s = 0; s < steps; ++s)
         if (p.pattern[Lane::ohh][(size_t) s] != Step::off) p.pattern[Lane::chh][(size_t) s] = Step::off;
+    if (keepFeel)
+    {
+        for (int l = 0; l < Lane::count; ++l)
+        {
+            for (int s = 0; s < steps; ++s) if (! p.pattern[(size_t) l][(size_t) s]) { p.vel[(size_t) l][(size_t) s] = 0; p.feel[(size_t) l][(size_t) s] = 0; }
+            if (std::none_of (p.vel[(size_t) l].begin(), p.vel[(size_t) l].end(), [] (uint8_t x) { return x != 0; })) p.vel[(size_t) l].clear();
+            if (std::none_of (p.feel[(size_t) l].begin(), p.feel[(size_t) l].end(), [] (uint8_t x) { return x != 0; })) p.feel[(size_t) l].clear();
+        }
+    }
     return p;
 }
 
@@ -457,10 +520,22 @@ float score (const std::vector<GrooveStep>& g, const Rhythm& riff, int stepsPerB
 
 // Where the model left a bar without a backbeat or a kick (it's shy on very syncopated or
 // off-beat riffs), do what a drummer would: snare on 2 and 4, kicks on the riff's strongest
-// notes. Bars the model already played are left alone.
-void anchor (std::vector<GrooveStep>& g, const Rhythm& riff, int stepsPerBar, int beats)
+// notes. Bars the model already played are left alone. (2.4.6: spb steps to a beat, and in odd
+// meters the backbeat on the groups after the first: a 7/8 as 2+2+3 gets it on 3 and 5.)
+void anchor (std::vector<GrooveStep>& g, const Rhythm& riff, int stepsPerBar, int beats, int spb = 4, const std::vector<int>& grouping = {})
 {
     const int n = (int) juce::jmin (g.size(), (size_t) riff.numSteps());
+    std::vector<int> backbeatAt;   // in the bar
+    int groupsSum = 0;
+    for (int x : grouping) groupsSum += x;
+    if (grouping.size() > 1 && groupsSum == beats)
+    {
+        int at = 0;
+        for (size_t i = 0; i + 1 < grouping.size(); ++i) { at += grouping[i]; backbeatAt.push_back (at * spb); }
+        if (backbeatAt.size() > 2) backbeatAt = { backbeatAt[0], backbeatAt.back() };   // (not on every group)
+    }
+    else if (beats == 3) backbeatAt = { 2 * spb };                                        // a waltz: on 3
+    else for (int beat = 1; beat < beats; beat += 2) backbeatAt.push_back (beat * spb);   // 2 and 4 (and 6...)
     for (int bar = 0; bar * stepsPerBar < n; ++bar)
     {
         const int b0 = bar * stepsPerBar, b1 = juce::jmin (n, b0 + stepsPerBar);
@@ -474,39 +549,218 @@ void anchor (std::vector<GrooveStep>& g, const Rhythm& riff, int stepsPerBar, in
             time += st[Drum::closedHat].on || st[Drum::openHat].on || st[Drum::ride].on;
         }
         std::vector<int> backbeat;
-        for (int beat = 1; beat < beats; beat += 2) backbeat.push_back (b0 + beat * 4);   // 2 and 4 (and 6...)
-        if (beats == 3) backbeat = { b0 + 8 };                                           // a waltz: on 3
+        for (int x : backbeatAt) backbeat.push_back (b0 + x);
         if (! snare)
             for (int s : backbeat) if (s < b1) g[(size_t) s][Drum::snare] = { true, 0.72f, 0 };
         if (! kick)
         {
             std::vector<std::pair<float, int>> notes;
             for (int s = b0; s < b1; ++s)
-                if (riff.strength[(size_t) s] > 0 && (s - b0) % 2 == 0 && std::find (backbeat.begin(), backbeat.end(), s) == backbeat.end())
+                if (riff.strength[(size_t) s] > 0 && (s - b0) % juce::jmax (1, spb / 2) == 0 && std::find (backbeat.begin(), backbeat.end(), s) == backbeat.end())
                     notes.push_back ({ riff.strength[(size_t) s] + (s == b0 ? 1.0f : 0.0f), s });   // the one first
             std::sort (notes.rbegin(), notes.rend());
             if (notes.empty()) notes.push_back ({ 1.0f, b0 });
             for (size_t k = 0; k < notes.size() && k < 3; ++k) g[(size_t) notes[k].second][Drum::kick] = { true, k == 0 ? 0.85f : 0.65f, 0 };
         }
         if (time < 2)
-            for (int s = b0; s < b1; s += 4)
+            for (int s = b0; s < b1; s += spb)
                 if (! g[(size_t) s][Drum::openHat].on && ! g[(size_t) s][Drum::ride].on) g[(size_t) s][Drum::closedHat] = { true, 0.55f, 0 };
     }
+}
+
+static int unitForSpb (int spb) { return spb == 2 ? 8 : spb == 1 ? 16 : 4; }
+
+float styleMatch (const DrumPart& part, const juce::String& genre, int beats, int beatUnit)
+{
+    if (genre.isEmpty()) return 0;
+    const auto pats = DrumPatterns::get().inGenre (genre, beats, beatUnit);
+    if (pats.empty()) return 0;
+    const auto mine = DrumPattern::fromPart (part, beats, beatUnit);
+    float best = 0;
+    for (auto& p : pats) if (p.res == part.res) best = juce::jmax (best, MidiDrums::similarity (mine, p));
+    return best;
+}
+
+Swing measureSwing (const Rhythm& r, int stepsPerBeat)
+{
+    Swing out;
+    if (stepsPerBeat != 4) return out;   // (x/8 and x/16 keep their own feel)
+    double late16 = 0, late8 = 0; int n16 = 0, n8 = 0, nOn = 0;
+    for (int k = 0; k < r.numSteps(); ++k)
+    {
+        if (r.strength[(size_t) k] <= 0) continue;
+        const float off = r.offset[(size_t) k];
+        const int i = k % 4;
+        if (i == 0) ++nOn;
+        // the "and": a shuffled one lands two thirds through the beat, so it can round to the next 16th
+        // (only when the 16th before it is empty: straight 16ths don't shuffle)
+        const bool shuffledAnd = i == 3 && off < -0.15f && k > 0 && r.strength[(size_t) k - 1] <= 0;
+        if (shuffledAnd) { late8 += 1.0 + off; ++n8; }
+        else if (i == 1 || i == 3) { late16 += off; ++n16; }
+        if (i == 2 && off > 0) { late8 += off; ++n8; }
+    }
+    const double m16 = n16 ? late16 / n16 : 0, m8 = n8 ? late8 / n8 : 0;
+    if (n8 >= 3 && m8 > 0.12 && n8 >= n16 / 2) { out.unit = 8; out.swing = (float) juce::jlimit (0.0, 1.0, m8 / 0.667); }
+    else if (n16 >= 4 && m16 > 0.06) { out.unit = 16; out.swing = (float) juce::jlimit (0.0, 1.0, m16 / 0.333); }
+    out.swing = std::round (out.swing * 20.0f) / 20.0f;
+    return out;
+}
+
+void keepLocked (DrumPart& fresh, const DrumPart& old, const std::array<bool, Lane::count>& locked)
+{
+    DrumPart o = old;
+    if (o.res != fresh.res) setGridRes (o, fresh.res);
+    const int len = fresh.length(), olen = o.length();
+    if (len <= 0 || olen <= 0) return;
+    auto tile = [&] (const std::vector<uint8_t>& from) { std::vector<uint8_t> n ((size_t) len, 0); for (int k = 0; k < len; ++k) n[(size_t) k] = from[(size_t) (k % olen)]; return n; };
+    for (int l = 0; l < Lane::count; ++l)
+    {
+        if (! locked[(size_t) l]) continue;
+        fresh.pattern[(size_t) l] = tile (o.pattern[(size_t) l]);
+        fresh.vel[(size_t) l] = o.vel[(size_t) l].size() == (size_t) olen ? tile (o.vel[(size_t) l]) : std::vector<uint8_t>();
+        fresh.art[(size_t) l] = o.art[(size_t) l].size() == (size_t) olen ? tile (o.art[(size_t) l]) : std::vector<uint8_t>();
+        fresh.feel[(size_t) l] = o.feel[(size_t) l].size() == (size_t) olen ? tile (o.feel[(size_t) l]) : std::vector<uint8_t>();
+    }
+}
+
+void applyMetal (DrumPart& d, const Rhythm& riff, Options::Metal metal, int beats, const std::vector<int>& grouping)
+{
+    if (metal == Options::Metal::off) return;
+    const int len = d.length(), spb = juce::jmax (1, d.res), bar = juce::jmax (1, beats * spb);
+    if (len <= 0) return;
+    auto clear = [&] (int lane) { auto& p = d.pattern[(size_t) lane]; std::fill (p.begin(), p.end(), (uint8_t) 0); d.vel[(size_t) lane].clear(); d.feel[(size_t) lane].clear(); d.art[(size_t) lane].clear(); };
+    auto set = [&] (int lane, int k, uint8_t v) { if (k >= 0 && k < len) d.pattern[(size_t) lane][(size_t) k] = v; };
+    auto note = [&] (int k) { return riff.numSteps() > 0 ? riff.strength[(size_t) (k % riff.numSteps())] : 0.0f; };
+    std::vector<int> backbeat;   // in the bar: 2 and 4, or the group after the first in odd meters
+    int gsum = 0; for (int x : grouping) gsum += x;
+    if (grouping.size() > 1 && gsum == beats) backbeat = { grouping[0] * spb };
+    else if (beats == 3) backbeat = { 2 * spb };
+    else for (int b = 1; b < beats; b += 2) backbeat.push_back (b * spb);
+    const bool sixteenths = spb == 4 || spb == 2 || spb == 1;   // (every step a 16th note)
+    juce::ignoreUnused (sixteenths);
+    if (metal == Options::Metal::chugs || (metal == Options::Metal::gallop && spb != 4))
+    {
+        // double kick on the riff's palm-muted chugs; the model's kicks on the beat stay
+        auto& kick = d.pattern[(size_t) Lane::kick];
+        for (int k = 0; k < len; ++k)
+            if (note (k) > 0) kick[(size_t) k] = note (k) > 0.7f ? Step::accent : Step::hit;
+            else if (k % spb != 0) kick[(size_t) k] = 0;
+        d.vel[(size_t) Lane::kick].clear(); d.feel[(size_t) Lane::kick].clear();
+    }
+    else if (metal == Options::Metal::gallop)
+    {
+        clear (Lane::kick);
+        for (int k = 0; k < len; k += 4) { set (Lane::kick, k, Step::accent); set (Lane::kick, k + 2, Step::hit); set (Lane::kick, k + 3, Step::hit); }   // da-ga-da
+    }
+    else if (metal == Options::Metal::blast)
+    {
+        for (int l : { (int) Lane::kick, (int) Lane::snare, (int) Lane::chh, (int) Lane::ohh, (int) Lane::ride }) clear (l);
+        for (int k = 0; k < len; ++k)
+        {
+            if (k % 2 == 0) { set (Lane::kick, k, Step::hit); set (Lane::ride, k, Step::hit); }
+            else set (Lane::snare, k, Step::hit);
+        }
+        for (int b = 0; b < len; b += bar) { set (Lane::crash, b, Step::accent); set (Lane::ride, b, 0); }
+        return;
+    }
+    // a solid backbeat, and the ride (or the hats) on the quarters as metal drummers keep time
+    for (int b = 0; b < len; b += bar)
+        for (int x : backbeat) set (Lane::snare, b + x, Step::accent);
+    if (metal == Options::Metal::gallop)
+    {
+        auto& hats = d.pattern[(size_t) Lane::chh];
+        for (int k = 0; k < len; ++k) { if (hats[(size_t) k] && k % spb != 0) hats[(size_t) k] = 0; }
+    }
+    set (Lane::crash, 0, Step::accent);
+}
+
+Section sectionFor (const juce::String& name)
+{
+    const auto n = name.toLowerCase();
+    if (n.contains ("pre")) return Section::normal;
+    if (n.contains ("chorus") || n.contains ("solo") || n.contains ("hook") || n.contains ("drop") || n.contains ("refrain")) return Section::big;
+    if (n.contains ("verse") || n.contains ("intro") || n.contains ("outro") || n.contains ("break") || n.contains ("quiet")) return Section::calm;
+    return Section::normal;
+}
+
+void applySection (DrumPart& d, Section s)
+{
+    d.songFills = true;   // fills where the song moves on to another riff
+    if (s == Section::calm) { d.intensity = 0.4f; return; }
+    if (s == Section::normal) { d.intensity = 0.5f; return; }
+    d.intensity = 0.65f;
+    d.crashOnStart = true;
+    // the chorus on the ride: the hats' hits move over (an open hat: a louder one)
+    auto& ride = d.pattern[(size_t) Lane::ride];
+    auto& chh = d.pattern[(size_t) Lane::chh];
+    auto& ohh = d.pattern[(size_t) Lane::ohh];
+    for (size_t k = 0; k < ride.size() && k < chh.size(); ++k)
+    {
+        if (ohh[k]) ride[k] = Step::accent;
+        else if (chh[k] && ! ride[k]) ride[k] = chh[k];
+        chh[k] = ohh[k] = 0;
+    }
+    for (int l : { (int) Lane::chh, (int) Lane::ohh, (int) Lane::ride }) { d.vel[(size_t) l].clear(); d.art[(size_t) l].clear(); }
+}
+
+int humanizePart (const Model& humanizer, DrumPart& d, juce::String& error)
+{
+    if (! humanizer.isHumanizer()) { error = TRANS ("The AI Humanize model isn't installed yet"); return 0; }
+    if (d.res != 4) { error = TRANS ("AI Humanize works on a 16th-note grid (GRID: 16THS)"); return 0; }
+    const int len = d.length(), chunk = humanizer.stepsPerChunk();
+    if (len <= 0) { error = TRANS ("This part is empty"); return 0; }
+    int touched = 0;
+    for (int at = 0; at < len; at += chunk)
+    {
+        std::vector<GrooveStep> hits ((size_t) chunk);
+        bool any = false;
+        for (int s = 0; s < chunk; ++s)
+        {
+            const int k = (at + s) % len;   // (a short pattern is heard looping)
+            for (int l = 0; l < Lane::count; ++l)
+                if (d.pattern[(size_t) l][(size_t) k]) { hits[(size_t) s][(size_t) drumForLane (l)].on = true; any = true; }
+        }
+        if (! any) continue;
+        const auto played = humanizer.humanize (hits);
+        for (int s = 0; s < chunk && at + s < len && s < (int) played.size(); ++s)
+        {
+            const int k = at + s;
+            for (int l = 0; l < Lane::count; ++l)
+            {
+                if (! d.pattern[(size_t) l][(size_t) k]) continue;
+                const auto& h = played[(size_t) s][(size_t) drumForLane (l)];
+                auto& v = d.vel[(size_t) l];
+                auto& f = d.feel[(size_t) l];
+                if (v.size() != (size_t) len) v.assign ((size_t) len, 0);
+                if (f.size() != (size_t) len) f.assign ((size_t) len, 0);
+                v[(size_t) k] = (uint8_t) juce::jlimit (1, 127, (int) std::lround (h.velocity * 127.0f));
+                f[(size_t) k] = std::abs (h.offset) < 0.04f ? (uint8_t) 0 : DrumPart::feelValue (-h.offset * 0.5);
+                ++touched;
+            }
+        }
+    }
+    if (touched == 0) error = TRANS ("This part has no hits to humanize");
+    return touched;
 }
 
 std::optional<DrumPart> generate (const Model& model, const Rhythm& rhythm, int beats, int bars, const Options& o, juce::String& error)
 {
     if (! model.isLoaded()) { error = "The AI Drummer isn't installed yet"; return {}; }
     if (beats < 1 || bars < 1) { error = "This riff has no length"; return {}; }
-    const int useBars = juce::jmin (bars, o.maxBars);
-    const int steps = beats * 4 * useBars;
+    const int useBars = juce::jmin (bars, juce::jlimit (1, 64, o.maxBars));
+    const int spb = juce::jlimit (1, 4, o.stepsPerBeat);
+    const int barSteps = beats * spb;
+    const int steps = barSteps * useBars;
     if (rhythm.numNotes() < 2) { error = "Couldn't hear enough notes in this riff. Record a layer first, or pick another one to listen to."; return {}; }
 
-    // The model writes 2 bars of 4/4 (32 steps) at a time, so longer riffs go in chunks.
+    // The model writes 2 bars of 4/4 (32 steps) at a time, so longer riffs go in chunks (2.4.6: the
+    // 4-bar model, when it's installed, in 4-bar phrases for parts of 3 bars or more).
     // A 1-bar riff is heard twice (as a drummer would hear it loop) and the first bar kept.
-    // Each chunk: several takes, the best-fitting one kept.
-    const int chunk = model.stepsPerChunk();
+    // Each chunk: several takes, the best-fitting one kept (2.4.6: and with a STYLE, the most like it).
+    const Model& m = o.phraseModel != nullptr && o.phraseModel->isLoaded() && ! o.phraseModel->isHumanizer() && useBars >= 3 ? *o.phraseModel : model;
+    const int chunk = m.stepsPerChunk();
     const auto heard = accents (rhythm, o.maxDensity);
+    const int unit = unitForSpb (spb);
     std::vector<GrooveStep> groove;
     for (int at = 0; at < steps; at += chunk)
     {
@@ -520,17 +774,49 @@ std::optional<DrumPart> generate (const Model& model, const Rhythm& rhythm, int 
         }
         std::vector<GrooveStep> best;
         float bestScore = -1.0e9f;
+        const int chunkBars = juce::jmax (1, chunk / barSteps);
         for (int k = 0; k < juce::jmax (1, o.takes); ++k)
         {
-            auto take = model.drumify (taps, o.variation, o.seed * 7919 + at * 131 + k);
-            const float sc = score (take, taps, beats * 4);
+            auto take = m.drumify (taps, o.variation, o.seed * 7919 + at * 131 + k);
+            float sc = score (take, taps, barSteps);
+            if (o.style.isNotEmpty()) sc += o.styleWeight * styleMatch (toPart (take, beats, chunkBars, spb, false), o.style, beats, unit);
             if (sc > bestScore) { bestScore = sc; best = std::move (take); }
         }
-        if (o.keepBackbeat) anchor (best, taps, beats * 4, beats);
+        if (o.keepBackbeat) anchor (best, taps, barSteps, beats, spb, o.grouping);
         groove.insert (groove.end(), best.begin(), best.end());
     }
     groove.resize ((size_t) steps);
-    return toPart (groove, beats, useBars);
+    auto part = toPart (groove, beats, useBars, spb, o.feel);
+    if (o.feel)
+    {
+        // FEEL FROM MY PLAYING: the riff's swing on the part, and the model's push and pull around it
+        const auto sw = measureSwing (rhythm, spb);
+        part.swing = sw.swing; part.unit = sw.unit;
+        if (sw.swing > 0)
+            for (auto& f : part.feel)
+                for (int k = 0; k < (int) f.size(); ++k)
+                    if (f[(size_t) k])
+                    {
+                        const double rest = (f[(size_t) k] - 128) / 256.0 - swingOffset (k % barSteps, 1.0, sw.swing, sw.unit);
+                        f[(size_t) k] = std::abs (rest) < 0.02 ? (uint8_t) 0 : DrumPart::feelValue (rest);
+                    }
+    }
+    if (o.metal != Options::Metal::off) applyMetal (part, rhythm, o.metal, beats, o.grouping);
+    return part;
+}
+
+std::vector<DrumPart> ideas (const Model& model, const Rhythm& rhythm, int beats, int bars, const Options& o, int count, juce::String& error)
+{
+    std::vector<DrumPart> out;
+    for (int i = 0; i < count; ++i)
+    {
+        auto oi = o;
+        oi.seed = o.seed * 31 + i * 1009;
+        oi.variation = juce::jlimit (0.0f, 1.0f, o.variation + 0.08f * (float) i);   // (each a little bolder than the last)
+        if (auto p = generate (model, rhythm, beats, bars, oi, error)) out.push_back (std::move (*p));
+        else break;
+    }
+    return out;
 }
 
 // ======================================================================== library
@@ -538,53 +824,73 @@ namespace Library
 {
     static juce::File testFolder;
     static std::mutex modelLock;
-    static std::shared_ptr<const Model> loaded;
-    static std::atomic<bool> downloading { false };
+    static std::shared_ptr<const Model> loaded[numModels];
+    static std::atomic<bool> downloading[numModels];
 
-    juce::File folder()
+    const char* modelName (int which)
     {
-        if (testFolder != juce::File()) return testFolder;
+        static const char* names[] = { "tap2drum_2bar", "tap2drum_4bar", "groovae_2bar_humanize" };
+        return names[juce::jlimit (0, (int) numModels - 1, which)];
+    }
+
+    juce::File folder (int which)
+    {
+        which = juce::jlimit (0, (int) numModels - 1, which);
+        if (testFolder != juce::File())
+            return which == drumify2 ? testFolder : testFolder.getSiblingFile (testFolder.getFileName() + "-" + modelName (which));
         return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                   .getChildFile ("RiffForge").getChildFile ("AI Drummer").getChildFile ("tap2drum_2bar");
+                   .getChildFile ("RiffForge").getChildFile ("AI Drummer").getChildFile (modelName (which));
     }
-    void setFolderForTesting (const juce::File& f) { const std::lock_guard<std::mutex> l (modelLock); testFolder = f; loaded = nullptr; }
+    void setFolderForTesting (const juce::File& f) { const std::lock_guard<std::mutex> l (modelLock); testFolder = f; for (auto& m : loaded) m = nullptr; }
 
-    const juce::String& sourceUrl()
+    const juce::String& sourceUrl (int which)
     {
-        static const juce::String u = "https://storage.googleapis.com/magentadata/js/checkpoints/groovae/tap2drum_2bar";
-        return u;
+        static const juce::String u[] = { "https://storage.googleapis.com/magentadata/js/checkpoints/groovae/tap2drum_2bar",
+                                          "https://storage.googleapis.com/magentadata/js/checkpoints/groovae/tap2drum_4bar",
+                                          "https://storage.googleapis.com/magentadata/js/checkpoints/music_vae/groovae_2bar_humanize" };
+        return u[juce::jlimit (0, (int) numModels - 1, which)];
     }
-    const std::vector<File>& files()
+    const std::vector<File>& files (int which)
     {
-        // Magenta's tap2drum_2bar as of December 2026 (if Google ever changes it, the checksums
+        // Magenta's checkpoints as of December 2026 (if Google ever changes them, the checksums
         // stop matching and RiffForge says so instead of loading something unexpected)
-        static const std::vector<File> f {
-            { "config.json",           "9d8b28c29eda854e1a64cd5c05364c4c0ae93544cbb768b051ffef91a7572cbd" },
-            { "weights_manifest.json", "9a3e43f02cb0782ad8f352012135de701c91649494b6f952a69a531fb70f9d87" },
-            { "group1-shard1of1",      "319ff769c148b61121d7f3b44c10c5c24e114bc118f906d96407f5e34a9b9ce0" } };
-        return f;
+        static const std::vector<File> f[] = {
+            { { "config.json",           "9d8b28c29eda854e1a64cd5c05364c4c0ae93544cbb768b051ffef91a7572cbd" },
+              { "weights_manifest.json", "9a3e43f02cb0782ad8f352012135de701c91649494b6f952a69a531fb70f9d87" },
+              { "group1-shard1of1",      "319ff769c148b61121d7f3b44c10c5c24e114bc118f906d96407f5e34a9b9ce0" } },
+            { { "config.json",           "dbd99458bc8c232a2d6f8dfe520189c39689c26be242e3630512c7b1febfd68d" },
+              { "weights_manifest.json", "9a3e43f02cb0782ad8f352012135de701c91649494b6f952a69a531fb70f9d87" },
+              { "group1-shard1of1",      "a4edee95f48779f0848dd193fbd193ac9830bcef08d7ef700f9ce5287655446e" } },
+            { { "config.json",           "64096919d9452afc6404c441904f95c4b91f4da7e514f0725e858586fca94bc5" },
+              { "weights_manifest.json", "c124d59c9c8338c7722998a8f15301d82ffcce2aeaab3470f983f8f35152674a" },
+              { "group1-shard1of4",      "1612d3ed51d794229a33d5cc0cd563cf6aedb600d47d68c458147e215d499e3d" },
+              { "group1-shard2of4",      "080df5f4cef89f2b17147f744e8e2c75b61c71a464094634ac87a20933696f2b" },
+              { "group1-shard3of4",      "f323d2dec213af7693cd16f94bfe16e5028b6f9a24fc42db2b97baaedcae846f" },
+              { "group1-shard4of4",      "b99d2e4ce5725bcb895a3699b25e4326a59ebf0a85e09cae3b78e3a8779463df" } } };
+        return f[juce::jlimit (0, (int) numModels - 1, which)];
     }
-    bool isInstalled()
+    bool isInstalled (int which)
     {
-        const auto dir = folder();
-        for (auto& f : files()) if (! dir.getChildFile (f.name).existsAsFile()) return false;
+        const auto dir = folder (which);
+        for (auto& f : files (which)) if (! dir.getChildFile (f.name).existsAsFile()) return false;
         return true;
     }
-    bool isDownloading() { return downloading.load(); }
+    bool isDownloading (int which) { return downloading[juce::jlimit (0, (int) numModels - 1, which)].load(); }
 
-    void download (std::function<void (juce::String)> done)
+    void download (std::function<void (juce::String)> done, int which)
     {
-        if (downloading.exchange (true)) return;
-        juce::Thread::launch ([done]
+        which = juce::jlimit (0, (int) numModels - 1, which);
+        if (downloading[which].exchange (true)) return;
+        juce::Thread::launch ([done, which]
         {
             juce::String error;
-            const auto dir = folder();
+            const auto dir = folder (which);
             const auto temp = dir.getSiblingFile (dir.getFileName() + ".download");
             temp.deleteRecursively();
             temp.createDirectory();
-            for (auto& f : files())
+            for (auto& f : files (which))
             {
-                const auto r = Http::send ("GET", sourceUrl() + "/" + f.name, {}, {}, 180, 64 * 1024 * 1024);
+                const auto r = Http::send ("GET", sourceUrl (which) + "/" + f.name, {}, {}, 180, 64 * 1024 * 1024);
                 if (r.status != 200 || r.body.getSize() == 0)
                 { error = "Couldn't download the AI Drummer" + (r.status > 0 ? " (" + juce::String (r.status) + ")" : ": " + r.error) + ". Check your internet connection and try again."; break; }
                 if (juce::SHA256 (r.body.getData(), r.body.getSize()).toHexString() != f.sha256)
@@ -604,23 +910,24 @@ namespace Library
                 dir.deleteRecursively();
                 dir.getParentDirectory().createDirectory();
                 if (! temp.moveFileTo (dir)) error = "Couldn't install the AI Drummer in " + dir.getFullPathName();
-                loaded = nullptr;
+                loaded[which] = nullptr;
             }
             temp.deleteRecursively();
-            downloading.store (false);
+            downloading[which].store (false);
             juce::MessageManager::callAsync ([done, error] { if (done) done (error); });
         });
     }
 
-    std::shared_ptr<const Model> model (juce::String& error)
+    std::shared_ptr<const Model> model (juce::String& error, int which)
     {
+        which = juce::jlimit (0, (int) numModels - 1, which);
         const std::lock_guard<std::mutex> l (modelLock);
-        if (loaded) return loaded;
-        if (! isInstalled()) { error = "The AI Drummer isn't installed yet"; return {}; }
+        if (loaded[which]) return loaded[which];
+        if (! isInstalled (which)) { error = "The AI Drummer isn't installed yet"; return {}; }
         auto m = std::make_shared<Model>();
-        if (! m->load (folder(), error)) { error = "The AI Drummer's files are damaged (" + error + "). Download it again."; return {}; }
-        loaded = m;
-        return loaded;
+        if (! m->load (folder (which), error)) { error = "The AI Drummer's files are damaged (" + error + "). Download it again."; return {}; }
+        loaded[which] = m;
+        return loaded[which];
     }
 }
 }

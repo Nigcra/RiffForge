@@ -759,6 +759,8 @@ public:
                     AiDrummerBox box (st);
                     box.setLookAndFeel (&window->main->getLookAndFeel());
                     save (box, "ai_drummer.png");
+                    box.setIdeasForTesting ({ st.riff().drums, st.riff().drums, st.riff().drums });   // (2.4.6: three ideas to pick from)
+                    save (box, "ai_drummer_ideas.png");
                     box.setLookAndFeel (nullptr);
                 }
             }
