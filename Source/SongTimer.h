@@ -20,7 +20,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
-    juce::TextButton hideBtn { "HIDE SONG LANE" };
+    juce::TextButton hideBtn { TRANS ("HIDE SONG LANE") };
     std::function<void()> onHideToggle;
     std::function<void (int)> onStyleChosen;
     void setLaneShown (bool shown) { hideBtn.setButtonText (shown ? "HIDE SONG LANE" : "SHOW SONG LANE"); }

@@ -76,7 +76,7 @@ public:
         {
             for (auto* ch : c.getChildren())
             {
-                if (auto* b = dynamic_cast<juce::TextButton*> (ch); b != nullptr && b->getButtonText() == "Clear") b->setVisible (false);
+                if (auto* b = dynamic_cast<juce::TextButton*> (ch); b != nullptr && b->getButtonText() == TRANS ("Clear")) b->setVisible (false);
                 hide (*ch);
             }
         };
@@ -179,7 +179,7 @@ private:
 
     struct Engraving { juce::Rectangle<int> r; juce::String text; float size; bool light; juce::Justification just; };
     void engraving (juce::Rectangle<int> r, const juce::String& t, float size = 12.0f, bool light = false, juce::Justification j = juce::Justification::centredLeft)
-    { engravings.push_back ({ r, t, size, light, j }); }
+    { engravings.push_back ({ r, TRANS (t), size, light, j }); }   // (2.4.6: translated)
 
     AudioEngine& engine;
     RFLook look;
@@ -206,7 +206,7 @@ private:
     void measureMixLoudness();
     void applyReferenceGain();
     bool referenceMatched() const;
-    juce::TextButton bNew { "NEW" }, bRecents { "RECENTS" }, bOpen { "OPEN" }, bSave { "SAVE" }, bSaveAs { "SAVE AS..." }, bMix { "MIX DOWN" }, bHelp { "HELP / SUPPORT" };   // 2.4.4: HELP / SUPPORT where SONG FX was (MASTER FX took its job)
+    juce::TextButton bNew { TRANS ("NEW") }, bRecents { TRANS ("RECENTS") }, bOpen { TRANS ("OPEN") }, bSave { TRANS ("SAVE") }, bSaveAs { TRANS ("SAVE AS...") }, bMix { TRANS ("MIX DOWN") }, bHelp { TRANS ("HELP / SUPPORT") };   // 2.4.4: HELP / SUPPORT where SONG FX was (MASTER FX took its job)
     SongTimeline timeline { st };
     SongTimer songTimer { st };   // 2.4.6: the header box when the song is on the Song lane
     static constexpr int kSongLaneH = 118;
@@ -215,7 +215,7 @@ private:
     VUMeter vuL { "L" }, vuR { "R" };
 
     // ---- RIFFS section
-    juce::TextButton bImport { "IMPORT" }, bCreate { "CREATE" }, bDelete { "DELETE" }, bExportRiff { "EXPORT" }, bDuplicate { "DUPLICATE" }, bSortRiffs { "SORT" };
+    juce::TextButton bImport { TRANS ("IMPORT") }, bCreate { TRANS ("CREATE") }, bDelete { TRANS ("DELETE") }, bExportRiff { TRANS ("EXPORT") }, bDuplicate { TRANS ("DUPLICATE") }, bSortRiffs { TRANS ("SORT") };
     RiffGrid grid { st };
     juce::Slider gridScroll;
     juce::TextButton bRiffUp, bRiffDown;   // 2.4.4: LOOK > RIFF SCROLLING > Arrows: a page at a time
@@ -257,9 +257,9 @@ private:
     void autosaveTick();
     void offerRecovery (std::function<void (bool recovered)> then);   // the riff the LAYERS list last showed
     void loopFinished (const juce::String& riffId, int track, int takes);
-    juce::TextButton tMetro { "METRONOME" }, tTap { "TAP TEMPO" };
-    juce::TextButton tSticks { "STICKS" };   // 2.4.6: next to LEAD IN: count in on the drummer's sticks (lit) or the click
-    juce::TextButton tLoopMute { "MUTE" };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording
+    juce::TextButton tMetro { TRANS ("METRONOME") }, tTap { TRANS ("TAP TEMPO") };
+    juce::TextButton tSticks { TRANS ("STICKS") };   // 2.4.6: next to LEAD IN: count in on the drummer's sticks (lit) or the click
+    juce::TextButton tLoopMute { TRANS ("MUTE") };   // next to TAKES (LOOP): mute the extra takes, or hear them; works while recording
     void setLoopMute (bool mute);
     juce::TextEditor notes;
     RiffProgress progress { st };
@@ -280,10 +280,10 @@ private:
     std::unique_ptr<TunerPanel> tunerPanel;
     std::unique_ptr<SetupPanel> setupPanel;
     juce::Slider laneScroll;
-    juce::TextButton bDeleteAll { "DELETE ALL" }, bUnsoloAll { "UNSOLO ALL" }, bMixToAll { "MIX TO ALL RIFFS" };
+    juce::TextButton bDeleteAll { TRANS ("DELETE ALL") }, bUnsoloAll { TRANS ("UNSOLO ALL") }, bMixToAll { TRANS ("MIX TO ALL RIFFS") };
     // ---- undo and redo (History.h), at the bottom of the same column
     TurnButton bUndo { false }, bRedo { true };
-    juce::TextButton bHistory { "HISTORY" };
+    juce::TextButton bHistory { TRANS ("HISTORY") };
     void undo (bool redo);
     void showHistory();                              // every step, to go straight to one
     void restore (const History::Step&, const juce::String& message);
@@ -296,7 +296,7 @@ private:
     juce::String historyShown;                       // what the buttons were last set to
 
     // ---- INPUT / MONITOR strip
-    juce::TextButton bInput { "INPUT" };
+    juce::TextButton bInput { TRANS ("INPUT") };
     juce::ComboBox inChannel;
     LedMeter inMeter { 1, 14 };
     MonitorButton bMonitor;

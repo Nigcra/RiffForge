@@ -58,6 +58,7 @@
 #include "Brand.h"
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
+#include "Language.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) std::cout << "PASS  " << msg << "\n"; else { std::cout << "FAIL  " << msg << "\n"; ++failures; } } while (0)
@@ -4456,6 +4457,41 @@ int main (int argc, char** argv)
             const bool ok2 = saveProjectFile (plain, file, err) && loadProjectFile (plainBack, file, err);
             file.deleteFile();
             CHECK (ok2 && plainBack.versionName == "Main" && plainBack.versions.empty(), "song versions: a song with one is as before");
+        }
+        // 2.4.6: LANGUAGE: translation files, the choice, and text a file doesn't have staying in English
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_lang_test");
+            dir.deleteRecursively(); dir.createDirectory();
+            dir.getChildFile ("riffforge_de.txt").replaceWithText ("// a comment\nlanguage: Deutsch\ncountries: de at ch\n\n\"NEW\" = \"NEU\"\n\"N bars\" = \"N Takte\"\n");
+            dir.getChildFile ("riffforge_ru.txt").replaceWithText (juce::String::fromUTF8 ("language: \xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9\n\"NEW\" = \"\xd0\x9d\xd0\x9e\xd0\x92\xd0\xab\xd0\x99\"\n"));
+            dir.getChildFile ("notes.txt").replaceWithText ("not a translation");
+            Language::setFoldersForTesting ({ dir });
+            const auto langs = Language::available();
+            const auto has = [&] (const char* code, const juce::String& name) { return std::any_of (langs.begin() + 1, langs.end(), [&] (auto& l) { return l.code == code && l.name == name; }); };
+            juce::String seen; for (auto& l : langs) seen << l.code << "=" << l.name << " ";
+            CHECK (langs.size() == 3 && langs[0].code == "en" && langs[1].code == "de" && has ("de", "Deutsch") && has ("ru", juce::String::fromUTF8 ("\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9")),
+                   "language: English, then the translations found, each by its own name (" + seen.trim() + ")");
+            CHECK (Language::apply ("de") == "de" && TRANS ("NEW") == "NEU" && TRANS ("N bars").replace ("N", "4") == "4 Takte" && TRANS ("SAVE AS...") == "SAVE AS...",
+                   "language: a translation is used; what it doesn't have stays in English");
+            CHECK (Language::apply ("ru") == "ru" && TRANS ("NEW") == juce::String::fromUTF8 ("\xd0\x9d\xd0\x9e\xd0\x92\xd0\xab\xd0\x99"), "language: Cyrillic text comes through");
+            CHECK (Language::apply ("fr") == "en" && TRANS ("NEW") == "NEW", "language: one without a file is English");
+            CHECK (Language::apply ("auto") == (Language::systemCode().startsWith ("de") ? "de" : Language::systemCode().startsWith ("ru") ? "ru" : "en"), "language: Automatic follows the computer's language when there's a file");
+            juce::PropertiesFile::Options po; po.applicationName = "rf_lang"; po.filenameSuffix = ".settings";
+            po.folderName = dir.getFullPathName();
+            juce::PropertiesFile pf (po);
+            CHECK (Language::chosen (pf) == "auto", "language: Automatic unless you pick one");
+            Language::choose (pf, "de");
+            CHECK (Language::chosen (pf) == "de", "language: the choice is remembered");
+            // letters the interface font doesn't have come from another font (JUCE's fallback is on)
+            CHECK (juce::FontOptions (14.0f).getFallbackEnabled() && Skin::font (13.0f).getFallbackEnabled(), "language: font fallback is on for the interface fonts");
+            Language::apply ("en");
+            Language::setFoldersForTesting ({});
+            dir.deleteRecursively();
+            // the template for translators lists the strings, in a file JUCE reads
+            const auto tmpl = juce::File (RIFFFORGE_SOURCE_DIR).getChildFile ("Languages/template.txt");
+            juce::LocalisedStrings ls (tmpl, false);
+            CHECK (tmpl.existsAsFile() && ls.translate ("HIDE SONG LANE") == "HIDE SONG LANE" && tmpl.loadFileAsString().contains ("\"LAYERS\""),
+                   "language: Languages/template.txt has the on-screen text (tools/collect-strings.py)");
         }
         // 2.4.6: SONG PARTS (the Song lane) and where the song is (the timer)
         {

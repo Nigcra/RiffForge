@@ -162,7 +162,7 @@ private:
     void cleared();
     AppState& st; double prog = -1; bool rec = false, count = false;
     int waveL = -1, waveR = -1;
-    juce::TextButton punchBtn { "PUNCH" }, clearBtn { "CLEAR" };
+    juce::TextButton punchBtn { TRANS ("PUNCH") }, clearBtn { TRANS ("CLEAR") };
     juce::ComboBox leadBox;
     juce::Rectangle<int> leadLabel;
     juce::Rectangle<int> readout;
