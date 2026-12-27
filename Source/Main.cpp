@@ -597,6 +597,10 @@ public:
                 {
                     sc->showReviewForTesting (true); save (*share, "share_cloudforge_riff_agree.png");
                     sc->showReviewForTesting (false);
+                    // 2.4.6: LYRICS, after Transcribe lyrics wrote its lines
+                    sc->showLyricsForTesting ("[00:12.40] Riding down the highway with the radio on\n[00:17.85] Every mile a memory I can't let go\n"
+                                              "[00:23.10] Headlights on the tarmac, burning through the night\n[00:28.60] Forge it in the fire till it's right");
+                    save (*share, "share_cloudforge_lyrics.png");
                 }
                 {   // MIX DOWN's keys, with the CloudForge logo on its Share key
                     juce::AlertWindow box ("Mix down", "Render the song to a file.", juce::MessageBoxIconType::NoIcon);

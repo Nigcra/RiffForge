@@ -865,6 +865,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         o->setProperty ("songParts", parts);
     }
     if (p.sharedId.isNotEmpty()) o->setProperty ("cloudForgeId", p.sharedId);
+    if (! p.vocalLayers.isEmpty()) { juce::Array<juce::var> names; for (auto& n : p.vocalLayers) names.add (n); o->setProperty ("vocalLayers", names); }
+    if (p.lyrics.trim().isNotEmpty()) o->setProperty ("lyrics", p.lyrics.trim().substring (0, 10000));
     if (p.importedFrom.isObject()) o->setProperty ("importedFrom", cleanImportMark (p.importedFrom));
     if (! p.versions.empty() || p.versionName != "Main")
     {   // 2.4.5: the other arrangements (older versions just play `song`)
@@ -1077,6 +1079,9 @@ static void projectFromVar (Project& p, const juce::var& v)
     p.versionName = v.getProperty ("versionName", "Main").toString();
     p.sharedId = v["cloudForgeId"].toString();
     if (p.sharedId.length() != 36 || ! p.sharedId.containsOnly ("0123456789abcdef-")) p.sharedId.clear();
+    p.vocalLayers.clear();
+    p.lyrics = v["lyrics"].toString().substring (0, 10000);
+    if (auto* names = v["vocalLayers"].getArray()) for (auto& n : *names) if (n.toString().isNotEmpty()) p.vocalLayers.addIfNotAlreadyThere (n.toString());
     p.importedFrom = v["importedFrom"].isObject() ? cleanImportMark (v["importedFrom"]) : juce::var();
     p.versions.clear();
     if (auto* a = v["versions"].getArray())
