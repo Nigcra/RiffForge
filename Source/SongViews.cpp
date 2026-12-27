@@ -880,7 +880,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
         if (first >= 0 && count > 0 && first + count <= (int) song.size())
             movePart ({ first, count, song[(size_t) first].part }, at, juce::ModifierKeys::currentModifiers.isAltDown());
         slideFromOld (oldX, originsOf (songBefore, song));
-        if (Theme::dropSound) st.engine.playDropSound();
+        if (Theme::dropSound) st.engine.playDropSound (Theme::dropStyle);
         return;
     }
     if (s.startsWith ("riff:"))
@@ -903,7 +903,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
     insertAt = -1;
     st.changed (R_SONG);
     slideFromOld (oldX, originsOf (songBefore, song));
-    if (Theme::dropSound && ! (song == songBefore)) st.engine.playDropSound();   // 2.4.6: a soft knock as it lands
+    if (Theme::dropSound && ! (song == songBefore)) st.engine.playDropSound (Theme::dropStyle);   // 2.4.6: a soft knock as it lands
 }
 
 // ================================================================ RiffGrid

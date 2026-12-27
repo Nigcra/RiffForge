@@ -114,6 +114,7 @@ namespace Theme
     inline bool songLane = false;
     inline bool songLaneShown = true;                           // HIDE SONG LANE
     inline bool dropSound = true;                               // 2.4.6: LOOK > SONG BOX: a click-in sound when a riff drops into the song
+    inline int dropStyle = 0;                                   // 2.4.6: the drop sound: 0 Click-in (latch), 1 Chirp (two quick notes)
     inline bool dragShake = true;                               // 2.4.6: LOOK > SONG BOX: a riff block shakes slightly while you hold it
     inline int songTimer = 0;
     inline int frameRate = 1;                                   // 2.4.6 (LOOK > FRAME RATE): 0 battery saver (15), 1 default (~30), 2 smooth (60), 3 match the screen

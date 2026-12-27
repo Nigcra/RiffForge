@@ -880,6 +880,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
         Theme::songLaneShown = us->getBoolValue ("songLaneShown", true);
         Theme::dropSound = us->getBoolValue ("dropSound", true);   // 2.4.6
         Theme::dragShake = us->getBoolValue ("dragShake", true);
+        Theme::dropStyle = juce::jlimit (0, 1, us->getIntValue ("dropStyle", 0));
         Theme::songTimer = juce::jlimit (0, SongTimer::numStyles - 1, us->getIntValue ("songTimer", 0));
         Theme::meterStyle = (Theme::MeterStyle) juce::jlimit (0, 5, us->getIntValue ("meterStyle", 0));
         Theme::meterFall = (float) juce::jlimit (6.0, 70.0, us->getDoubleValue ("meterFall", 20.0));
@@ -2665,6 +2666,7 @@ void MainComponent::showLookPanel()
     panel->onTheme = [this] (Theme::Style s) { applyTheme (s); };
     panel->onPanels = [this] (Theme::PanelStyle p) { setPanelStyle (p, Theme::seeThrough); };
     panel->onChange = [this] { lookChanged(); };
+    panel->onDropPreview = [this] { engine.playDropSound (Theme::dropStyle); };
     panel->onMeter = [this]
     {
         auto* us = st.props.getUserSettings();
@@ -2691,6 +2693,7 @@ void MainComponent::lookChanged (bool save)
         us->setValue ("songLaneShown", Theme::songLaneShown);
         us->setValue ("dropSound", Theme::dropSound);
         us->setValue ("dragShake", Theme::dragShake);
+        us->setValue ("dropStyle", Theme::dropStyle);
         us->setValue ("songTimer", Theme::songTimer);
         us->setValue ("frameStyle", (int) Theme::frameStyle);
         us->setValue ("frameRiff", Theme::frameRiff);
