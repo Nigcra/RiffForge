@@ -17,7 +17,8 @@ namespace Theme
     // flat palette (see apply()). modern() means "draw flat" and is true for all of them.
     enum class Style { og = 1, modernDark = 2, dracula = 3, neonTide = 4, neonArcade = 5, night = 6, light = 7, cherryBlossom = 8, snow = 9, fire = 10,
                        gardenOfWords = 11, godOfThunder = 12, fiveCm = 13, september = 14, stayAtYourHouse = 15, edgerunner = 16,
-                       starryNight = 17, bloom = 18, northernLights = 19, synthwave = 20 };
+                       starryNight = 17, bloom = 18, northernLights = 19, synthwave = 20,
+                       deepBlue = 21, desertHighway = 22, lavaFlow = 23, rainyStreet = 24 };   // 2.4.6
     inline Style style = Style::og;
     inline int version = 0;                    // bumps on every theme change (invalidates caches)
     inline bool modern() { return style != Style::og; }
@@ -28,7 +29,8 @@ namespace Theme
     inline bool animated() { return style == Style::snow || style == Style::fire || style == Style::gardenOfWords
                                     || style == Style::godOfThunder || style == Style::fiveCm || style == Style::september
                                     || style == Style::stayAtYourHouse || style == Style::edgerunner || style == Style::starryNight
-                                    || style == Style::northernLights || style == Style::synthwave; }
+                                    || style == Style::northernLights || style == Style::synthwave
+                                    || style == Style::deepBlue || style == Style::desertHighway || style == Style::lavaFlow || style == Style::rainyStreet; }
 
     // Panel style for the flat themes: solid, see-through glass, or frosted (blurred) glass.
     enum class PanelStyle { solid = 0, glass = 1, frosted = 2 };
@@ -156,6 +158,10 @@ namespace Theme
             case Style::starryNight:   return "Starry Night";
             case Style::northernLights: return "Northern Lights";
             case Style::synthwave:     return "Synthwave Sunset";
+            case Style::deepBlue:      return "Deep Blue";
+            case Style::desertHighway: return "Desert Highway";
+            case Style::lavaFlow:      return "Lava Flow";
+            case Style::rainyStreet:   return "Rainy Street";
             case Style::og:
             default:                return "THE OG THEME";
         }
@@ -165,6 +171,7 @@ namespace Theme
         static const std::vector<Style> v { Style::og, Style::modernDark, Style::dracula, Style::neonTide, Style::neonArcade, Style::night, Style::cherryBlossom, Style::snow, Style::fire,
                                                      Style::gardenOfWords, Style::godOfThunder, Style::fiveCm, Style::september,
                                                      Style::stayAtYourHouse, Style::edgerunner, Style::starryNight, Style::northernLights, Style::synthwave,
+                                                     Style::deepBlue, Style::desertHighway, Style::lavaFlow, Style::rainyStreet,
                                                      Style::light, Style::bloom };
         return v;
     }
@@ -316,6 +323,22 @@ namespace Theme
                 return { 0xff0d0420, 0xff160930, 0xff1e0d3d, 0xff2c1552, 0xff4a2478, 0xfffbeeff, 0xffb7a3cc, 0xffff3bd4, 0xff2ee6ff,
                          0xffff4f5e, 0xff5effb0, 0xffffb347, false,
                          { 0xffff3bd4, 0xff2ee6ff, 0xffffb347, 0xffffe66b, 0xffb98cff, 0xffff6b8b, 0xff5effb0, 0xfffbeeff } };
+            case Style::deepBlue:        // under the sea: deep navy, sea teal, sunlit cyan, jellyfish violet
+                return { 0xff03121d, 0xff06202f, 0xff0a2a3c, 0xff0f3549, 0xff1f5a72, 0xffe6f8ff, 0xff8fb7c6, 0xff3fd0ff, 0xff4ef0c8,
+                         0xffff6b6b, 0xff6fe8a8, 0xff3fd0ff, false,
+                         { 0xff3fd0ff, 0xff4ef0c8, 0xffc49bff, 0xffffd479, 0xffff8fb1, 0xff8fe870, 0xffff9f5a, 0xffe6f8ff } };
+            case Style::desertHighway:   // dusk on the road: dusky plum, sunset orange, mesa rose, highway gold
+                return { 0xff160c1c, 0xff221326, 0xff2c1830, 0xff3a2040, 0xff5c3358, 0xfffff1e6, 0xffc4a6b0, 0xffff9a4a, 0xffffd890,
+                         0xffff4a4a, 0xff8fe0a0, 0xffff9a4a, false,
+                         { 0xffff9a4a, 0xffffd890, 0xffd8506a, 0xff8fb8ff, 0xffc58cff, 0xff6fe8c8, 0xffffe66b, 0xfffff1e6 } };
+            case Style::lavaFlow:        // black rock and molten orange
+                return { 0xff0b0607, 0xff150c0d, 0xff1c1011, 0xff261517, 0xff4a2420, 0xfffff0e8, 0xffbfa29a, 0xffff6a1a, 0xffffc04a,
+                         0xffff3b3b, 0xff8fe08a, 0xffff6a1a, false,
+                         { 0xffff6a1a, 0xffffc04a, 0xffff3b5c, 0xffffe08a, 0xffc58cff, 0xff6fd6ff, 0xff9fe870, 0xfffff0e8 } };
+            case Style::rainyStreet:     // a wet street at night: blue-black, lamp amber, neon pink and cyan
+                return { 0xff070910, 0xff0e1119, 0xff131722, 0xff1a1f2d, 0xff313a52, 0xffeef2ff, 0xff98a2bd, 0xffffc777, 0xffff4fb0,
+                         0xffff4f5e, 0xff6fe8a8, 0xff4ff0ff, false,
+                         { 0xffffc777, 0xffff4fb0, 0xff4ff0ff, 0xffb98cff, 0xff8fe870, 0xffff9f5a, 0xff9fd8ff, 0xffeef2ff } };
             case Style::light:
                 return { 0xfff3f4f7, 0xffffffff, 0xffeef0f4, 0xffe1e4ea, 0xffc9ced8, 0xff1f2430, 0xff6b7280, 0xff2563eb, 0xffd97706,
                          0xffdc2626, 0xff16a34a, 0xff2563eb, true,

@@ -12,7 +12,7 @@ void Ambient::setKind (Kind k, const Colours& c)
     kind = k;
     col = c;
     parts.clear(); ripples.clear(); clouds.clear(); bokeh.clear();
-    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear();
+    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear(); strands.clear(); rivers.clear();
     strip = {};
     boltActive = false; nextStrike = 1.2f;
     backdropCache = {};
@@ -71,7 +71,8 @@ void Ambient::setSize (int w, int h)
             break;
         }
         case Kind::moon: case Kind::city: case Kind::meteors: case Kind::aurora: case Kind::synthwave:
-            if (changed || stars.empty()) buildSky();
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street:
+            if (changed || strip.isNull()) buildSky();
             break;
         case Kind::none: case Kind::backdrop: break;
     }
@@ -272,8 +273,10 @@ void Ambient::step (float dt)
                 break;
             }
             case Kind::moon: case Kind::meteors: case Kind::synthwave: case Kind::none: case Kind::backdrop: break;
+            case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;   // (stepScene)
         }
     }
+    if (isScene()) stepScene (dt);
     for (auto& r : ripples) r.age += dt;
     ripples.erase (std::remove_if (ripples.begin(), ripples.end(), [] (const Ripple& r) { return r.age > r.life; }), ripples.end());
     if (kind == Kind::rain)
@@ -468,6 +471,7 @@ void Ambient::renderSoft (bool frosted)
         case Kind::meteors: top = juce::Colour (0xff000105); bottom = juce::Colour (0xff0b132b); break;
         case Kind::aurora: top = juce::Colour (0xff02060f); bottom = juce::Colour (0xff0d2236); break;
         case Kind::synthwave: top = juce::Colour (0xff10012a); bottom = juce::Colour (0xffff4f8b); break;
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;   // (sceneSky)
         case Kind::none: case Kind::backdrop: break;
     }
     const float s = loScale;
@@ -480,7 +484,7 @@ void Ambient::renderSoft (bool frosted)
     {
         for (int y = 0; y < loH; ++y)
         {
-            const auto c = kind == Kind::synthwave ? synthSky ((float) y / s)
+            const auto c = kind == Kind::synthwave ? synthSky ((float) y / s) : isScene() ? sceneSky ((float) y / s)
                                                    : top.interpolatedWith (bottom, (float) y / (float) juce::jmax (1, loH - 1));
             const float r = c.getFloatRed(), g = c.getFloatGreen(), b = c.getFloatBlue();
             float* row = acc.data() + (size_t) (y * loW) * 3;
@@ -537,6 +541,7 @@ void Ambient::renderSoft (bool frosted)
                     splat (sunC.x * s, sunC.y * s, sunR * s, disc[0], disc[1], disc[2]);
                 }
             }
+            else if (isScene()) addSceneBase (frosted);
             else
             {
                 static const juce::uint32 tints[] = { 0xff258ea7, 0xff4abdb5, 0xffe9ce24 };
@@ -699,6 +704,9 @@ void Ambient::renderSoft (bool frosted)
                     splat (p.x * s, p.y * s, p.size * 0.8f * s + 0.8f, a, a, a);
                 }
             break;
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street:
+            addSceneSoft (frosted);
+            break;
         case Kind::synthwave:
             if (frosted)
             {   // the grid, softly, rolling toward you
@@ -808,6 +816,7 @@ void Ambient::drawSharp (juce::Graphics& g)
             break;
         }
         case Kind::moon: case Kind::city: case Kind::meteors: case Kind::aurora: case Kind::synthwave: case Kind::none: case Kind::backdrop: break;
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;
     }
 }
 
