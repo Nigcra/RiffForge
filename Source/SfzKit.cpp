@@ -96,16 +96,27 @@ bool KitLaneMap::hasOwn (int lane) const
     return lane >= 0 && lane < Lane::count;
 }
 
-void SfzKitPlayer::trigger (int lane, int vel, float barPos, juce::uint32 hit)
+void SfzKitPlayer::trigger (int lane, int vel, float barPos, juce::uint32 hit, int art)
 {
     if (! loaded) return;
     if (map.hatCC >= 0 && (lane == Lane::chh || lane == Lane::pedal)) synth->cc (0, map.hatCC, map.hatClosedValue);
-    if (map.hatCC >= 0 && lane == Lane::ohh) synth->cc (0, map.hatCC, map.hatOpenValue);
+    if (map.hatCC >= 0 && lane == Lane::ohh)
+    {   // 2.4.6: half open is half way to closed, just a crack most of the way
+        const float shut = art == Art::half ? 0.5f : art == Art::crack ? 0.8f : 0.0f;
+        synth->cc (0, map.hatCC, juce::roundToInt ((float) map.hatOpenValue + ((float) map.hatClosedValue - (float) map.hatOpenValue) * shut));
+    }
     const int note = map.noteFor (lane, barPos, hit);
     if (note < 0) return;
+    lastNote[(size_t) lane] = note + 1;
     // No note-off: drum hits ring out on their own (and some kits' cymbals aren't one-shots,
     // so a note-off would cut them short).
     synth->noteOn (0, note, juce::jlimit (1, 127, vel));
+}
+
+void SfzKitPlayer::choke (int lane)
+{
+    if (! loaded || lane < 0 || lane >= (int) lastNote.size() || lastNote[(size_t) lane] <= 0) return;
+    synth->noteOff (0, lastNote[(size_t) lane] - 1, 0);
 }
 
 void SfzKitPlayer::render (float* L, float* R, int n, float gain)

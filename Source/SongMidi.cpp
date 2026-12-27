@@ -47,8 +47,17 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
                     const int note = m.noteFor (lane, barPos, lane == Lane::crash ? (juce::uint32) crashes++ : 0u);
                     if (note < 0 || note > 127) continue;
                     const auto velocity = (juce::uint8) juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f));
+                    // 2.4.6: the open hat's openness on the hat controller, where the map has one
+                    if (m.hatCC >= 0 && Lane::family (lane) == Lane::chh) seq.addEvent (juce::MidiMessage::controllerEvent (channel, m.hatCC, m.hatClosedValue), at);
+                    if (m.hatCC >= 0 && lane == Lane::ohh)
+                    {
+                        const float shut = hit.art == Art::half ? 0.5f : hit.art == Art::crack ? 0.8f : 0.0f;
+                        seq.addEvent (juce::MidiMessage::controllerEvent (channel, m.hatCC, juce::roundToInt ((float) m.hatOpenValue + ((float) m.hatClosedValue - (float) m.hatOpenValue) * shut)), at);
+                    }
                     seq.addEvent (juce::MidiMessage::noteOn (channel, note, velocity), at);
                     seq.addEvent (juce::MidiMessage::noteOff (channel, note), at + stepTicks / 2);
+                    // a choked cymbal: grabbed on the next step (polyphonic aftertouch, as Toontrack, Addictive Drums and others read it)
+                    if (hit.art == Art::choke) seq.addEvent (juce::MidiMessage::aftertouchChange (channel, note, 127), tick + (k + 1) * stepTicks + drumSwing (d, (i + 1) % steps, stepTicks));
                 }
             }
         }

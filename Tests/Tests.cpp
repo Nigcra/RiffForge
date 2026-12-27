@@ -5580,6 +5580,74 @@ int main (int argc, char** argv)
         CHECK (drumSwing (sw, 2, 100.0) > 30.0 && drumSwing (sw, 4, 100.0) == 0.0 && drumSwing (tr3, 1, 100.0) == 0.0, "grid: swing on 32nds, none added to triplets");
     }
 
+    // ---- 2.4.6: hi-hat openness, cymbal chokes, the count-in on sticks
+    {
+        // energy of the classic kit from `from` to `to` seconds after a hit, with `then` done at `at` seconds
+        auto energy = [] (int lane, int art, double from, double to, std::function<void (DrumSynth&)> then = {}, double at = 0)
+        {
+            DrumSynth syn; syn.prepare (48000);
+            syn.trigger (lane, 0.8f, 0.0f, art);
+            std::vector<float> L (48000, 0.0f), R (48000, 0.0f);
+            const int split = (int) (at * 48000);
+            if (split > 0) syn.render (L.data(), R.data(), split, 1.0f, 1.0f);
+            if (then) then (syn);
+            syn.render (L.data() + split, R.data() + split, 48000 - split, 1.0f, 1.0f);
+            double e = 0;
+            for (int i = (int) (from * 48000); i < (int) (to * 48000); ++i) e += (double) L[(size_t) i] * L[(size_t) i];
+            return e;
+        };
+        const double open = energy (Lane::ohh, Art::normal, 0.12, 0.3), half = energy (Lane::ohh, Art::half, 0.12, 0.3), crack = energy (Lane::ohh, Art::crack, 0.12, 0.3);
+        CHECK (open > half * 4 && half > crack * 4 && energy (Lane::ohh, Art::crack, 0.0, 0.02) > 0.01, "hats: half open rings shorter than open, a crack shorter still");
+        const double ring = energy (Lane::crash, Art::normal, 0.3, 0.6);
+        const double grabbed = energy (Lane::crash, Art::normal, 0.3, 0.6, [] (DrumSynth& s) { s.choke (Lane::crash); }, 0.1);
+        CHECK (ring > 0.1 && grabbed < ring * 0.001, "hats: a choked cymbal stops");
+        const double closedOver = energy (Lane::ohh, Art::normal, 0.2, 0.4, [] (DrumSynth& s) { s.trigger (Lane::chh, 0.01f); }, 0.1);
+        CHECK (closedOver < open * 0.05, "hats: a closed hat stops the open one ringing");
+        const double together = energy (Lane::ohh, Art::normal, 0.12, 0.3, [] (DrumSynth& s) { s.trigger (Lane::chh, 0.01f); }, 0.0);
+        CHECK (together > open * 0.5, "hats: but not an open hat struck at the same moment");
+        {   // the sticks go where the click goes, not into the drums
+            DrumSynth syn; syn.prepare (48000);
+            std::vector<float> L (4800, 0.0f), R (4800, 0.0f), cL (4800, 0.0f), cR (4800, 0.0f);
+            syn.sticks (true);
+            syn.render (L.data(), R.data(), 4800, 1.0f, 1.0f, cL.data(), cR.data());
+            float drums = 0, clicks = 0;
+            for (int i = 0; i < 4800; ++i) { drums = juce::jmax (drums, std::abs (L[(size_t) i])); clicks = juce::jmax (clicks, std::abs (cL[(size_t) i])); }
+            CHECK (drums == 0.0f && clicks > 0.05f, "hats: the count-in on sticks plays where the click does (" + juce::String (clicks, 3) + ")");
+        }
+        // the part: played as written, kept through the grid, saved, in patterns, in MIDI
+        DrumPart d = defaultDrums (4);
+        d.crashOnStart = false;
+        d.pattern[(size_t) Lane::ohh][6] = Step::hit;
+        d.pattern[(size_t) Lane::crash][0] = Step::accent;
+        d.art[(size_t) Lane::ohh].assign ((size_t) d.length(), 0); d.art[(size_t) Lane::ohh][6] = Art::half;
+        d.art[(size_t) Lane::crash].assign ((size_t) d.length(), 0); d.art[(size_t) Lane::crash][0] = Art::choke;
+        CHECK (riffStep (d, 1, Lane::ohh, 6, 0, false).art == Art::half && riffStep (d, 1, Lane::crash, 0, 0, false).art == Art::choke
+               && riffStep (d, 1, Lane::kick, 0, 0, false).art == 0, "hats: the drummer plays a hit as it's marked");
+        DrumPart g = d; setGridRes (g, 8);
+        CHECK (g.artAt (Lane::ohh, 12) == Art::half && g.artAt (Lane::crash, 0) == Art::choke, "hats: marks move with their hits on a finer grid");
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Grab"));
+        p.riffs[0].bars = 1; p.riffs[0].drums = d;
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-art-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err;
+        Project back;
+        CHECK (saveProjectFile (p, tmp, err) && loadProjectFile (back, tmp, err) && back.riffs[0].drums.artAt (Lane::ohh, 6) == Art::half
+               && back.riffs[0].drums.artAt (Lane::crash, 0) == Art::choke && back.riffs[0].drums.art[(size_t) Lane::kick].empty(), "hats: marks come back after saving");
+        tmp.deleteFile();
+        auto pat = DrumPattern::fromPart (d, 4);
+        pat.id = "user:art"; pat.name = "Art";
+        auto pv = DrumPattern::fromVar (pat.toVar());
+        DrumPart applied = defaultDrums (4);
+        if (pv) pv->applyTo (applied, 4);
+        CHECK (applied.artAt (Lane::ohh, 6) == Art::half && applied.artAt (Lane::crash, 0) == Art::choke, "hats: patterns keep the marks");
+        auto mf = SongMidi::drums (p, { p.riffs[0].id });
+        int grabAt = -1;
+        for (int tr = 0; tr < mf.getNumTracks(); ++tr)
+            for (auto* e : *mf.getTrack (tr))
+                if (e->message.isAftertouch() && e->message.getNoteNumber() == 49) grabAt = (int) std::lround (e->message.getTimeStamp());
+        CHECK (grabAt == SongMidi::ticksPerQuarter / 4, "hats: a choke goes out to MIDI as aftertouch on the next step (at " + juce::String (grabAt) + ")");
+    }
+
     // ---- 2.4.6: permanent riff and layer ids
     {
         Project p;

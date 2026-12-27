@@ -42,6 +42,7 @@ void fitWholeRiff (DrumPart& d, int riffBars)
     };
     for (auto& p : d.pattern) fit (p);
     for (auto& v : d.vel) if (! v.empty()) fit (v);
+    for (auto& v : d.art) if (! v.empty()) fit (v);
     d.bars = riffBars;
 }
 
@@ -60,6 +61,7 @@ void resizePattern (DrumPart& d, int stepsPerBar)
         p = std::move (n);
     };
     for (auto& v : d.vel) if (! v.empty()) resize (v);
+    for (auto& v : d.art) if (! v.empty()) resize (v);
     for (auto& p : d.pattern) resize (p);
 }
 
@@ -72,17 +74,24 @@ void setGridRes (DrumPart& d, int res)
     auto rank = [] (int x) { return x == Step::accent ? 3 : x == Step::hit ? 2 : x == Step::ghost ? 1 : 0; };
     for (int l = 0; l < Lane::count; ++l)
     {
-        std::vector<uint8_t> n ((size_t) newLen, 0), nv;
+        std::vector<uint8_t> n ((size_t) newLen, 0), nv, na;
         auto& p = d.pattern[(size_t) l];
         auto& v = d.vel[(size_t) l];
+        auto& a = d.art[(size_t) l];
         if (! v.empty()) nv.assign ((size_t) newLen, 0);
+        if (! a.empty()) na.assign ((size_t) newLen, 0);
         for (int k = 0; k < len && k < (int) p.size(); ++k)
         {
             if (! p[(size_t) k]) continue;
             const int to = (int) std::lround ((double) k * res / old) % juce::jmax (1, newLen);
-            if (rank (p[(size_t) k]) > rank (n[(size_t) to])) { n[(size_t) to] = p[(size_t) k]; if (! nv.empty() && k < (int) v.size()) nv[(size_t) to] = v[(size_t) k]; }
+            if (rank (p[(size_t) k]) > rank (n[(size_t) to]))
+            {
+                n[(size_t) to] = p[(size_t) k];
+                if (! nv.empty() && k < (int) v.size()) nv[(size_t) to] = v[(size_t) k];
+                if (! na.empty() && k < (int) a.size()) na[(size_t) to] = a[(size_t) k];
+            }
         }
-        p = std::move (n); v = std::move (nv);
+        p = std::move (n); v = std::move (nv); a = std::move (na);
     }
     d.res = res;
 }
@@ -144,7 +153,7 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     // softer or harder overall (which also picks quieter or harder samples); 2.4.6: a hit's own loudness, when dragged
     const int own = v == L[(size_t) k] ? d.velAt (lane, k) : 0;
     const float vel = juce::jlimit (0.05f, 1.0f, (own > 0 ? (float) own / 127.0f : stepVelocity (v)) * (0.6f + 0.8f * x));
-    return { v, vel };
+    return { v, vel, v == L[(size_t) k] ? d.artAt (lane, k) : 0 };
 }
 
 namespace
@@ -204,7 +213,7 @@ PlayedStep riffStep (const DrumPart& d, int riffBars, int lane, int k, int pass,
     if (! v) return {};
     if (inFill || varied || vel <= 0 || Lane::isCrash (lane)) vel = juce::jlimit (0.05f, 1.0f, stepVelocity (v) * (0.6f + 0.8f * d.intensity));
     if (x > 0 && pass > 0) vel = juce::jlimit (0.05f, 1.0f, vel * (1.0f + (chance (pass, k, lane, 6) - 0.5f) * 0.3f * x));   // a touch of dynamics
-    return { v, vel };
+    return { v, vel, (inFill || varied) ? 0 : played.art };
 }
 
 DrumPart defaultDrums (int beatsPerBar)
@@ -231,6 +240,8 @@ void DrumSynth::prepare (double sampleRate)
     for (auto& f : laneF1) pass (f);
     for (auto& f : laneF2) pass (f);
     laneF1[Lane::kick].set (Biquad::lowpass, sr, 3000, 0.707);
+    stickF1.set (Biquad::bandpass, sr, 2600, 1.4);
+    stickF2.set (Biquad::highpass, sr, 700, 0.707);
     laneF1[Lane::snare].set (Biquad::highpass, sr, 1400, 0.707);
     laneF1[Lane::chh].set (Biquad::highpass, sr, 7500, 0.707);
     laneF2[Lane::chh].set (Biquad::bandpass, sr, 10000, 0.8);
@@ -288,7 +299,7 @@ static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 
     }
 }
 
-void DrumSynth::triggerSample (int lane, float vel, float barPos)
+void DrumSynth::triggerSample (int lane, float vel, float barPos, int art)
 {
     const int note = laneNote (*kit, lane, barPos, hits++);
     if (note < 0) return;
@@ -312,6 +323,8 @@ void DrumSynth::triggerSample (int lane, float vel, float barPos)
     auto& v = *slot;
     v = SampleVoice();
     v.region = region;
+    v.lane = lane;
+    if (lane == Lane::ohh && (art == Art::half || art == Art::crack)) v.chokeIn = (int) ((art == Art::half ? 0.2 : 0.09) * sr);   // a kit with one open hat: damp it early
     v.step = region->sample->rate / sr * (1.0 + (rand01() - 0.5) * 0.008);
     const float velCurve = (float) (midiVel * midiVel) / (127.0f * 127.0f);      // SFZ default amp_veltrack
     const float g = velCurve * region->gain * kit->trim * juce::Decibels::decibelsToGain ((rand01() - 0.5f) * 1.5f);
@@ -337,20 +350,24 @@ void DrumSynth::renderSamples (float* L, float* R, int n, float gain)
             L[i] += s * v.gl; R[i] += s * v.gr;
             v.pos += v.step;
             if (v.fadeStep > 0) v.fade -= v.fadeStep;
+            else if (v.chokeIn >= 0 && --v.chokeIn < 0) v.fadeStep = (float) (1.0 / (0.04 * sr));
         }
         v.age += (juce::uint32) n;
     }
 }
 
-void DrumSynth::trigger (int lane, float vel, float barPos)
+void DrumSynth::trigger (int lane, float vel, float barPos, int art)
 {
     if (sfzKit != nullptr)
     {
         const int midiVel = juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f + (rand01() - 0.5f) * 10.0f));
-        sfzKit->trigger (lane, midiVel, barPos, hits++);
+        sfzKit->trigger (lane, midiVel, barPos, hits++, art);
         return;
     }
-    if (kit != nullptr) { triggerSample (lane, vel, barPos); return; }
+    // a closed hat or the pedal stops an open hat that's ringing (not one struck at the same moment).
+    // Downloaded kits do it themselves (off_by).
+    if (lane == Lane::chh || lane == Lane::pedal) damp (Lane::ohh, true);
+    if (kit != nullptr) { triggerSample (lane, vel, barPos, art); return; }
     auto& v = allocate();
     v = Voice();
     v.lane = lane; v.vel = vel; v.age = 0;
@@ -375,7 +392,10 @@ void DrumSynth::trigger (int lane, float vel, float barPos)
             if (lane == Lane::pedal) { v.noiseAmp = 0.3f * vel; v.noiseDecay = decay (0.03); v.length = (int) (0.06 * sr); break; }
             v.noiseAmp = 0.35f * vel * 2.0f; v.noiseDecay = decay (0.045); v.length = (int) (0.08 * sr); break;
         case Lane::ohh:
-            v.noiseAmp = 0.3f * vel * 2.0f; v.noiseDecay = decay (0.32); v.length = (int) (0.4 * sr); break;
+        {   // 2.4.6: half open and just a crack ring shorter (and a touch quieter)
+            const double ring = art == Art::half ? 0.16 : art == Art::crack ? 0.085 : 0.32;
+            v.noiseAmp = 0.3f * vel * (art == Art::crack ? 1.6f : 2.0f); v.noiseDecay = decay (ring); v.length = (int) ((ring + 0.08) * sr); break;
+        }
         case Lane::ride:
             if (lane == Lane::bell)
             {
@@ -415,6 +435,41 @@ void DrumSynth::click (bool downbeat)
     v.toneAmp = downbeat ? 0.6f : 0.4f;
     v.toneDecay = (float) std::exp (std::log (1.0e-4) / (0.05 * sr));
     v.length = (int) (0.08 * sr);
+}
+
+void DrumSynth::sticks (bool downbeat)
+{
+    // two sticks clacked together: a short woody knock, a bright crack on top
+    auto& v = allocate();
+    v = Voice();
+    v.lane = Lane::count;
+    v.nf1.copyCoefficients (stickF1); v.nf2.copyCoefficients (stickF2);
+    v.noiseAmp = downbeat ? 1.6f : 1.2f;
+    v.noiseDecay = (float) std::exp (std::log (1.0e-4) / (0.03 * sr));
+    v.freq = v.freqEnd = downbeat ? 1900 : 1700; v.triangle = true;
+    v.toneAmp = downbeat ? 0.45f : 0.35f;
+    v.toneDecay = (float) std::exp (std::log (1.0e-4) / (0.025 * sr));
+    v.length = (int) (0.06 * sr);
+}
+
+void DrumSynth::choke (int lane)
+{
+    if (lane < 0 || lane >= Lane::count) return;
+    if (sfzKit != nullptr) { sfzKit->choke (lane); return; }
+    damp (lane, false);
+}
+
+void DrumSynth::damp (int lane, bool ringingOnly)
+{
+    for (auto& v : sampleVoices)
+        if (v.region != nullptr && v.lane == lane && v.fadeStep == 0 && (! ringingOnly || v.age > 0)) v.fadeStep = (float) (1.0 / (0.05 * sr));
+    const float fast = (float) std::exp (std::log (1.0e-4) / (0.05 * sr));
+    for (auto& v : voices)
+        if (v.lane == lane && (! ringingOnly || v.age > 0))
+        {
+            v.noiseDecay = juce::jmin (v.noiseDecay, fast); v.toneDecay = juce::jmin (v.toneDecay, fast);
+            v.length = juce::jmin (v.length, v.age + (int) (0.06 * sr));
+        }
 }
 
 void DrumSynth::render (float* L, float* R, int n, float gain, float clickGain, float* clickL, float* clickR)

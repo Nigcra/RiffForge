@@ -31,6 +31,7 @@ struct DrumPattern
     std::array<std::vector<uint8_t>, Lane::count> steps;   // beats * res * bars each
     int res = 4;                 // 2.4.6: steps to a beat (4 16ths, 3 or 6 triplets, 8 32nds)
     std::array<std::vector<uint8_t>, Lane::count> vel;     // 2.4.6: hits' own loudness (empty: none)
+    std::array<std::vector<uint8_t>, Lane::count> art;     // 2.4.6: how hits are played (Art::; empty: none)
 
     int stepsPerBar() const { return beats * res; }
     int length() const { return (int) steps[0].size(); }
