@@ -609,13 +609,24 @@ int main (int argc, char** argv)
     {   // check tool: one animated background, full size, no panels: --scene <kind number> <out.png> [frosted] [seconds]
         juce::ScopedJuceInitialiser_GUI gui;
         const Ambient::Colours cols { juce::Colour (0xff0b1424), juce::Colour (0xff9fdcff), juce::Colour (0xffe6f4ff), juce::Colour (0xffc9b8ff) };
-        Ambient a; a.setKind ((Ambient::Kind) juce::String (argv[2]).getIntValue(), cols); a.setSize (1600, 1000);
+        // (RF_SCENE_SIZE=2560x1440: another size; full screen at 1440p was the slow case in 2.4.6)
+        const auto sz = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("RF_SCENE_SIZE", "1600x1000"), "x", {});
+        const int W = juce::jmax (64, sz[0].getIntValue()), H = juce::jmax (64, sz[1].getIntValue());
+        Ambient a; a.setKind ((Ambient::Kind) juce::String (argv[2]).getIntValue(), cols); a.setSize (W, H);
         a.warmUp (argc >= 6 ? juce::String (argv[5]).getFloatValue() : 6.0f);
-        juce::Image img (juce::Image::RGB, 1600, 1000, true);
+        juce::Image img (juce::Image::RGB, W, H, true);
         { juce::Graphics g (img); a.paint (g, argc >= 5 && juce::String (argv[4]) == "frosted"); }
+        double stepMs = 0;
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        for (int i = 0; i < 30; ++i) { a.step (1.0f / 30.0f); juce::Graphics g (img); a.paint (g, argc >= 5 && juce::String (argv[4]) == "frosted"); }
-        std::cout << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 30.0, 2) << " ms a frame at 1600x1000\n";
+        for (int i = 0; i < 30; ++i)
+        {
+            const auto s0 = juce::Time::getMillisecondCounterHiRes();
+            a.step (1.0f / 30.0f);
+            stepMs += juce::Time::getMillisecondCounterHiRes() - s0;
+            juce::Graphics g (img); a.paint (g, argc >= 5 && juce::String (argv[4]) == "frosted");
+        }
+        std::cout << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 30.0, 2) << " ms a frame at " << W << "x" << H
+                  << " (step " << juce::String (stepMs / 30.0, 2) << " ms)\n";
         juce::File f (argv[3]); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (img, o);
         return 0;
     }

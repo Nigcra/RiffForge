@@ -446,6 +446,9 @@ static juce::Colour leafColour (int i)
 void Ambient::renderSoft (bool frosted)
 {
     loScale = kind == Kind::fire ? 0.25f : 0.34f;
+    // 2.4.6: past about 1600 x 1000 the soft layer keeps that many pixels (it's blurry anyway), so a full-screen
+    // 1440p or 4K window doesn't cost three times as much a frame
+    if (const double area = (double) width * height; area > 1600.0 * 1000.0) loScale *= (float) std::sqrt (1600.0 * 1000.0 / area);
     const int w = juce::jmax (1, (int) ((float) width * loScale)), h = juce::jmax (1, (int) ((float) height * loScale));
     if (w != loW || h != loH || lo.isNull())
     {

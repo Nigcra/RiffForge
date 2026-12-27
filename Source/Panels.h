@@ -192,6 +192,15 @@ private:
     juce::Slider roomLevel;
     juce::Rectangle<int> toolbar() const;   // the row above the step grid
     std::unique_ptr<Knob> variation, swing, intensity, volume, humanize;
+    struct ColBox : juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+    };
+    ColBox colBox;            // 2.4.6: the left column's keys, in a box that scrolls (colView) when the window is short
+    juce::Viewport colView;
+    int layoutColumn (int width);
+    void paintColumnLabels (juce::Graphics&);
     juce::TextButton crash { TRANS ("CRASH ON 1") }, fill { TRANS ("FILL LAST BAR") }, songFill { TRANS ("FILL INTO NEXT RIFF") }, reset { TRANS ("RESET PATTERN") }, copyAll { TRANS ("COPY TO ALL RIFFS") };
     juce::TextButton moreKits { TRANS ("MORE KITS...") };
     juce::TextButton mixerBtn { TRANS ("KIT MIXER...") };   // 2.4.6

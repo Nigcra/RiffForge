@@ -88,6 +88,19 @@ SongTimeline::SongTimeline (AppState& s) : st (s)
 {
     versionBtn.setButtonText (TRANS ("VERSION"));
     versionBtn.onClick = [this] { showVersionMenu(); };
+    anim.fn = [this]
+    {   // (each frame closes a third of the way: about 150 ms in all)
+        slide.resize (st.project.song.size(), 0.0f);
+        bool moving = false;
+        for (size_t i = 0; i < slide.size(); ++i)
+        {
+            const float t = slideTarget ((int) i), d = t - slide[i];
+            slide[i] = std::abs (d) < 0.4f ? t : slide[i] + d * 0.33f;
+            moving = moving || slide[i] != t;
+        }
+        repaint();
+        if (! moving) anim.stopTimer();
+    };
     setTooltip ("Drag riffs here to build the song. Drag blocks to reorder, right-click for repeats, double-click to play from there. Click or drag along the time ruler (or drag the marker) to move the playhead anywhere."); }
 
 void SongTimeline::resized()
@@ -211,6 +224,7 @@ void SongTimeline::mouseUp (const juce::MouseEvent& e)
         return;
     }
     pressedRun = -1;
+    if (liftFirst >= 0) { liftFirst = -1; liftCount = 0; animate(); }   // (a drag that ended: dropped, or let go elsewhere)
     if (scrubSec < 0) return;
     const double at = secondsAt (e.position.x);
     scrubSec = -1;
@@ -395,6 +409,9 @@ void SongTimeline::partMenu (int ri)
 double SongTimeline::pixelsPerSecond() const
 {
     const double total = st.project.songSeconds();
+    // 2.4.6: the Song lane's blocks fill it end to end (a drop past the last block still goes at the end);
+    // the song box in the header keeps a little room after the song
+    if (lane && total > 0) return (double) trackArea().getWidth() / total;
     return (getWidth() - 14.0) / juce::jmax (30.0, total * 1.06);
 }
 
@@ -428,6 +445,30 @@ int SongTimeline::insertIndexFor (float x) const
     return (int) rects.size();
 }
 
+// 2.4.6: while something is dragged over the lane, the blocks part a little at the drop point
+float SongTimeline::slideTarget (int i) const
+{
+    if (insertAt < 0) return 0.0f;
+    constexpr float gap = 18.0f;
+    return i < insertAt ? -gap * 0.5f : gap * 0.5f;
+}
+
+void SongTimeline::animate()
+{
+    slide.resize (st.project.song.size(), 0.0f);
+    if (! anim.isTimerRunning()) anim.startTimerHz (60);
+}
+
+// after a drop: each block starts where it was (origin: its index before, -1 for a new one) and slides home
+void SongTimeline::slideFromOld (const std::vector<float>& oldX, const std::vector<int>& origin)
+{
+    const auto now = blockRects();
+    slide.assign (now.size(), 0.0f);
+    for (size_t j = 0; j < now.size() && j < origin.size(); ++j)
+        if (origin[j] >= 0 && origin[j] < (int) oldX.size()) slide[j] = oldX[(size_t) origin[j]] - now[j].getX();
+    animate();
+}
+
 void SongTimeline::setPlayhead (double s) { if (std::abs (s - playSec) > 1e-3) { playSec = s; repaint(); } }
 
 void SongTimeline::paint (juce::Graphics& g)
@@ -439,9 +480,13 @@ void SongTimeline::paint (juce::Graphics& g)
     }
     auto r = getLocalBounds().toFloat();
     g.setColour (Theme::screen); g.fillRoundedRectangle (r, 4);
+    // 2.4.6: the Song lane in the newer themes: framed rows in the theme's own colours (the OG lane is as it was)
+    const bool framed = lane && Theme::modern();
+    if (framed) { g.setColour (Theme::line2); g.drawRoundedRectangle (r.reduced (0.5f), 4, 1.0f); }
     // ruler
     auto ruler = r.reduced (6, 4).withHeight (kRulerH);
-    g.setColour (Theme::rulerBg); g.fillRect (ruler);
+    g.setColour (framed ? Theme::panel2 : Theme::rulerBg); g.fillRect (ruler);
+    if (framed) { g.setColour (Theme::line2); g.fillRect (ruler.withTop (ruler.getBottom() - 1.0f)); }
     const double pps = pixelsPerSecond();
     double step = 1;
     for (double c : { 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0 }) { step = c; if (c * pps >= 72) break; }
@@ -460,7 +505,7 @@ void SongTimeline::paint (juce::Graphics& g)
         for (size_t i = 1; i < barX.size(); ++i) minGap = juce::jmin (minGap, barX[i] - barX[i - 1]);
         int every = 1;
         for (int c : { 1, 2, 4, 8, 16, 32, 64 }) { every = c; if (minGap * (float) c >= 34.0f) break; }
-        g.setColour (Theme::rulerInk);
+        g.setColour (framed ? Theme::muted : Theme::rulerInk);
         for (size_t i = 0; i < barX.size(); ++i)
         {
             if (i % (size_t) every == 0)
@@ -474,7 +519,8 @@ void SongTimeline::paint (juce::Graphics& g)
             g.drawText ("1", juce::Rectangle<float> (ruler.getX() + 3, ruler.getY(), 40, ruler.getHeight()), juce::Justification::centredLeft);
         // the parts row: your own names over the riffs
         const auto row = partsRow();
-        g.setColour (Theme::trackBg.darker (0.25f)); g.fillRect (row);
+        g.setColour (framed ? Theme::panel : Theme::trackBg.darker (0.25f)); g.fillRect (row);
+        if (framed) { g.setColour (Theme::line); g.drawRect (row, 1.0f); }
         const auto runs = partRuns();
         if (runs.empty() && ! st.project.song.empty())
         {
@@ -486,6 +532,9 @@ void SongTimeline::paint (juce::Graphics& g)
         {
             const auto* sp = st.project.findPart (run.part);
             auto rc = runRect (run).reduced (1, 1);
+            if ((size_t) (run.first + run.count) <= slide.size())
+                rc = rc.withLeft (rc.getX() + slide[(size_t) run.first]).withRight (rc.getRight() + slide[(size_t) (run.first + run.count - 1)]);
+            if (liftFirst >= 0 && run.first >= liftFirst && run.first < liftFirst + liftCount) continue;   // (it's following the mouse)
             const auto col = SongPart::colours()[(size_t) juce::jlimit (0, (int) SongPart::colours().size() - 1, sp->colour)];
             g.setColour (col); g.fillRoundedRectangle (rc, 3);
             if (edgeDrag != EdgeDrag::none && run.part == dragRun.part) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (rc, 3, 2.0f); }
@@ -504,8 +553,19 @@ void SongTimeline::paint (juce::Graphics& g)
     }
     // track
     auto track = trackArea();
-    g.setColour (Theme::trackBg); g.fillRect (track);
+    g.setColour (framed ? Theme::bg : Theme::trackBg); g.fillRect (track);
     auto rects = blockRects();
+    if (framed)
+    {   // the riffs' row: framed, with a faint line at every bar so the row reads even when it's empty
+        g.setColour (Theme::line.withAlpha (0.55f));
+        for (size_t i = 0; i < rects.size(); ++i)
+            if (const auto* rf = st.project.findRiff (st.project.song[i].riffId))
+            {
+                const int n = rf->bars * st.project.song[i].repeats;
+                for (int k = 1; k < n; ++k) g.fillRect (rects[i].getX() + rects[i].getWidth() * (float) k / (float) n, track.getY() + 1, 1.0f, track.getHeight() - 2);
+            }
+        g.setColour (Theme::line2); g.drawRect (track, 1.0f);
+    }
     if (rects.empty())
     {
         g.setColour (Theme::modern() ? Theme::muted : Theme::lcd);
@@ -516,8 +576,17 @@ void SongTimeline::paint (juce::Graphics& g)
     {
         const auto& b = st.project.song[i];
         const auto* rf = st.project.findRiff (b.riffId);
-        auto rc = rects[i].reduced (1, 3);
+        auto rc = rects[i].reduced (1, 3).translated (i < slide.size() ? slide[i] : 0.0f, 0.0f);
         const auto col = st.riffColour (b.riffId);
+        if (liftFirst >= 0 && (int) i >= liftFirst && (int) i < liftFirst + liftCount)
+        {   // 2.4.6: lifted: it follows the mouse, and leaves an empty slot behind
+            juce::Path slot; slot.addRoundedRectangle (rc.reduced (1.0f), 3.0f);
+            juce::Path dashed; const float dash[] = { 4.0f, 3.0f };
+            juce::PathStrokeType (1.2f).createDashedStroke (dashed, slot, dash, 2);
+            g.setColour (col.withAlpha (0.12f)); g.fillPath (slot);
+            g.setColour (col.withAlpha (0.7f)); g.fillPath (dashed);
+            continue;
+        }
         if (Theme::soft())
         {   // tinted blocks with dark text
             const bool sel = (int) i == selected;
@@ -562,7 +631,8 @@ void SongTimeline::paint (juce::Graphics& g)
     if (insertAt >= 0)
     {
         const float x = insertAt < (int) rects.size() ? rects[(size_t) insertAt].getX() : (rects.empty() ? track.getX() : rects.back().getRight());
-        g.setColour (Theme::modern() ? Theme::accent : Theme::lcd); g.fillRect (x - 1.5f, track.getY() - 2, 3.0f, track.getHeight() + 4);
+        g.setColour (Theme::modern() ? Theme::accent : Theme::lcd);
+        g.fillRect (juce::jlimit (track.getX(), track.getRight() - 3.0f, x - 1.5f), track.getY() - 2, 3.0f, track.getHeight() + 4);   // (at the very end: just inside)
     }
     if (const double at = scrubSec >= 0 ? scrubSec : playSec; at >= 0)
     {
@@ -634,6 +704,7 @@ void SongTimeline::mouseDrag (const juce::MouseEvent& e)
         {
             dragStarted = true;
             const auto& r = runs[(size_t) pressedRun];
+            liftFirst = r.first; liftCount = r.count;
             auto rc = runRect (r).getUnion (blockRects()[(size_t) r.first]).getUnion (blockRects()[(size_t) (r.first + r.count - 1)]).toNearestInt();
             auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
             img.multiplyAllAlphas (0.75f);
@@ -653,11 +724,13 @@ void SongTimeline::mouseDrag (const juce::MouseEvent& e)
     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragStarted = true;
+        liftFirst = selected; liftCount = 1;
         auto rc = blockRects()[(size_t) selected].toNearestInt();
         auto img = createComponentSnapshot (rc).convertedToFormat (juce::Image::ARGB);
         img.multiplyAllAlphas (0.8f);
         dc->startDragging ("block:" + juce::String (selected), this, juce::ScaledImage (img), true,
                            new juce::Point<int> (e.getMouseDownPosition() - rc.getPosition()));
+        repaint();
     }
 }
 
@@ -710,16 +783,43 @@ bool SongTimeline::isInterestedInDragSource (const SourceDetails& d)
 void SongTimeline::itemDragMove (const SourceDetails& d)
 {
     const int i = insertIndexFor ((float) d.localPosition.x);
-    if (i != insertAt) { insertAt = i; repaint(); }
+    if (i != insertAt) { insertAt = i; animate(); }
 }
 
-void SongTimeline::itemDragExit (const SourceDetails&) { insertAt = -1; repaint(); }
+void SongTimeline::itemDragExit (const SourceDetails&) { insertAt = -1; animate(); }
+
+// 2.4.6: for each block of the song after an edit, its index before (-1: new). Blocks are told apart by
+// what they are; equal ones are matched in order.
+static std::vector<int> originsOf (const std::vector<SongBlock>& before, const std::vector<SongBlock>& after)
+{
+    std::vector<int> o (after.size(), -1);
+    std::vector<bool> used (before.size(), false);
+    auto same = [] (const SongBlock& a, const SongBlock& b) { return a.riffId == b.riffId && a.repeats == b.repeats; };
+    for (size_t j = 0; j < after.size(); ++j)
+    {
+        // (the nearest unused match, so a block that didn't move stays put)
+        int best = -1;
+        for (size_t i = 0; i < before.size(); ++i)
+            if (! used[i] && same (before[i], after[j]) && (best < 0 || std::abs ((int) i - (int) j) < std::abs (best - (int) j))) best = (int) i;
+        if (best >= 0) { used[(size_t) best] = true; o[j] = best; }
+    }
+    return o;
+}
 
 void SongTimeline::itemDropped (const SourceDetails& d)
 {
     const auto s = d.description.toString();
     int at = insertIndexFor ((float) d.localPosition.x);
     auto& song = st.project.song;
+    // 2.4.6: where each block is drawn now, so it can slide from there to its new place
+    std::vector<float> oldX;
+    {
+        const auto before = blockRects();
+        slide.resize (before.size(), 0.0f);
+        for (size_t i = 0; i < before.size(); ++i) oldX.push_back (before[i].getX() + slide[i]);
+    }
+    const auto songBefore = song;
+    liftFirst = -1; liftCount = 0;
     if (s.startsWith ("part:"))
     {   // a part and its riffs move (or, with Alt, a copy goes there)
         const auto bits = juce::StringArray::fromTokens (s.fromFirstOccurrenceOf ("part:", false, false), ":", {});
@@ -727,7 +827,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
         insertAt = -1;
         if (first >= 0 && count > 0 && first + count <= (int) song.size())
             movePart ({ first, count, song[(size_t) first].part }, at, juce::ModifierKeys::currentModifiers.isAltDown());
-        repaint();
+        slideFromOld (oldX, originsOf (songBefore, song));
         return;
     }
     if (s.startsWith ("riff:"))
@@ -749,6 +849,7 @@ void SongTimeline::itemDropped (const SourceDetails& d)
     }
     insertAt = -1;
     st.changed (R_SONG);
+    slideFromOld (oldX, originsOf (songBefore, song));
 }
 
 // ================================================================ RiffGrid
