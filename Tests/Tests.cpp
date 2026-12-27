@@ -1447,6 +1447,124 @@ int main (int argc, char** argv)
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
     }
 
+    // ---- 2.4.6: hearing yourself through the armed layer's own FX and plugins
+    {
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        r.bars = 1; r.drums.enabled = false; r.bass.enabled = false;
+        const int len = (int) std::llround (p.riffSeconds (r) * sr), total = 512 * 40, start = len - 5000;   // (the riff comes round after 5000 samples)
+        juce::Random rnd (11);
+        juce::AudioBuffer<float> guitar (2, total);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < total; ++k) guitar.setSample (c, k, rnd.nextFloat() * 0.4f - 0.2f);
+        auto take = std::make_shared<juce::AudioBuffer<float>> (2, len), both = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) take->setSample (c, k, rnd.nextFloat() * 0.4f - 0.2f);
+        both->makeCopyOf (*take);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < total; ++k) both->addSample (c, (start + k) % len, guitar.getSample (c, k));
+        p.takes["alone"] = Take { take, sr, {} };
+        p.takes["both"] = Take { both, sr, {} };
+        for (auto& t : r.takes) t = {};
+        r.mix[0].volume = 0.7f; r.mix[0].pan = 0.25f;
+        r.mix[0].plugins = { { "<PLUGIN/>", "Test", {}, false, "live" } };
+        std::shared_ptr<TestLanePlugin> plug;
+        enum class How { stopped, playing, recording };
+        auto play = [&] (const char* id, bool playGuitar, How how, bool off)
+        {
+            r.takes[0] = id;
+            r.mix[0].plugins[0].bypassed = off;
+            plug = std::make_shared<TestLanePlugin> (0.6f, 0);
+            LayerPluginMap map; map["live"] = plug;
+            const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, &map, 512);
+            s->live.store (Snapshot::liveOf (0, 0));
+            s->riffs[0].fades[0] = {};   // (2.4.6's declick at the riff's edges is the take's alone: the live guitar isn't faded)
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers); ren.clickGain = 0.0f;
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            if (how == How::playing) t.startAt = start;
+            if (how == How::recording) t.preroll = t.prerollTotal = 700;   // (a count-in that ends inside a block)
+            juce::AudioBuffer<float> out (2, total);
+            out.clear();
+            for (int b = 0; b < 40; ++b)
+            {
+                if (playGuitar) { ren.liveL = guitar.getReadPointer (0, b * 512); ren.liveR = guitar.getReadPointer (1, b * 512); }
+                auto* L = out.getWritePointer (0, b * 512); auto* R = out.getWritePointer (1, b * 512);
+                if (how == How::stopped) ren.renderLive (*s, L, R, 512);
+                else ren.render (*s, t, L, R, 512, how == How::recording ? 0 : -1);
+            }
+            if (SongRenderer::hasLiveChain (*s) == off) out.clear();
+            return out;
+        };
+        auto apart = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            float d = 0;
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < total; ++k) d = juce::jmax (d, std::abs (a.getSample (c, k) - b.getSample (c, k)));
+            return d;
+        };
+        juce::AudioBuffer<float> want (2, total);
+        for (int c = 0; c < 2; ++c)
+        {
+            float last = 0;
+            for (int k = 0; k < total; ++k) { last = last * 0.5f + guitar.getSample (c, k) * 0.6f; want.setSample (c, k, last * 0.7f * (c == 0 ? 0.75f : 1.0f)); }
+        }
+        const auto stopped = play ("alone", true, How::stopped, false);
+        CHECK (apart (stopped, want) < 1e-5f && plug->blocks == 40, "live guitar: stopped, it's heard through the armed layer's plugin, volume and pan");
+        const auto recording = play ("alone", true, How::recording, false);
+        CHECK (apart (recording, want) < 1e-5f, "live guitar: the same through the count-in and while recording (" + juce::String (apart (recording, want), 6) + ")");
+        const auto along = play ("alone", true, How::playing, false);
+        const int blocks = plug->blocks;
+        const auto together = play ("both", false, How::playing, false);
+        CHECK (apart (along, together) < 1e-5f && along.getMagnitude (0, total) > 0.05f && blocks == 41,
+               "live guitar: playing along with the layer's own take, both go through its plugin once, the riff's end too (" + juce::String (blocks) + " blocks, apart " + juce::String (apart (along, together), 6) + ", mag " + juce::String (along.getMagnitude (0, total), 3) + ")");
+        play ("alone", true, How::stopped, true);
+        CHECK (plug->blocks == 0, "live guitar: a plugin that's switched off isn't in the way");
+    }
+
+    // ---- 2.4.6: ...in the engine: heard with the layer's FX, recorded without them
+    {
+        struct Result { juce::AudioBuffer<float> heard { 2, 256 * 40 }; std::shared_ptr<const juce::AudioBuffer<float>> take; };
+        auto run = [] (int layer)
+        {
+            Result res;
+            AudioEngine eng;
+            FakeDevice dev;
+            Project proj = Project::createDemo();
+            proj.countInBars = 0; proj.metronome = false;
+            auto& r = proj.riffs[0];
+            r.bars = 1; r.drums.enabled = false; r.bass.enabled = false;
+            for (auto& t : r.takes) t = {};
+            r.mix[0].fx.drive.on = true; r.mix[0].volume = 0.5f;
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            eng.projectChanged();
+            eng.setInputEnabled (true); eng.setMonitor (true);
+            eng.setMonitorLayer (r.id, layer);
+            bool done = false;
+            eng.onTakeRecorded = [&] (auto&&...) { done = true; };
+            juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+            juce::int64 at = 0;
+            auto block = [&]
+            {
+                for (int i = 0; i < 256; ++i, ++at) for (int c = 0; c < 2; ++c) inBuf.setSample (c, i, 0.2f * (float) std::sin ((double) at * 0.03));
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            };
+            for (int b = 0; b < 40; ++b) { block(); for (int c = 0; c < 2; ++c) res.heard.copyFrom (c, b * 256, outBuf, c, 0, 256); }
+            juce::String err;
+            if (! eng.record (0, r.id, err)) return res;
+            for (int b = 0; b < 4000 && eng.isRecording(); ++b) block();
+            for (int i = 0; i < 50 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            if (done) res.take = proj.takes[r.takes[0]].audio;
+            eng.onTakeRecorded = nullptr;
+            return res;
+        };
+        const auto plain = run (-1), through = run (0);
+        float heard = 0, taken = 0;
+        for (int k = 0; k < 256 * 40; ++k) heard = juce::jmax (heard, std::abs (plain.heard.getSample (0, k) - through.heard.getSample (0, k)));
+        const bool both = plain.take != nullptr && through.take != nullptr && plain.take->getNumSamples() == through.take->getNumSamples();
+        if (both) for (int k = 0; k < plain.take->getNumSamples(); ++k) taken = juce::jmax (taken, std::abs (plain.take->getSample (0, k) - through.take->getSample (0, k)));
+        CHECK (heard > 0.01f && through.heard.getMagnitude (0, 256 * 40) > 0.001f, "live guitar: the engine plays it through the armed layer's FX (" + juce::String (heard, 3) + " apart from without)");
+        CHECK (both && plain.take->getMagnitude (0, plain.take->getNumSamples()) > 0.001f && taken < 1e-6f,
+               "live guitar: the take is recorded without the layer's FX (" + juce::String (taken, 7) + " apart)");
+    }
+
     // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
     {
         const double sr = 48000;

@@ -835,7 +835,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     inChannel.getProperties().set ("lcd", true);
     inChannel.setTooltip (TRANS ("Which input your guitar is plugged into"));
     inChannel.onChange = [this] { const int id = inChannel.getSelectedId(); if (id > 0 && id != 999) { engine.setInputChannel (id == 1000 ? -1 : id - 1); refresh (R_SETUP); } };
-    bMonitor.setTooltip (TRANS ("Monitor: hear your guitar through the amp and plugins"));
+    bMonitor.setTooltip (TRANS ("Monitor: hear your guitar through the amp and plugins, and the armed layer's own FX and plugins"));
     bMonitor.onClick = [this] { engine.setMonitor (bMonitor.getToggleState()); refresh (R_SETUP); };
     clickKnob = std::make_unique<Knob> ("Click", 0.0, 1.0, 0.01, 0.5, [] (double v) { return juce::String ((int) std::lround (v * 100)) + "%"; });
     clickKnob->setValue (engine.getClickLevel());
@@ -1034,6 +1034,7 @@ void MainComponent::applyRefresh (int f)
     if (f & (R_DRUMS | R_EDITOR | R_RIFFS)) bassPanel->rebuild();
     if (f & R_PLUGINS) pluginPanel->rebuild();
     if (layerEditor != nullptr && (f & (R_EDITOR | R_RIFFS | R_SONG))) layerEditor->refresh (f);   // 2.4.5
+    engine.setMonitorLayer (st.selRiff, st.armed);   // (you hear yourself through the armed layer's FX and plugins)
     if (f & R_SETUP)
     {
         setupPanel->rebuild();
