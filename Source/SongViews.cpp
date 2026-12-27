@@ -739,19 +739,36 @@ RiffProgress::RiffProgress (AppState& s) : st (s)
     clearBtn.setTooltip ("Clear the punch-in: recording replaces the whole riff again");
     clearBtn.onClick = [this] { if (st.engine.isRecording()) return; st.punch = {}; cleared(); };
     addAndMakeVisible (punchBtn); addAndMakeVisible (clearBtn);
+    leadBox.getProperties().set ("lcd", true);
+    leadBox.addItem ("RIFF START", 1);
+    leadBox.addItem ("1 BAR BEFORE", 2);
+    leadBox.addItem ("2 BARS BEFORE", 3);
+    leadBox.setSelectedId (punchLeadIn (st) + 1, juce::dontSendNotification);
+    leadBox.setTooltip ("LEAD IN for punch-in: where the riff starts playing before the punch (after any count-in). Recording stops a beat after the punch");
+    leadBox.onChange = [this] { st.props.getUserSettings()->setValue ("punchLeadIn", leadBox.getSelectedId() - 1); };
+    addAndMakeVisible (leadBox);
     refresh();
 }
+
+int RiffProgress::punchLeadIn (AppState& s) { return juce::jlimit (0, 2, s.props.getUserSettings()->getIntValue ("punchLeadIn", 1)); }
 
 void RiffProgress::resized()
 {
     auto r = getLocalBounds().reduced (6, 6);
     readout = {};
     const bool lined = waveL > 0 && waveR > waveL;
-    punchBtn.setVisible (lined); clearBtn.setVisible (lined);
+    leadLabel = {};
+    punchBtn.setVisible (lined); clearBtn.setVisible (lined); leadBox.setVisible (lined);
     if (! lined) return;
     auto left = r.withRight (waveL - 10);
-    punchBtn.setBounds (left.removeFromLeft (juce::jmin (84, left.getWidth() / 4)).reduced (0, 1));
-    left.removeFromLeft (12);
+    punchBtn.setBounds (left.removeFromLeft (juce::jmin (84, left.getWidth() / 5)).reduced (0, 1));
+    left.removeFromLeft (10);
+    {   // LEAD IN: its word above, the menu below
+        auto lead = left.removeFromLeft (juce::jmin (124, left.getWidth() / 3));
+        leadLabel = lead.removeFromTop (lead.getHeight() * 4 / 10);
+        leadBox.setBounds (lead);
+    }
+    left.removeFromLeft (10);
     clearBtn.setBounds (left.removeFromRight (juce::jmin (74, left.getWidth() / 3)).reduced (0, 1));
     left.removeFromRight (10);
     readout = left;
@@ -824,6 +841,12 @@ void RiffProgress::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
     g.setColour (Theme::screen); g.fillRoundedRectangle (r, 4);
+    if (! leadLabel.isEmpty())
+    {
+        g.setColour (Theme::muted);
+        g.setFont (Skin::font (9.5f, true));
+        g.drawText (Theme::label ("LEAD IN"), leadLabel, juce::Justification::bottomLeft);
+    }
     if (! readout.isEmpty())
     {   // the punch range in words, between PUNCH and CLEAR
         auto t = readout.toFloat();

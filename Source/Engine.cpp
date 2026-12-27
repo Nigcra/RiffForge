@@ -1245,7 +1245,7 @@ void AudioEngine::setLoopRiff (const juce::String& id)
 }
 
 bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop, bool hearTakes,
-                          juce::int64 punchFrom, juce::int64 punchTo)
+                          juce::int64 punchFrom, juce::int64 punchTo, juce::int64 startAt, juce::int64 stopAt)
 {
     if (! project) return false;
     if (! inputOn.load()) { error = "Turn on your guitar input first"; return false; }
@@ -1283,7 +1283,11 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
         const bool punch = ! loop && punchTo > punchFrom && punchFrom >= 0;
         renderer.punchFrom = punch ? punchFrom : -1;
         renderer.punchTo = punch ? juce::jmin (punchTo, length) : -1;
-        recPos = 0; recTarget = preroll + lat + length;
+        // (punch-in from a bar or two before: the pass starts there, so what's played lands at its place in the take)
+        const juce::int64 from = loop ? 0 : juce::jlimit ((juce::int64) 0, juce::jmax ((juce::int64) 0, length - 1), startAt);
+        const juce::int64 until = loop || stopAt <= from ? length : juce::jmin (length, stopAt);
+        transport.startAt = from;
+        recPos = from; recTarget = preroll + lat + until;
         recActive.store (true);
         playing.store (true);
     }

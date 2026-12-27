@@ -126,6 +126,8 @@ public:
     void setWaveColumn (int left, int right) { if (left != waveL || right != waveR) { waveL = left; waveR = right; resized(); repaint(); } }
     void refresh() { punchBtn.setToggleState (st.punch.activeFor (st.selRiff), juce::dontSendNotification); clearBtn.setEnabled (st.punch.activeFor (st.selRiff)); repaint(); }
     juce::String punchText() const;   // "Rhythm L, 2.2 to 2.3"
+    // LEAD IN for punch-in: where playing starts (0: the riff's start, 1 or 2: bars before the punch). App setting.
+    static int punchLeadIn (AppState&);
 private:
     double beatAt (float x, bool roundUp) const;
     juce::Rectangle<float> tapeArea() const;
@@ -137,6 +139,8 @@ private:
     AppState& st; double prog = -1; bool rec = false, count = false;
     int waveL = -1, waveR = -1;
     juce::TextButton punchBtn { "PUNCH" }, clearBtn { "CLEAR" };
+    juce::ComboBox leadBox;
+    juce::Rectangle<int> leadLabel;
     juce::Rectangle<int> readout;
     bool dragging = false; double dragStart = 0;
     Drag drag = Drag::none; double grabFrom = 0, grabTo = 0;
