@@ -158,6 +158,8 @@ private:
     void importInstantDrummer();
     void importSongMidi();
     void importHydrogen();
+    void importGuitarPro();
+    void installSongSplit (const MidiDrums::SongSplit&, const juce::String& title, const juce::String& fileName);
     void saveAsMine();
     void exportMidi();
     void exportSongMidi();

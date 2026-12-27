@@ -11,6 +11,7 @@
 #include "GroovePacks.h"
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
+#include "GuitarPro.h"
 #include "Panels.h"
 #include "VstFormat.h"
 #include "PluginScanner.h"
@@ -1581,6 +1582,7 @@ DrumPanel::DrumPanel (AppState& s) : st (s)
         else if (id == 9008) later ([] (DrumPanel& p) { p.importInstantDrummer(); });
         else if (id == 9009) later ([] (DrumPanel& p) { p.importSongMidi(); });
         else if (id == 9010) later ([] (DrumPanel& p) { p.importHydrogen(); });
+        else if (id == 9011) later ([] (DrumPanel& p) { p.importGuitarPro(); });
         else if (id == 9004)
         {
             const auto pid = st.riff().drums.patternId, name = st.riff().drums.style;
@@ -1759,6 +1761,7 @@ void DrumPanel::fillPatternList()
     root->addItem (9001, "Import MIDI patterns...");
     root->addItem (9009, "Import a whole song's drums (MIDI)...");
     root->addItem (9010, "Import Hydrogen patterns or songs...");
+    root->addItem (9011, TRANS ("Import Guitar Pro drums... (GP3-GP8 tabs)"));
     root->addItem (9008, "Import your InstantDrummer sessions... (RiffWorks export)");
     root->addItem (9002, "Save this pattern to My Patterns...");
     root->addItem (9003, "Export this pattern as MIDI...");
@@ -1936,15 +1939,22 @@ void DrumPanel::importSongMidi()
             juce::String err;
             auto split = MidiDrums::splitSong (f, err);
             if (! split) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't split " + f.getFileName(), err); return; }
-            const auto title = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+            sp->installSongSplit (*split, f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim(), f.getFileName());
+        });
+}
+
+// a whole song's drums, split into grooves: a pack named after the song
+void DrumPanel::installSongSplit (const MidiDrums::SongSplit& split, const juce::String& title, const juce::String& fileName)
+{
+            juce::String err;
             juce::String slug;
             for (auto ch : title.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (ch) && ch < 128) slug << juce::String::charToString (ch); else if (! slug.endsWithChar ('-')) slug << "-";
             const auto packId = "song-" + slug.trimCharactersAtEnd ("-").substring (0, 40);
             juce::Array<juce::var> patterns;
             juce::StringArray layout;
-            for (int k = 0; k < (int) split->grooves.size(); ++k)
+            for (int k = 0; k < (int) split.grooves.size(); ++k)
             {
-                auto p = split->grooves[(size_t) k];
+                auto p = split.grooves[(size_t) k];
                 const auto letter = juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (k, 25)));
                 p.id = packId + ":" + letter.toLowerCase();
                 p.name = title + " " + letter;
@@ -1952,22 +1962,85 @@ void DrumPanel::importSongMidi()
                 p.source = "user";
                 patterns.add (p.toVar());
             }
-            for (auto& s : split->sections)
+            for (auto& s : split.sections)
                 layout.add (juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmin (s.groove, 25))) + " (bars " + juce::String (s.fromBar + 1) + "-" + juce::String (s.fromBar + s.bars) + ")");
             DrumPatterns::InstalledPack info;
-            info.id = packId; info.name = title; info.credit = "Imported from " + f.getFileName(); info.licence = "your own file";
+            info.id = packId; info.name = title; info.credit = "Imported from " + fileName; info.licence = "your own file";
             auto* o = new juce::DynamicObject();
             o->setProperty ("patterns", patterns);
             if (! DrumPatterns::get().installPack (info, juce::JSON::toString (juce::var (o)), err))
             {
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + f.getFileName(), err);
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import " + fileName, err);
                 return;
             }
-            sp->fillPatternList();
-            if (auto first = DrumPatterns::get().find (packId + ":a")) sp->choosePattern (*first);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split->grooves.size()) + " grooves",
-                juce::String (split->bars) + " bars at " + juce::String (split->bpm) + " BPM" + (split->map != "General MIDI" ? ", read as " + split->map + " notes" : juce::String()) + ".\n\n"
+            fillPatternList();
+            if (auto first = DrumPatterns::get().find (packId + ":a")) choosePattern (*first);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title + ": " + juce::String ((int) split.grooves.size()) + " grooves",
+                juce::String (split.bars) + " bars at " + juce::String (split.bpm) + " BPM" + (split.map != "General MIDI" ? ", read as " + split.map + " notes" : juce::String()) + ".\n\n"
                 + "The song: " + layout.joinIntoString (", ") + ".\n\nEach groove is in this menu under \"" + title + "\". Groove A is playing in this riff.");
+}
+
+// 2.4.6: a Guitar Pro tab's drum track (GP3-8). A long one becomes a pack of its grooves, like a
+// whole song's MIDI; a short one becomes a pattern in My Patterns.
+void DrumPanel::importGuitarPro()
+{
+    chooser = std::make_unique<juce::FileChooser> (TRANS ("Import Guitar Pro drums"), juce::File::getSpecialLocation (juce::File::userHomeDirectory), GuitarPro::wildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [sp = juce::Component::SafePointer<DrumPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (sp == nullptr || ! f.existsAsFile()) return;
+            juce::String err;
+            auto score = GuitarPro::read (f, err);
+            if (! score) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), err); return; }
+            const auto drums = score->drumTracks();
+            if (drums.empty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("No drums in this tab"),
+                    f.getFileName() + ": " + TRANS ("none of its tracks is a drum track."));
+                return;
+            }
+            auto s = std::make_shared<GuitarPro::Score> (std::move (*score));
+            auto go = [sp, s, f] (int track)
+            {
+                if (sp == nullptr) return;
+                const auto midi = GuitarPro::drumMidi (*s, track);
+                auto title = s->title.isNotEmpty() ? s->title : f.getFileNameWithoutExtension();
+                if (s->drumTracks().size() > 1) title << " (" << s->tracks[(size_t) track].name << ")";
+                juce::String e;
+                if (auto split = MidiDrums::splitSong (midi, f.getFileName(), e, "gm"))
+                {
+                    sp->installSongSplit (*split, title.trim(), f.getFileName());
+                    return;
+                }
+                juce::String note;
+                auto p = MidiDrums::importMidi (midi, title.trim(), e, note, "gm");
+                if (! p) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), e); return; }
+                p->genre = "My Patterns";
+                p->credit = s->format + " tab";
+                const auto id = DrumPatterns::get().addUser (*p, e);
+                sp->fillPatternList();
+                if (auto got = DrumPatterns::get().find (id))
+                {
+                    sp->choosePattern (*got);
+                    sp->st.say (TRANS ("Imported") + " " + got->name + (note.isNotEmpty() ? " (" + note + ")" : juce::String()));
+                }
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, TRANS ("Couldn't import") + " " + f.getFileName(), e);
+            };
+            if (drums.size() == 1) { go (drums.front()); return; }
+            // several drum tracks: which one
+            auto* aw = new juce::AlertWindow (TRANS ("Which drum track?"), f.getFileName() + " " + TRANS ("has more than one drum track."), juce::MessageBoxIconType::NoIcon, sp.getComponent());
+            juce::StringArray names;
+            for (int t : drums) names.add (s->tracks[(size_t) t].name.isNotEmpty() ? s->tracks[(size_t) t].name : TRANS ("Track") + " " + juce::String (t + 1));
+            aw->addComboBox ("track", names, TRANS ("Track"));
+            aw->addButton (TRANS ("IMPORT"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+            aw->addButton (TRANS ("Cancel"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            aw->enterModalState (true, juce::ModalCallbackFunction::create ([aw, drums, go] (int r)
+            {
+                if (r != 1) return;
+                const int i = aw->getComboBoxComponent ("track") != nullptr ? aw->getComboBoxComponent ("track")->getSelectedItemIndex() : 0;
+                go (drums[(size_t) juce::jlimit (0, (int) drums.size() - 1, i)]);
+            }), true);
         });
 }
 
