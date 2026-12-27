@@ -18,7 +18,8 @@ namespace Theme
     enum class Style { og = 1, modernDark = 2, dracula = 3, neonTide = 4, neonArcade = 5, night = 6, light = 7, cherryBlossom = 8, snow = 9, fire = 10,
                        gardenOfWords = 11, godOfThunder = 12, fiveCm = 13, september = 14, stayAtYourHouse = 15, edgerunner = 16,
                        starryNight = 17, bloom = 18, northernLights = 19, synthwave = 20,
-                       deepBlue = 21, desertHighway = 22, lavaFlow = 23, rainyStreet = 24 };   // 2.4.6
+                       deepBlue = 21, desertHighway = 22, lavaFlow = 23, rainyStreet = 24,   // 2.4.6
+                       doomIsManyThings = 25, minusZero = 26 };                              // 2.4.6
     inline Style style = Style::og;
     inline int version = 0;                    // bumps on every theme change (invalidates caches)
     inline bool modern() { return style != Style::og; }
@@ -30,7 +31,8 @@ namespace Theme
                                     || style == Style::godOfThunder || style == Style::fiveCm || style == Style::september
                                     || style == Style::stayAtYourHouse || style == Style::edgerunner || style == Style::starryNight
                                     || style == Style::northernLights || style == Style::synthwave
-                                    || style == Style::deepBlue || style == Style::desertHighway || style == Style::lavaFlow || style == Style::rainyStreet; }
+                                    || style == Style::deepBlue || style == Style::desertHighway || style == Style::lavaFlow || style == Style::rainyStreet
+                                    || style == Style::doomIsManyThings || style == Style::minusZero; }
 
     // Panel style for the flat themes: solid, see-through glass, or frosted (blurred) glass.
     enum class PanelStyle { solid = 0, glass = 1, frosted = 2 };
@@ -163,6 +165,8 @@ namespace Theme
             case Style::desertHighway: return "Desert Highway";
             case Style::lavaFlow:      return "Lava Flow";
             case Style::rainyStreet:   return "Rainy Street";
+            case Style::doomIsManyThings: return "doom is many things...";
+            case Style::minusZero:     return "Minus Zero";
             case Style::og:
             default:                return "THE OG THEME";
         }
@@ -173,6 +177,7 @@ namespace Theme
                                                      Style::gardenOfWords, Style::godOfThunder, Style::fiveCm, Style::september,
                                                      Style::stayAtYourHouse, Style::edgerunner, Style::starryNight, Style::northernLights, Style::synthwave,
                                                      Style::deepBlue, Style::desertHighway, Style::lavaFlow, Style::rainyStreet,
+                                                     Style::doomIsManyThings, Style::minusZero,
                                                      Style::light, Style::bloom };
         return v;
     }
@@ -340,6 +345,14 @@ namespace Theme
                 return { 0xff070910, 0xff0e1119, 0xff131722, 0xff1a1f2d, 0xff313a52, 0xffeef2ff, 0xff98a2bd, 0xffffc777, 0xffff4fb0,
                          0xffff4f5e, 0xff6fe8a8, 0xff4ff0ff, false,
                          { 0xffffc777, 0xffff4fb0, 0xff4ff0ff, 0xffb98cff, 0xff8fe870, 0xffff9f5a, 0xff9fd8ff, 0xffeef2ff } };
+            case Style::doomIsManyThings: // an iron castle under a green storm: black-green, rune green, cold iron
+                return { 0xff040906, 0xff0a130e, 0xff0f1b14, 0xff15241b, 0xff28402f, 0xffeafff1, 0xff94b39f, 0xff4dff8f, 0xffa8ffc8,
+                         0xffff4f5e, 0xff6fe8a8, 0xff4dff8f, false,
+                         { 0xff4dff8f, 0xffa8ffc8, 0xffc8d4cc, 0xff2fd6a0, 0xffffd479, 0xffb98cff, 0xffff8f6b, 0xffeafff1 } };
+            case Style::minusZero:       // a night sea in the rain: storm grey, glowing blue, fire orange, lightning gold
+                return { 0xff06080c, 0xff0d1118, 0xff121822, 0xff19212d, 0xff2f3b4c, 0xffeaf3ff, 0xff95a3b5, 0xff5cc8ff, 0xffffc83c,
+                         0xffff5a3a, 0xff6fe8a8, 0xff5cc8ff, false,
+                         { 0xff5cc8ff, 0xffffc83c, 0xffff7a2a, 0xffbfe9ff, 0xffb98cff, 0xff8fe870, 0xffff8fb1, 0xffeaf3ff } };
             case Style::light:
                 return { 0xfff3f4f7, 0xffffffff, 0xffeef0f4, 0xffe1e4ea, 0xffc9ced8, 0xff1f2430, 0xff6b7280, 0xff2563eb, 0xffd97706,
                          0xffdc2626, 0xff16a34a, 0xff2563eb, true,

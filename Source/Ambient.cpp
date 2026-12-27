@@ -71,7 +71,7 @@ void Ambient::setSize (int w, int h)
             break;
         }
         case Kind::moon: case Kind::city: case Kind::meteors: case Kind::aurora: case Kind::synthwave:
-        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street:
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: case Kind::doom: case Kind::kaiju:
             if (changed || strip.isNull()) buildSky();
             break;
         case Kind::none: case Kind::backdrop: break;
@@ -273,7 +273,7 @@ void Ambient::step (float dt)
                 break;
             }
             case Kind::moon: case Kind::meteors: case Kind::synthwave: case Kind::none: case Kind::backdrop: break;
-            case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;   // (stepScene)
+            case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: case Kind::doom: case Kind::kaiju: break;   // (stepScene)
         }
     }
     if (isScene()) stepScene (dt);
@@ -471,7 +471,7 @@ void Ambient::renderSoft (bool frosted)
         case Kind::meteors: top = juce::Colour (0xff000105); bottom = juce::Colour (0xff0b132b); break;
         case Kind::aurora: top = juce::Colour (0xff02060f); bottom = juce::Colour (0xff0d2236); break;
         case Kind::synthwave: top = juce::Colour (0xff10012a); bottom = juce::Colour (0xffff4f8b); break;
-        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;   // (sceneSky)
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: case Kind::doom: case Kind::kaiju: break;   // (sceneSky)
         case Kind::none: case Kind::backdrop: break;
     }
     const float s = loScale;
@@ -704,7 +704,7 @@ void Ambient::renderSoft (bool frosted)
                     splat (p.x * s, p.y * s, p.size * 0.8f * s + 0.8f, a, a, a);
                 }
             break;
-        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street:
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: case Kind::doom: case Kind::kaiju:
             addSceneSoft (frosted);
             break;
         case Kind::synthwave:
@@ -816,7 +816,7 @@ void Ambient::drawSharp (juce::Graphics& g)
             break;
         }
         case Kind::moon: case Kind::city: case Kind::meteors: case Kind::aurora: case Kind::synthwave: case Kind::none: case Kind::backdrop: break;
-        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: break;
+        case Kind::ocean: case Kind::desert: case Kind::lava: case Kind::street: case Kind::doom: case Kind::kaiju: break;
     }
 }
 

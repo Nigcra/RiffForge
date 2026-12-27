@@ -30,6 +30,7 @@ namespace
 // ======================================================================== building
 void Ambient::buildScene()
 {
+    if (isScene2()) { buildScene2(); return; }
     const float w = (float) width, h = (float) height;
     const int area = width * height;
     strands.clear(); rivers.clear(); sceneMask.clear(); maskW = maskH = 0;
@@ -388,6 +389,7 @@ void Ambient::buildScene()
 
 juce::Colour Ambient::sceneSky (float y) const
 {
+    if (isScene2()) return sceneSky2 (y);
     const float h = (float) juce::jmax (1, height);
     switch (kind)
     {
@@ -403,6 +405,7 @@ juce::Colour Ambient::sceneSky (float y) const
 // ======================================================================== light that stays put
 void Ambient::addSceneBase (bool frosted)
 {
+    if (isScene2()) { addSceneBase2 (frosted); return; }
     const float s = loScale, w = (float) width, h = (float) height;
     auto glow = [&] (float x, float y, float r, C c, float a) { const auto k = rgbOf (c, a); splat (x * s, y * s, r * s, k[0], k[1], k[2]); };
     if (kind == Kind::ocean)
@@ -444,6 +447,7 @@ void Ambient::addSceneBase (bool frosted)
 // ======================================================================== light that moves
 void Ambient::addSceneSoft (bool frosted)
 {
+    if (isScene2()) { addSceneSoft2 (frosted); return; }
     const float s = loScale, w = (float) width, h = (float) height;
     const float bright = frosted ? 1.3f : 1.0f;
     if (kind == Kind::ocean)
@@ -580,6 +584,7 @@ void Ambient::buildLavaMask()
 // ======================================================================== moving things
 void Ambient::stepScene (float dt)
 {
+    if (isScene2()) { stepScene2 (dt); return; }
     const float w = (float) width, h = (float) height;
     if (kind == Kind::ocean)
     {
@@ -692,6 +697,7 @@ void Ambient::stepScene (float dt)
 // ======================================================================== drawing
 void Ambient::drawSceneBack (juce::Graphics& g)
 {
+    if (isScene2()) { drawSceneBack2 (g); return; }
     const float w = (float) width, h = (float) height;
     if (kind == Kind::ocean)
     {
@@ -751,6 +757,7 @@ void Ambient::drawSceneBack (juce::Graphics& g)
 
 void Ambient::drawSceneFront (juce::Graphics& g)
 {
+    if (isScene2()) { drawSceneFront2 (g); return; }
     const float w = (float) width, h = (float) height;
     if (kind == Kind::ocean)
     {

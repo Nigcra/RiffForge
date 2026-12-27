@@ -35,7 +35,7 @@ void Ambient::makeStars (int count, float maxY, float sizeBias)
 
 void Ambient::buildSky()
 {
-    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear(); strands.clear(); rivers.clear();
+    stars.clear(); meteors.clear(); cars.clear(); lights.clear(); earthBlobs.clear(); haze.clear(); strands.clear(); rivers.clear(); blasts.clear(); bokeh.clear();
     strip = {};
     skyBase.clear();
     if (width <= 0 || height <= 0) return;

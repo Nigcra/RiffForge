@@ -3914,7 +3914,7 @@ int main (int argc, char** argv)
         const Ambient::Colours cols { juce::Colour (0xff0b1424), juce::Colour (0xff9fdcff), juce::Colour (0xffe6f4ff), juce::Colour (0xffc9b8ff) };
         for (auto kind : { Ambient::Kind::snow, Ambient::Kind::fire, Ambient::Kind::rain, Ambient::Kind::storm, Ambient::Kind::petals, Ambient::Kind::leaves, Ambient::Kind::moon,
                            Ambient::Kind::city, Ambient::Kind::meteors, Ambient::Kind::aurora, Ambient::Kind::synthwave,
-                           Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street, Ambient::Kind::backdrop })
+                           Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street, Ambient::Kind::doom, Ambient::Kind::kaiju, Ambient::Kind::backdrop })
             for (bool frosted : { false, true })
             {
                 Ambient a;
@@ -3934,7 +3934,7 @@ int main (int argc, char** argv)
                     brightest = juce::jmax (brightest, c.getBrightness());
                 }
                 const char* names[] = { "", "glass backdrop", "snow", "fire", "rain", "storm", "petals", "leaves", "earth from the moon", "neon city", "starry sky", "northern lights", "synthwave sunset",
-                                        "deep blue", "desert highway", "lava flow", "rainy street" };
+                                        "deep blue", "desert highway", "lava flow", "rainy street", "doom is many things", "minus zero" };
                 const juce::String name = juce::String (names[(int) kind]) + (frosted ? " (frosted)" : "");
                 CHECK (varied && brightest > 0.25f, "background: " + name + " draws a scene (brightest " + juce::String (brightest, 2) + ")");
             }
@@ -3961,7 +3961,7 @@ int main (int argc, char** argv)
             { juce::Graphics g (f2); c.paint (g, false); }
             int diff = 0; for (int y = 0; y < 400; y += 2) for (int x = 0; x < 640; x += 2) diff += f1.getPixelAt (x, y) != f2.getPixelAt (x, y);
             CHECK (diff > 100, "background: the neon city moves (" + juce::String (diff) + " pixels changed)");
-            for (auto kind : { Ambient::Kind::aurora, Ambient::Kind::synthwave, Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street })
+            for (auto kind : { Ambient::Kind::aurora, Ambient::Kind::synthwave, Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street, Ambient::Kind::doom, Ambient::Kind::kaiju })
             {
                 Ambient m2; m2.setKind (kind, cols); m2.setSize (640, 400); m2.warmUp (2.0f);
                 juce::Image a1 (juce::Image::RGB, 640, 400, true), a2 (juce::Image::RGB, 640, 400, true);
@@ -3970,14 +3970,15 @@ int main (int argc, char** argv)
                 { juce::Graphics g (a2); m2.paint (g, false); }
                 int moved = 0; for (int y = 0; y < 400; y += 2) for (int x = 0; x < 640; x += 2) moved += a1.getPixelAt (x, y) != a2.getPixelAt (x, y);
                 static const std::map<Ambient::Kind, const char*> what { { Ambient::Kind::aurora, "the northern lights move" }, { Ambient::Kind::synthwave, "the synthwave grid rolls" },
-                    { Ambient::Kind::ocean, "the deep blue sways" }, { Ambient::Kind::desert, "the desert highway rolls" }, { Ambient::Kind::lava, "the lava flows" }, { Ambient::Kind::street, "the rainy street rains" } };
+                    { Ambient::Kind::ocean, "the deep blue sways" }, { Ambient::Kind::desert, "the desert highway rolls" }, { Ambient::Kind::lava, "the lava flows" }, { Ambient::Kind::street, "the rainy street rains" },
+                    { Ambient::Kind::doom, "the rune ring turns" }, { Ambient::Kind::kaiju, "the plates rise and sink" } };
                 CHECK (moved > 100, "background: " + juce::String (what.at (kind)) + " (" + juce::String (moved) + " pixels changed)");
             }
         }
         // developer aid: RF_AMBIENT_SHOTS=<folder> saves full-size frames of the sky scenes
         if (auto dir = juce::SystemStats::getEnvironmentVariable ("RF_AMBIENT_SHOTS", {}); dir.isNotEmpty())
             for (auto kind : { Ambient::Kind::moon, Ambient::Kind::city, Ambient::Kind::meteors, Ambient::Kind::aurora, Ambient::Kind::synthwave,
-                               Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street })
+                               Ambient::Kind::ocean, Ambient::Kind::desert, Ambient::Kind::lava, Ambient::Kind::street, Ambient::Kind::doom, Ambient::Kind::kaiju })
                 for (bool frosted : { false, true })
                 {
                     Ambient a; a.setKind (kind, cols); a.setSize (1600, 1000); a.warmUp (6.0f);

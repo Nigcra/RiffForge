@@ -54,6 +54,8 @@ Click **LOOK** under the logo to pick a theme. The layout stays the same and onl
 | **Desert Highway** ✨ | Animated: a road runs to the sunset past mesas, saguaros and telephone poles, with the odd car (new in 2.4.6) |
 | **Lava Flow** ✨ | Animated: a glowing volcano, with rivers of lava flowing toward you, sparks and drifting smoke (new in 2.4.6) |
 | **Rainy Street** ✨ | Animated: rain on a city street at night, with lit windows, neon signs, street lamps and their reflections on the wet road (new in 2.4.6) |
+| **doom is many things...** ✨ | Animated: an iron castle on a crag under a green storm, with a turning ring of runes, green lightning, bolts of magic that streak across the sky and burst, flickering windows, ash and embers (new in 2.4.6) |
+| **Minus Zero** ✨ | Animated: a night sea in the rain, where the glowing plates of something huge rise and sink just under the surface while a city burns under gold lightning and a small fishing boat rocks in front (new in 2.4.6) |
 | **Cherry Blossom** | Navy dusk with cream text and blossom-pink accents ([palette](https://colorhunt.co/palette/f4f0ebd5b0b03b3b5e1a1d46)) |
 | **Light** | Clean white panels with blue accents |
 | **Bloom in the Window** | A soft light theme: light greys in steps instead of white, waveforms and meters made of fine bars, and a blue accent. It has its own button shapes and lettering too |
@@ -61,7 +63,7 @@ Click **LOOK** under the logo to pick a theme. The layout stays the same and onl
 ![The nine still themes](docs/screenshots/themes.png)
 
 ### Animated themes and glass panels
-Fifteen themes animate the window background: **Snow**, **Fire**, **Garden of Words** (rain), **God of Thunder!** (lightning), **5cm per Second** (cherry petals), **Wake me Up When September Ends** (autumn leaves), **I really want to stay at your house** (the Earth from the Moon), **The Edgerunner** (a neon city), **Starry Night** (stars and meteors), **Northern Lights** (auroras over a frozen lake), **Synthwave Sunset** (a retro sun and neon grid), **Deep Blue** (under the sea), **Desert Highway** (a road into the sunset), **Lava Flow** (a volcano) and **Rainy Street** (a city street in the rain). **Panels** in the LOOK window sets how the panels look:
+Seventeen themes animate the window background: **Snow**, **Fire**, **Garden of Words** (rain), **God of Thunder!** (lightning), **5cm per Second** (cherry petals), **Wake me Up When September Ends** (autumn leaves), **I really want to stay at your house** (the Earth from the Moon), **The Edgerunner** (a neon city), **Starry Night** (stars and meteors), **Northern Lights** (auroras over a frozen lake), **Synthwave Sunset** (a retro sun and neon grid), **Deep Blue** (under the sea), **Desert Highway** (a road into the sunset), **Lava Flow** (a volcano), **Rainy Street** (a city street in the rain), **doom is many things...** (a castle under a ring of runes) and **Minus Zero** (something glowing under a stormy sea). **Panels** in the LOOK window sets how the panels look:
 - **Solid:** the classic look.
 - **Glass:** see-through panels.
 - **Frosted:** see-through with a soft blur (Gaussian-style), like frosted glass.
@@ -75,6 +77,7 @@ The animation pauses while RiffForge is minimised. It runs in the screen-drawing
 ![I really want to stay at your house, The Edgerunner and Starry Night](docs/screenshots/animated-themes-3.png)
 ![Northern Lights and Synthwave Sunset with glass and frosted panels](docs/screenshots/animated-themes-4.png)
 ![Deep Blue, Desert Highway, Lava Flow and Rainy Street](docs/screenshots/animated-themes-5.png)
+![doom is many things... and Minus Zero](docs/screenshots/animated-themes-6.png)
 
 ### LOOK
 The **LOOK** button under the logo opens one window for how RiffForge looks:
@@ -159,7 +162,7 @@ RiffForge has to be able to write to the folder it's installed in. On macOS, kee
 - **Tap tempo window:** tap a pad with your mouse, trackpad or Space bar and RiffForge works out the BPM, ignoring a stray tap. Then use it or keep the current tempo.
 - **Built-in updater:** checks for new versions at launch (you can turn this off), verifies the download, and installs it with one click.
 - **Status lights** on the LAYERS, VIRTUAL DRUMMER, VIRTUAL BASSIST, AMP RACK, PLUGINS, TUNER, RIFF FX and MASTER FX tabs and the SETTINGS cog show at a glance which ones are in use.
-- **Chromatic tuner**, analog-style VU meters, twenty-four themes (fifteen of them animated), glass and frosted panels, corner styles, a riff bank of 6 to 18 slots, and Stage scene glow, all drawn in code.
+- **Chromatic tuner**, analog-style VU meters, twenty-six themes (seventeen of them animated), glass and frosted panels, corner styles, a riff bank of 6 to 18 slots, and Stage scene glow, all drawn in code.
 - **Mix like RiffWorks:** seven effects on every lane (each layer, the drums and the bass), the same seven on the whole riff (RIFF FX) and on the whole song (MASTER FX), and plugins of its own for every lane. Layer faders show their level in dB, and the pan knob reads PAN C, PAN L30 or PAN R30.
 - **Wrong-speed warning:** RiffForge checks that your audio device really runs at the sample rate its driver reports, and warns you (with how to fix it) before anything gets recorded out of tune. It measures twice before it warns, so a device that was just plugged in and is still settling doesn't set it off. From 2.4.5 it restarts the device once by itself before warning (some drivers start at the wrong speed now and then), and the warning has a **Restart audio device** key to try again.
 

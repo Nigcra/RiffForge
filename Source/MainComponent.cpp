@@ -2560,6 +2560,8 @@ void MainComponent::refreshAmbient()
                     : Theme::style == Theme::Style::desertHighway ? Ambient::Kind::desert
                     : Theme::style == Theme::Style::lavaFlow ? Ambient::Kind::lava
                     : Theme::style == Theme::Style::rainyStreet ? Ambient::Kind::street
+                    : Theme::style == Theme::Style::doomIsManyThings ? Ambient::Kind::doom
+                    : Theme::style == Theme::Style::minusZero ? Ambient::Kind::kaiju
                     : Theme::glassy() ? Ambient::Kind::backdrop : Ambient::Kind::none;
     ambient.setKind (kind, c);
     ambient.setSize (getWidth(), getHeight());
