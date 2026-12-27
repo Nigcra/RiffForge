@@ -313,6 +313,20 @@ private:
     juce::TextButton bPanels;
     Ambient ambient;
     double lastFrameMs = 0;
+    // 2.4.6: LOOK > FRAME RATE: animated themes and the FX FRAME step on their own clock (15, 30 or 60 a second, or every
+    // refresh of the screen), and drop back to 30 while the audio works hard (watchLoad)
+    struct AnimClock : juce::Timer { std::function<void()> tick; void timerCallback() override { if (tick) tick(); } } animClock;
+    std::unique_ptr<juce::VBlankAttachment> vblank;
+    bool rateDropped = false;   // (the audio was busy: Default for now)
+    int busyTicks = 0, calmTicks = 0;
+    int frameHz() const;        // what it's stepping at (0: the screen's rate)
+    void applyFrameRate();
+    void frameTick();
+public:
+    int frameHzForTesting() const { return frameHz(); }
+    void setFrameRateForTesting (int rate) { Theme::frameRate = juce::jlimit (0, 3, rate); applyFrameRate(); }
+    bool frameRateDroppedForTesting() const { return rateDropped; }
+private:
     // Animated backgrounds repaint the whole window. At full screen on a slower computer one frame can take
     // longer than the 33 ms between frames, and the window then has no time left for clicks. So the animation
     // waits at least as long as the last full frame took before the next step (see timerCallback).
