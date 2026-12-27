@@ -111,6 +111,16 @@ if(RIFFFORGE_LYRICS)
         URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(whisper)
+    if(APPLE AND TARGET ggml-metal)
+        # The Metal kernels are embedded through generated .s files that ggml-metal builds as ASM. WavPack (inside
+        # sfizz) also turns on ASM-ATT, which claims .s files too but has no rules in ggml-metal's folder, so the
+        # Mac configure failed ("CMAKE_ASM-ATT_COMPILE_OBJECT" not set). Say which assembler these files use.
+        get_target_property(_ggml_metal_sources ggml-metal SOURCES)
+        list(FILTER _ggml_metal_sources INCLUDE REGEX "\\.s$")
+        if(_ggml_metal_sources)
+            set_source_files_properties(${_ggml_metal_sources} TARGET_DIRECTORY ggml-metal PROPERTIES LANGUAGE ASM)
+        endif()
+    endif()
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(RIFFFORGE_LYRICS_LIBS whisper)
     set(RIFFFORGE_LYRICS_DEFS RIFFFORGE_LYRICS=1)
