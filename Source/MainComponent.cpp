@@ -20,6 +20,7 @@
 #include "DrumPatterns.h"
 #include "MicAccess.h"
 #include "StartScreen.h"
+#include "Language.h"
 #include "Recovery.h"
 #include "ImportSummary.h"
 #include "RiffImportDialogs.h"
@@ -2171,6 +2172,14 @@ void MainComponent::showStartWindow (bool atLaunch)
         return;
     }
     auto* screen = new StartScreen (recent.getAllFilenames(), appIcon());
+    screen->setLanguages (Language::available(), Language::chosen (*st.props.getUserSettings()));   // 2.4.6
+    screen->onLanguage = [this, screen] (const juce::String& code)
+    {
+        Language::choose (*st.props.getUserSettings(), code);
+        st.props.saveIfNeeded();
+        Language::apply (code);
+        screen->retranslate();
+    };
     auto finish = [this] (std::function<void()> then)
     {
         if (auto* w = startWindow.getComponent()) w->exitModalState (0);
