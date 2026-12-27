@@ -58,6 +58,7 @@
 #include "Brand.h"
 #include "InstantDrummer.h"
 #include "Hydrogen.h"
+#include "GuitarPro.h"
 #include "Language.h"
 
 static int failures = 0;
@@ -526,6 +527,34 @@ int main (int argc, char** argv)
             };
             const double full = level (mixed, 1.0f), cut = level (mixed, 0.0f), before = level (plain, 1.0f), again = level (plain, 1.0f);
             std::cout << "  " << laneLabel (lane) << ": cut " << (full > 0 ? juce::String (cut / full, 4) : juce::String ("silent")) << ", as before " << (before > 0 ? juce::String (full / before, 3) : juce::String ("-")) << ", plain twice " << (before > 0 ? juce::String (again / before, 3) : juce::String ("-")) << "\n";
+        }
+        return 0;
+    }
+    if (argc == 3 && juce::String (argv[1]) == "--guitar-pro")
+    {   // 2.4.6 check tool: what the Guitar Pro reader finds in a tab
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::String err;
+        auto s = GuitarPro::read (juce::File (argv[2]), err);
+        if (! s) { std::cout << "ERROR " << err << "\n"; return 1; }
+        const auto order = GuitarPro::playOrder (s->bars);
+        std::cout << s->format << " \"" << s->title << "\" by \"" << s->artist << "\", " << s->bpm << " BPM, " << s->bars.size() << " bars, plays " << order.size() << "\n";
+        for (size_t t = 0; t < s->tracks.size(); ++t)
+        {
+            auto& tr = s->tracks[t];
+            std::map<int, int> notes;
+            for (auto& h : tr.hits) ++notes[h.note];
+            std::cout << "  track " << t << " \"" << tr.name << "\"" << (tr.drums ? " DRUMS " : " ") << tr.hits.size() << " hits";
+            for (auto& [n, c] : notes) std::cout << " " << n << ":" << c;
+            std::cout << "\n";
+            if (tr.drums)
+            {
+                const auto mf = GuitarPro::drumMidi (*s, (int) t);
+                int ons = 0;
+                for (int k = 0; k < mf.getNumTracks(); ++k) for (auto* e : *mf.getTrack (k)) if (e->message.isNoteOn()) ++ons;
+                juce::String e2, note;
+                auto split = MidiDrums::splitSong (mf, "x", e2, "gm");
+                std::cout << "    midi " << ons << " notes; " << (split ? juce::String ((int) split->grooves.size()) + " grooves over " + juce::String (split->bars) + " bars" : "no split: " + e2) << "\n";
+            }
         }
         return 0;
     }
@@ -6014,6 +6043,119 @@ int main (int argc, char** argv)
                && Hydrogen::laneForName ("Cowbell") == -1 && Hydrogen::laneForName ("BD Big") == Lane::kick && Hydrogen::laneForName ("OH") == Lane::ohh && Hydrogen::laneForName ("Floor Tom") == Lane::tom4
                && Hydrogen::laneForName ("Tom") == Lane::tom && Hydrogen::laneForName ("Stick") == Lane::snare,
                "hydrogen: drums by their names");
+    }
+
+    // ---- 2.4.6: Guitar Pro drum tracks (made-up tabs, written here)
+    {
+        // a GP7-style score: one guitar, one drum kit; bars 1-2 repeat once with alternate endings, bar 4 is the "Chorus"
+        auto gpif = [] (int extraBars)
+        {
+            juce::String mb = "<MasterBar><Time>4/4</Time><Repeat start=\"true\" end=\"false\" count=\"0\"/><Section><Text>Verse</Text></Section><Bars>0 0</Bars></MasterBar>"
+                              "<MasterBar><Time>4/4</Time><AlternateEndings>1</AlternateEndings><Repeat start=\"false\" end=\"true\" count=\"2\"/><Bars>0 1</Bars></MasterBar>"
+                              "<MasterBar><Time>4/4</Time><AlternateEndings>2</AlternateEndings><Bars>0 2</Bars></MasterBar>"
+                              "<MasterBar><Time>3/4</Time><Section><Text>Chorus</Text></Section><Bars>0 3</Bars></MasterBar>";
+            for (int i = 0; i < extraBars; ++i) mb << "<MasterBar><Time>4/4</Time><Bars>0 " << (i % 2 == 0 ? 1 : 2) << "</Bars></MasterBar>";
+            return juce::String ("<?xml version=\"1.0\" encoding=\"utf-8\"?><GPIF><GPVersion>7.6</GPVersion><Score><Title><![CDATA[Test Song]]></Title><Artist><![CDATA[RiffForge]]></Artist></Score>"
+                "<MasterTrack><Automations><Automation><Type>Tempo</Type><Bar>0</Bar><Value>140 2</Value></Automation></Automations></MasterTrack>"
+                "<Tracks><Track id=\"0\"><Name>Guitar</Name><InstrumentSet><Type>electricGuitar</Type></InstrumentSet></Track>"
+                "<Track id=\"1\"><Name>Drums</Name><InstrumentSet><Type>drumKit</Type><Elements>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>38</OutputMidiNumber></Articulation><Articulation><OutputMidiNumber>37</OutputMidiNumber></Articulation></Articulations></Element>"
+                "<Element><Articulations><Articulation><OutputMidiNumber>42</OutputMidiNumber></Articulation></Articulations></Element>"
+                "</Elements></InstrumentSet></Track></Tracks>"
+                "<MasterBars>") + mb + "</MasterBars>"
+                "<Bars><Bar id=\"0\"><Voices>-1 -1 -1 -1</Voices></Bar><Bar id=\"1\"><Voices>0 -1 -1 -1</Voices></Bar><Bar id=\"2\"><Voices>1 -1 -1 -1</Voices></Bar><Bar id=\"3\"><Voices>2 -1 -1 -1</Voices></Bar></Bars>"
+                "<Voices><Voice id=\"0\"><Beats>0 1 0 1 0 1 0 1</Beats></Voice><Voice id=\"1\"><Beats>2 3</Beats></Voice><Voice id=\"2\"><Beats>4 1 1</Beats></Voice></Voices>"
+                "<Beats><Beat id=\"0\"><Dynamic>F</Dynamic><Rhythm ref=\"0\"/><Notes>0 2</Notes></Beat><Beat id=\"1\"><Rhythm ref=\"0\"/><Notes>2</Notes></Beat>"
+                "<Beat id=\"2\"><Dynamic>FF</Dynamic><Rhythm ref=\"1\"/><Notes>1 3</Notes></Beat><Beat id=\"3\"><Rhythm ref=\"1\"/><Notes>4</Notes></Beat>"
+                "<Beat id=\"4\"><Rhythm ref=\"0\"/><Notes>0</Notes></Beat></Beats>"
+                "<Notes><Note id=\"0\"><InstrumentArticulation>0</InstrumentArticulation></Note><Note id=\"1\"><InstrumentArticulation>1</InstrumentArticulation></Note>"
+                "<Note id=\"2\"><InstrumentArticulation>3</InstrumentArticulation></Note><Note id=\"3\"><InstrumentArticulation>3</InstrumentArticulation><AntiAccent>Normal</AntiAccent></Note>"
+                "<Note id=\"4\"><InstrumentArticulation>2</InstrumentArticulation><Tie origin=\"false\" destination=\"true\"/></Note></Notes>"
+                "<Rhythms><Rhythm id=\"0\"><NoteValue>Eighth</NoteValue></Rhythm><Rhythm id=\"1\"><NoteValue>Half</NoteValue></Rhythm></Rhythms></GPIF>";
+        };
+        juce::String err;
+        auto s = GuitarPro::readGpif (gpif (0), err);
+        CHECK (s && s->title == "Test Song" && s->artist == "RiffForge" && s->bpm == 140 && s->bars.size() == 4 && s->tracks.size() == 2
+               && ! s->tracks[0].drums && s->drumTracks() == std::vector<int> { 1 }, "guitar pro: a GP7 score's title, tempo, bars and drum track " + err);
+        if (s)
+        {
+            // bar 2: 4 kicks + 8 hats; bar 3: a loud snare, a ghost hat, a tied snare (left out); bar 4: a kick and 2 hats
+            auto& hits = s->tracks[1].hits;
+            int kicks = 0, hats = 0, snares = 0, ghost = 0, loud = 0;
+            for (auto& h : hits) { kicks += h.note == 36; hats += h.note == 42; snares += h.note == 38; ghost += h.note == 42 && h.velocity < 60; loud += h.note == 38 && h.velocity == 111; }
+            CHECK (hits.size() == 4 + 8 + 2 + 1 + 2 && kicks == 5 && hats == 11 && snares == 1 && ghost == 1 && loud == 1,
+                   "guitar pro: kit pieces by articulation, dynamics, a ghost note, and the tied note left out (" + juce::String ((int) hits.size()) + " hits)");
+            CHECK (GuitarPro::playOrder (s->bars) == std::vector<int> ({ 0, 1, 0, 2, 3 }), "guitar pro: a repeat with first and second endings plays 1 2 1 3 4");
+            const auto mf = GuitarPro::drumMidi (*s, 1);
+            int ons = 0, sigs = 0, markers = 0; double last = 0;
+            for (auto* e : *mf.getTrack (0))
+            {
+                ons += e->message.isNoteOn() && e->message.getChannel() == 10;
+                sigs += e->message.isTimeSignatureMetaEvent();
+                markers += e->message.isTextMetaEvent() && e->message.getMetaEventType() == 6;
+                if (e->message.isNoteOn()) last = juce::jmax (last, e->message.getTimeStamp());
+            }
+            // plays bars 1 (empty), 2, 1, 3, then the 3/4 bar from quarter 16: its last hat at 17
+            CHECK (ons == 12 + 2 + 3 && sigs == 2 && markers == 3 && std::abs (last - 17.0 * 960) < 1,
+                   "guitar pro: drums as General MIDI, repeats played out, with time signatures and section markers (" + juce::String (ons) + " notes)");
+            CHECK (GuitarPro::drumMidi (*s, 0).getNumTracks() == 0, "guitar pro: a guitar track gives no drums");
+
+            juce::String note, e2;
+            auto p = MidiDrums::importMidi (mf, "Test Song", e2, note, "gm");
+            CHECK (p && p->name == "Test Song", "guitar pro: a short drum track imports as a pattern " + e2);
+        }
+        // a long tab splits into grooves, like a whole song's MIDI
+        if (auto big = GuitarPro::readGpif (gpif (16), err))
+        {
+            juce::String e2;
+            auto split = MidiDrums::splitSong (GuitarPro::drumMidi (*big, 1), "big.gp", e2, "gm");
+            CHECK (split && ! split->grooves.empty() && split->bpm == 140, "guitar pro: a long drum track splits into grooves " + e2);
+        }
+        else CHECK (false, "guitar pro: a long tab reads " + err);
+
+        // GP6: score.gpif in the little file system, plain (BCFS) and compressed (BCFZ)
+        const auto xml = gpif (0).toStdString();
+        std::vector<uint8_t> fsys (3 * 0x1000 + xml.size(), 0);
+        auto put32 = [&] (size_t at, int v) { for (int i = 0; i < 4; ++i) fsys[at + (size_t) i] = (uint8_t) ((uint32_t) v >> (8 * i)); };
+        put32 (0x1000, 2);
+        std::memcpy (&fsys[0x1004], "score.gpif", 10);
+        put32 (0x1000 + 0x8c, (int) xml.size());
+        put32 (0x1000 + 0x94, 2);
+        std::memcpy (&fsys[0x2000], xml.data(), xml.size());
+        std::vector<uint8_t> bcfs { 'B', 'C', 'F', 'S' };
+        bcfs.insert (bcfs.end(), fsys.begin(), fsys.end());
+        auto plain = GuitarPro::unpackGpx (bcfs.data(), bcfs.size(), err);
+        CHECK (plain && plain->toString() == gpif (0), "guitar pro: a GP6 file system gives up its score " + err);
+        // compress: a copy of the 4 bytes before when they repeat, else up to 3 bytes as they are
+        std::vector<uint8_t> z { 'B', 'C', 'F', 'Z', 0, 0, 0, 0 };
+        for (int i = 0; i < 4; ++i) z[4 + (size_t) i] = (uint8_t) ((uint32_t) bcfs.size() >> (8 * i));
+        int nbits = 0; uint8_t cur = 0;
+        auto bit = [&] (int b) { cur = (uint8_t) ((cur << 1) | (b & 1)); if (++nbits == 8) { z.push_back (cur); cur = 0; nbits = 0; } };
+        auto bits = [&] (int v, int n) { for (int i = n - 1; i >= 0; --i) bit ((v >> i) & 1); };
+        auto reversed = [&] (int v, int n) { for (int i = 0; i < n; ++i) bit ((v >> i) & 1); };
+        int copies = 0;
+        for (size_t at = 0; at < bcfs.size();)
+        {
+            if (at >= 4 && at + 4 <= bcfs.size() && std::memcmp (&bcfs[at], &bcfs[at - 4], 4) == 0)
+            { bit (1); bits (4, 4); reversed (4, 4); reversed (4, 4); at += 4; ++copies; continue; }
+            const int n = (int) juce::jmin ((size_t) 3, bcfs.size() - at);
+            bit (0); reversed (n, 2);
+            for (int i = 0; i < n; ++i) bits (bcfs[at + (size_t) i], 8);
+            at += (size_t) n;
+        }
+        while (nbits != 0) bit (0);
+        auto unz = GuitarPro::unpackGpx (z.data(), z.size(), err);
+        CHECK (copies > 100 && unz && unz->toString() == gpif (0), "guitar pro: a compressed GP6 file unpacks " + err);
+
+        // damaged and wrong files say so, and don't crash
+        const char cut[] = "\x18" "FICHIER GUITAR PRO v5.00" "\0\0\0\0\0\0\x05\0\0\0\x04" "ab";
+        juce::String e3, e4, e5;
+        CHECK (! GuitarPro::readBinary (cut, sizeof (cut) - 1, e3) && e3.contains ("damaged"), "guitar pro: a cut-short file is damaged: " + e3);
+        CHECK (! GuitarPro::readBinary ("\x05hello and some more bytes here", 30, e4) && e4.isNotEmpty(), "guitar pro: not a tab: " + e4);
+        CHECK (! GuitarPro::unpackGpx ("BCFZ\xff\xff\0\0\xff\xff\xff", 11, e5), "guitar pro: a broken GP6 file: " + e5);
+        CHECK (GuitarPro::gp6DrumNote (0, 0) == 36 && GuitarPro::gp6DrumNote (1, 2) == 37 && GuitarPro::gp6DrumNote (10, 2) == 46 && GuitarPro::gp6DrumNote (15, 2) == 53
+               && GuitarPro::gp6DrumNote (16, 0) == 52, "guitar pro: GP6 drum kit pieces as General MIDI");
     }
 
     // ---- 2.4.6: InstantDrummer export names

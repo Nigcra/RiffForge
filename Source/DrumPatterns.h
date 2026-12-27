@@ -87,6 +87,8 @@ namespace MidiDrums
     // A whole MIDI file to one pattern. note says which bars were used, when it was long.
     // mapId: a drum map (DrumMaps.h), or "auto" to find which plugin's notes the file uses (2.4.6).
     std::optional<DrumPattern> importFile (const juce::File&, juce::String& error, juce::String& note, const juce::String& mapId = "auto");
+    // 2.4.6: the same from MIDI already in memory (Guitar Pro drum tracks)
+    std::optional<DrumPattern> importMidi (const juce::MidiFile&, const juce::String& name, juce::String& error, juce::String& note, const juce::String& mapId = "auto");
     // 2.4.6: a whole song's drums (one long MIDI file, from a drummer, a DAW or Guitar Pro) split
     // into its sections: phrases of phraseBars bars, each joined to the earlier section whose groove
     // it plays (verse, chorus... come out as A, B, A). Each section's pattern is its main groove.
@@ -103,6 +105,7 @@ namespace MidiDrums
         juce::String map;                   // the drum map used (its name)
     };
     std::optional<SongSplit> splitSong (const juce::File&, juce::String& error, const juce::String& mapId = "auto", int phraseBars = 4);
+    std::optional<SongSplit> splitSong (const juce::MidiFile&, const juce::String& fileName, juce::String& error, const juce::String& mapId = "auto", int phraseBars = 4);
     SongSplit splitGrid (const Grid&, int phraseBars = 4);
     float similarity (const DrumPattern&, const DrumPattern&);   // 0..1, the grooves (kick, snare, hats, ride); fills and crashes aside
 

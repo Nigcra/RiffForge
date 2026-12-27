@@ -519,6 +519,11 @@ std::optional<SongSplit> splitSong (const juce::File& f, juce::String& error, co
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
+    return splitSong (mf, f.getFileName(), error, mapId, phraseBars);
+}
+
+std::optional<SongSplit> splitSong (const juce::MidiFile& mf, const juce::String& fileName, juce::String& error, const juce::String& mapId, int phraseBars)
+{
     DrumMap map = DrumMaps::generalMidi();
     if (mapId == "auto") map = DrumMaps::guess (mf).map;
     else if (auto m = DrumMaps::find (mapId)) map = *m;
@@ -532,7 +537,7 @@ std::optional<SongSplit> splitSong (const juce::File& f, juce::String& error, co
         for (auto& c : grid.cells) c.erase (c.begin(), c.begin() + first * grid.stepsPerBar());
         grid.bars -= first;
     }
-    if (grid.bars < phraseBars * 2) { error = f.getFileName() + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
+    if (grid.bars < phraseBars * 2) { error = fileName + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
     auto split = splitGrid (grid, phraseBars);
     split.bpm = (int) std::lround (perf->bpm);
     split.map = map.name;
@@ -545,6 +550,11 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
     juce::FileInputStream in (f);
     juce::MidiFile mf;
     if (! in.openedOk() || ! mf.readFrom (in)) { error = "Couldn't read " + f.getFileName() + " as a MIDI file."; return std::nullopt; }
+    return importMidi (mf, f.getFileNameWithoutExtension(), error, note, mapId);
+}
+
+std::optional<DrumPattern> importMidi (const juce::MidiFile& mf, const juce::String& name, juce::String& error, juce::String& note, const juce::String& mapId)
+{
     // 2.4.6: whose drum notes (a plugin's map, or General MIDI)
     DrumMap map = DrumMaps::generalMidi();
     if (mapId == "auto") map = DrumMaps::guess (mf).map;
@@ -563,7 +573,7 @@ std::optional<DrumPattern> importFile (const juce::File& f, juce::String& error,
     const auto loop = findLoop (grid, 4);
     auto p = cut (grid, loop);
     p.bpm = (int) std::lround (perf->bpm);
-    p.name = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
+    p.name = name.replaceCharacter ('_', ' ').trim();
     p.source = "user";
     if (grid.bars > loop.bars())
         note = "used the main groove (" + juce::String (loop.bars()) + (loop.bars() == 1 ? " bar" : " bars") + ") from its " + juce::String (grid.bars) + " bars";
