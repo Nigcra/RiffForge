@@ -229,7 +229,7 @@ countries: en
 "Everything you've done since the song was opened: click a step to go back (or forward) to it" = "Everything you've done since the song was opened: click a step to go back (or forward) to it"
 "Turn your guitar input on or off" = "Turn your guitar input on or off"
 "Which input your guitar is plugged into" = "Which input your guitar is plugged into"
-"Monitor: hear your guitar through the amp and plugins" = "Monitor: hear your guitar through the amp and plugins"
+"Monitor: hear your guitar through the amp and plugins, and the armed layer's own FX and plugins" = "Monitor: hear your guitar through the amp and plugins, and the armed layer's own FX and plugins"
 "Theme - same layout, different look" = "Theme - same layout, different look"
 "Look: theme, panels, corners and the riff bank" = "Look: theme, panels, corners and the riff bank"
 "Glow on or off: light up the riff bank, meters, monitor and input" = "Glow on or off: light up the riff bank, meters, monitor and input"
