@@ -8,7 +8,12 @@
   #define WIN32_LEAN_AND_MEAN
  #endif
  #include <windows.h>
- #define RIFFFORGE_UI_STACK 1
+ // 2.4.6: the window thread's stack in the hang log (SuspendThread + GetThreadContext) is OFF in normal builds:
+ // Chrome's Safe Browsing called the build that had it "dangerous", as it did with the self-closing watchdog.
+ // It found the ASIO unplug freeze; build with -DRIFFFORGE_UI_STACK=1 for a one-off diagnostic build.
+ #ifndef RIFFFORGE_UI_STACK
+  #define RIFFFORGE_UI_STACK 0
+ #endif
 #endif
 
 namespace Diagnostics
