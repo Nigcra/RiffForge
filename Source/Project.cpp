@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "Project.h"
+#include <array>
+#include <map>
 #include "KitLibrary.h"
 #include "SampleKit.h"
 #include "Tone3000.h"
@@ -1229,7 +1231,10 @@ juce::var projectJson (const Project& p, const juce::StringArray* only, bool wit
 }
 
 // ---------------------------------------------------------------- save / load
-bool saveProjectFile (const Project& p, const juce::File& file, juce::String& error, const juce::StringArray* only)
+static juce::uint32 crc32Of (const void* data, size_t n);
+static std::map<juce::String, juce::uint32> zipChecksums (const juce::File& file);
+
+bool saveProjectFile (const Project& p, const juce::File& file, juce::String& error, const juce::StringArray* only, bool keepBackup)
 {
     juce::ZipFile::Builder zip;
     const auto json = juce::JSON::toString (projectJson (p, only));
@@ -1276,9 +1281,54 @@ bool saveProjectFile (const Project& p, const juce::File& file, juce::String& er
         if (! out.openedOk()) { error = "Couldn't write to " + file.getFullPathName(); return false; }
         if (! zip.writeToStream (out, nullptr)) { error = "Couldn't write project"; return false; }
         out.flush();
+        if (out.getStatus().failed()) { error = "Couldn't write to " + file.getFullPathName() + ": " + out.getStatus().getErrorMessage(); return false; }
+    }
+    // 2.4.6: read it back before it replaces anything (the song is still in memory, so it can be saved again)
+    if (! songFileIntact (tmp.getFile()))
+    {
+        error = "The saved file didn't read back as it was written (the disk or drive may have a problem). " + file.getFileName() + " wasn't replaced";
+        return false;
+    }
+    if (keepBackup && file.existsAsFile())
+    {   // 2.4.6: the last save stays beside it
+        const auto bak = file.getSiblingFile (file.getFileName() + ".bak");
+        bak.deleteFile();
+        if (file.moveFileTo (bak))
+        {
+            if (tmp.getFile().moveFileTo (file)) return true;
+            bak.moveFileTo (file);   // (put it back)
+            error = "Couldn't replace " + file.getFileName();
+            return false;
+        }
     }
     if (! tmp.overwriteTargetFileWithTemporary()) { error = "Couldn't replace " + file.getFileName(); return false; }
     return true;
+}
+
+bool songFileIntact (const juce::File& file)
+{
+    const auto sums = zipChecksums (file);
+    juce::ZipFile zip (file);
+    if (zip.getNumEntries() == 0 || (int) sums.size() != zip.getNumEntries()) return false;
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+    {
+        auto* e = zip.getEntry (i);
+        std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (i));
+        if (s == nullptr) return false;
+        juce::MemoryBlock mb; s->readIntoMemoryBlock (mb);
+        const auto it = sums.find (e->filename);
+        if ((juce::int64) mb.getSize() != e->uncompressedSize || it == sums.end() || crc32Of (mb.getData(), mb.getSize()) != it->second) return false;
+    }
+    return true;
+}
+
+int dropDamagedDry (Project& p, const std::vector<DamagedRecording>& damaged)
+{
+    int n = 0;
+    for (auto& d : damaged)
+        if (d.dry)
+            if (auto t = p.takes.find (d.takeId); t != p.takes.end() && t->second.dry != nullptr) { t->second.dry = nullptr; ++n; }
+    return n;
 }
 
 static bool loadLegacy (Project& p, const juce::String& text, juce::String& error)
@@ -1304,7 +1354,89 @@ static bool loadLegacy (Project& p, const juce::String& text, juce::String& erro
     return true;
 }
 
-bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
+// ---- 2.4.6: damaged recordings. JUCE's ZipFile doesn't check what it reads, so the song file's own checksums
+// (CRC-32, in the zip's central directory) are read here and each recording is checked against its own.
+static juce::uint32 crc32Of (const void* data, size_t n)
+{
+    static const auto table = []
+    {
+        std::array<juce::uint32, 256> t {};
+        for (juce::uint32 i = 0; i < 256; ++i)
+        {
+            juce::uint32 c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        return t;
+    }();
+    juce::uint32 c = 0xFFFFFFFFu;
+    const auto* b = static_cast<const juce::uint8*> (data);
+    for (size_t i = 0; i < n; ++i) c = table[(c ^ b[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+static std::map<juce::String, juce::uint32> zipChecksums (const juce::File& file)
+{
+    std::map<juce::String, juce::uint32> out;
+    juce::FileInputStream in (file);
+    if (! in.openedOk()) return out;
+    const auto size = in.getTotalLength();
+    const auto tailSize = (int) std::min<juce::int64> (size, (juce::int64) (65536 + 22));
+    juce::MemoryBlock tail ((size_t) tailSize);
+    in.setPosition (size - tailSize);
+    if (in.read (tail.getData(), tailSize) != tailSize) return out;
+    const auto* t = static_cast<const juce::uint8*> (tail.getData());
+    auto u16 = [] (const juce::uint8* q) { return (juce::uint32) q[0] | ((juce::uint32) q[1] << 8); };
+    auto u32 = [] (const juce::uint8* q) { return (juce::uint32) q[0] | ((juce::uint32) q[1] << 8) | ((juce::uint32) q[2] << 16) | ((juce::uint32) q[3] << 24); };
+    int eocd = -1;
+    for (int i = tailSize - 22; i >= 0; --i) if (u32 (t + i) == 0x06054b50u) { eocd = i; break; }
+    if (eocd < 0) return out;
+    const auto count = u16 (t + eocd + 10), dirSize = u32 (t + eocd + 12), dirAt = u32 (t + eocd + 16);
+    if (dirAt == 0xFFFFFFFFu || (juce::int64) dirAt + dirSize > size || dirSize > 64u * 1024 * 1024) return out;
+    juce::MemoryBlock dir ((size_t) dirSize);
+    in.setPosition (dirAt);
+    if (in.read (dir.getData(), (int) dirSize) != (int) dirSize) return out;
+    const auto* d = static_cast<const juce::uint8*> (dir.getData());
+    size_t at = 0;
+    for (juce::uint32 n = 0; n < count && at + 46 <= dirSize; ++n)
+    {
+        if (u32 (d + at) != 0x02014b50u) break;
+        const auto nameLen = u16 (d + at + 28), extraLen = u16 (d + at + 30), commentLen = u16 (d + at + 32);
+        if (at + 46 + nameLen > dirSize) break;
+        out[juce::String::fromUTF8 (reinterpret_cast<const char*> (d + at + 46), (int) nameLen)] = u32 (d + at + 16);
+        at += 46 + nameLen + extraLen + commentLen;
+    }
+    return out;
+}
+
+juce::StringArray describeDamaged (const Project& p, const std::vector<DamagedRecording>& damaged)
+{
+    juce::StringArray out;
+    for (auto& d : damaged)
+    {
+        juce::StringArray where;
+        for (size_t r = 0; r < p.riffs.size(); ++r)
+            for (size_t i = 0; i < p.riffs[r].takes.size(); ++i)
+                if (p.riffs[r].takes[i] == d.takeId)
+                {   // "Chorus: Lead vocal" (the layer's own name, as on its lane), else "Chorus: layer 3"
+                    const auto layer = i < p.riffs[r].names.size() && p.riffs[r].names[i].isNotEmpty() ? p.riffs[r].names[i]
+                                                                                                         : TRANS ("layer N").replace ("N", juce::String ((int) i + 1));
+                    where.add ("\"" + p.riffs[r].name + "\": " + layer);
+                }
+        if (where.size() > 2)
+        {
+            const int more = where.size() - 2;
+            where.removeRange (2, more);
+            where.add (more == 1 ? TRANS ("1 more riff") : TRANS ("N more riffs").replace ("N", juce::String (more)));
+        }
+        auto line = where.isEmpty() ? TRANS ("a recording no layer uses") : where.joinIntoString (", ");
+        if (d.dry) line << " " << TRANS ("- its dry copy for re-amping");
+        out.add (line);
+    }
+    return out;
+}
+
+bool loadProjectFile (Project& p, const juce::File& file, juce::String& error, std::vector<DamagedRecording>* damaged)
 {
     if (! file.existsAsFile()) { error = "File not found"; return false; }
     {
@@ -1319,6 +1451,18 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
     if (v["format"].toString() != "riffforge") { error = "This isn't a RiffForge project"; return false; }
     projectFromVar (p, v);
 
+    // 2.4.6: each recording checked against the checksum saved with it
+    const auto sums = damaged != nullptr ? zipChecksums (file) : std::map<juce::String, juce::uint32> {};
+    auto check = [&] (const juce::String& name, const juce::MemoryBlock& mb, juce::int64 expectedSize)
+    {
+        if (damaged == nullptr) return true;
+        if ((juce::int64) mb.getSize() != expectedSize) return false;
+        const auto it = sums.find (name);
+        return it == sums.end() || crc32Of (mb.getData(), mb.getSize()) == it->second;
+    };
+    auto report = [&] (const juce::String& id, bool dry) { if (damaged != nullptr) damaged->push_back ({ id, dry }); };
+    if (damaged != nullptr) damaged->clear();
+
     juce::FlacAudioFormat flac;
     for (int i = 0; i < zip.getNumEntries(); ++i)
     {
@@ -1326,8 +1470,10 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
         if (! e->filename.startsWith ("takes/") || ! e->filename.endsWith (".flac")) continue;
         const auto id = e->filename.fromFirstOccurrenceOf ("takes/", false, false).upToLastOccurrenceOf (".flac", false, false);
         std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (i));
-        juce::MemoryBlock mb; s->readIntoMemoryBlock (mb);
+        juce::MemoryBlock mb; if (s != nullptr) s->readIntoMemoryBlock (mb);
+        const bool intact = check (e->filename, mb, e->uncompressedSize);
         std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (new juce::MemoryInputStream (mb, true), true));
+        if (! intact || ! reader) report (id, false);
         if (! reader) continue;
         auto buf = std::make_shared<juce::AudioBuffer<float>> (2, (int) reader->lengthInSamples);
         reader->read (buf.get(), 0, (int) reader->lengthInSamples, 0, true, true);
@@ -1344,8 +1490,10 @@ bool loadProjectFile (Project& p, const juce::File& file, juce::String& error)
         auto t = p.takes.find (id);
         if (t == p.takes.end()) continue;
         std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (i));
-        juce::MemoryBlock mb; s->readIntoMemoryBlock (mb);
+        juce::MemoryBlock mb; if (s != nullptr) s->readIntoMemoryBlock (mb);
+        const bool intact = check (e->filename, mb, e->uncompressedSize);
         std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (new juce::MemoryInputStream (mb, true), true));
+        if (! intact || ! reader) report (id, true);
         if (! reader) continue;
         auto buf = std::make_shared<juce::AudioBuffer<float>> (1, (int) reader->lengthInSamples);
         reader->read (buf.get(), 0, (int) reader->lengthInSamples, 0, true, false);

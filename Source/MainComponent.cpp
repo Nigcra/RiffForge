@@ -3485,16 +3485,56 @@ void MainComponent::openFile (const juce::File& f)
 void MainComponent::openFileNow (const juce::File& f)
 {
     Project p; juce::String err;
-    if (loadProjectFile (p, f, err))
+    std::vector<DamagedRecording> damaged;
+    if (loadProjectFile (p, f, err, &damaged))
     {
+        // 2.4.6: recordings that didn't come back as they were saved (the file got damaged on the disk or on its way)
+        const auto damagedWhere = describeDamaged (p, damaged);
         // the song is called what its file is called (it may have been renamed, or saved before
         // songs took their file's name)
         if (f.hasFileExtension ("riffforge")) p.name = f.getFileNameWithoutExtension();
         const bool converted = p.loadedVersion < 3;
-        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File(), false, [this, f, converted]
+        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File(), false, [this, f, converted, damagedWhere, damaged]
         {
             addRecent (f);
-            if (converted)   // its layers were the song's: each riff now has its own
+            if (! damagedWhere.isEmpty())
+            {
+                const int shown = juce::jmin (4, damagedWhere.size());
+                juce::StringArray list;
+                for (int i = 0; i < shown; ++i) list.add (damagedWhere[i]);
+                if (damagedWhere.size() > shown) list.add (TRANS ("and N more").replace ("N", juce::String (damagedWhere.size() - shown)));
+                Diagnostics::log ("Opened " + f.getFileName() + " with damaged recordings: " + damagedWhere.joinIntoString ("; "));
+                const bool anyDry = std::any_of (damaged.begin(), damaged.end(), [] (const DamagedRecording& d) { return d.dry; });
+                const bool anyTake = std::any_of (damaged.begin(), damaged.end(), [] (const DamagedRecording& d) { return ! d.dry; });
+                auto msg = TRANS ("Opened SONG, but some recordings in it are damaged and may sound wrong: LIST. The file was changed after "
+                                  "RiffForge saved it (on the disk, or while it was copied or sent). An older copy or a backup may still have them.")
+                               .replace ("SONG", st.project.name).replace ("LIST", list.joinIntoString ("; "));
+                const auto bak = f.getSiblingFile (f.getFileName() + ".bak");
+                if (bak.existsAsFile()) msg << " " << TRANS ("Its last save before this one is beside it: NAME.").replace ("NAME", bak.getFileName());
+                if (anyDry)
+                {   // 2.4.6 repair: a copy without the damaged re-amp copies, opened in its place; the original is never touched
+                    if (anyTake) msg << " " << TRANS ("Repair a copy removes the damaged re-amp copies; damaged takes stay as they are.");
+                    toast.show (msg, TRANS ("Repair a copy"), [this, f, damaged]
+                    {
+                        const int dropped = dropDamagedDry (st.project, damaged);
+                        const auto copy = f.getSiblingFile (f.getFileNameWithoutExtension() + " (repaired).riffforge").getNonexistentSibling();
+                        juce::String err;
+                        engine.storePluginStates();
+                        st.project.name = copy.getFileNameWithoutExtension();
+                        if (saveProjectFile (st.project, copy, err))
+                        {
+                            st.file = copy; st.dirty = false; st.history.markSaved (st); updateTitle(); addRecent (copy);
+                            toast.show (TRANS ("Saved a repaired copy, NAME, and opened it. COUNT damaged re-amp copies were removed: those layers play as before, "
+                                               "they just can't be re-amped. The original file wasn't changed.")
+                                            .replace ("COUNT", juce::String (dropped)).replace ("NAME", copy.getFileName()),
+                                        TRANS ("Got it"), [] {}, {}, {}, 15000);
+                        }
+                        else st.say (TRANS ("Couldn't save the repaired copy: ") + err);
+                    }, {}, {}, 30000);
+                }
+                else toast.show (msg, TRANS ("Got it"), [] {}, {}, {}, 20000);
+            }
+            else if (converted)   // its layers were the song's: each riff now has its own
                 toast.show ("Opened " + st.project.name + ". New in 2.4: each riff has its own layers, so each riff only shows the layers "
                             "it has recordings on.", "Got it", [] {}, {}, {}, 12000);
             else st.say ("Opened " + st.project.name);
@@ -3988,7 +4028,7 @@ void MainComponent::saveTo (const juce::File& f)
     // Saving as "test" makes the song "test": in the title bar, the start window and exported files.
     const auto oldName = st.project.name;
     st.project.name = f.getFileNameWithoutExtension();
-    if (saveProjectFile (st.project, f, err)) { st.file = f; st.dirty = false; st.history.markSaved (st); Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
+    if (saveProjectFile (st.project, f, err, nullptr, true)) { st.file = f; st.dirty = false; st.history.markSaved (st); Recovery::clear(); updateTitle(); addRecent (f); st.say ("Saved " + f.getFileName()); }
     else { st.project.name = oldName; st.say ("Couldn't save: " + err); }
 }
 
