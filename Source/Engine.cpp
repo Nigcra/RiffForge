@@ -497,6 +497,14 @@ BalanceSnap BalanceSnap::make (const Balance& b, double sr)
             const double cw = std::cos (w), al = std::sin (w) / (2.0 * juce::jmax (0.1f, d.q));
             s.f[s.numFilters++] = norm (1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A);
         }
+    if (b.shelfDb != 0.0f && b.shelfFreq < nyq)
+    {   // RBJ high shelf, slope 1
+        const double A = std::pow (10.0, b.shelfDb / 40.0);
+        const double w = juce::MathConstants<double>::twoPi * b.shelfFreq / sr;
+        const double cw = std::cos (w), al = std::sin (w) / 2.0 * std::sqrt (2.0), sq = 2.0 * std::sqrt (A) * al;
+        s.f[s.numFilters++] = norm (A * ((A + 1) + (A - 1) * cw + sq), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - sq),
+                                    (A + 1) - (A - 1) * cw + sq, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - sq);
+    }
     return s;
 }
 

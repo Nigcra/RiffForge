@@ -36,21 +36,21 @@ struct SweepFilter
     void process (const FilterSnap&, juce::int64 pos, double sampleRate, float* L, float* R, int n);
 };
 
-// 2.4.6: a lane's balance stage (Project.h Balance) as the engine plays it: a gain, a 12 dB/oct low cut and
-// up to two peaking cuts, their coefficients worked out for the snapshot's rate. Stereo, in place.
+// 2.4.6: a lane's balance stage (Project.h Balance) as the engine plays it: a gain, a 12 dB/oct low cut,
+// up to two peaking cuts and a high shelf, their coefficients worked out for the snapshot's rate. Stereo, in place.
 struct BalanceSnap
 {
     struct Biquad { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
     bool on = false;
     float gain = 1.0f;
     int numFilters = 0;
-    Biquad f[1 + Balance::numDips];
+    Biquad f[2 + Balance::numDips];
     static BalanceSnap make (const Balance&, double sampleRate);
 };
 
 struct BalanceProc
 {
-    float z[1 + Balance::numDips][2][2] {};   // [filter][channel][state]
+    float z[2 + Balance::numDips][2][2] {};   // [filter][channel][state]
     bool on = false;
     void reset() { std::memset (z, 0, sizeof (z)); on = false; }
     void process (const BalanceSnap&, float* L, float* R, int n);

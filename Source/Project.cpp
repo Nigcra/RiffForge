@@ -1495,7 +1495,7 @@ DrumPart drumsFromVarForTesting (const juce::var& v) { return drumsFromVar (v, 1
 // ---- 2.4.6: balance stage
 bool Balance::active() const
 {
-    if (trimDb != 0.0f || lowCut > 0.0f) return true;
+    if (trimDb != 0.0f || lowCut > 0.0f || shelfDb != 0.0f) return true;
     for (auto& d : dips) if (d.active()) return true;
     return false;
 }
@@ -1508,6 +1508,7 @@ juce::var Balance::toVar() const
     juce::Array<juce::var> ds;
     for (auto& d : dips) if (d.active()) ds.add (juce::Array<juce::var> { d.freq, d.gainDb, d.q });
     if (! ds.isEmpty()) o->setProperty ("dips", ds);
+    if (shelfDb != 0.0f) o->setProperty ("shelf", juce::Array<juce::var> { shelfFreq, shelfDb });
     return juce::var (o);
 }
 
@@ -1530,6 +1531,11 @@ Balance Balance::fromVar (const juce::var& v)
                 d.q = a->size() >= 3 ? juce::jlimit (0.3f, 12.0f, num ((*a)[2], 2.0f)) : 2.0f;
                 if (d.active()) b.dips[k++] = d;
             }
+    }
+    if (auto* sh = v["shelf"].getArray(); sh != nullptr && sh->size() >= 2)
+    {
+        b.shelfFreq = juce::jlimit (2000.0f, 8000.0f, num ((*sh)[0], 4000.0f));
+        b.shelfDb = juce::jlimit (-6.0f, 6.0f, num ((*sh)[1], 0.0f));
     }
     return b;
 }
