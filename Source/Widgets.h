@@ -1995,7 +1995,9 @@ public:
         Skin::lcdBox (g, r);
         g.setColour (Theme::lcdText);
         g.setFont (Theme::soft() ? Skin::ui (13.0f) : Skin::mono (13.0f));
-        g.drawText (formatter ? formatter (value) : juce::String ((int) value), r.reduced (6, 0).withTrimmedRight (12), juce::Justification::centredLeft);
+        // (shrinks to fit a narrow box, e.g. the signature's "/4" with wide Windows fonts, instead of turning into "...")
+        g.drawFittedText (formatter ? formatter (value) : juce::String ((int) value), r.reduced (6, 0).withTrimmedRight (12).toNearestInt(),
+                          juce::Justification::centredLeft, 1, 0.5f);
         juce::Path up, dn; const float ax = r.getRight() - 8, cy = r.getCentreY();
         if (Theme::soft())
         {
