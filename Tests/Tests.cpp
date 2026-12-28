@@ -9780,10 +9780,11 @@ int main (int argc, char** argv)
         proj.riffs[0].drums.enabled = false;
         proj.metronome = true; proj.countInBars = 1;
         const auto id = proj.riffs[0].id;
-        const int beat = (int) std::llround (48000.0 * 60.0 / proj.riffs[0].beatBpm());
         // how many of the first beats start a click (with nothing else playing)
         auto clicks = [&] (bool record, int beats)
         {
+            const double beatDur = 48000.0 * 60.0 / proj.riffs[0].beatBpm();
+            const int beat = (int) beatDur;
             AudioEngine eng; FakeDevice dev;
             eng.setProject (&proj);
             eng.audioDeviceAboutToStart (&dev);
@@ -9794,14 +9795,14 @@ int main (int argc, char** argv)
             std::vector<float> in (256, 0.0f), l (256), r (256), heard;
             const float* ins[] = { in.data(), in.data() };
             float* outs[] = { l.data(), r.data() };
-            while ((int) heard.size() < beats * beat) { eng.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 256, {}); heard.insert (heard.end(), l.begin(), l.end()); }
+            while ((double) heard.size() < beats * beatDur + 1) { eng.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 256, {}); heard.insert (heard.end(), l.begin(), l.end()); }
             eng.stop();
             eng.audioDeviceStopped();
             int n = 0;
             for (int b = 0; b < beats; ++b)
             {
                 float on = 0, rest = 0;
-                for (int i = 0; i < beat; ++i) (i < beat / 4 ? on : rest) = juce::jmax (i < beat / 4 ? on : rest, std::abs (heard[(size_t) (b * beat + i)]));
+                for (int i = 0; i < beat; ++i) (i < beat / 4 ? on : rest) = juce::jmax (i < beat / 4 ? on : rest, std::abs (heard[(size_t) (std::llround (b * beatDur) + i)]));
                 n += on > 0.05f && rest < 0.01f ? 1 : 0;
             }
             return n;
@@ -9811,6 +9812,12 @@ int main (int argc, char** argv)
         CHECK (clicks (true, 12) == 12, "blank riff: the count-in and the metronome click while its first take records");
         proj.metronome = false;
         CHECK (clicks (false, 8) == 0 && clicks (true, 12) == 4, "blank riff: with the metronome off, only the count-in clicks");
+        // at 84 BPM with a 256 buffer, beat 15 lands (rounded up) on the first sample of a block
+        proj.metronome = true;
+        proj.bpm = proj.riffs[0].bpm = 84;
+        CHECK (clicks (false, 16) == 16, "the metronome doesn't skip a beat that falls on the edge of a block");
+        proj.countInBars = 4;
+        CHECK (clicks (true, 20) == 20, "nor does the count-in");
 
         AudioEngine eng;
         juce::ApplicationProperties props;

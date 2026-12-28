@@ -742,7 +742,7 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
             const int chunk = (int) std::min<juce::int64> (n - done, t.preroll);
             const juce::int64 el = t.prerollTotal - t.preroll;
             int cursor = 0;
-            for (juce::int64 b = (juce::int64) std::ceil (el / beatDur);; ++b)
+            for (juce::int64 b = (juce::int64) std::floor (el / beatDur);; ++b)   // (floor: a beat rounded up onto this block's first sample is this block's)
             {
                 const juce::int64 bt = std::llround (b * beatDur);
                 if (bt >= el + chunk) break;
@@ -1061,7 +1061,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     if (clicks && s.metronome)
     {
         const double beatDur = s.sr * 60.0 / r.bpm;
-        for (juce::int64 b = (juce::int64) std::ceil (t.pos / beatDur);; ++b)
+        for (juce::int64 b = (juce::int64) std::floor (t.pos / beatDur);; ++b)   // (floor: as in the count-in)
         {
             const juce::int64 bt = std::llround (b * beatDur);
             if (bt >= t.pos + n || ne >= 510) break;
