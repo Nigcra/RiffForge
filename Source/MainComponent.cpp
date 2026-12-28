@@ -3485,16 +3485,31 @@ void MainComponent::openFile (const juce::File& f)
 void MainComponent::openFileNow (const juce::File& f)
 {
     Project p; juce::String err;
-    if (loadProjectFile (p, f, err))
+    std::vector<DamagedRecording> damaged;
+    if (loadProjectFile (p, f, err, &damaged))
     {
+        // 2.4.6: recordings that didn't come back as they were saved (the file got damaged on the disk or on its way)
+        const auto damagedWhere = describeDamaged (p, damaged);
         // the song is called what its file is called (it may have been renamed, or saved before
         // songs took their file's name)
         if (f.hasFileExtension ("riffforge")) p.name = f.getFileNameWithoutExtension();
         const bool converted = p.loadedVersion < 3;
-        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File(), false, [this, f, converted]
+        loadProject (std::move (p), f.hasFileExtension ("riffforge") ? f : juce::File(), false, [this, f, converted, damagedWhere]
         {
             addRecent (f);
-            if (converted)   // its layers were the song's: each riff now has its own
+            if (! damagedWhere.isEmpty())
+            {
+                const int shown = juce::jmin (4, damagedWhere.size());
+                juce::StringArray list;
+                for (int i = 0; i < shown; ++i) list.add (damagedWhere[i]);
+                if (damagedWhere.size() > shown) list.add (TRANS ("and N more").replace ("N", juce::String (damagedWhere.size() - shown)));
+                Diagnostics::log ("Opened " + f.getFileName() + " with damaged recordings: " + damagedWhere.joinIntoString ("; "));
+                toast.show (TRANS ("Opened SONG, but some recordings in it are damaged and may sound wrong: LIST. The file was changed after "
+                                   "RiffForge saved it (on the disk, or while it was copied or sent). An older copy or a backup may still have them.")
+                                .replace ("SONG", st.project.name).replace ("LIST", list.joinIntoString ("; ")),
+                            TRANS ("Got it"), [] {}, {}, {}, 20000);
+            }
+            else if (converted)   // its layers were the song's: each riff now has its own
                 toast.show ("Opened " + st.project.name + ". New in 2.4: each riff has its own layers, so each riff only shows the layers "
                             "it has recordings on.", "Got it", [] {}, {}, {}, 12000);
             else st.say ("Opened " + st.project.name);

@@ -539,7 +539,12 @@ juce::var importMark (const juce::String& app, const juce::String& file);   // a
 void prepareForSharing (Project&);
 juce::var importMarkForSharing (const juce::var& importedFrom);   // a copy without the RiffWorks file's name (for CloudForge)
 juce::var projectJson (const Project&, const juce::StringArray* onlyRiffs = nullptr, bool withoutPluginState = false);
-bool loadProjectFile (Project&, const juce::File&, juce::String& error);   // also reads files from the Electron version
+// 2.4.6: a recording inside a song file that didn't come back as it was saved (its checksum in the file doesn't
+// match, or it can't be read at all). The song still opens; this says which ones, so the user can be told.
+struct DamagedRecording { juce::String takeId; bool dry = false; };
+bool loadProjectFile (Project&, const juce::File&, juce::String& error, std::vector<DamagedRecording>* damaged = nullptr);
+// where each damaged recording plays, for the warning: "Chorus, layer 5 (wokal 1)", "... (its re-amp copy)"
+juce::StringArray describeDamaged (const Project&, const std::vector<DamagedRecording>&);   // also reads files from the Electron version
 // 2.4.6: OLDER VERSIONS: whether a drum part is saved with a simplified copy that 2.4.5 and before understand, and that copy
 bool needsLegacyCopy (const DrumPart&);
 std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart&);

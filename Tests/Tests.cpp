@@ -562,6 +562,15 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    if (argc == 3 && juce::String (argv[1]) == "--check-song")
+    {   // 2.4.6 check tool: are a song file's recordings as they were saved?
+        juce::ScopedJuceInitialiser_GUI gui;
+        Project p; juce::String err; std::vector<DamagedRecording> damaged;
+        if (! loadProjectFile (p, juce::File (argv[2]), err, &damaged)) { std::cout << "ERROR " << err << "\n"; return 1; }
+        std::cout << p.takes.size() << " recordings, " << damaged.size() << " damaged\n";
+        for (auto& line : describeDamaged (p, damaged)) std::cout << "  " << line << "\n";
+        return damaged.empty() ? 0 : 2;
+    }
     if (argc == 3 && juce::String (argv[1]) == "--guitar-pro")
     {   // 2.4.6 check tool: what the Guitar Pro reader finds in a tab
         juce::ScopedJuceInitialiser_GUI gui;
@@ -1655,6 +1664,41 @@ int main (int argc, char** argv)
         CHECK (plain > 0.05f && la < plain * 0.1f && lb < plain * 0.1f && lc < plain * 0.1f && std::abs (ld - plain) < plain * 0.1f,
                "filter envelopes: a layer's, RIFF FX's and MASTER FX's each sweep what they should; wide open changes nothing ("
                    + juce::String (plain, 3) + ": " + juce::String (la, 3) + ", " + juce::String (lb, 3) + ", " + juce::String (lc, 3) + ", " + juce::String (ld, 3) + ")");
+    }
+
+    // ---- 2.4.6: DAMAGED RECORDINGS: a song file changed after it was saved still opens, and says which recordings
+    {
+        Project p = Project::createDemo();
+        const double sr = 48000;
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, 48000);
+        auto dry = std::make_shared<juce::AudioBuffer<float>> (1, 48000);
+        juce::Random rnd (7);
+        for (int k = 0; k < 48000; ++k) { audio->setSample (0, k, rnd.nextFloat() - 0.5f); audio->setSample (1, k, rnd.nextFloat() - 0.5f); dry->setSample (0, k, rnd.nextFloat() - 0.5f); }
+        p.takes["dmgtake0001"] = Take { audio, sr, {} };
+        p.takes["dmgtake0001"].dry = dry;
+        p.riffs[0].takes[1] = "dmgtake0001";
+        p.riffs[0].names[1] = "wokal 1";
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_damaged_test.riffforge");
+        juce::String err; Project clean; std::vector<DamagedRecording> none { { "x", false } };
+        const bool saved = saveProjectFile (p, file, err);
+        const bool cleanOk = saved && loadProjectFile (clean, file, err, &none);
+        // damage the dry copy's bytes, as a disk or a transfer might
+        juce::MemoryBlock bytes; file.loadFileAsData (bytes);
+        const auto name = juce::String ("dry/dmgtake0001.flac");
+        int at = -1;
+        for (size_t i = 0; i + (size_t) name.length() < bytes.getSize(); ++i)
+            if (std::memcmp ((const char*) bytes.getData() + i, name.toRawUTF8(), (size_t) name.length()) == 0) { at = (int) i; break; }
+        bool hit = at > 0 && (size_t) at + (size_t) name.length() + 4000 < bytes.getSize();
+        if (hit) for (int k = 0; k < 16; ++k) static_cast<char*> (bytes.getData())[at + name.length() + 3000 + k] ^= 0x5A;
+        file.replaceWithData (bytes.getData(), bytes.getSize());
+        Project back; std::vector<DamagedRecording> damaged;
+        const bool opened = loadProjectFile (back, file, err, &damaged);
+        const auto where = describeDamaged (back, damaged);
+        file.deleteFile();
+        CHECK (saved && cleanOk && none.empty() && hit && opened && damaged.size() == 1 && damaged[0].takeId == "dmgtake0001" && damaged[0].dry
+                   && where.size() == 1 && where[0].contains ("wokal 1") && where[0].contains (p.riffs[0].name) && back.takes["dmgtake0001"].audio != nullptr,
+               "damaged recordings: a song with a damaged recording still opens, and says which layer's recording it is ("
+                   + where.joinIntoString ("; ") + ") " + err);
     }
 
     // ---- 2.4.6: BALANCE STAGE (2.4.7's Auto Balance writes here): the filters, saving only when used, and the renderer
