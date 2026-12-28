@@ -59,6 +59,7 @@ struct BalanceProc
 struct RiffSnap
 {
     juce::String id;
+    juce::int64 key = 0;   // id as a number (never 0): the renderer's way to find a riff again after an edit
     int length = 0;   // samples
     int bars = 4;
     double bpm = 120;      // beats of the bottom number a minute (Riff::beatBpm): the grid the drums, bass and clicks play on
@@ -121,6 +122,7 @@ struct Snapshot
     std::vector<bool> songEnds;    // 2.4.6: lined up with song: the last pass of its song block
     FxStrip songFx;          // 2.4.4: on everything (not on stems)
     bool songFxDrums = true, songFxBass = true;
+    int ringFx = 0;          // 2.4.6: spare FX processors, for riffs whose effects still ring in the next one (SongRenderer::ensureLayerFx)
     int fxLayers = 0;        // how many layer FX processors it needs (SongRenderer::ensureLayerFx)
     std::vector<std::shared_ptr<juce::AudioPluginInstance>> plugKeep;   // the layer plugins its riffs play
     int plugBlock = 512;     // the block size they were prepared for (they're never given more)
@@ -174,22 +176,26 @@ public:
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
         for (auto* v : { &layL, &layR, &basL, &basR, &tmpL, &tmpR }) v->assign ((size_t) busSize, 0.0f);
         for (auto& sc : scratch) if (sc != nullptr) { sc->buf.setSize (kPlugChannels, busSize); sc->midi.ensureSize (256); }
+        for (auto* v : { &sumL, &sumR, &postL, &postR, &ringL, &ringR }) v->assign ((size_t) busSize, 0.0f);
+        dropRings();
         const juce::ScopedLock sl (fxLock);
         fxSr = sr;
         if (riffFx == nullptr)
         {
-            riffFx = std::make_unique<FxProcessor>(); songFx = std::make_unique<FxProcessor>();
-            drumFx = std::make_unique<FxProcessor>(); bassFx = std::make_unique<FxProcessor>();
+            songFx = std::make_unique<FxProcessor>();
+            for (auto& p : stageOwned) p = std::make_unique<FxProcessor>();
+            riffFx = stageOwned[0].get(); drumFx = stageOwned[1].get(); bassFx = stageOwned[2].get();
             liveFx = std::make_unique<FxProcessor>();
         }
-        for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get(), liveFx.get() }) p->prepare (sr, busSize);
-        for (auto& p : layerFxOwned) if (p != nullptr) p->prepare (sr, busSize);
+        for (auto* p : { riffFx, songFx.get(), drumFx, bassFx, liveFx.get() }) p->prepare (sr, busSize);
+        for (auto* v : { &layerFxOwned, &spareOwned }) for (auto& p : *v) if (p != nullptr) p->prepare (sr, busSize);
     }
     void reset()
     {
         drums.reset(); room.reset(); bassReset = true;
+        dropRings();
         // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
-        if (riffFx != nullptr) for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get(), liveFx.get() }) p->idle();
+        if (riffFx != nullptr) for (auto* p : { riffFx, songFx.get(), drumFx, bassFx, liveFx.get() }) p->idle();
         for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
         for (auto& f : layerFilter) f.reset();
         for (auto& b : layerBalance) b.reset();
@@ -197,8 +203,12 @@ public:
         riffFilter.reset(); masterFilter.reset();
     }
     // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
-    // them is played (it allocates).
-    void ensureLayerFx (int layers);
+    // them is played (it allocates). spares (2.4.6: Snapshot::ringFx): for riffs that ring on into the next one; without
+    // them layer FX, RIFF FX and the drums' and bass's own stop with their riff.
+    void ensureLayerFx (int layers, int spares = 0);
+    // 2.4.6: is a riff that's over still ringing (its effects' tails, or drums or bass the next riff doesn't play)?
+    bool ringing() const { for (auto& g : rings) if (g.on) return true; return false; }
+    static constexpr double maxRing = 10.0;   // seconds a riff rings on at most (the last 2 fading), however long its echoes
     // Threads that play the lanes' FX and plugins at the same time (LaneWorkers.h), and a buffer for each of the
     // first `layers` layers. Message thread, before a snapshot that can use them (Snapshot::parallel) is played: it
     // allocates and starts the threads, once. Without it (an offline render) lanes play one after another.
@@ -237,6 +247,42 @@ public:
     // them). Null: no lock (an offline render).
     juce::CriticalSection* plugLock = nullptr;
 private:
+    // ---- 2.4.6: riffs that are over but still sound. When the song moves on (or ends), a riff's FX and plugins (its
+    // layers', the drums' and the bass's, RIFF FX) go on with silence, at its own levels, until they're quiet. The next
+    // riff's part gets FX processors of its own meanwhile (spares), so neither changes the other's sound.
+    struct RingStage { FxProcessor* fx = nullptr; int home = -1; };   // home: the place in `spares` it goes back to
+    struct RingLayer { int layer = 0; RingStage stage; SweepFilter filter; bool plugs = true; };
+    struct Ring
+    {
+        bool on = false;
+        juce::int64 key = 0, age = 0, quiet = 0, hold = 0, least = 0;   // (samples) quiet for `hold`, after `least`: done
+        bool drums = false, bass = false;                              // it played them: their last notes are its own if the next riff has none
+        RingStage riffFx, drumFx, bassFx;
+        bool riffPlugs = true, drumPlugs = true, bassPlugs = true;
+        SweepFilter riffFilter;
+        int numLayers = 0;
+        std::array<RingLayer, kMaxLayers> layers;
+    };
+    std::array<Ring, 3> rings;          // two at most between blocks, and one more while changing over
+    std::array<std::atomic<FxProcessor*>, 64> spares {};
+    std::vector<std::unique_ptr<FxProcessor>> spareOwned;
+    juce::int64 soundingKey = 0;        // the riff that plays (0: none yet)
+    int drumsTo = -1, bassTo = -1;      // the ring the drums' and the bass's last notes belong to in this part (-1: the riff that plays)
+    float drumLevel = 0.0f, bassLevel = -1.0f;   // the drums' fader in this part; the bass's (-1: the riff's own)
+    std::vector<float> sumL, sumR, postL, postR, ringL, ringR;   // all rings (post: not through MASTER FX), and one ring's bus
+    int partBase = 0;                   // where in render()'s block the part being rendered starts
+    static bool drumsOff (const RiffSnap& r) { return ! r.drums.enabled || r.drumGain <= 0.0f; }
+    static bool bassOff (const RiffSnap& r) { return ! r.bass.enabled || r.bassGain <= 0.0f; }
+    static int findRiff (const Snapshot& s, juce::int64 key) { for (size_t i = 0; i < s.riffs.size(); ++i) if (s.riffs[i].key == key) return (int) i; return -1; }
+    int nextPart (const Snapshot&, Transport&, int most);        // how much can be rendered in one go: it never runs over a riff's end
+    static void enterRiff (const Snapshot&, Transport&);
+    void renderPart (const Snapshot&, Transport&, float* L, float* R, int n, int muteTrack, bool clicks);
+    void moveTo (const Snapshot&, int riff);                     // the riff that plays from here on (-1: the song is over)
+    FxProcessor* takeSpare (int& home, bool onlyClear = false);
+    void handOver (FxProcessor*& live, const FxStrip* leaving, RingStage& out, RingStage* in, const FxStrip* next);
+    void playRing (const Snapshot&, Ring&, const RiffSnap&, bool withDrums, bool withBass, bool plugsOpen, int n);
+    void dropRing (Ring&);
+    void dropRings() { for (auto& g : rings) if (g.on) dropRing (g); soundingKey = 0; }
     static constexpr int kPlugChannels = 8;   // (a plugin that wants more is left out)
     // What a thread needs to play plugins: [0] is the audio thread's, then one for each worker
     struct PlugScratch { juce::AudioBuffer<float> buf; juce::MidiBuffer midi; };
@@ -303,7 +349,9 @@ private:
     std::array<std::atomic<FxProcessor*>, kMaxLayers> layerFx {};
     std::array<bool, kMaxLayers> fxUsed {};
     std::vector<std::unique_ptr<FxProcessor>> layerFxOwned;
-    std::unique_ptr<FxProcessor> riffFx, songFx, drumFx, bassFx;
+    std::unique_ptr<FxProcessor> songFx;
+    FxProcessor* riffFx = nullptr; FxProcessor* drumFx = nullptr; FxProcessor* bassFx = nullptr;   // (they change places with `spares`: handOver)
+    std::array<std::unique_ptr<FxProcessor>, 3> stageOwned;
     float lastRiffGain = -1.0f;   // RIFF GAIN on the last block (it glides to the new one; -1: none yet)
     juce::CriticalSection fxLock;   // (prepare and ensureLayerFx: never the audio thread)
     double fxSr = 0;
@@ -656,6 +704,9 @@ private:
     std::shared_ptr<SfzKitPlayer> livePlayer;
     void updateBassPlayer();
     std::shared_ptr<BassPlayer> liveBass;
+    // 2.4.6: the song is over (not playing) but still ringing out: samples since, and since it was last heard. (transportLock)
+    bool ringOut = false;
+    juce::int64 ringAge = 0, ringQuiet = 0;
     juce::String loadingBass, missingBassReported;
     juce::String loadingKit, missingKitReported;
     std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);

@@ -232,6 +232,26 @@ struct TestLanePlugin : juce::AudioPluginInstance
     std::atomic<int> blocks { 0 };
 };
 
+// An echo every 100 ms, as an effect plugin with a long tail (2.4.6)
+struct TestEchoPlugin : TestLanePlugin
+{
+    TestEchoPlugin() : TestLanePlugin (1.0f, 0) { line.setSize (2, 4800); line.clear(); }
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        for (int i = 0; i < b.getNumSamples(); ++i, at = (at + 1) % 4800)
+            for (int c = 0; c < 2; ++c)
+            {
+                const float y = b.getSample (c, i) + feedback * line.getSample (c, at);
+                line.setSample (c, at, y);
+                b.setSample (c, i, y);
+            }
+    }
+    using TestLanePlugin::processBlock;
+    juce::AudioBuffer<float> line;
+    int at = 0;
+    float feedback = 0.7f;
+};
+
 // ---- plugin menus: plugins with the same name say what tells them apart
 static void testPluginMenuNames()
 {
@@ -1454,6 +1474,177 @@ int main (int argc, char** argv)
         play (3, 2, slowAtOnce, workers);
         CHECK (slowAtOnce < slowInTurn * 0.6, "lanes: four layers with plugins that take their time: " + juce::String (juce::roundToInt (slowAtOnce)) + " ms at the same time, "
                                              + juce::String (juce::roundToInt (slowInTurn)) + " ms one after another");
+    }
+
+    // ---- 2.4.6: effects ring on over a change of riffs, and at the end of the song
+    {
+        const double sr = 48000;
+        const int len = 96000;   // (a riff: a 4/4 bar at 120 BPM)
+        // Riffs A, B, C, D of one bar, each with a burst of noise in its last 150 ms on its first layer.
+        auto song = [&] (const juce::StringArray& order)
+        {
+            Project p; p.metronome = false; p.drumRoom = "dry";
+            p.riffs.clear(); p.song.clear();
+            for (int k = 0; k < 4; ++k)
+            {
+                auto a = std::make_shared<juce::AudioBuffer<float>> (2, len);
+                a->clear();
+                juce::Random r (k + 1);
+                for (int i = len - 7200; i < len; ++i) for (int c = 0; c < 2; ++c) a->setSample (c, i, r.nextFloat() * 0.3f - 0.15f);
+                Riff rf; rf.id = juce::String::charToString ((juce::juce_wchar) ('A' + k)); rf.name = rf.id; rf.bars = 1; rf.bpm = 120;
+                rf.drums.enabled = false; rf.bass.enabled = false;
+                p.takes["t" + rf.id] = Take { a, sr, {} };
+                rf.names = { "One" }; rf.takes = { "t" + rf.id }; rf.mix.resize (1);
+                p.riffs.push_back (rf);
+            }
+            for (auto& id : order) p.song.push_back ({ id, 1 });
+            return p;
+        };
+        auto echoes = [] (FxStrip& f, float ms) { f.delay.on = true; f.delay.time = ms; f.delay.feedback = 45; f.delay.mix = 40; f.reverb.on = true; f.reverb.size = 60; f.reverb.mix = 40; };
+        std::map<juce::String, std::shared_ptr<TestEchoPlugin>> made;
+        auto render = [&] (Project p, const juce::StringArray& order)
+        {
+            p.song.clear();
+            for (auto& id : order) p.song.push_back ({ id, 1 });
+            LayerPluginMap map;
+            made.clear();
+            for (auto& r : p.riffs) r.forEachPluginList ([&] (auto& l) { for (auto& s : l) if (! map.count (s.uid)) { made[s.uid] = std::make_shared<TestEchoPlugin>(); map[s.uid] = made[s.uid]; } });
+            RenderTail tail; tail.totalSamples = (juce::int64) juce::jmax (4, order.size()) * len + (juce::int64) (2.5 * sr);
+            juce::AudioBuffer<float> b;
+            renderOffline (p, p.songSegments(), 0, sr, b, nullptr, {}, &map, &tail);   // (a stem: no limiter)
+            return b;
+        };
+        // Everything here only adds up (no drive, no compressor), so a song must sound exactly like each of its riffs
+        // played alone and left to ring, added together where they start. The biggest difference, and what rings.
+        auto compare = [&] (const Project& p, const juce::StringArray& order, float& rings)
+        {
+            const auto all = render (p, order);
+            juce::AudioBuffer<float> sum (2, all.getNumSamples());
+            sum.clear();
+            rings = 0.0f;
+            for (int k = 0; k < order.size(); ++k)
+            {
+                const auto one = render (p, { order[k] });
+                const int at = k * len, n = juce::jmin (one.getNumSamples(), sum.getNumSamples() - at);
+                for (int c = 0; c < 2; ++c) sum.addFrom (c, at, one, c, 0, n);
+                rings = juce::jmax (rings, one.getRMSLevel (0, len + 4800, 9600));
+            }
+            // (up to the third change: a riff rings through the next two at most)
+            const int upTo = juce::jmin (all.getNumSamples(), juce::jmin (order.size() + 1, 3) * len);
+            float worst = 0.0f;
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < upTo; ++i) worst = juce::jmax (worst, std::abs (all.getSample (c, i) - sum.getSample (c, i)));
+            return worst;
+        };
+        auto check = [&] (const juce::String& what, const Project& p, const juce::StringArray& order)
+        {
+            float rings = 0;
+            const float off = compare (p, order, rings);
+            CHECK (rings > 0.003f && off < 2.0e-4f, "ringing on: " + what + " (" + juce::String (rings, 4) + " of echoes, off by " + juce::String (off, 6) + ")");
+        };
+        const PluginSlotState plugA { "<PLUGIN/>", "Echo", {}, false, "ringA" }, plugB { "<PLUGIN/>", "Echo", {}, false, "ringB" };
+        {
+            auto p = song ({});
+            echoes (p.riffs[0].mix[0].fx, 210);
+            check ("a layer's FX, into a riff without any", p, { "A", "B" });
+            echoes (p.riffs[1].mix[0].fx, 330);
+            p.riffs[1].mix[0].volume = 0.4f; p.riffs[0].mix[0].pan = -0.5f;
+            check ("into a riff with other FX and another fader on the same layer", p, { "A", "B" });
+            check ("and back again while it still rings", p, { "A", "B", "A" });
+            check ("the same riff twice, then another", p, { "A", "A", "B" });
+        }
+        {
+            auto p = song ({});
+            p.riffs[0].mix[0].plugins = { plugA };
+            check ("a layer's plugin", p, { "A", "B" });
+            check ("which isn't left with echoes for when its riff returns", p, { "A", "B", "A" });
+            p.riffs[1].mix[0].plugins = { plugB }; p.riffs[1].gain = 0.5f; p.riffs[0].gain = 0.8f;
+            check ("each riff its own plugin, and its own RIFF GAIN", p, { "A", "B", "A" });
+        }
+        {
+            auto p = song ({});
+            echoes (p.riffs[0].fx, 270);
+            check ("RIFF FX", p, { "A", "B" });
+            p.riffs[1].fx = p.riffs[0].fx;
+            check ("the same RIFF FX in both riffs", p, { "A", "B", "A" });
+            p.riffs[0].fxPlugins = { plugA }; echoes (p.riffs[0].mix[0].fx, 150);
+            check ("a layer's FX, through RIFF FX and its plugin", p, { "A", "B" });
+        }
+        {   // three riffs ringing over each other: there are enough processors, and all of them come home
+            auto p = song ({});
+            for (auto& r : p.riffs) { echoes (r.mix[0].fx, 190); echoes (r.fx, 240); }
+            check ("riff after riff", p, { "A", "B", "C" });
+            const auto b = render (p, { "A", "B", "C", "D", "A", "B", "C", "D", "A", "C", "B", "D" });
+            float least = 1.0f;
+            for (int k = 1; k <= 12; ++k) least = juce::jmin (least, b.getRMSLevel (0, k * len + 4800, 9600));
+            CHECK (least > 0.003f, "ringing on: every change in a long song (" + juce::String (least, 4) + ")");
+        }
+        {   // echoes that never end stop after a while
+            auto p = song ({});
+            p.riffs[0].mix[0].plugins = { plugA };
+            LayerPluginMap map; auto plug = std::make_shared<TestEchoPlugin>(); plug->feedback = 1.0f; map["ringA"] = plug;
+            p.song = { { "A", 1 }, { "B", 8 } };
+            juce::AudioBuffer<float> b;
+            renderOffline (p, p.songSegments(), 0, sr, b, nullptr, {}, &map);
+            const float early = b.getMagnitude (0, len + 48000, 48000), late = b.getMagnitude (0, len + (int) (SongRenderer::maxRing * sr) + 512, 24000);
+            CHECK (early > 0.05f && late == 0.0f, "ringing on: ten seconds at the most (" + juce::String (early, 3) + ", then " + juce::String (late, 5) + ")");
+        }
+        {   // the drummer's last crash and the bassist's last note, when the next riff has neither
+            auto p = song ({});
+            auto& r = p.riffs[0];
+            r.takes[0].clear();
+            r.drums = defaultDrums (4); r.drums.crashOnStart = false; r.drumVolume = 0.8f;
+            for (auto& l : r.drums.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            r.drums.pattern[(size_t) Lane::crash][15] = Step::accent;
+            echoes (r.drumFx, 250);
+            p.riffs[1].takes[0].clear();
+            auto level = [&] (Project q)
+            {
+                q.song = { { "A", 1 }, { "B", 1 } };
+                juce::AudioBuffer<float> b;
+                renderOffline (q, q.songSegments(), -1, sr, b);
+                return b.getRMSLevel (0, len + 2400, 24000);
+            };
+            const float off = level (p);
+            p.riffs[1].drumVolume = 0.0f; p.riffs[1].drums = r.drums;
+            const float down = level (p);
+            p.riffs[1].drumVolume = r.drumVolume; for (auto& l : p.riffs[1].drums.pattern) std::fill (l.begin(), l.end(), (uint8_t) 0);
+            p.riffs[1].drumFx = r.drumFx;
+            const float same = level (p);
+            CHECK (off > 0.005f && std::abs (off / down - 1.0f) < 0.1f && std::abs (off / same - 1.0f) < 0.25f,
+                   "ringing on: the drummer's last crash, into a riff without drums, with their fader down, or with drums (" + juce::String (off, 4) + ", " + juce::String (down, 4) + ", " + juce::String (same, 4) + ")");
+        }
+        {   // live: the song is over at its last bar, and what still sounds dies away
+            auto p = song ({});
+            echoes (p.riffs[0].mix[0].fx, 210);
+            p.song = { { "A", 1 } };
+            AudioEngine eng;
+            eng.setProject (&p);
+            FakeDevice dev;
+            eng.audioDeviceAboutToStart (&dev);
+            eng.projectChanged();
+            juce::AudioBuffer<float> in (2, 256), out (2, 256);
+            in.clear();
+            auto run = [&] (double seconds, float& level)
+            {
+                level = 0;
+                for (int k = 0; k < (int) (seconds * sr / 256); ++k)
+                {
+                    eng.audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), 2, out.getArrayOfWritePointers(), 2, 256, {});
+                    level = juce::jmax (level, out.getMagnitude (0, 0, 256));
+                }
+            };
+            float during = 0, after = 0, later = 0, stopped = 0;
+            eng.play (PlayMode::song, "A");
+            run (2.05, during);
+            const bool over = ! eng.isPlaying();
+            run (0.8, after); run (8.0, later); run (0.5, later);
+            CHECK (over && during > 0.05f && after > 0.01f && later < 1.0e-4f, "ringing on: at the end of the song too, and then silence (" + juce::String (after, 3) + ", " + juce::String (later, 5) + ")");
+            eng.play (PlayMode::song, "A");
+            run (2.05, during);
+            eng.stop();
+            run (0.5, stopped);
+            CHECK (stopped == 0.0f, "ringing on: STOP stops it");
+        }
     }
 
     // ---- 2.4.6: hearing yourself through the armed layer's own FX and plugins
