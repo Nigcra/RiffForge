@@ -1231,7 +1231,10 @@ juce::var projectJson (const Project& p, const juce::StringArray* only, bool wit
 }
 
 // ---------------------------------------------------------------- save / load
-bool saveProjectFile (const Project& p, const juce::File& file, juce::String& error, const juce::StringArray* only)
+static juce::uint32 crc32Of (const void* data, size_t n);
+static std::map<juce::String, juce::uint32> zipChecksums (const juce::File& file);
+
+bool saveProjectFile (const Project& p, const juce::File& file, juce::String& error, const juce::StringArray* only, bool keepBackup)
 {
     juce::ZipFile::Builder zip;
     const auto json = juce::JSON::toString (projectJson (p, only));
@@ -1278,9 +1281,54 @@ bool saveProjectFile (const Project& p, const juce::File& file, juce::String& er
         if (! out.openedOk()) { error = "Couldn't write to " + file.getFullPathName(); return false; }
         if (! zip.writeToStream (out, nullptr)) { error = "Couldn't write project"; return false; }
         out.flush();
+        if (out.getStatus().failed()) { error = "Couldn't write to " + file.getFullPathName() + ": " + out.getStatus().getErrorMessage(); return false; }
+    }
+    // 2.4.6: read it back before it replaces anything (the song is still in memory, so it can be saved again)
+    if (! songFileIntact (tmp.getFile()))
+    {
+        error = "The saved file didn't read back as it was written (the disk or drive may have a problem). " + file.getFileName() + " wasn't replaced";
+        return false;
+    }
+    if (keepBackup && file.existsAsFile())
+    {   // 2.4.6: the last save stays beside it
+        const auto bak = file.getSiblingFile (file.getFileName() + ".bak");
+        bak.deleteFile();
+        if (file.moveFileTo (bak))
+        {
+            if (tmp.getFile().moveFileTo (file)) return true;
+            bak.moveFileTo (file);   // (put it back)
+            error = "Couldn't replace " + file.getFileName();
+            return false;
+        }
     }
     if (! tmp.overwriteTargetFileWithTemporary()) { error = "Couldn't replace " + file.getFileName(); return false; }
     return true;
+}
+
+bool songFileIntact (const juce::File& file)
+{
+    const auto sums = zipChecksums (file);
+    juce::ZipFile zip (file);
+    if (zip.getNumEntries() == 0 || (int) sums.size() != zip.getNumEntries()) return false;
+    for (int i = 0; i < zip.getNumEntries(); ++i)
+    {
+        auto* e = zip.getEntry (i);
+        std::unique_ptr<juce::InputStream> s (zip.createStreamForEntry (i));
+        if (s == nullptr) return false;
+        juce::MemoryBlock mb; s->readIntoMemoryBlock (mb);
+        const auto it = sums.find (e->filename);
+        if ((juce::int64) mb.getSize() != e->uncompressedSize || it == sums.end() || crc32Of (mb.getData(), mb.getSize()) != it->second) return false;
+    }
+    return true;
+}
+
+int dropDamagedDry (Project& p, const std::vector<DamagedRecording>& damaged)
+{
+    int n = 0;
+    for (auto& d : damaged)
+        if (d.dry)
+            if (auto t = p.takes.find (d.takeId); t != p.takes.end() && t->second.dry != nullptr) { t->second.dry = nullptr; ++n; }
+    return n;
 }
 
 static bool loadLegacy (Project& p, const juce::String& text, juce::String& error)

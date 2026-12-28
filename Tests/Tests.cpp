@@ -1691,14 +1691,40 @@ int main (int argc, char** argv)
         bool hit = at > 0 && (size_t) at + (size_t) name.length() + 4000 < bytes.getSize();
         if (hit) for (int k = 0; k < 16; ++k) static_cast<char*> (bytes.getData())[at + name.length() + 3000 + k] ^= 0x5A;
         file.replaceWithData (bytes.getData(), bytes.getSize());
+        const bool caught = ! songFileIntact (file);   // (what saving checks before it replaces anything)
         Project back; std::vector<DamagedRecording> damaged;
         const bool opened = loadProjectFile (back, file, err, &damaged);
         const auto where = describeDamaged (back, damaged);
         file.deleteFile();
+        // repair: the damaged re-amp copy dropped, the copy reads back clean
+        const int dropped = dropDamagedDry (back, damaged);
+        const auto fixedFile = file.getSiblingFile ("rf_damaged_test_fixed.riffforge");
+        Project fixed; std::vector<DamagedRecording> after { { "x", false } };
+        const bool repaired = saveProjectFile (back, fixedFile, err) && songFileIntact (fixedFile) && loadProjectFile (fixed, fixedFile, err, &after);
+        fixedFile.deleteFile();
+        CHECK (dropped == 1 && repaired && after.empty() && fixed.takes["dmgtake0001"].audio != nullptr && fixed.takes["dmgtake0001"].dry == nullptr,
+               "damaged recordings: Repair a copy drops the damaged re-amp copy, keeps the take, and the copy is clean " + err);
         CHECK (saved && cleanOk && none.empty() && hit && opened && damaged.size() == 1 && damaged[0].takeId == "dmgtake0001" && damaged[0].dry
-                   && where.size() == 1 && where[0].contains ("wokal 1") && where[0].contains (p.riffs[0].name) && back.takes["dmgtake0001"].audio != nullptr,
+                   && where.size() == 1 && where[0].contains ("wokal 1") && where[0].contains (p.riffs[0].name) && back.takes["dmgtake0001"].audio != nullptr && caught,
                "damaged recordings: a song with a damaged recording still opens, and says which layer's recording it is ("
                    + where.joinIntoString ("; ") + ") " + err);
+    }
+
+    // ---- 2.4.6: saving keeps the last save as a backup, and checks the new file first
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_backup_test");
+        dir.deleteRecursively(); dir.createDirectory();
+        const auto f = dir.getChildFile ("song.riffforge"), bak = dir.getChildFile ("song.riffforge.bak");
+        Project a = Project::createDemo(); a.riffs[0].name = "First";
+        Project b = Project::createDemo(); b.riffs[0].name = "Second";
+        juce::String err; Project now, before;
+        const bool ok = saveProjectFile (a, f, err, nullptr, true) && ! bak.exists() && saveProjectFile (b, f, err, nullptr, true)
+                        && loadProjectFile (now, f, err) && loadProjectFile (before, bak, err) && songFileIntact (f);
+        const bool noBakWithout = saveProjectFile (a, dir.getChildFile ("other.riffforge"), err) && saveProjectFile (b, dir.getChildFile ("other.riffforge"), err)
+                                  && ! dir.getChildFile ("other.riffforge.bak").exists();
+        dir.deleteRecursively();
+        CHECK (ok && now.riffs[0].name == "Second" && before.riffs[0].name == "First" && noBakWithout,
+               "saving: the last save stays beside the song as .bak (only when asked), and the new file is checked " + err);
     }
 
     // ---- 2.4.6: BALANCE STAGE (2.4.7's Auto Balance writes here): the filters, saving only when used, and the renderer

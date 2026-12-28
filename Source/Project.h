@@ -527,7 +527,11 @@ DrumPart drumsFromVarForTesting (const juce::var&);   // (tests: a drum part as 
 juce::String newLayerId();
 
 // .riffforge files are zip archives: project.json + takes/<id>.flac
-bool saveProjectFile (const Project&, const juce::File&, juce::String& error, const juce::StringArray* onlyRiffs = nullptr);
+// 2.4.6: the new file is read back and checked before it replaces the old one (a bad disk write is caught while
+// the song is still in memory). keepBackup: the file it replaces stays beside it as "<name>.riffforge.bak".
+bool saveProjectFile (const Project&, const juce::File&, juce::String& error, const juce::StringArray* onlyRiffs = nullptr, bool keepBackup = false);
+// 2.4.6: is every file inside this song file as it was written? (sizes and checksums)
+bool songFileIntact (const juce::File&);
 // 2.4.5: the song's project.json, as saved in a .riffforge, with what CloudForge shows: "appVersion", "credits"
 // for the drum kit and bass ({credit, licence, licenceUrl, homepage}), and "tone3000" {id, url, author, licence}
 // on each amp, cab or pedal whose capture came from TONE3000. withoutPluginState leaves out plugins' saved settings
@@ -544,7 +548,10 @@ juce::var projectJson (const Project&, const juce::StringArray* onlyRiffs = null
 struct DamagedRecording { juce::String takeId; bool dry = false; };
 bool loadProjectFile (Project&, const juce::File&, juce::String& error, std::vector<DamagedRecording>* damaged = nullptr);
 // where each damaged recording plays, for the warning: "Chorus, layer 5 (wokal 1)", "... (its re-amp copy)"
-juce::StringArray describeDamaged (const Project&, const std::vector<DamagedRecording>&);   // also reads files from the Electron version
+juce::StringArray describeDamaged (const Project&, const std::vector<DamagedRecording>&);
+// 2.4.6 repair: drops the damaged re-amp (dry) copies (their layers play as before, they just can't be re-amped).
+// Returns how many it dropped; damaged takes stay as they are.
+int dropDamagedDry (Project&, const std::vector<DamagedRecording>&);   // also reads files from the Electron version
 // 2.4.6: OLDER VERSIONS: whether a drum part is saved with a simplified copy that 2.4.5 and before understand, and that copy
 bool needsLegacyCopy (const DrumPart&);
 std::array<std::vector<uint8_t>, Lane::count> legacyPattern (const DrumPart&);
