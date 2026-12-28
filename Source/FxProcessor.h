@@ -19,7 +19,14 @@ public:
     void reset() noexcept;
     // Not played this block: whatever's on starts clean the next time it's played (cheap, any thread
     // that owns the processor at the time; no clearing of buffers here).
+    // 2.4.6: a processor waiting for its turn is cleared a little at a time (call it once a block; true: nothing left to
+    // clear), so it can start clean without clearing seconds of echoes at once.
+    bool clearSome() noexcept;
+    bool isClear() const noexcept { return ! modUsed && ! delayUsed && ! reverbUsed; }
     void idle() noexcept { was.filter.on = was.drive.on = was.eq.on = was.comp.on = was.mod.on = was.delay.on = was.reverb.on = false; }
+    // Takes over from `other` with the same settings (2.4.6: the next riff's part, while the last one's echoes ring out
+    // in `other`): silent echoes and reverb, but its sweeps, sequence and compressor go on from where they are.
+    void follow (const FxStrip&, const FxProcessor& other) noexcept;
     // bpm: for a delay synced to the tempo
     void process (const FxStrip&, float* L, float* R, int n, double bpm) noexcept;
 
@@ -46,6 +53,9 @@ public:
 private:
     double sr = 0;
     int maxBlock = 0;
+    bool modUsed = false, delayUsed = false, reverbUsed = false;   // 2.4.6: something may be left in their buffers
+    size_t clearedTo = 0;   // (clearSome: how far it is)
+    void clearMod() noexcept; void clearDelay() noexcept; void clearReverb() noexcept;
     FxStrip was;   // the settings last processed (a slot switched on starts clean)
 
     // filter: a state-variable filter (Simper's TPT form), per channel
@@ -92,6 +102,7 @@ private:
     Biquad revA, revB, revC;
     juce::String revType;
 
+    void startClean (const FxStrip&) noexcept;   // the slots that are on now and weren't start from silence
     void filterBlock (const FxStrip::Filter&, double bpm, float* L, float* R, int n) noexcept;
     void driveBlock (const FxStrip::Drive&, float* L, float* R, int n) noexcept;
     void bandsBlock (const FxStrip::Drive&, float* L, float* R, int n) noexcept;

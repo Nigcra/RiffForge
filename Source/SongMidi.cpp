@@ -53,7 +53,7 @@ juce::MidiFile drums (const Project& p, const std::vector<juce::String>& segs, M
                                                        + d.feelAt (lane, k) * stepTicks);   // and FEEL
                     const float vel = hit.velocity;
                     const float barPos = (float) i / (float) steps;
-                    const int note = m.noteFor (lane, barPos, lane == Lane::crash ? (juce::uint32) crashes++ : 0u);
+                    const int note = m.noteFor (lane, barPos, lane == Lane::crash ? (juce::uint32) crashes++ : 0u, hit.art);
                     if (note < 0 || note > 127) continue;
                     const auto velocity = (juce::uint8) juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f));
                     // 2.4.6: the open hat's openness on the hat controller, where the map has one

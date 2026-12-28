@@ -58,7 +58,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     {
         const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
-        rs.id = r.id; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
+        rs.id = r.id; rs.key = r.id.hashCode64() | 1; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
         rs.rackPlan = AmpRackProcessor::planFor (r.rack); rs.rackAmpsOn = AmpRackProcessor::ampsOnFor (r.rack);
@@ -192,6 +192,13 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
             s->songPlain.push_back (k < plainSegs.size() && plainSegs[k]);
             s->songEnds.push_back (k < endSegs.size() && endSegs[k]);
         }
+    for (int idx : s->song)
+    {   // 2.4.6: two riffs can ring on at once, each with all its FX
+        const auto& rs = s->riffs[(size_t) idx];
+        int on = (int) rs.fx.active() + (int) rs.drumFx.active() + (int) rs.bassFx.active();
+        for (size_t i = 0; i < rs.layerFx.size(); ++i) on += rs.takes[i] != nullptr && rs.layerFx[i].active();
+        s->ringFx = juce::jmax (s->ringFx, 2 * on);
+    }
     if (bass != nullptr && bass->isLoaded()) s->bass = bass;
     return s;
 }
@@ -203,22 +210,22 @@ void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos,
 {
     if (midiOut == nullptr) return;
     const auto& m = s.drumNotes;
-    const int note = m.noteFor (lane, barPos, hits);
+    const int note = m.noteFor (lane, barPos, hits, art);
     ++hits;
     if (note < 0 || note > 127) return;
     if (m.hatCC >= 0 && Lane::family (lane) == Lane::chh)   // (the pedal and closed hat close it)
-        midiOut->addEvent (juce::MidiMessage::controllerEvent (s.drumChannel, m.hatCC, m.hatClosedValue), chunkBase + offset);
+        midiOut->addEvent (juce::MidiMessage::controllerEvent (s.drumChannel, m.hatCC, m.hatClosedValue), partBase + chunkBase + offset);
     if (m.hatCC >= 0 && lane == Lane::ohh)
     {
         const float shut = art == Art::half ? 0.5f : art == Art::crack ? 0.8f : 0.0f;
         midiOut->addEvent (juce::MidiMessage::controllerEvent (s.drumChannel, m.hatCC,
-                           juce::roundToInt ((float) m.hatOpenValue + ((float) m.hatClosedValue - (float) m.hatOpenValue) * shut)), chunkBase + offset);
+                           juce::roundToInt ((float) m.hatOpenValue + ((float) m.hatClosedValue - (float) m.hatOpenValue) * shut)), partBase + chunkBase + offset);
     }
     lastPluginNote[(size_t) lane] = note + 1;
     // a little human variation, like the built-in kits
     const int velocity = juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f) + rng.nextInt (11) - 5);
     const int at = chunkBase + offset;
-    midiOut->addEvent (juce::MidiMessage::noteOn (s.drumChannel, note, (juce::uint8) velocity), at);
+    midiOut->addEvent (juce::MidiMessage::noteOn (s.drumChannel, note, (juce::uint8) velocity), partBase + at);
     notesSent.fetch_add (1);
     if (numNoteOffs < (int) noteOffs.size())
         noteOffs[(size_t) numNoteOffs++] = { clock + at + (juce::int64) (s.sr * 0.12), note, s.drumChannel };
@@ -227,17 +234,289 @@ void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos,
 void SongRenderer::chokeHit (const Snapshot& s, int lane, int offset)
 {
     if (midiOut == nullptr || lane < 0 || lane >= Lane::count || lastPluginNote[(size_t) lane] <= 0) return;
-    midiOut->addEvent (juce::MidiMessage::aftertouchChange (s.drumChannel, lastPluginNote[(size_t) lane] - 1, 127), chunkBase + offset);
+    midiOut->addEvent (juce::MidiMessage::aftertouchChange (s.drumChannel, lastPluginNote[(size_t) lane] - 1, 127), partBase + chunkBase + offset);
 }
 
 void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, int n, int muteTrack, bool clicks)
 {
+    const juce::ScopedNoDenormals nd;   // (echoes dying away to nothing are slow without it, in a mixdown too)
     if (pendingAllOff && midiOut != nullptr)
     {
         pendingAllOff = false;
         for (int ch = 1; ch <= 16; ++ch) midiOut->addEvent (juce::MidiMessage::allNotesOff (ch), 0);
         numNoteOffs = 0;
     }
+    // In parts that end where a riff does (2.4.6): each riff's FX and levels are on exactly its own part
+    const float* const wasLiveL = liveL; const float* const wasLiveR = liveR;
+    float* const wasDryOut = dryOut;
+    const int most = busL.size() >= (size_t) busSize && layL.size() >= (size_t) busSize ? busSize : juce::jmax (1, n);
+    for (int done = 0; done < n;)
+    {
+        const int part = nextPart (s, t, juce::jmin (most, n - done));
+        partBase = done;
+        if (wasLiveL != nullptr) { liveL = wasLiveL + done; liveR = wasLiveR + done; }
+        if (wasDryOut != nullptr) dryOut = wasDryOut + done;
+        renderPart (s, t, L + done, R + done, part, muteTrack, clicks);
+        done += part;
+    }
+    partBase = 0;
+    for (auto& sp : spares) if (auto* p = sp.load(); p != nullptr && ! p->isClear()) { p->clearSome(); break; }
+    liveL = wasLiveL; liveR = wasLiveR; dryOut = wasDryOut;
+}
+
+void SongRenderer::enterRiff (const Snapshot& s, Transport& t)
+{
+    int idx = -1;
+    if (t.mode == PlayMode::song) { if (t.segIndex < (int) s.song.size()) idx = s.song[(size_t) t.segIndex]; }
+    else if (t.mode == PlayMode::recordOnce) { if (t.segIndex == 0) idx = t.loopRiff; }
+    else idx = t.loopRiff;
+    if (idx < 0 || idx >= (int) s.riffs.size() || s.riffs[(size_t) idx].length <= 0) { t.ended = true; return; }
+    t.curRiff = idx; t.pos = 0;
+    if (t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.startAt <= 0) t.startAt = t.loopFrom;   // 2.4.6: LOOP (the selection)
+    if (t.startAt > 0) { t.pos = juce::jmin (t.startAt, (juce::int64) juce::jmax (0, s.riffs[(size_t) idx].length - 1)); t.startAt = 0; }
+}
+
+int SongRenderer::nextPart (const Snapshot& s, Transport& t, int most)
+{
+    if (t.preroll > 0) return (int) std::min<juce::int64> (most, t.preroll);
+    for (;;)
+    {
+        if (t.ended) return most;
+        if (t.curRiff < 0) { enterRiff (s, t); continue; }
+        const auto& r = s.riffs[(size_t) t.curRiff];
+        const bool ranged = t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.loopTo < r.length;
+        if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; continue; }   // (round to its start)
+        return (int) std::min<juce::int64> (most, juce::jmax ((juce::int64) 1, (ranged ? t.loopTo : r.length) - t.pos));
+    }
+}
+
+// ---- 2.4.6: riffs that ring on
+// One stage (a layer's FX, RIFF FX...) at a change of riffs. leaving: its settings in the riff that's over, if it rings on
+// from here; in: the same stage of the coming riff, if that's still ringing from last time (it goes on with that); next: the
+// coming riff's settings (the same as leaving's: its sweeps go on).
+void SongRenderer::handOver (FxProcessor*& live, const FxStrip* leaving, RingStage& out, RingStage* in, const FxStrip* next)
+{
+    auto* const now = live;
+    if (leaving != nullptr && now != nullptr)
+    {
+        if (in != nullptr && in->fx != nullptr) { live = in->fx; out = { now, in->home }; *in = {}; return; }
+        int home = -1;
+        if (auto* sp = takeSpare (home))
+        {
+            if (next != nullptr && *next == *leaving) sp->follow (*next, *now); else sp->idle();
+            live = sp;
+            out = { now, home };
+            return;
+        }
+        now->idle();   // (none to spare: it stops here)
+    }
+    else if (in != nullptr && in->fx != nullptr && now != nullptr)
+    {
+        now->idle();
+        spares[(size_t) in->home].store (now);
+        live = in->fx;
+        *in = {};
+    }
+    else if (now != nullptr && next != nullptr && next->active() && ! now->isClear())
+    {   // it starts here: with one that's clear already, if there is one
+        int home = -1;
+        if (auto* sp = takeSpare (home, true)) { now->idle(); spares[(size_t) home].store (now); sp->idle(); live = sp; }
+    }
+}
+
+FxProcessor* SongRenderer::takeSpare (int& home, bool onlyClear)
+{
+    for (int pass = 0; pass < (onlyClear ? 1 : 2); ++pass)   // (a clear one if possible)
+        for (size_t k = 0; k < spares.size(); ++k)
+            if (auto* p = spares[k].load(); p != nullptr && (pass == 1 || p->isClear())) { spares[k].store (nullptr); home = (int) k; return p; }
+    return nullptr;
+}
+
+void SongRenderer::dropRing (Ring& g)
+{
+    auto back = [this] (RingStage& st) { if (st.fx != nullptr) { st.fx->idle(); spares[(size_t) st.home].store (st.fx); } st = {}; };
+    for (int i = 0; i < g.numLayers; ++i) back (g.layers[(size_t) i].stage);
+    back (g.riffFx); back (g.drumFx); back (g.bassFx);
+    g.numLayers = 0;
+    g.on = false;
+}
+
+void SongRenderer::moveTo (const Snapshot& s, int riff)
+{
+    const juce::int64 key = riff >= 0 ? s.riffs[(size_t) riff].key : 0;
+    if (soundingKey == key) return;
+    const int was = soundingKey != 0 ? findRiff (s, soundingKey) : -1;
+    soundingKey = key;
+    const RiffSnap* a = was >= 0 ? &s.riffs[(size_t) was] : nullptr;
+    const RiffSnap* b = riff >= 0 ? &s.riffs[(size_t) riff] : nullptr;
+    Ring* coming = nullptr;   // the coming riff, still ringing from last time
+    for (auto& g : rings) if (g.on && b != nullptr && g.key == key) coming = &g;
+    for (;;)
+    {   // at most one other: the oldest makes room
+        Ring* oldest = nullptr; int others = 0;
+        for (auto& g : rings) if (g.on && &g != coming) { ++others; if (oldest == nullptr || g.age > oldest->age) oldest = &g; }
+        if (others <= 1) break;
+        dropRing (*oldest);
+    }
+    Ring* out = nullptr;
+    for (auto& g : rings) if (! g.on) { out = &g; break; }
+    jassert (out != nullptr);
+    if (out == nullptr) return;
+    out->key = a != nullptr ? a->key : 0;
+    out->age = out->quiet = 0; out->numLayers = 0;
+    out->riffPlugs = out->drumPlugs = out->bassPlugs = true;
+    out->riffFx = out->drumFx = out->bassFx = {};
+    bool echoes = false;   // (an echo can come after two seconds of silence)
+    const int comingLayers = coming != nullptr ? coming->numLayers : 0;
+    for (int i = 0; i < kMaxLayers; ++i)
+    {
+        RingLayer* in = nullptr;
+        for (int k = 0; k < comingLayers; ++k) if (coming->layers[(size_t) k].layer == i) in = &coming->layers[(size_t) k];
+        const auto u = (size_t) i;
+        const bool played = a != nullptr && u < a->takes.size() && u < a->gainL.size() && a->takes[u] != nullptr && (a->gainL[u] != 0 || a->gainR[u] != 0);
+        const bool fxOn = played && u < a->layerFx.size() && a->layerFx[u].active() && layerFx[u].load() != nullptr;
+        const bool plugs = played && u < a->layerPlugins.size() && anyPlaying (a->layerPlugins[u]);
+        const bool starts = b != nullptr && u < b->layerFx.size() && b->layerFx[u].active() && layerFx[u].load() != nullptr;
+        if (! fxOn && ! plugs && in == nullptr && ! starts) continue;
+        RingLayer x;
+        x.layer = i; x.filter = layerFilter[u];
+        const FxStrip* next = b != nullptr && u < b->layerFx.size() ? &b->layerFx[u] : nullptr;
+        FxProcessor* now = layerFx[u].load();
+        handOver (now, fxOn ? &a->layerFx[u] : nullptr, x.stage, in != nullptr ? &in->stage : nullptr, next);
+        layerFx[u].store (now);
+        if (in != nullptr) layerFilter[u] = in->filter; else if (fxOn || plugs) layerFilter[u].reset();
+        if (plugs || x.stage.fx != nullptr) { out->layers[(size_t) out->numLayers++] = x; echoes = echoes || plugs || a->layerFx[u].delay.on; }
+    }
+    auto stage = [&] (FxProcessor*& live, FxStrip RiffSnap::* strip, RingStage Ring::* st)
+    {
+        const FxStrip* leaving = a != nullptr && (a->*strip).active() ? &(a->*strip) : nullptr;
+        if (leaving != nullptr) echoes = echoes || leaving->delay.on;
+        handOver (live, leaving, out->*st, coming != nullptr ? &(coming->*st) : nullptr, b != nullptr ? &(b->*strip) : nullptr);
+    };
+    stage (riffFx, &RiffSnap::fx, &Ring::riffFx);
+    stage (drumFx, &RiffSnap::drumFx, &Ring::drumFx);
+    stage (bassFx, &RiffSnap::bassFx, &Ring::bassFx);
+    out->riffFilter = riffFilter;
+    if (coming != nullptr) riffFilter = coming->riffFilter; else riffFilter.reset();
+    if (coming != nullptr) dropRing (*coming);   // (its stages play again now)
+    if (a != nullptr)
+    {
+        out->drums = ! drumsOff (*a); out->bass = ! bassOff (*a);
+        echoes = echoes || anyPlaying (a->fxPlugins) || anyPlaying (a->drumPlugins) || anyPlaying (a->bassPlugins);
+        out->hold = (juce::int64) ((echoes ? 2.2 : 0.3) * renderSr);
+        out->least = s.drumPlugin && out->drums ? (juce::int64) (4.0 * renderSr) : 0;   // (a drum plugin's cymbals aren't heard here)
+        out->on = true;
+    }
+    if (b == nullptr) return;
+    // a plugin that the coming riff plays too can't ring for the last one as well
+    auto playsToo = [b] (const std::vector<RiffSnap::LayerPlug>& list)
+    {
+        for (auto& x : list)
+        {
+            auto in = [&x] (const std::vector<RiffSnap::LayerPlug>& v) { for (auto& y : v) if (y.p == x.p) return true; return false; };
+            if (in (b->fxPlugins) || in (b->drumPlugins) || in (b->bassPlugins)) return true;
+            for (auto& v : b->layerPlugins) if (in (v)) return true;
+        }
+        return false;
+    };
+    for (auto& g : rings)
+    {
+        const int at = g.on ? findRiff (s, g.key) : -1;
+        if (at < 0) continue;
+        const auto& r = s.riffs[(size_t) at];
+        for (int i = 0; i < g.numLayers; ++i)
+            if (auto& x = g.layers[(size_t) i]; (size_t) x.layer < r.layerPlugins.size() && playsToo (r.layerPlugins[(size_t) x.layer])) x.plugs = false;
+        if (playsToo (r.fxPlugins)) g.riffPlugs = false;
+        if (playsToo (r.drumPlugins)) g.drumPlugs = false;
+        if (playsToo (r.bassPlugins)) g.bassPlugs = false;
+    }
+}
+
+// A riff that's over, for n more samples, into sumL/R (through MASTER FX) and postL/R (past them). withDrums, withBass:
+// what's on the drums' and the bass's bus is its own.
+void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool withDrums, bool withBass, bool plugsOpen, int n)
+{
+    using Vec = juce::FloatVectorOperations;
+    const juce::int64 pos = (juce::int64) r.length + g.age;
+    Vec::clear (ringL.data(), n); Vec::clear (ringR.data(), n);
+    // its layers
+    auto layer = [&] (RingLayer& x, float* L, float* R, PlugScratch& sc)
+    {
+        const auto i = (size_t) x.layer;
+        Vec::clear (L, n); Vec::clear (R, n);
+        laneFx (x.stage.fx, i < r.layerFx.size() ? &r.layerFx[i] : nullptr,
+                plugsOpen && x.plugs && i < r.layerPlugins.size() ? &r.layerPlugins[i] : nullptr, L, R, n, r.tempo, s.plugBlock, sc);
+        if (i < r.filters.size() && r.filters[i].active()) x.filter.process (r.filters[i], pos, renderSr, L, R, n);
+    };
+    auto mixIn = [&] (const RingLayer& x, const float* L, const float* R)
+    {
+        const auto i = (size_t) x.layer;
+        if (i >= r.gainL.size()) return;   // (the layer has been deleted meanwhile)
+        Vec::addWithMultiply (ringL.data(), L, r.gainL[i], n);
+        Vec::addWithMultiply (ringR.data(), R, r.gainR[i], n);
+    };
+    int withPlugins = 0; bool room4all = true;
+    for (int k = 0; k < g.numLayers; ++k)
+    {
+        auto& x = g.layers[(size_t) k];
+        withPlugins += x.plugs && (size_t) x.layer < r.layerPlugins.size() && anyPlaying (r.layerPlugins[(size_t) x.layer]);
+        room4all = room4all && laneBuf[(size_t) k].load() != nullptr;
+    }
+    if (auto* pool = workers.load(); pool != nullptr && plugsOpen && room4all && g.numLayers >= 2 && withPlugins >= parallelFrom)
+    {   // (at the same time, like the layers that play: their buffers are free again by now)
+        auto job = [&] (int index, int thread) { auto* b = laneBuf[(size_t) index].load(); layer (g.layers[(size_t) index], b, b + busSize, *scratch[(size_t) thread]); };
+        pool->run (g.numLayers, job);
+        for (int k = 0; k < g.numLayers; ++k) { const auto* b = laneBuf[(size_t) k].load(); mixIn (g.layers[(size_t) k], b, b + busSize); }
+    }
+    else
+        for (int k = 0; k < g.numLayers; ++k)
+        {
+            layer (g.layers[(size_t) k], tmpL.data(), tmpR.data(), *scratch[0]);
+            mixIn (g.layers[(size_t) k], tmpL.data(), tmpR.data());
+        }
+    // the fade, for one that would ring for ever
+    const double fadeFrom = (maxRing - 2.0) * renderSr, fadeLen = 2.0 * renderSr;
+    auto level = [&] (juce::int64 at) { return (float) juce::jlimit (0.0, 1.0, 1.0 - ((double) at - fadeFrom) / fadeLen); };
+    const float g0 = level (g.age), g1 = level (g.age + n);
+    float peak = 0.0f;
+    auto send = [&] (float* L, float* R, std::vector<float>& toL, std::vector<float>& toR)
+    {
+        if (g0 < 1.0f || g1 < 1.0f)
+            for (int i = 0; i < n; ++i) { const float k = g0 + (g1 - g0) * (float) i / (float) n; L[i] *= k; R[i] *= k; }
+        for (auto* x : { L, R }) { const auto m = Vec::findMinAndMax (x, n); peak = juce::jmax (peak, -m.getStart(), m.getEnd()); }
+        Vec::add (toL.data(), L, n); Vec::add (toR.data(), R, n);
+    };
+    // its drums and bass: their own FX, then RIFF FX if they go through them
+    const bool riffPlugs = plugsOpen && g.riffPlugs && anyPlaying (r.fxPlugins);
+    const bool riffFxOn = g.riffFx.fx != nullptr && r.fx.active(), filterOn = r.riffFilter.active();
+    const bool riffStage = riffFxOn || riffPlugs || filterOn;
+    const bool masterOn = s.songFx.active() && songFx != nullptr;
+    auto lane = [&] (bool with, std::vector<float>& bL, std::vector<float>& bR, RingStage& st, const FxStrip& strip, bool plugsOk,
+                     const std::vector<RiffSnap::LayerPlug>& plugins, bool throughRiff, bool throughMaster)
+    {
+        const bool plugs = plugsOpen && plugsOk && anyPlaying (plugins);
+        if (! with && st.fx == nullptr && ! plugs) return;
+        if (with) { Vec::copy (tmpL.data(), bL.data(), n); Vec::copy (tmpR.data(), bR.data(), n); }
+        else { Vec::clear (tmpL.data(), n); Vec::clear (tmpR.data(), n); }
+        laneFx (st.fx, &strip, plugs ? &plugins : nullptr, tmpL.data(), tmpR.data(), n, r.tempo, s.plugBlock, *scratch[0]);
+        if (riffStage && throughRiff) { Vec::add (ringL.data(), tmpL.data(), n); Vec::add (ringR.data(), tmpR.data(), n); return; }
+        Vec::multiply (tmpL.data(), r.gain, n); Vec::multiply (tmpR.data(), r.gain, n);
+        const bool past = masterOn && ! throughMaster;
+        send (tmpL.data(), tmpR.data(), past ? postL : sumL, past ? postR : sumR);
+    };
+    lane (withDrums, busL, busR, g.drumFx, r.drumFx, g.drumPlugs, r.drumPlugins, r.fxDrums, s.songFxDrums);
+    lane (withBass, basL, basR, g.bassFx, r.bassFx, g.bassPlugs, r.bassPlugins, r.fxBass, s.songFxBass);
+    laneFx (g.riffFx.fx, &r.fx, riffPlugs ? &r.fxPlugins : nullptr, ringL.data(), ringR.data(), n, r.tempo, s.plugBlock, *scratch[0]);
+    Vec::multiply (ringL.data(), r.gain, n); Vec::multiply (ringR.data(), r.gain, n);
+    if (filterOn) g.riffFilter.process (r.riffFilter, pos, renderSr, ringL.data(), ringR.data(), n);
+    send (ringL.data(), ringR.data(), sumL, sumR);
+    g.age += n;
+    g.quiet = peak < 1.0e-4f ? g.quiet + n : 0;   // (-80 dB)
+    if ((g.quiet >= g.hold && g.age >= g.least) || (double) g.age >= maxRing * renderSr) dropRing (g);
+}
+
+void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float* R, int n, int muteTrack, bool clicks)
+{
     // the layers, the drums (through the room) and the bass on buses of their own, for the FX; the
     // metronome straight out. (A block too big for the buses plays straight out, without FX.)
     useBus = n <= busSize && (int) busL.size() >= n && (int) layL.size() >= n;
@@ -256,6 +535,21 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         idle (n);
         return;
     }
+    // a new riff, or the end of the song: the last riff rings on
+    if (t.preroll <= 0) moveTo (s, t.ended ? -1 : t.curRiff);
+    drumsTo = bassTo = -1; bassLevel = -1.0f;
+    const RiffSnap* cur = t.preroll <= 0 && ! t.ended && t.curRiff >= 0 ? &s.riffs[(size_t) t.curRiff] : nullptr;
+    if (cur != nullptr) drumLevel = cur->drumGain;
+    if (cur != nullptr || t.ended)
+        for (int k = 0; k < (int) rings.size(); ++k)
+        {   // the last notes of a drummer or bassist who doesn't play in this riff: the newest ring's they're from
+            const auto& g = rings[(size_t) k];
+            const int at = g.on ? findRiff (s, g.key) : -1;
+            if (at < 0) continue;
+            const auto& r = s.riffs[(size_t) at];
+            if (g.drums && (cur == nullptr || drumsOff (*cur)) && (drumsTo < 0 || g.age < rings[(size_t) drumsTo].age)) { drumsTo = k; drumLevel = r.drumGain; }
+            if (g.bass && (cur == nullptr || bassOff (*cur)) && (bassTo < 0 || g.age < rings[(size_t) bassTo].age)) { bassTo = k; bassLevel = r.bassGain; }
+        }
     blockL = layL.data(); blockR = layR.data();
     for (auto* v : { &busL, &busR, &layL, &layR, &basL, &basR }) std::fill (v->begin(), v->begin() + n, 0.0f);
     startLive (s);
@@ -275,10 +569,33 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         if (snap != nullptr && snap->on) b.process (*snap, L, R, n);
         else if (b.on) b.reset();
     };
-    balanceLane (drumBalance, fr != nullptr ? &fr->drumBalance : nullptr, busL.data(), busR.data());
-    balanceLane (bassBalance, fr != nullptr ? &fr->bassBalance : nullptr, basL.data(), basR.data());
-    auto drumLane = [&] (PlugScratch& sc) { laneFx (drumFx.get(), fr != nullptr ? &fr->drumFx : nullptr, drumPlugs, busL.data(), busR.data(), n, bpm, s.plugBlock, sc); };
-    auto bassLane = [&] (PlugScratch& sc) { laneFx (bassFx.get(), fr != nullptr ? &fr->bassFx : nullptr, bassPlugs, basL.data(), basR.data(), n, bpm, s.plugBlock, sc); };
+    auto ringRiff = [&] (int k) -> const RiffSnap* { const int at = k >= 0 && rings[(size_t) k].on ? findRiff (s, rings[(size_t) k].key) : -1; return at >= 0 ? &s.riffs[(size_t) at] : nullptr; };
+    const RiffSnap* drumsOf = drumsTo >= 0 ? ringRiff (drumsTo) : fr;
+    const RiffSnap* bassOf = bassTo >= 0 ? ringRiff (bassTo) : fr;
+    balanceLane (drumBalance, drumsOf != nullptr ? &drumsOf->drumBalance : nullptr, busL.data(), busR.data());
+    balanceLane (bassBalance, bassOf != nullptr ? &bassOf->bassBalance : nullptr, basL.data(), basR.data());
+    // 2.4.6: the riffs that ring on, on a bus of their own up to MASTER FX
+    const bool rang = ringing();
+    if (rang)
+    {
+        for (auto* v : { &sumL, &sumR, &postL, &postR }) std::fill (v->begin(), v->begin() + n, 0.0f);
+        const int liveAt = liveL != nullptr ? s.live.load() : -1;
+        for (int k = 0; k < (int) rings.size(); ++k)
+        {
+            auto& g = rings[(size_t) k];
+            if (! g.on) continue;
+            const auto* r = ringRiff (k);
+            if (r == nullptr) { dropRing (g); continue; }   // (deleted meanwhile)
+            if (liveAt >= 0 && &s.riffs[(size_t) juce::jmin (liveAt / kMaxLayers, (int) s.riffs.size() - 1)] == r)
+                for (int i = 0; i < g.numLayers; ++i)       // (you're playing through that layer's plugins: they ring on there)
+                    if (auto& x = g.layers[(size_t) i]; x.layer == liveAt % kMaxLayers) x.plugs = false;
+            playRing (s, g, *r, k == drumsTo, k == bassTo, gate.open, n);
+        }
+        if (drumsTo >= 0) { std::fill (busL.begin(), busL.begin() + n, 0.0f); std::fill (busR.begin(), busR.begin() + n, 0.0f); }
+        if (bassTo >= 0) { std::fill (basL.begin(), basL.begin() + n, 0.0f); std::fill (basR.begin(), basR.begin() + n, 0.0f); }
+    }
+    auto drumLane = [&] (PlugScratch& sc) { laneFx (drumFx, fr != nullptr ? &fr->drumFx : nullptr, drumPlugs, busL.data(), busR.data(), n, bpm, s.plugBlock, sc); };
+    auto bassLane = [&] (PlugScratch& sc) { laneFx (bassFx, fr != nullptr ? &fr->bassFx : nullptr, bassPlugs, basL.data(), basR.data(), n, bpm, s.plugBlock, sc); };
     if (auto* pool = workers.load(); pool != nullptr && drumPlugs != nullptr && anyPlaying (*drumPlugs) && anyPlaying (*bassPlugs))
     {
         auto job = [&] (int index, int thread) { if (index == 0) drumLane (*scratch[(size_t) thread]); else bassLane (*scratch[(size_t) thread]); };
@@ -295,12 +612,13 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     {
         if (fr->fxDrums) addDrums();
         if (fr->fxBass) addBass();
-        laneFx (riffFx.get(), &fr->fx, riffPlugs ? &fr->fxPlugins : nullptr, layL.data(), layR.data(), n, bpm, s.plugBlock, *scratch[0]);   // its FX, then its plugins
+        laneFx (riffFx, &fr->fx, riffPlugs ? &fr->fxPlugins : nullptr, layL.data(), layR.data(), n, bpm, s.plugBlock, *scratch[0]);   // its FX, then its plugins
     }
     else if (riffFx != nullptr) riffFx->idle();
+    const RiffSnap* const over = t.ended && t.prevRiff >= 0 && t.prevRiff < (int) s.riffs.size() ? &s.riffs[(size_t) t.prevRiff] : nullptr;   // (the song is over: its last riff)
     {   // RIFF GAIN, after the riff's FX: on what went through them, and on the drums and bass still to come.
         // It glides across the block when it changes (a new riff, or the knob), so there's no click.
-        const float g = fr != nullptr ? fr->gain : 1.0f;
+        const float g = fr != nullptr ? fr->gain : over != nullptr ? over->gain : 1.0f;
         if (lastRiffGain < 0.0f) lastRiffGain = g;   // (the very first block: nothing to glide from)
         if (g != 1.0f || lastRiffGain != 1.0f)
         {
@@ -322,15 +640,19 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
         riffFilter.process (fr->riffFilter, blockPos, renderSr, layL.data(), layR.data(), n);
     }
     else if (riffFilter.on) riffFilter.reset();
+    if (rang) { addInto (layL, sumL); addInto (layR, sumR); }
     if (s.songFx.active() && songFx != nullptr)
     {
         if (s.songFxDrums) addDrums();
         if (s.songFxBass) addBass();
-        songFx->process (s.songFx, layL.data(), layR.data(), n, bpm);
+        songFx->process (s.songFx, layL.data(), layR.data(), n, over != nullptr ? over->tempo : bpm);
     }
     else if (songFx != nullptr) songFx->idle();
     addDrums(); addBass();
-    if (fr != nullptr && fr->masterFilter.active()) masterFilter.process (fr->masterFilter, blockPos, renderSr, layL.data(), layR.data(), n);   // 2.4.6: the whole mix
+    if (rang) { addInto (layL, postL); addInto (layR, postR); }
+    if (over != nullptr && over->masterFilter.active())   // (held where it ended while the song rings out)
+        masterFilter.process (over->masterFilter, over->length, renderSr, layL.data(), layR.data(), n);
+    else if (fr != nullptr && fr->masterFilter.active()) masterFilter.process (fr->masterFilter, blockPos, renderSr, layL.data(), layR.data(), n);   // 2.4.6: the whole mix
     else if (masterFilter.on) masterFilter.reset();
     juce::FloatVectorOperations::add (L, layL.data(), n);
     juce::FloatVectorOperations::add (R, layR.data(), n);
@@ -400,7 +722,7 @@ void SongRenderer::idle (int n)
         if (noteOffs[(size_t) i].at < clock + n)
         {
             if (midiOut != nullptr)
-                midiOut->addEvent (juce::MidiMessage::noteOff (noteOffs[(size_t) i].channel, noteOffs[(size_t) i].note), (int) std::max<juce::int64> (0, noteOffs[(size_t) i].at - clock));
+                midiOut->addEvent (juce::MidiMessage::noteOff (noteOffs[(size_t) i].channel, noteOffs[(size_t) i].note), partBase + (int) std::max<juce::int64> (0, noteOffs[(size_t) i].at - clock));
             noteOffs[(size_t) i] = noteOffs[(size_t) --numNoteOffs];
         }
         else ++i;
@@ -442,30 +764,22 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
         if (t.ended)
         {   // let the last hits ring out
             const int last = t.prevRiff >= 0 && t.prevRiff < (int) s.riffs.size() ? t.prevRiff : juce::jlimit (0, juce::jmax (0, (int) s.riffs.size() - 1), t.loopRiff);
-            if (blockRiff < 0) blockRiff = s.riffs.empty() ? -1 : last;   // (the riff's FX ring out with it)
-            renderDrums (L + done, R + done, n - done, s.riffs.empty() ? 0.0f : s.riffs[(size_t) last].drumGain);
+            if (! useBus && blockRiff < 0) blockRiff = s.riffs.empty() ? -1 : last;   // (with buses it rings on: moveTo)
+            pluginGain = s.riffs.empty() ? 0.0f : s.riffs[(size_t) last].drumGain;
+            renderDrums (L + done, R + done, n - done, pluginGain);
             chunkBase = done;
             renderBass (s, nullptr, t, L + done, R + done, n - done);
             return;
         }
-        if (t.curRiff < 0)
-        {
-            int idx = -1;
-            if (t.mode == PlayMode::song) { if (t.segIndex < (int) s.song.size()) idx = s.song[(size_t) t.segIndex]; }
-            else if (t.mode == PlayMode::recordOnce) { if (t.segIndex == 0) idx = t.loopRiff; }
-            else idx = t.loopRiff;
-            if (idx < 0 || idx >= (int) s.riffs.size() || s.riffs[(size_t) idx].length <= 0) { t.ended = true; continue; }
-            t.curRiff = idx; t.pos = 0;
-            if (t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.startAt <= 0) t.startAt = t.loopFrom;   // 2.4.6: LOOP (the selection)
-            if (t.startAt > 0) { t.pos = juce::jmin (t.startAt, (juce::int64) juce::jmax (0, s.riffs[(size_t) idx].length - 1)); t.startAt = 0; }
-        }
+        if (t.curRiff < 0) { enterRiff (s, t); if (t.curRiff < 0) continue; }
         const auto& r = s.riffs[(size_t) t.curRiff];
         const bool ranged = t.mode == PlayMode::loop && t.loopTo > t.loopFrom && t.loopTo < r.length;
         if (ranged && t.pos >= t.loopTo) { t.prevRiff = t.curRiff; t.curRiff = -1; t.pos = 0; continue; }   // (round to its start)
         const int chunk = (int) std::min<juce::int64> (n - done, (ranged ? t.loopTo : r.length) - t.pos);
         chunkBase = done;
         if (blockRiff < 0) { blockRiff = t.curRiff; blockPos = t.pos - done; }
-        pluginGain = r.drumGain;
+        if (! useBus) drumLevel = r.drumGain;
+        pluginGain = drumLevel;
         renderSegmentChunk (s, t, r, L + done, R + done, chunk, muteTrack, clicks);
         t.pos += chunk; done += chunk;
         if (t.pos >= r.length) { t.prevRiff = t.curRiff; t.curRiff = -1; ++t.segIndex; t.pos = 0; }
@@ -771,13 +1085,13 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
     int cursor = 0;
     for (int e = 0; e < ne; ++e)
     {
-        if (ev[e].off > cursor) { renderDrums (L + cursor, R + cursor, ev[e].off - cursor, r.drumGain); cursor = ev[e].off; }
+        if (ev[e].off > cursor) { renderDrums (L + cursor, R + cursor, ev[e].off - cursor, drumLevel); cursor = ev[e].off; }
         if (ev[e].lane < 0) drums.click (ev[e].vel > 0.75f ? 2 : ev[e].vel > 0.25f ? 1 : 0);
         else if (ev[e].choke) { if (s.drumPlugin) chokeHit (s, ev[e].lane, ev[e].off); else drums.choke (ev[e].lane); }
         else if (s.drumPlugin) addHit (s, ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].off, ev[e].art);
         else drums.trigger (ev[e].lane, ev[e].vel, ev[e].barPos, ev[e].art);
     }
-    renderDrums (L + cursor, R + cursor, n - cursor, r.drumGain);
+    renderDrums (L + cursor, R + cursor, n - cursor, drumLevel);
     renderBass (s, &r, t, L, R, n);
     // layer FX that didn't play here start clean next time (no stale echoes from another riff)
     for (int i = 0; i < kMaxLayers; ++i)
@@ -785,7 +1099,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
             if (auto* fx = layerFx[(size_t) i].load()) fx->idle();
 }
 
-void SongRenderer::ensureLayerFx (int layers)
+void SongRenderer::ensureLayerFx (int layers, int numSpares)
 {
     layers = juce::jlimit (0, kMaxLayers, layers);
     const juce::ScopedLock sl (fxLock);
@@ -798,6 +1112,13 @@ void SongRenderer::ensureLayerFx (int layers)
             layerFx[(size_t) i].store (p.get());
             layerFxOwned[(size_t) i] = std::move (p);
         }
+    for (int i = (int) spareOwned.size(); i < juce::jmin (numSpares, (int) spares.size()); ++i)
+    {
+        auto p = std::make_unique<FxProcessor>();
+        p->prepare (fxSr > 0 ? fxSr : 48000.0, busSize);
+        spares[(size_t) i].store (p.get());
+        spareOwned.push_back (std::move (p));
+    }
 }
 
 void SongRenderer::ensureWorkers (int layers, int threads)
@@ -944,7 +1265,7 @@ void SongRenderer::renderBass (const Snapshot& s, const RiffSnap* r, const Trans
     float gain = lastBassGain;
     if (r != nullptr)
     {
-        gain = lastBassGain = r->bassGain;
+        gain = lastBassGain = bassLevel >= 0.0f ? bassLevel : r->bassGain;
         const auto& b = r->bass;
         const int steps = r->beatsPerBar * 4;
         if (b.enabled && r->bassGain > 0 && b.stepsPerBar == steps && b.length() > 0 && ! b.notes.empty())
@@ -1062,7 +1383,7 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
     out.setSize (2, (int) total);
     out.clear();
     SongRenderer r; r.prepare (sr);
-    r.ensureLayerFx (s->fxLayers);
+    r.ensureLayerFx (s->fxLayers, s->ringFx);
     r.room.setRoom (p.drumRoom);
     r.room.waitUntilLoaded (5000);
     juce::MidiBuffer midi;
@@ -1403,7 +1724,7 @@ void AudioEngine::projectChanged()
     syncLayerPlugins();
     auto ns = buildSnapshot (*project, sampleRate.load(), project->songSegments(), -1, &resampleCache, livePlayer, drumInstReady.load(), liveBass,
                              &layerPlugs, layerPlugBlock);
-    renderer.ensureLayerFx (ns->fxLayers);   // (before it plays: this allocates)
+    renderer.ensureLayerFx (ns->fxLayers, ns->ringFx);   // (before it plays: this allocates)
     if (LaneWorkers::available && ns->parallel) renderer.ensureWorkers (juce::jmax (ns->fxLayers, ns->plugLayers));   // (so do these, the first time)
     ns->live.store (Snapshot::liveOf (ns->indexOf (monitorRiffId), monitorLayer));
     std::shared_ptr<Snapshot> old;
@@ -1491,6 +1812,7 @@ void AudioEngine::stop()
         recActive.store (false);
         recDone.store (false);
         transport = Transport();
+        ringOut = false;
         rackRiffIdx = -1;
     }
     drumAllOff.store (true);          // the drum plugin lets go of anything still sounding
@@ -2122,10 +2444,10 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
         live = snap != nullptr && SongRenderer::hasLiveChain (*snap);
     }
     if (live) playRack();
-    bool liveHeard = false;
+    bool liveHeard = false, rendered = false;
     {
         const juce::SpinLock::ScopedLockType tl (transportLock);
-        if (playing.load())
+        if (playing.load() || ringOut)   // (ringOut, 2.4.6: the song is over, and its last notes, echoes and reverb die away)
         {
             std::shared_ptr<Snapshot> s;
             { const juce::SpinLock::ScopedLockType sl (snapLock); s = snap; }
@@ -2137,6 +2459,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 renderer.dryOut = pv;
                 renderer.dryLead = rackLatencyNow.load();
                 if (live) { renderer.liveL = f0; renderer.liveR = f1; liveHeard = true; }
+                rendered = true;
                 renderer.render (*s, transport, L, R, n, recActive.load() ? recMuted.load() : -1, true);
                 renderer.previewTrack = -1; renderer.dryOut = nullptr;
                 renderer.liveL = renderer.liveR = nullptr;
@@ -2147,7 +2470,20 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
                 // ...and so does the guitar's tone (AMP RACK tones are per riff)
                 if (cur >= 0 && cur < (int) s->riffs.size() && cur != rackRiffIdx)
                 { rackRiffIdx = cur; const auto& rr = s->riffs[(size_t) cur]; rackProc->setSettings (rr.rack, rr.rackPlan, rr.rackAmpsOn); rackFollowsPlayback.store (true); }
-                if (transport.ended && transport.mode != PlayMode::recordOnce) { playing.store (false); transportEnded.store (true); }
+                if (transport.ended && transport.mode != PlayMode::recordOnce) 
+                {
+                    if (! ringOut) { playing.store (false); transportEnded.store (true); ringOut = true; ringAge = ringQuiet = 0; }
+                    const double rate = s->sr, end = SongRenderer::maxRing * rate, fade = rate;
+                    const float peak = juce::jmax (mix.getMagnitude (0, 0, n), mix.getMagnitude (1, 0, n));
+                    if (! live && (double) (ringAge + n) > end - fade)
+                    {
+                        auto level = [&] (juce::int64 at) { return (float) juce::jlimit (0.0, 1.0, (end - (double) at) / fade); };
+                        for (int c = 0; c < 2; ++c) mix.applyGainRamp (c, 0, n, level (ringAge), level (ringAge + n));
+                    }
+                    ringAge += n;
+                    ringQuiet = peak < 1.0e-4f ? ringQuiet + n : 0;   // (-80 dB; two seconds of it, for MASTER FX's longest echo)
+                    if ((ringQuiet > (juce::int64) (2.2 * rate) && ! renderer.ringing()) || (double) ringAge >= end) ringOut = false;
+                }
             }
         }
         else if (live)
@@ -2205,7 +2541,7 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
     // ---- drum instrument plugin (the renderer put the drum hits into drumMidi)
     if (drumInstReady.load())
     {
-        if (! playing.load()) { const juce::SpinLock::ScopedLockType tl (transportLock); renderer.idle (n); }
+        if (! playing.load() && ! rendered) { const juce::SpinLock::ScopedLockType tl (transportLock); renderer.idle (n); }
         const juce::CriticalSection::ScopedTryLockType dl (drumInstLock);
         if (dl.isLocked() && drumInst != nullptr)
         {

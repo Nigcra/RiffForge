@@ -23,7 +23,9 @@ bool SfzKitPlayer::load (const juce::File& sfzFile, const KitLaneMap& m, juce::S
     if (! sfzFile.existsAsFile()) { error = "The kit file is missing: " + sfzFile.getFullPathName(); return false; }
     // 2.4.6: each drum on its own output, for the KIT MIXER; the kit as it is if that doesn't work out
     int tagged = 0;
-    const auto text = tagOutputs (sfzFile, map, tagged);
+    bool stick = false;
+    const auto text = tagOutputs (sfzFile, map, tagged, &stick);
+    if (! stick) map.sidestick = -1;   // (the snare plays instead)
     if (tagged > 0 && synth->loadSfzString (sfzFile.getFullPathName().toStdString(), text) && synth->getNumRegions() > 0)
         groupsTagged = true;
     else if (! synth->loadSfzFile (sfzFile.getFullPathName().toStdString()) || synth->getNumRegions() == 0)
@@ -99,9 +101,10 @@ namespace
     }
 }
 
-std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged)
+std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged, bool* sidestick)
 {
     regionsTagged = 0;
+    if (sidestick != nullptr) *sidestick = false;
     juce::String flat;
     Defines defs;
     inlineSfz (sfzFile, sfzFile.getParentDirectory(), flat, defs, 0);
@@ -112,6 +115,7 @@ std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMa
         for (juce::uint32 h = 0; h < 4; ++h)
             for (float pos : { 0.0f, 0.3f, 0.6f, 0.9f })
                 if (const int n = map.noteFor (lane, pos, h); n >= 0 && ! groupOf.count (n)) groupOf[n] = Lane::mixGroup (lane);
+    if (map.sidestick >= 0 && ! groupOf.count (map.sidestick)) groupOf[map.sidestick] = Lane::mixGroup (Lane::snare);
     // headers and what each sets (a region gets its key from itself, its group, master or global)
     juce::String out;
     out.preallocateBytes ((size_t) flat.length() + 4096);
@@ -128,6 +132,15 @@ std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMa
                     into[name] = seg.substring (at + pat.length()).upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false)
                                                                     .upToFirstOccurrenceOf ("\n", false, false).upToFirstOccurrenceOf ("\r", false, false);
         }
+        for (auto* name : { "default_path", "sample" })   // (file names can have spaces: up to the next setting or the line's end)
+        {
+            const juce::String pat = juce::String (name) + "=";
+            const int at = seg.indexOf (pat);
+            if (at < 0) continue;
+            auto v = seg.substring (at + pat.length()).upToFirstOccurrenceOf ("\n", false, false).upToFirstOccurrenceOf ("\r", false, false);
+            if (const int eq = v.indexOfChar ('='); eq >= 0) v = v.substring (0, eq).trimEnd().upToLastOccurrenceOf (" ", false, false);
+            into[name] = v.trim().replaceCharacter ('\\', '/');
+        }
         const juce::String no = "note_offset=", oo = "octave_offset=";
         if (seg.contains (no)) into["note_offset"] = seg.fromFirstOccurrenceOf (no, false, false).upToFirstOccurrenceOf (" ", false, false).trim();
         if (seg.contains (oo)) into["octave_offset"] = seg.fromFirstOccurrenceOf (oo, false, false).upToFirstOccurrenceOf (" ", false, false).trim();
@@ -143,6 +156,9 @@ std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMa
             keyOf (body, r);
             int key = r.count ("key") ? sfzNote (r["key"]) : r.count ("lokey") ? sfzNote (r["lokey"]) : r.count ("hikey") ? sfzNote (r["hikey"]) : -1;
             if (key >= 0) key -= control["note_offset"].getIntValue() + 12 * control["octave_offset"].getIntValue();   // (the note that's sent)
+            if (sidestick != nullptr && key >= 0 && key == map.sidestick && r["sample"].containsIgnoreCase ("stick")
+                && sfzFile.getParentDirectory().getChildFile (control["default_path"] + r["sample"]).existsAsFile())
+                *sidestick = true;
             const auto it = groupOf.find (key);
             const int out1 = it == groupOf.end() ? 0 : 1 + it->second;
             if (out1 > 0) ++regionsTagged;
@@ -192,13 +208,13 @@ void SfzKitPlayer::setOffline (bool offline)
 int SfzKitPlayer::numRegions() const { return synth->getNumRegions(); }
 int SfzKitPlayer::numActiveVoices() const { return synth->getNumActiveVoices(); }
 
-int KitLaneMap::noteFor (int lane, float barPos, juce::uint32 hits) const
+int KitLaneMap::noteFor (int lane, float barPos, juce::uint32 hits, int art) const
 {
     auto or_ = [] (int own, int instead) { return own >= 0 ? own : instead; };
     switch (lane)
     {
         case Lane::kick:   return kick;
-        case Lane::snare:  return snare;
+        case Lane::snare:  return art == Art::stick ? or_ (sidestick, snare) : snare;
         case Lane::chh:    return hatClosed;
         case Lane::ohh:    return hatOpen;
         case Lane::ride:   return ride;
@@ -250,7 +266,8 @@ void SfzKitPlayer::trigger (int lane, int vel, float barPos, juce::uint32 hit, i
         const float shut = art == Art::half ? 0.5f : art == Art::crack ? 0.8f : 0.0f;
         synth->cc (0, map.hatCC, juce::roundToInt ((float) map.hatOpenValue + ((float) map.hatClosedValue - (float) map.hatOpenValue) * shut));
     }
-    const int note = map.noteFor (lane, barPos, hit);
+    const int note = map.noteFor (lane, barPos, hit, art);
+    if (art == Art::stick && lane == Lane::snare && map.sidestick < 0) vel = juce::roundToInt ((float) vel * 0.6f);   // (no sidestick in this kit: a softer snare)
     if (note < 0) return;
     lastNote[(size_t) lane] = note + 1;
     // No note-off: drum hits ring out on their own (and some kits' cymbals aren't one-shots,

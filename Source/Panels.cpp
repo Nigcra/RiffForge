@@ -2464,16 +2464,16 @@ void DrumPanel::showNoteMap()
     }), true);
 }
 
-// 2.4.6: the notes for the china, splash, ride bell, hat pedal and the five toms (blank: the plugin's kit hasn't got it)
+// 2.4.6: the notes for the sidestick, china, splash, ride bell, hat pedal and the five toms (blank: the plugin's kit hasn't got it)
 void DrumPanel::showMoreNotes()
 {
     auto* aw = new juce::AlertWindow ("More drum plugin notes",
-        "The notes for the drums of the full drum grid. Leave a box empty if the plugin's kit hasn't got that drum: "
+        "The notes for a sidestick (right-click a snare hit) and the drums of the full drum grid. Leave a box empty if the plugin's kit hasn't got that drum: "
         "its lane is hidden and the nearest drum plays instead.",
         juce::MessageBoxIconType::NoIcon, this);
     auto& m = st.project.drumNotes;
     struct F { const char* key; const char* label; int* ref; };
-    const F fields[] = { { "china", "China", &m.china }, { "splash", "Splash", &m.splash }, { "bell", "Ride bell", &m.rideBell },
+    const F fields[] = { { "stick", "Sidestick", &m.sidestick }, { "china", "China", &m.china }, { "splash", "Splash", &m.splash }, { "bell", "Ride bell", &m.rideBell },
                          { "pedal", "Hi-hat pedal", &m.hatPedal }, { "t1", "High tom", &m.toms[0] }, { "t2", "Mid tom", &m.toms[1] },
                          { "t3", "Low tom", &m.toms[2] }, { "t4", "Floor tom", &m.toms[3] }, { "t5", "Floor tom 2", &m.toms[4] } };
     for (auto& f : fields)
@@ -2488,7 +2488,7 @@ void DrumPanel::showMoreNotes()
         if (r != 1) return;
         auto& map = st.project.drumNotes;
         auto get = [aw] (const char* k) { auto t = aw->getTextEditorContents (k).trim(); return t.isEmpty() ? -1 : juce::jlimit (0, 127, t.getIntValue()); };
-        map.china = get ("china"); map.splash = get ("splash"); map.rideBell = get ("bell"); map.hatPedal = get ("pedal");
+        map.sidestick = get ("stick"); map.china = get ("china"); map.splash = get ("splash"); map.rideBell = get ("bell"); map.hatPedal = get ("pedal");
         const char* tk[] = { "t1", "t2", "t3", "t4", "t5" };
         for (int i = 0; i < 5; ++i) map.toms[i] = get (tk[i]);
         st.changed (R_DRUMS);
@@ -2843,12 +2843,19 @@ void DrumPanel::Grid::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (cell, 2);
             }
             if (const int art = v ? d.artAt (l, first + i) : 0; art != 0)
-            {   // 2.4.6: how it's played: a half-filled ring (half open), a ring with a dot (just a crack), a bar at the end (choked)
+            {   // 2.4.6: how it's played: a half-filled ring (half open), a ring with a dot (just a crack), a bar at the end (choked), an X (a sidestick, as in drum notation)
                 const float sz = juce::jlimit (4.0f, 8.0f, juce::jmin (cell.getWidth(), cell.getHeight()) * 0.55f);
                 const auto mark = juce::Rectangle<float> (sz, sz).withCentre ({ cell.getRight() - sz * 0.5f - 1.0f, cell.getY() + sz * 0.5f + 1.0f });
                 const auto ink = Theme::isLight ? Theme::text : juce::Colours::white;
                 g.setColour (ink);
                 if (art == Art::choke) { g.fillRect (cell.getRight() - 3.0f, cell.getY() + 2.0f, 2.0f, cell.getHeight() - 4.0f); }
+                else if (art == Art::stick)
+                {
+                    const float xs = juce::jlimit (5.0f, 11.0f, juce::jmin (cell.getWidth(), cell.getHeight()) - 2.0f);   // (in the middle, as big as fits)
+                    const auto x = juce::Rectangle<float> (xs, xs).withCentre (cell.getCentre());
+                    g.drawLine ({ x.getTopLeft(), x.getBottomRight() }, 2.0f);
+                    g.drawLine ({ x.getBottomLeft(), x.getTopRight() }, 2.0f);
+                }
                 else
                 {
                     g.drawEllipse (mark.reduced (0.5f), 1.2f);
@@ -2941,8 +2948,8 @@ void DrumPanel::Grid::mouseDown (const juce::MouseEvent& e)
         velStart = own > 0 ? own : juce::roundToInt (stepVelocity (v) * 127.0f);
         return;
     }
-    if (v != Step::off && e.mods.isPopupMenu() && (lane == Lane::ohh || Lane::isCrash (lane) || Lane::family (lane) == Lane::ride))
-    {   // 2.4.6: right-click on an open hat or a cymbal: how it's played (and the ghost note, as before)
+    if (v != Step::off && e.mods.isPopupMenu() && (lane == Lane::ohh || lane == Lane::snare || Lane::isCrash (lane) || Lane::family (lane) == Lane::ride))
+    {   // 2.4.6: right-click on an open hat, a snare or a cymbal: how it's played (and the ghost note, as before)
         showArtMenu (lane, step);
         return;
     }
@@ -2967,6 +2974,12 @@ void DrumPanel::Grid::showArtMenu (int lane, int step)
         m.addItem (2, "Half open", true, now == Art::half);
         m.addItem (3, "Just a crack", true, now == Art::crack);
     }
+    else if (lane == Lane::snare)
+    {
+        m.addItem (1, TRANS ("Snare"), true, now == Art::normal);
+        m.addItem (5, st.engine.kitHasSidestick (st.project) ? TRANS ("Sidestick") : TRANS ("Sidestick (this kit has none: it plays a softer snare)"),
+                   true, now == Art::stick);
+    }
     else
     {
         m.addItem (1, "Let it ring", true, now == Art::normal);
@@ -2987,7 +3000,7 @@ void DrumPanel::Grid::showArtMenu (int lane, int step)
         else if (r == 11) { v = Step::off; if (step < (int) a.size()) a[(size_t) step] = 0; }
         else
         {
-            const uint8_t art = r == 2 ? Art::half : r == 3 ? Art::crack : r == 4 ? Art::choke : Art::normal;
+            const uint8_t art = r == 2 ? Art::half : r == 3 ? Art::crack : r == 4 ? Art::choke : r == 5 ? Art::stick : Art::normal;
             if (a.size() != (size_t) d.length()) a.resize ((size_t) d.length(), 0);
             a[(size_t) step] = art;
         }

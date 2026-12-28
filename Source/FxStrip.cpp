@@ -66,7 +66,7 @@ float FxStrip::tapMs (const Delay& d, int tap, double bpm)
 {
     const auto& t = d.taps[(size_t) juce::jlimit (0, 3, tap)];
     if (d.sync == "off" || bpm <= 0) return juce::jlimit (20.0f, 2000.0f, t.time);
-    Delay one; one.sync = d.sync;
+    const Delay one = d;   // (a copy: making a new one would allocate, on the audio thread)
     return juce::jlimit (20.0f, 2000.0f, delayMs (one, bpm) * (float) juce::jlimit (1, 16, t.steps));
 }
 
@@ -283,13 +283,58 @@ void FxProcessor::reset() noexcept
     std::fill (dl2.begin(), dl2.end(), 0.0f); std::fill (dl3.begin(), dl3.end(), 0.0f);
     for (int t = 0; t < 4; ++t) { tapTime[t] = -1; tapDamp[t] = 0; }
     reverb.reset();
+    modUsed = delayUsed = reverbUsed = false; clearedTo = 0;
     revA.reset(); revB.reset(); revC.reset(); revType = {};
     was = FxStrip();
 }
 
-void FxProcessor::process (const FxStrip& fx, float* L, float* R, int n, double bpm) noexcept
+void FxProcessor::clearMod() noexcept
 {
-    if (sr <= 0 || n <= 0) return;
+    if (! modUsed) return;
+    std::fill (modL.begin(), modL.end(), 0.0f); std::fill (modR.begin(), modR.end(), 0.0f);
+    modUsed = false;
+}
+
+void FxProcessor::clearDelay() noexcept
+{
+    if (! delayUsed) return;
+    for (auto* v : { &dlL, &dlR, &dl2, &dl3 }) std::fill (v->begin(), v->end(), 0.0f);
+    delayUsed = false;
+}
+
+void FxProcessor::clearReverb() noexcept
+{
+    if (! reverbUsed) return;
+    reverb.reset();
+    reverbUsed = false;
+}
+
+bool FxProcessor::clearSome() noexcept
+{
+    if (modUsed) { clearMod(); return false; }
+    if (reverbUsed) { clearReverb(); return false; }
+    if (! delayUsed) return true;
+    // the delay lines, 32 K of memory at a time (all four at the same place)
+    const size_t to = juce::jmin (dlL.size(), clearedTo + 2048);
+    for (auto* v : { &dlL, &dlR, &dl2, &dl3 }) std::fill (v->begin() + (std::ptrdiff_t) clearedTo, v->begin() + (std::ptrdiff_t) to, 0.0f);
+    clearedTo = to;
+    if (to == dlL.size()) { delayUsed = false; clearedTo = 0; }
+    return false;
+}
+
+void FxProcessor::follow (const FxStrip& fx, const FxProcessor& o) noexcept
+{
+    idle();
+    startClean (fx);
+    filterCut = o.filterCut; filterEnv = o.filterEnv; seqPos = o.seqPos;
+    crushCount = o.crushCount;
+    for (int b = 0; b < 3; ++b) bandEnv[b] = o.bandEnv[b];
+    compEnv = o.compEnv;
+    modPhase = o.modPhase; modRandFrom = o.modRandFrom; modRandTo = o.modRandTo;
+}
+
+void FxProcessor::startClean (const FxStrip& fx) noexcept
+{
     // a slot that's just been switched on starts from silence (no tail left from when it was last on)
     if (fx.filter.on && ! was.filter.on) { for (int c = 0; c < 2; ++c) svfIc1[c] = svfIc2[c] = 0; filterCut = -1; filterEnv = 0; seqPos = 0; }
     if (fx.drive.on && ! was.drive.on)   { for (int c = 0; c < 2; ++c) driveLp[c] = crushHold[c] = 0; crushCount = 0;
@@ -297,15 +342,22 @@ void FxProcessor::process (const FxStrip& fx, float* L, float* R, int n, double 
                                            bandEnv[0] = bandEnv[1] = bandEnv[2] = 0; }
     if (fx.eq.on && ! was.eq.on)         { eqLow.reset(); eqMid.reset(); eqHigh.reset(); eqLoCut.reset(); eqHiCut.reset(); }
     if (fx.comp.on && ! was.comp.on)     compEnv = 0;
-    if (fx.mod.on && ! was.mod.on)       { std::fill (modL.begin(), modL.end(), 0.0f); std::fill (modR.begin(), modR.end(), 0.0f); modFb[0] = modFb[1] = 0;
+    if (fx.mod.on && ! was.mod.on)       { clearMod(); modFb[0] = modFb[1] = 0;
                                            for (int c = 0; c < 2; ++c) { apFb[c] = msvf1[c] = msvf2[c] = 0; for (auto& z : apZ[c]) z = 0; } }
-    if (fx.delay.on && ! was.delay.on)   { std::fill (dlL.begin(), dlL.end(), 0.0f); std::fill (dlR.begin(), dlR.end(), 0.0f); dlTime = -1; dlDamp[0] = dlDamp[1] = 0;
-                                           std::fill (dl2.begin(), dl2.end(), 0.0f); std::fill (dl3.begin(), dl3.end(), 0.0f);
+    if (fx.delay.on && ! was.delay.on)   { clearDelay(); dlTime = -1; dlDamp[0] = dlDamp[1] = 0;
                                            for (int t = 0; t < 4; ++t) { tapTime[t] = -1; tapDamp[t] = 0; } }
-    if (fx.reverb.on && ! was.reverb.on) { reverb.reset(); revA.reset(); revB.reset(); revC.reset(); }
+    if (fx.reverb.on && ! was.reverb.on) { clearReverb(); revA.reset(); revB.reset(); revC.reset(); }
     was.filter.on = fx.filter.on; was.drive.on = fx.drive.on; was.eq.on = fx.eq.on; was.comp.on = fx.comp.on;
     was.mod.on = fx.mod.on; was.delay.on = fx.delay.on; was.reverb.on = fx.reverb.on;
+    if (fx.mod.on) modUsed = true;
+    if (fx.delay.on) { delayUsed = true; clearedTo = 0; }
+    if (fx.reverb.on) reverbUsed = true;
+}
 
+void FxProcessor::process (const FxStrip& fx, float* L, float* R, int n, double bpm) noexcept
+{
+    if (sr <= 0 || n <= 0) return;
+    startClean (fx);
     if (fx.filter.on) filterBlock (fx.filter, bpm, L, R, n);
     if (fx.drive.on)  { if (fx.drive.type == "bands") bandsBlock (fx.drive, L, R, n); else driveBlock (fx.drive, L, R, n); }
     if (fx.eq.on)     eqBlock (fx.eq, L, R, n);

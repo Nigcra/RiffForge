@@ -50,7 +50,7 @@ namespace Lane
 namespace Step { enum : uint8_t { off = 0, hit = 1, accent = 2, ghost = 3 }; }
 // 2.4.6: how a hit is played. Open hat: open (as before), half open, just a crack. Cymbals: let it
 // ring (as before), choked (grabbed on the next step).
-namespace Art { enum : uint8_t { normal = 0, half = 1, crack = 2, choke = 3 }; }
+namespace Art { enum : uint8_t { normal = 0, half = 1, crack = 2, choke = 3, stick = 4, last = stick }; }   // stick: a snare played as a sidestick (cross-stick)
 
 struct DrumPart
 {
