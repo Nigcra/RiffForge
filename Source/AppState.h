@@ -25,6 +25,8 @@ struct AppState
     juce::String selRiff;
     int armed = -1;                // the layer that records next; -1 when none is armed
     PlayMode mode = PlayMode::loop;
+    // What Space and the foot switch play: the song if it was played last, or the riff (an empty song has nothing to play)
+    bool playsSong() const { return mode == PlayMode::song && ! project.songSegments().empty(); }
     bool dirty = false;
     juce::File file;
 
