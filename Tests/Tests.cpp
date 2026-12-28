@@ -1657,6 +1657,82 @@ int main (int argc, char** argv)
                    + juce::String (plain, 3) + ": " + juce::String (la, 3) + ", " + juce::String (lb, 3) + ", " + juce::String (lc, 3) + ", " + juce::String (ld, 3) + ")");
     }
 
+    // ---- 2.4.6: BALANCE STAGE (2.4.7's Auto Balance writes here): the filters, saving only when used, and the renderer
+    {
+        auto through = [] (const Balance& bal, float hz)
+        {
+            const auto snap = BalanceSnap::make (bal, 48000.0);
+            BalanceProc bp;
+            std::vector<float> L (48000), R (48000);
+            for (int i = 0; i < 48000; ++i) L[(size_t) i] = R[(size_t) i] = std::sin ((float) i * juce::MathConstants<float>::twoPi * hz / 48000.0f);
+            for (int k = 0; k < 48000; k += 512) if (snap.on) bp.process (snap, L.data() + k, R.data() + k, juce::jmin (512, 48000 - k));
+            float peak = 0; for (int i = 24000; i < 48000; ++i) peak = juce::jmax (peak, std::abs (R[(size_t) i]));
+            return peak;
+        };
+        Balance none, cut, dip, trim;
+        cut.lowCut = 400.0f;
+        dip.dips[0] = { 1000.0f, -12.0f, 4.0f };
+        trim.trimDb = -6.0f;
+        const float n1 = through (none, 1000), c100 = through (cut, 100), c4k = through (cut, 4000), d1k = through (dip, 1000), d4k = through (dip, 4000), t1k = through (trim, 1000);
+        CHECK (! none.active() && cut.active() && dip.active() && trim.active() && std::abs (n1 - 1.0f) < 0.01f && c100 < 0.1f && c4k > 0.97f
+                   && std::abs (d1k - 0.251f) < 0.02f && d4k > 0.95f && std::abs (t1k - 0.501f) < 0.01f,
+               "balance stage: low cut, a narrow cut and the trim do what they say (" + juce::String (c100, 3) + " " + juce::String (c4k, 3) + " "
+                   + juce::String (d1k, 3) + " " + juce::String (d4k, 3) + " " + juce::String (t1k, 3) + ")");
+        // saving: only when used, so songs without it are written as before
+        Project fp = Project::createDemo();
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_balance_test.riffforge");
+        juce::String err; Project back;
+        const auto plainText = juce::JSON::toString (projectJson (fp));
+        bool ok = true;
+        fp.riffs[0].mix[0].balance.trimDb = -3.5f; fp.riffs[0].mix[0].balance.lowCut = 90.0f; fp.riffs[0].mix[0].balance.dips[1] = { 2500.0f, -4.0f, 6.0f };
+        fp.riffs[0].drumBalance.lowCut = 40.0f; fp.riffs[1].bassBalance.dips[0] = { 250.0f, -3.0f, 3.0f };
+        ok = ok && saveProjectFile (fp, file, err) && loadProjectFile (back, file, err);
+        file.deleteFile();
+        const auto& bb = back.riffs[0].mix[0].balance;
+        CHECK (ok && ! plainText.contains ("alance") && bb.trimDb == -3.5f && bb.lowCut == 90.0f && bb.dips[0] == fp.riffs[0].mix[0].balance.dips[1]
+                   && ! bb.dips[1].active() && back.riffs[0].drumBalance == fp.riffs[0].drumBalance && back.riffs[1].bassBalance == fp.riffs[1].bassBalance
+                   && ! back.riffs[0].mix[1].balance.active() && ! back.riffs[0].bassBalance.active(),
+               "balance stage: saved and opened (a layer's, the drums', the bass's), and not written at all when unused " + err);
+        LayerMix m1, m2; m2.balance.trimDb = -1.0f;
+        CHECK (! (m1 == m2), "balance stage: a change is a change to the layer's mix (an undo step)");
+        // in the renderer: a take 6 dB down through its trim, cut by its low cut; nothing changes without it
+        const double sr = 48000;
+        Project p = Project::createDemo();
+        auto& r = p.riffs[0];
+        const int len = (int) std::llround (p.riffSeconds (r) * sr);
+        auto audio = std::make_shared<juce::AudioBuffer<float>> (2, len);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < len; ++k) audio->setSample (c, k, 0.3f * std::sin ((float) k * juce::MathConstants<float>::twoPi * 80.0f / (float) sr));
+        p.takes["low"] = Take { audio, sr, {} };
+        for (auto& tk : r.takes) tk.clear();
+        r.takes[0] = "low";
+        r.drums.enabled = false; r.bassMute = true; p.metronome = false;
+        auto level = [&] (const Project& pp)
+        {
+            const auto s = buildSnapshot (pp, sr, pp.songSegments(), -1, nullptr, {}, false, {}, nullptr, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers);
+            Transport t; t.mode = PlayMode::loop; t.loopRiff = 0;
+            juce::AudioBuffer<float> out (2, 512 * 40);
+            out.clear();
+            for (int b = 0; b < 40; ++b) ren.render (*s, t, out.getWritePointer (0, b * 512), out.getWritePointer (1, b * 512), 512);
+            return out.getRMSLevel (0, 512 * 20, 512 * 20);
+        };
+        const float plain = level (p);
+        Project a = p; a.riffs[0].mix[0].balance.trimDb = -6.0f;
+        Project b = p; b.riffs[0].mix[0].balance.lowCut = 400.0f;
+        Project c = p; c.riffs[0].mix[0].balance.dips[0] = { 5000.0f, -12.0f, 8.0f };   // (far from the take: next to nothing)
+        const float la = level (a), lb = level (b), lc = level (c);
+        CHECK (plain > 0.05f && std::abs (la / plain - 0.501f) < 0.02f && lb < plain * 0.1f && std::abs (lc - plain) < plain * 0.02f,
+               "balance stage: the renderer plays a layer's trim, low cut and cuts, before its FX (" + juce::String (plain, 3) + ": "
+                   + juce::String (la, 3) + ", " + juce::String (lb, 3) + ", " + juce::String (lc, 3) + ")");
+        // the drums' balance stage, on the drum bus
+        Project dp = Project::createDemo(); for (auto& tk : dp.riffs[0].takes) tk.clear(); dp.riffs[0].bassMute = true; dp.metronome = false;
+        const float drumsPlain = level (dp);
+        Project dq = dp; dq.riffs[0].drumBalance.trimDb = -12.0f;
+        const float drumsDown = level (dq);
+        CHECK (drumsPlain > 0.005f && std::abs (drumsDown / drumsPlain - 0.251f) < 0.03f,
+               "balance stage: the drummer's plays on the drums (" + juce::String (drumsPlain, 4) + " -> " + juce::String (drumsDown, 4) + ")");
+    }
+
     // ---- the lanes' plugins load one at a time, and the engine says how far it is (for the note in the window)
     {
         AudioEngine eng;

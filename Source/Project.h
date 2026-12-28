@@ -171,6 +171,30 @@ struct FilterEnv
     static juce::StringArray typeNames();
 };
 
+// 2.4.6: a lane's BALANCE stage. No controls of its own: it is the place 2.4.7's Auto Balance writes its
+// level, low cut and narrow EQ cuts to, so a lane's own FX and EQ stay as the user set them. It plays
+// first on the lane, before its FX and plugins (in the engine and in every export). It's saved only when
+// it does something, so songs without it are written exactly as before.
+struct Balance
+{
+    static constexpr int numDips = 2;
+    struct Dip
+    {
+        float freq = 0.0f;     // Hz, 0: none
+        float gainDb = 0.0f;   // a cut (-24..0 dB)
+        float q = 2.0f;        // narrow: 0.3..12
+        bool active() const { return freq > 0.0f && gainDb < 0.0f; }
+        bool operator== (const Dip&) const = default;
+    };
+    float trimDb = 0.0f;       // -24..+12 dB
+    float lowCut = 0.0f;       // high-pass, Hz (0: none; 20..1000)
+    Dip dips[numDips];
+    bool active() const;
+    bool operator== (const Balance&) const = default;
+    juce::var toVar() const;   // {trim, lowCut, dips: [[freq, gain, q], ...]}
+    static Balance fromVar (const juce::var&);
+};
+
 // A layer's mix in one riff. Every riff has its own (so a guitar can sit left in the verse
 // and right in the chorus).
 // 2.4.6: the shapes a fade can have (LayerMix::fadeShape). x runs 0 (silent) to 1 (full).
@@ -209,13 +233,14 @@ struct LayerMix
     float fadeIn = 0.0f, fadeOut = 0.0f;
     int fadeShape = 0;   // FadeShape::
     FilterEnv filter;    // 2.4.6: its filter envelope in this riff (after its FX and plugins)
+    Balance balance;     // 2.4.6: its balance stage (Auto Balance's; before its FX)
     // The layer's own plugins (PLUGINS on its lane), after its FX and before its volume and pan. They play in
     // the engine (AudioEngine::syncLayerPlugins). stateBase64 is brought up to date when the song is saved or
     // a plugin leaves, so it isn't compared: an edit inside a plugin isn't an undo step.
     std::vector<PluginSlotState> plugins;
     bool operator== (const LayerMix& o) const
     {
-        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape && filter == o.filter
+        return icon == o.icon && volume == o.volume && pan == o.pan && mute == o.mute && solo == o.solo && fx == o.fx && env == o.env && fxOff == o.fxOff && fadeIn == o.fadeIn && fadeOut == o.fadeOut && fadeShape == o.fadeShape && filter == o.filter && balance == o.balance
             && std::equal (plugins.begin(), plugins.end(), o.plugins.begin(), o.plugins.end(), [] (const PluginSlotState& a, const PluginSlotState& b) { return a.sameSlot (b); });
     }
 };
@@ -279,6 +304,7 @@ struct Riff
     // their sound before it joins the riff's (and RIFF FX)
     FxStrip drumFx, bassFx;
     bool drumFxOff = false, bassFxOff = false;
+    Balance drumBalance, bassBalance;  // 2.4.6: their balance stages (before their FX)
     std::vector<PluginSlotState> drumPlugins, bassPlugins;
     // every list of plugins in the riff: each layer's, the drums', the bass's and RIFF FX's
     template <typename F> void forEachPluginList (F&& f) { for (auto& m : mix) f (m.plugins); f (drumPlugins); f (bassPlugins); f (fxPlugins); }
