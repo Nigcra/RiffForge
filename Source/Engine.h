@@ -13,6 +13,7 @@
 #include "FxProcessor.h"
 #include "LaneWorkers.h"
 #include <deque>
+#include <cstring>
 
 // Immutable, audio-thread-friendly copy of everything playback needs.
 // 2.4.6: a filter envelope as the engine plays it: its line in samples from the riff's start
@@ -33,6 +34,26 @@ struct SweepFilter
     void reset() { ic1[0] = ic1[1] = ic2[0] = ic2[1] = 0.0f; on = false; }
     // [pos, pos + n) of the riff, in place
     void process (const FilterSnap&, juce::int64 pos, double sampleRate, float* L, float* R, int n);
+};
+
+// 2.4.6: a lane's balance stage (Project.h Balance) as the engine plays it: a gain, a 12 dB/oct low cut and
+// up to two peaking cuts, their coefficients worked out for the snapshot's rate. Stereo, in place.
+struct BalanceSnap
+{
+    struct Biquad { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
+    bool on = false;
+    float gain = 1.0f;
+    int numFilters = 0;
+    Biquad f[1 + Balance::numDips];
+    static BalanceSnap make (const Balance&, double sampleRate);
+};
+
+struct BalanceProc
+{
+    float z[1 + Balance::numDips][2][2] {};   // [filter][channel][state]
+    bool on = false;
+    void reset() { std::memset (z, 0, sizeof (z)); on = false; }
+    void process (const BalanceSnap&, float* L, float* R, int n);
 };
 
 struct RiffSnap
@@ -59,6 +80,8 @@ struct RiffSnap
     std::vector<FxStrip> layerFx;      // 2.4.4: each layer's FX
     std::vector<std::vector<std::pair<double, float>>> env;   // 2.4.5: each layer's volume envelope, in samples (empty: none)
     std::vector<FilterSnap> filters;   // 2.4.6: each layer's filter envelope
+    std::vector<BalanceSnap> balance;  // 2.4.6: each layer's balance stage (before its FX)
+    BalanceSnap drumBalance, bassBalance;
     FilterSnap riffFilter, masterFilter;
     // 2.4.6: each layer's fades at the take's start and end, in samples (at least the 2 ms declick ramp), and their shape
     struct Fade { juce::int64 in = 0, out = 0; int shape = 0; };
@@ -169,6 +192,8 @@ public:
         if (riffFx != nullptr) for (auto* p : { riffFx.get(), songFx.get(), drumFx.get(), bassFx.get(), liveFx.get() }) p->idle();
         for (auto& p : layerFx) if (auto* f = p.load()) f->idle();
         for (auto& f : layerFilter) f.reset();
+        for (auto& b : layerBalance) b.reset();
+        drumBalance.reset(); bassBalance.reset();
         riffFilter.reset(); masterFilter.reset();
     }
     // FX processors for the first `layers` layers (2.4.4). Message thread, before a snapshot that needs
@@ -271,6 +296,8 @@ private:
     int blockRiff = -1;   // the riff this block's riff FX come from (the first one in it)
     juce::int64 blockPos = 0;   // 2.4.6: where in that riff the block starts (its filter envelopes)
     std::array<SweepFilter, kMaxLayers> layerFilter;   // 2.4.6: filter envelopes
+    std::array<BalanceProc, kMaxLayers> layerBalance;  // 2.4.6: balance stages
+    BalanceProc drumBalance, bassBalance;
     SweepFilter riffFilter, masterFilter;
     double renderSr = 48000.0;
     std::array<std::atomic<FxProcessor*>, kMaxLayers> layerFx {};

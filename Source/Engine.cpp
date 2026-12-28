@@ -101,6 +101,10 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
             rs.filters.assign ((size_t) nt, {});
             for (int i = 0; i < nt && i < (int) r.mix.size(); ++i) rs.filters[(size_t) i] = snapOf (r.mix[(size_t) i].filter);
             rs.riffFilter = snapOf (r.riffFilter);
+            rs.balance.assign ((size_t) nt, {});   // 2.4.6: balance stages
+            for (int i = 0; i < nt && i < (int) r.mix.size(); ++i) rs.balance[(size_t) i] = BalanceSnap::make (r.mix[(size_t) i].balance, sr);
+            rs.drumBalance = BalanceSnap::make (r.drumBalance, sr);
+            rs.bassBalance = BalanceSnap::make (r.bassBalance, sr);
             rs.masterFilter = snapOf (r.masterFilter);
         }
         for (int i = 0; i < nt && i < (int) r.mix.size(); ++i)
@@ -266,6 +270,13 @@ void SongRenderer::render (const Snapshot& s, Transport& t, float* L, float* R, 
     const PlugGate gate (plugLock);   // (a mixdown has the plugins: the lanes play without them for a moment)
     const auto* drumPlugs = fr != nullptr && gate.open ? &fr->drumPlugins : nullptr;
     const auto* bassPlugs = fr != nullptr && gate.open ? &fr->bassPlugins : nullptr;
+    auto balanceLane = [&] (BalanceProc& b, const BalanceSnap* snap, float* L, float* R)
+    {   // 2.4.6: the balance stage, before the lane's own FX
+        if (snap != nullptr && snap->on) b.process (*snap, L, R, n);
+        else if (b.on) b.reset();
+    };
+    balanceLane (drumBalance, fr != nullptr ? &fr->drumBalance : nullptr, busL.data(), busR.data());
+    balanceLane (bassBalance, fr != nullptr ? &fr->bassBalance : nullptr, basL.data(), basR.data());
     auto drumLane = [&] (PlugScratch& sc) { laneFx (drumFx.get(), fr != nullptr ? &fr->drumFx : nullptr, drumPlugs, busL.data(), busR.data(), n, bpm, s.plugBlock, sc); };
     auto bassLane = [&] (PlugScratch& sc) { laneFx (bassFx.get(), fr != nullptr ? &fr->bassFx : nullptr, bassPlugs, basL.data(), basR.data(), n, bpm, s.plugBlock, sc); };
     if (auto* pool = workers.load(); pool != nullptr && drumPlugs != nullptr && anyPlaying (*drumPlugs) && anyPlaying (*bassPlugs))
@@ -463,6 +474,57 @@ void SongRenderer::renderBlock (const Snapshot& s, Transport& t, float* L, float
 }
 
 // 2.4.6: FILTER ENVELOPES
+BalanceSnap BalanceSnap::make (const Balance& b, double sr)
+{
+    BalanceSnap s;
+    if (! b.active() || ! (sr > 0)) return s;
+    s.on = true;
+    s.gain = juce::Decibels::decibelsToGain (b.trimDb);
+    const double nyq = sr * 0.45;
+    auto norm = [] (double b0, double b1, double b2, double a0, double a1, double a2)
+    { return Biquad { (float) (b0 / a0), (float) (b1 / a0), (float) (b2 / a0), (float) (a1 / a0), (float) (a2 / a0) }; };
+    if (b.lowCut > 0.0f)
+    {   // RBJ high-pass, Butterworth Q
+        const double w = juce::MathConstants<double>::twoPi * juce::jmin ((double) b.lowCut, nyq) / sr;
+        const double cw = std::cos (w), al = std::sin (w) / (2.0 * 0.70710678);
+        s.f[s.numFilters++] = norm ((1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al);
+    }
+    for (auto& d : b.dips)
+        if (d.active() && d.freq < nyq)
+        {   // RBJ peaking EQ
+            const double A = std::pow (10.0, d.gainDb / 40.0);
+            const double w = juce::MathConstants<double>::twoPi * d.freq / sr;
+            const double cw = std::cos (w), al = std::sin (w) / (2.0 * juce::jmax (0.1f, d.q));
+            s.f[s.numFilters++] = norm (1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A);
+        }
+    return s;
+}
+
+void BalanceProc::process (const BalanceSnap& s, float* L, float* R, int n)
+{
+    on = true;
+    float* ch[2] = { L, R };
+    for (int k = 0; k < s.numFilters; ++k)
+    {
+        const auto& f = s.f[k];
+        for (int c = 0; c < 2; ++c)
+        {
+            float z1 = z[k][c][0], z2 = z[k][c][1];
+            float* x = ch[c];
+            for (int i = 0; i < n; ++i)
+            {   // transposed direct form II
+                const float in = x[i], out = f.b0 * in + z1;
+                z1 = f.b1 * in - f.a1 * out + z2;
+                z2 = f.b2 * in - f.a2 * out;
+                x[i] = out;
+            }
+            if (! std::isfinite (z1) || ! std::isfinite (z2)) z1 = z2 = 0.0f;
+            z[k][c][0] = z1; z[k][c][1] = z2;
+        }
+    }
+    if (s.gain != 1.0f) { juce::FloatVectorOperations::multiply (L, s.gain, n); juce::FloatVectorOperations::multiply (R, s.gain, n); }
+}
+
 void SweepFilter::process (const FilterSnap& f, juce::int64 pos, double sr, float* L, float* R, int n)
 {
     on = true;
@@ -531,7 +593,8 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
         fx = useBus && i < (int) r.layerFx.size() && i < kMaxLayers && r.layerFx[(size_t) i].active() ? layerFx[(size_t) i].load() : nullptr;
         plugs = useBus && gate.open && i < (int) r.layerPlugins.size() && anyPlaying (r.layerPlugins[(size_t) i]);
         const bool filt = useBus && i < (int) r.filters.size() && i < kMaxLayers && r.filters[(size_t) i].active();   // 2.4.6
-        return fx != nullptr || plugs || filt;
+        const bool bal = useBus && i < (int) r.balance.size() && i < kMaxLayers && r.balance[(size_t) i].on;           // 2.4.6
+        return fx != nullptr || plugs || filt || bal;
     };
     // Layers with plugins don't wait for each other when there are threads for it (LaneWorkers.h): they play into
     // buffers of their own first, all at the same time, and are mixed in below, in the same order as ever.
@@ -791,6 +854,11 @@ void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProces
                 juce::FloatVectorOperations::multiply (L + k0, e, c);
                 juce::FloatVectorOperations::multiply (R + k0, e, c);
             }
+    }
+    if (i < (int) r.balance.size() && i < kMaxLayers)
+    {   // 2.4.6: its balance stage, on the take before its FX (the guitar you play along with stays as you hear it)
+        if (r.balance[(size_t) i].on) layerBalance[(size_t) i].process (r.balance[(size_t) i], L, R, n);
+        else if (layerBalance[(size_t) i].on) layerBalance[(size_t) i].reset();
     }
     if (liveL != nullptr && &r == liveRiff && i == liveLayer)
     {   // you're playing along on this layer: the guitar joins its take (each plugin has one instance per layer)

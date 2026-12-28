@@ -817,6 +817,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
                 lv.getDynamicObject()->setProperty ("env", pts);
             }
             if (const auto& f = r.mix[(size_t) i].filter; f.active()) lv.getDynamicObject()->setProperty ("filter", f.toVar());   // 2.4.6
+            if (const auto& b = r.mix[(size_t) i].balance; b.active()) lv.getDynamicObject()->setProperty ("balance", b.toVar());   // 2.4.6
             layers.add (lv);
         }
         ro->setProperty ("layers", layers);
@@ -842,6 +843,8 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
         if (! (r.bassFx == FxStrip())) ro->setProperty ("bassFx", r.bassFx.toVar());
         if (r.drumFxOff) ro->setProperty ("drumFxOff", true);
         if (r.bassFxOff) ro->setProperty ("bassFxOff", true);
+        if (r.drumBalance.active()) ro->setProperty ("drumBalance", r.drumBalance.toVar());   // 2.4.6
+        if (r.bassBalance.active()) ro->setProperty ("bassBalance", r.bassBalance.toVar());
         if (! r.drumPlugins.empty()) ro->setProperty ("drumPlugins", pluginsVar (r.drumPlugins));
         if (! r.bassPlugins.empty()) ro->setProperty ("bassPlugins", pluginsVar (r.bassPlugins));
         if (! r.fxPlugins.empty()) ro->setProperty ("fxPlugins", pluginsVar (r.fxPlugins));
@@ -1039,6 +1042,7 @@ static void projectFromVar (Project& p, const juce::var& v)
                             if (auto* xy = pt.getArray(); xy != nullptr && xy->size() >= 2)
                                 r.mix.back().env.add ((double) (*xy)[0], (float) (double) (*xy)[1]);
                     if (lv.hasProperty ("filter")) r.mix.back().filter = FilterEnv::fromVar (lv["filter"]);   // 2.4.6
+                    if (lv.hasProperty ("balance")) r.mix.back().balance = Balance::fromVar (lv["balance"]);   // 2.4.6
                 }
             }
             else
@@ -1067,6 +1071,8 @@ static void projectFromVar (Project& p, const juce::var& v)
             r.fxMute = (bool) rv.getProperty ("fxMute", false);
             r.drumFx = FxStrip::fromVar (rv["drumFx"]); r.bassFx = FxStrip::fromVar (rv["bassFx"]);
             r.drumFxOff = (bool) rv.getProperty ("drumFxOff", false); r.bassFxOff = (bool) rv.getProperty ("bassFxOff", false);
+            if (rv.hasProperty ("drumBalance")) r.drumBalance = Balance::fromVar (rv["drumBalance"]);   // 2.4.6
+            if (rv.hasProperty ("bassBalance")) r.bassBalance = Balance::fromVar (rv["bassBalance"]);
             r.drumPlugins = pluginsFrom (rv["drumPlugins"]); r.bassPlugins = pluginsFrom (rv["bassPlugins"]);
             r.fxPlugins = pluginsFrom (rv["fxPlugins"]);
             {   // D and B; songs from before them had one switch for both
@@ -1486,6 +1492,48 @@ SongPosition SongPosition::at (const Project& p, double seconds)
 
 
 DrumPart drumsFromVarForTesting (const juce::var& v) { return drumsFromVar (v, 16); }
+// ---- 2.4.6: balance stage
+bool Balance::active() const
+{
+    if (trimDb != 0.0f || lowCut > 0.0f) return true;
+    for (auto& d : dips) if (d.active()) return true;
+    return false;
+}
+
+juce::var Balance::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    if (trimDb != 0.0f) o->setProperty ("trim", trimDb);
+    if (lowCut > 0.0f) o->setProperty ("lowCut", lowCut);
+    juce::Array<juce::var> ds;
+    for (auto& d : dips) if (d.active()) ds.add (juce::Array<juce::var> { d.freq, d.gainDb, d.q });
+    if (! ds.isEmpty()) o->setProperty ("dips", ds);
+    return juce::var (o);
+}
+
+Balance Balance::fromVar (const juce::var& v)
+{
+    Balance b;
+    auto num = [] (const juce::var& x, float fallback) { const double d = x.isVoid() ? fallback : (double) x; return std::isfinite (d) ? (float) d : fallback; };
+    b.trimDb = juce::jlimit (-24.0f, 12.0f, num (v.getProperty ("trim", {}), 0.0f));
+    const float lc = num (v.getProperty ("lowCut", {}), 0.0f);
+    b.lowCut = lc > 0.0f ? juce::jlimit (20.0f, 1000.0f, lc) : 0.0f;
+    if (auto* ds = v["dips"].getArray())
+    {
+        int k = 0;
+        for (auto& dv : *ds)
+            if (auto* a = dv.getArray(); a != nullptr && a->size() >= 2 && k < numDips)
+            {
+                Dip d;
+                d.freq = juce::jlimit (20.0f, 20000.0f, num ((*a)[0], 1000.0f));
+                d.gainDb = juce::jlimit (-24.0f, 0.0f, num ((*a)[1], 0.0f));
+                d.q = a->size() >= 3 ? juce::jlimit (0.3f, 12.0f, num ((*a)[2], 2.0f)) : 2.0f;
+                if (d.active()) b.dips[k++] = d;
+            }
+    }
+    return b;
+}
+
 // ---- 2.4.6: filter envelopes
 juce::var FilterEnv::toVar() const
 {
