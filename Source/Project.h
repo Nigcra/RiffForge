@@ -189,9 +189,11 @@ struct Balance
     float trimDb = 0.0f;       // -24..+12 dB
     float lowCut = 0.0f;       // high-pass, Hz (0: none; 20..1000)
     Dip dips[numDips];
+    float shelfDb = 0.0f;      // a gentle high shelf, -6..+6 dB (0: none)...
+    float shelfFreq = 4000.0f; // ...from this corner, 2..8 kHz
     bool active() const;
     bool operator== (const Balance&) const = default;
-    juce::var toVar() const;   // {trim, lowCut, dips: [[freq, gain, q], ...]}
+    juce::var toVar() const;   // {trim, lowCut, dips: [[freq, gain, q], ...], shelf: [freq, gain]}
     static Balance fromVar (const juce::var&);
 };
 
