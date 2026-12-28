@@ -9773,6 +9773,56 @@ int main (int argc, char** argv)
         t3k.shutdown();   // twice is fine
     }
 
+    // ---- 2.4.6: a riff with nothing on it: the metronome and the count-in are heard, and Space plays it
+    {
+        std::cout << "\nBlank riff\n";
+        auto proj = Project::createDefault();
+        proj.riffs[0].drums.enabled = false;
+        proj.metronome = true; proj.countInBars = 1;
+        const auto id = proj.riffs[0].id;
+        const int beat = (int) std::llround (48000.0 * 60.0 / proj.riffs[0].beatBpm());
+        // how many of the first beats start a click (with nothing else playing)
+        auto clicks = [&] (bool record, int beats)
+        {
+            AudioEngine eng; FakeDevice dev;
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            eng.setInputEnabled (true);
+            eng.projectChanged();
+            juce::String err;
+            if (! (record ? eng.record (0, id, err) : eng.play (PlayMode::loop, id))) return -1;
+            std::vector<float> in (256, 0.0f), l (256), r (256), heard;
+            const float* ins[] = { in.data(), in.data() };
+            float* outs[] = { l.data(), r.data() };
+            while ((int) heard.size() < beats * beat) { eng.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 256, {}); heard.insert (heard.end(), l.begin(), l.end()); }
+            eng.stop();
+            eng.audioDeviceStopped();
+            int n = 0;
+            for (int b = 0; b < beats; ++b)
+            {
+                float on = 0, rest = 0;
+                for (int i = 0; i < beat; ++i) (i < beat / 4 ? on : rest) = juce::jmax (i < beat / 4 ? on : rest, std::abs (heard[(size_t) (b * beat + i)]));
+                n += on > 0.05f && rest < 0.01f ? 1 : 0;
+            }
+            return n;
+        };
+        CHECK (clicks (false, 8) == 8, "blank riff: the metronome clicks on every beat while it plays");
+        Project::addLayer (proj.riffs[0]);
+        CHECK (clicks (true, 12) == 12, "blank riff: the count-in and the metronome click while its first take records");
+        proj.metronome = false;
+        CHECK (clicks (false, 8) == 0 && clicks (true, 12) == 4, "blank riff: with the metronome off, only the count-in clicks");
+
+        AudioEngine eng;
+        juce::ApplicationProperties props;
+        AppState st (eng, props);
+        st.project = Project::createDefault();
+        CHECK (! st.playsSong(), "Space plays the riff to begin with");
+        st.mode = PlayMode::song;
+        CHECK (! st.playsSong(), "after the song's PLAY key on an empty song, Space still plays the riff");
+        st.project.song.push_back (SongBlock { st.project.riffs[0].id, 1 });
+        CHECK (st.playsSong(), "a song with riffs in it plays with Space");
+    }
+
     std::cout << (failures ? "\nSOME TESTS FAILED\n" : "\nALL TESTS PASSED\n");
     return failures ? 1 : 0;
 }

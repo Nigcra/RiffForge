@@ -2981,7 +2981,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     {
         if (engine.isPlaying() && engine.mode() == PlayMode::song && ! engine.isRecording()) toggleSongPause();   // the song: pause
         else if (engine.isPlaying()) engine.stop();
-        else if (st.mode == PlayMode::song) toggleSongPause();   // and carry on
+        else if (st.playsSong()) toggleSongPause();   // and carry on
         else playRiff();
         return true;
     }
@@ -4562,7 +4562,7 @@ void MainComponent::footAction (FootSwitch::Action a)
         case A::playStop:
             if (engine.isPlaying() && engine.mode() == PlayMode::song && ! engine.isRecording()) toggleSongPause();
             else if (engine.isPlaying()) engine.stop();
-            else if (st.mode == PlayMode::song) toggleSongPause();
+            else if (st.playsSong()) toggleSongPause();
             else playRiff();
             break;
         case A::stop:     engine.stop(); break;
