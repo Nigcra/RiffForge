@@ -157,7 +157,9 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     // softer or harder overall (which also picks quieter or harder samples); 2.4.6: a hit's own loudness, when dragged
     const int own = v == L[(size_t) k] ? d.velAt (lane, k) : 0;
     const float vel = juce::jlimit (0.05f, 1.0f, (own > 0 ? (float) own / 127.0f : stepVelocity (v)) * (0.6f + 0.8f * x));
-    return { v, vel, v == L[(size_t) k] ? d.artAt (lane, k) : 0 };
+    // (a sidestick stays one however hard the drummer plays)
+    const int art = d.artAt (lane, k);
+    return { v, vel, v == L[(size_t) k] || (art == Art::stick && L[(size_t) k] != 0) ? art : 0 };
 }
 
 namespace
@@ -290,13 +292,13 @@ DrumSynth::Voice& DrumSynth::allocate()
 
 // ---------------------------------------------------------------- sampled kit
 // General MIDI notes for each lane; toms walk down the kit as a fill moves through the bar.
-static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 hit)
+static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 hit, int art = 0)
 {
     auto pick = [&kit] (std::initializer_list<int> notes) { for (int n : notes) if (kit.hasKey (n)) return n; return -1; };
     switch (lane)
     {
         case Lane::kick:  return pick ({ 36, 35 });
-        case Lane::snare: return pick ({ 38, 40 });
+        case Lane::snare: return art == Art::stick ? pick ({ 37, 38, 40 }) : pick ({ 38, 40 });
         case Lane::chh:   return pick ({ 42, 44 });
         case Lane::ohh:   return pick ({ 46, 42 });
         case Lane::ride:  return pick ({ 51, 59, 53 });
@@ -319,7 +321,7 @@ static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 
 
 void DrumSynth::triggerSample (int lane, float vel, float barPos, int art)
 {
-    const int note = laneNote (*kit, lane, barPos, hits++);
+    const int note = laneNote (*kit, lane, barPos, hits++, art);
     if (note < 0) return;
     // A real drummer never hits twice exactly the same: nudge velocity, level and pitch a touch.
     const int midiVel = juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f + (rand01() - 0.5f) * 10.0f));
@@ -402,6 +404,13 @@ void DrumSynth::trigger (int lane, float vel, float barPos, int art)
             v.noiseAmp = 0.25f * vel; v.noiseDecay = decay (0.015);
             v.length = (int) (0.5 * sr); break;
         case Lane::snare:
+            if (art == Art::stick)
+            {   // 2.4.6: a sidestick: the stick's knock on the rim, no snare wires
+                v.noiseAmp = 0.3f * vel; v.noiseDecay = decay (0.012);
+                v.freq = 1150; v.freqEnd = 820; v.freqMul = sweep (1150, 820, 0.02); v.triangle = true;
+                v.toneAmp = 0.6f * vel; v.toneDecay = decay (0.07);
+                v.length = (int) (0.1 * sr); break;
+            }
             v.noiseAmp = 0.55f * vel; v.noiseDecay = decay (0.19);
             v.freq = 200; v.freqEnd = 150; v.freqMul = sweep (200, 150, 0.1); v.triangle = true;
             v.toneAmp = 0.55f * vel; v.toneDecay = decay (0.1);

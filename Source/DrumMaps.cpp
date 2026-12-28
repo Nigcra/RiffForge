@@ -50,6 +50,8 @@ namespace
                              101, 102, 103, 104, 105, 108, 109, 110, 111, 112 } },
             { Lane::crash2, { 57 } }, { Lane::china, { 52 } }, { Lane::splash, { 55 } },
             { Lane::ride,  { 30, 51, 59, 113, 114, 115, 116, 117 } }, { Lane::bell, { 53 } } }));
+        // the sidestick: 37 in General MIDI and Toontrack's map
+        for (auto& m : v) m.sidestick[37] = true;
         // GetGood Drums' own ("GGD") mapping, as in Invasion and the One Kit Wonder kits
         v.push_back (make ("ggd", "GetGood Drums", "GetGood Drums' GGD mapping (Invasion, One Kit Wonder kits)", {
             { Lane::kick,  { 35, 36 } },
@@ -70,6 +72,13 @@ namespace
             { Lane::ride,  { 45, 60, 61, 62, 84, 85, 86 } },
             { Lane::crash, { 46, 77, 79, 81, 89, 91, 93 } } }));
         return v;
+    }
+
+    // names for the snare played as a sidestick
+    bool isStickName (const juce::String& s)
+    {
+        const auto n = s.toLowerCase().removeCharacters (" -_");
+        return n == "sidestick" || n == "crossstick" || n == "xstick";
     }
 
     juce::File userMapsFolder() { return DrumPatterns::get().getUserFolder() == juce::File() ? juce::File() : DrumPatterns::get().getUserFolder().getChildFile ("DrumMaps"); }
@@ -109,18 +118,20 @@ std::optional<DrumMap> fromJson (const juce::String& json, const juce::String& i
         if (! key.containsOnly ("0123456789")) continue;
         const int note = key.getIntValue();
         if (note < 0 || note > 127) continue;
-        const auto lane = laneFromName (p.value.toString());
+        const bool stick = isStickName (p.value.toString());
+        const auto lane = stick ? (int) Lane::snare : laneFromName (p.value.toString());
+        m.sidestick[(size_t) note] = stick;
         m.lane[(size_t) note] = (int8_t) lane;
         mapped += lane >= 0;
     }
-    if (mapped == 0) { error = "doesn't put any note on a drum (kick, snare, chh, ohh, tom, crash, ride, or the 2.4.6 lanes: crash2, china, splash, bell, pedal, tom1-tom5)"; return std::nullopt; }
+    if (mapped == 0) { error = "doesn't put any note on a drum (kick, snare, sidestick, chh, ohh, tom, crash, ride, or the 2.4.6 lanes: crash2, china, splash, bell, pedal, tom1-tom5)"; return std::nullopt; }
     return m;
 }
 
 juce::String toJson (const DrumMap& m)
 {
     auto* notes = new juce::DynamicObject();
-    for (int n = 0; n < 128; ++n) if (m.lane[(size_t) n] >= 0) notes->setProperty (juce::String (n), laneName (m.lane[(size_t) n]));
+    for (int n = 0; n < 128; ++n) if (m.lane[(size_t) n] >= 0) notes->setProperty (juce::String (n), m.sidestick[(size_t) n] ? juce::String ("sidestick") : laneName (m.lane[(size_t) n]));
     auto* o = new juce::DynamicObject();
     o->setProperty ("name", m.name);
     if (m.about.isNotEmpty()) o->setProperty ("about", m.about);

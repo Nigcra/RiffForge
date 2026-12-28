@@ -210,7 +210,7 @@ void SongRenderer::addHit (const Snapshot& s, int lane, float vel, float barPos,
 {
     if (midiOut == nullptr) return;
     const auto& m = s.drumNotes;
-    const int note = m.noteFor (lane, barPos, hits);
+    const int note = m.noteFor (lane, barPos, hits, art);
     ++hits;
     if (note < 0 || note > 127) return;
     if (m.hatCC >= 0 && Lane::family (lane) == Lane::chh)   // (the pedal and closed hat close it)

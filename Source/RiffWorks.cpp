@@ -1514,13 +1514,23 @@ std::optional<Import> importSong (juce::InputStream& in, const juce::String& fil
                     const bool noKick = rw.part.removeCharacters (" -_").containsIgnoreCase ("nokick");
                     if (noKick)
                         std::fill (d.pattern[(size_t) Lane::kick].begin(), d.pattern[(size_t) Lane::kick].end(), (uint8_t) 0);
+                    // and its cross-stick parts (2.4.6) play the snare as a sidestick
+                    const auto partName = (rw.drummer + " " + rw.part).removeCharacters (" -_").toLowerCase();
+                    const bool crossStick = partName.contains ("crossstick") || partName.contains ("sidestick") || partName.contains ("xstick");
+                    if (crossStick)
+                    {
+                        const auto& sn = d.pattern[(size_t) Lane::snare];
+                        auto& a = d.art[(size_t) Lane::snare];
+                        a.assign (sn.size(), 0);
+                        for (size_t i = 0; i < sn.size(); ++i) if (sn[i] != Step::off) a[i] = Art::stick;
+                    }
                     // InstantDrummer's intensity picked busier or calmer grooves, not how hard they're hit:
                     // a little of it carries over, so a low setting doesn't leave the drummer whispering
                     d.intensity = 0.35f + 0.3f * rw.intensity;
                     d.fill = rw.part.containsIgnoreCase ("fill");
                     if (rw.drumsOn)
                         drumNote = countIn ? "Drums: InstantDrummer played a count-in here (" + drummerLabel (rw) + "), so the Virtual Drummer is off."
-                                           : "Drums: " + pat->name + (noKick ? " without the kick" : "") + ", a RiffForge pattern close to InstantDrummer's " + drummerLabel (rw) + ".";
+                                           : "Drums: " + pat->name + (noKick ? " without the kick" : "") + (crossStick ? " with a sidestick" : "") + ", a RiffForge pattern close to InstantDrummer's " + drummerLabel (rw) + ".";
                     if (rw.drumsOn && ! countIn && piece == 0) ++im.drumsMatched;
                 }
             }

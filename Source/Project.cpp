@@ -610,7 +610,7 @@ static DrumPart drumsFromVar (const juce::var& v, int steps)
         if (auto* aa = v["art"][laneKeys[l]].getArray())
         {
             d.art[(size_t) l].assign (p.size(), 0);
-            for (int i = 0; i < (int) p.size() && i < aa->size(); ++i) d.art[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, 3, (int) (*aa)[i]);
+            for (int i = 0; i < (int) p.size() && i < aa->size(); ++i) d.art[(size_t) l][(size_t) i] = (uint8_t) juce::jlimit (0, (int) Art::last, (int) (*aa)[i]);
         }
         d.feel[(size_t) l].clear();
         if (auto* fa = v["feel"][laneKeys[l]].getArray())
@@ -923,7 +923,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     {
         const auto& m = p.drumNotes;
         auto* dn = new juce::DynamicObject();
-        dn->setProperty ("kick", m.kick); dn->setProperty ("snare", m.snare); dn->setProperty ("hatClosed", m.hatClosed); dn->setProperty ("hatOpen", m.hatOpen);
+        dn->setProperty ("kick", m.kick); dn->setProperty ("snare", m.snare); dn->setProperty ("sidestick", m.sidestick); dn->setProperty ("hatClosed", m.hatClosed); dn->setProperty ("hatOpen", m.hatOpen);
         dn->setProperty ("ride", m.ride); dn->setProperty ("crash1", m.crash1); dn->setProperty ("crash2", m.crash2);
         dn->setProperty ("tomHigh", m.tomHigh); dn->setProperty ("tomMid", m.tomMid); dn->setProperty ("tomFloor", m.tomFloor);
         // 2.4.6 lanes
@@ -1127,6 +1127,7 @@ static void projectFromVar (Project& p, const juce::var& v)
         m.tomHigh = note ("tomHigh", m.tomHigh); m.tomMid = note ("tomMid", m.tomMid); m.tomFloor = note ("tomFloor", m.tomFloor);
         // 2.4.6 lanes (-1: the plugin's kit has none); songs from before keep General MIDI
         auto own = [&dn] (const char* k, int def) { return juce::jlimit (-1, 127, (int) dn.getProperty (k, def)); };
+        m.sidestick = own ("sidestick", m.sidestick);
         m.china = own ("china", m.china); m.splash = own ("splash", m.splash); m.rideBell = own ("rideBell", m.rideBell); m.hatPedal = own ("hatPedal", m.hatPedal);
         if (auto* t = dn["toms"].getArray())
             for (int i = 0; i < 5 && i < t->size(); ++i) m.toms[i] = juce::jlimit (-1, 127, (int) (*t)[i]);

@@ -6687,6 +6687,103 @@ int main (int argc, char** argv)
         CHECK (grabAt == SongMidi::ticksPerQuarter / 4, "hats: a choke goes out to MIDI as aftertouch on the next step (at " + juce::String (grabAt) + ")");
     }
 
+    // ---- 2.4.6: the sidestick
+    {
+        // the first 0.3 s of a snare hit: its loudness and how much of it is left after 0.1 s
+        auto hit = [] (const juce::String& kitId, int art, float vel)
+        {
+            DrumSynth syn; syn.prepare (48000);
+            syn.setKit (Kits::get (kitId));
+            syn.trigger (Lane::snare, vel, 0.0f, art);
+            std::vector<float> L (14400, 0.0f), R (14400, 0.0f);
+            syn.render (L.data(), R.data(), 14400, 1.0f, 1.0f);
+            return L;
+        };
+        auto energyOf = [] (const std::vector<float>& x, size_t from) { double e = 0; for (size_t i = from; i < x.size(); ++i) e += (double) x[i] * x[i]; return e; };
+        for (auto* kitId : { "Classic", "Black Pearl", "Red Zeppelin" })
+        {
+            const auto snare = hit (kitId, Art::normal, 0.8f), stick = hit (kitId, Art::stick, 0.8f);
+            CHECK (energyOf (stick, 0) > 1.0e-3 && energyOf (stick, 4800) < energyOf (snare, 4800) * 0.5,
+                   juce::String ("sidestick: ") + kitId + " plays one, shorter than its snare (" + juce::String (energyOf (stick, 0), 3) + ", tail "
+                   + juce::String (energyOf (stick, 4800), 5) + " against " + juce::String (energyOf (snare, 4800), 5) + ")");
+        }
+        for (auto* kitId : { "Black Pearl", "Red Zeppelin" })
+        {
+            auto* k = Kits::get (kitId);
+            bool all = k != nullptr && k->hasKey (37);
+            for (int v : { 10, 40, 60, 90, 120 }) { auto* r = all ? k->find (37, v) : nullptr; all = all && r != nullptr && r->sample != nullptr && ! r->sample->data.empty(); }
+            CHECK (all, juce::String ("sidestick: ") + kitId + " has its samples, all five loudnesses");
+        }
+        // the part: however hard it's played, saved, to MIDI and back
+        DrumPart d = defaultDrums (4);
+        const size_t len = (size_t) d.length();
+        d.pattern[(size_t) Lane::snare].assign (len, 0);
+        d.pattern[(size_t) Lane::snare][4] = Step::hit; d.pattern[(size_t) Lane::snare][12] = Step::hit;
+        d.art[(size_t) Lane::snare].assign (len, 0); d.art[(size_t) Lane::snare][4] = Art::stick;
+        bool always = true;
+        for (float in : { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f })
+        {
+            d.intensity = in;
+            const auto s4 = riffStep (d, 1, Lane::snare, 4, 0, false), s12 = riffStep (d, 1, Lane::snare, 12, 0, false);
+            always = always && (s4.value == 0 || s4.art == Art::stick) && s12.art == 0;
+        }
+        d.intensity = 0.5f;
+        CHECK (always && riffStep (d, 1, Lane::snare, 4, 0, false).art == Art::stick, "sidestick: stays one at every INTENSITY");
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Stick"));
+        p.riffs[0].bars = 1; p.riffs[0].drums = d;
+        p.drumNotes.sidestick = 33;
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-stick-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err;
+        Project back;
+        CHECK (saveProjectFile (p, tmp, err) && loadProjectFile (back, tmp, err) && back.riffs[0].drums.artAt (Lane::snare, 4) == Art::stick
+               && back.riffs[0].drums.artAt (Lane::snare, 12) == 0 && back.drumNotes.sidestick == 33, "sidestick: comes back after saving, with the plugin's note for it");
+        tmp.deleteFile();
+        auto count = [] (const juce::MidiFile& mf, int note)
+        {
+            int c = 0;
+            for (int tr = 0; tr < mf.getNumTracks(); ++tr) for (auto* e : *mf.getTrack (tr)) c += e->message.isNoteOn() && e->message.getNoteNumber() == note;
+            return c;
+        };
+        const auto gm = SongMidi::drums (p, { p.riffs[0].id });
+        const auto plug = SongMidi::drums (p, { p.riffs[0].id }, SongMidi::Mapping::drumPlugin);
+        CHECK (count (gm, 37) == 1 && count (gm, 38) == 1 && count (plug, 33) == 1, "sidestick: goes out to MIDI on 37, or the plugin's note");
+        auto pat = DrumPattern::fromPart (d, 4);
+        pat.id = "user:stick"; pat.name = "Stick";
+        auto out = MidiDrums::toMidi (pat, 4);
+        CHECK (count (out, 37) == 4 && count (out, 38) == 4, "sidestick: in a pattern's MIDI too");
+        juce::String note;
+        auto in = MidiDrums::importMidi (out, "Stick", err, note, "gm");
+        DrumPart played = defaultDrums (4);
+        if (in) in->applyTo (played, 4);
+        CHECK (in && played.artAt (Lane::snare, 4) == Art::stick && played.artAt (Lane::snare, 12) == 0, "sidestick: and it comes back from that MIDI");
+        // drum maps
+        const auto tm = DrumMaps::fromJson ("{\"name\":\"Mine\",\"notes\":{\"36\":\"kick\",\"38\":\"snare\",\"40\":\"side stick\"}}", "user:mine", err);
+        const auto again = tm ? DrumMaps::fromJson (DrumMaps::toJson (*tm), "user:mine", err) : tm;
+        CHECK (again && again->laneFor (40) == Lane::snare && again->isSidestick (40) && ! again->isSidestick (38), "sidestick: a drum map of your own can name one");
+        // kits: a real sidestick on 37, one that isn't there, and a rimshot on 37 (a softer snare plays instead)
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-stickkit-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        dir.createDirectory();
+        for (auto* name : { "snare.wav", "Side Stick 1.wav" })
+        {
+            juce::AudioBuffer<float> b (1, 4800);
+            for (int i = 0; i < 4800; ++i) b.setSample (0, i, 0.5f * std::sin ((float) i * 0.05f));
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> os (dir.getChildFile (name).createOutputStream().release());
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (os.get(), 48000, 1, 16, {}, 0))) { os.release(); w->writeFromAudioSampleBuffer (b, 0, 4800); }
+        }
+        auto noteOf = [&] (const char* sample)
+        {
+            dir.getChildFile ("kit.sfz").replaceWithText (juce::String ("<region> key=38 sample=snare.wav\n<group> key=37\n<region> sample=") + sample + " lovel=1\n");
+            SfzKitPlayer kit;
+            kit.load (dir.getChildFile ("kit.sfz"), KitLaneMap(), err);
+            return kit.laneMap().noteFor (Lane::snare, 0, 0, Art::stick);
+        };
+        const int real = noteOf ("Side Stick 1.wav"), gone = noteOf ("Side Stick 2.wav"), rim = noteOf ("snare.wav");
+        CHECK (real == 37 && gone == 38 && rim == 38, "sidestick: a downloaded kit plays its own if it has one (" + juce::String (real) + " " + juce::String (gone) + " " + juce::String (rim) + ")");
+        dir.deleteRecursively();
+    }
+
     // ---- 2.4.6: KIT MIXER and HUMANIZE
     {
         auto peak = [] (int lane, std::array<float, Lane::mixCount> mix)

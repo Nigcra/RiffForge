@@ -51,7 +51,7 @@ struct DrumPattern
 // Virtual Drummer's lanes, quantised to 16ths, with swing worked out from the playing.
 namespace MidiDrums
 {
-    struct Hit { double beat; int lane; int velocity; };
+    struct Hit { double beat; int lane; int velocity; int art = 0; };   // art (2.4.6): Art::stick for a sidestick
     struct Performance
     {
         std::vector<Hit> hits;
@@ -68,6 +68,7 @@ namespace MidiDrums
         int beats = 4, unit = 16, bars = 0;
         float swing = 0;
         std::array<std::vector<uint8_t>, Lane::count> cells;   // the whole performance
+        std::vector<uint8_t> stick;   // 2.4.6: 1 where the snare's hit is a sidestick (as long as a lane, or empty: none)
         int stepsPerBar() const { return beats * 4; }
     };
     Grid quantise (const Performance&);
@@ -84,6 +85,8 @@ namespace MidiDrums
     // made of its most typical bars (so fills and one-off variations are left out).
     Loop findLoop (const Grid&, int maxBars = 4);
     DrumPattern cut (const Grid&, const Loop&);
+    // 2.4.6: marks the pattern's snare hits that are sidesticks in the grid; from: the grid step each of its steps came from
+    void markSidesticks (DrumPattern&, const Grid&, const std::vector<int>& from);
 
     // A whole MIDI file to one pattern. note says which bars were used, when it was long.
     // mapId: a drum map (DrumMaps.h), or "auto" to find which plugin's notes the file uses (2.4.6).

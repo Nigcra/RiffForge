@@ -599,6 +599,12 @@ public:
     bool hasDrumPlugin() const { return drumInstReady.load(); }
     // TEST button: kick, snare and hi-hat through the drum plugin, even while stopped.
     void testDrumPlugin() { drumTest.store (1); }
+    // 2.4.6: can the drummer's kit play a sidestick? (message thread; a kit that's still loading: yes)
+    bool kitHasSidestick (const Project& p) const
+    {
+        if (p.drumKit == Kits::pluginKit) return p.drumNotes.sidestick >= 0;
+        return livePlayer == nullptr || livePlayer->getKitId() != p.drumKit || livePlayer->laneMap().sidestick >= 0;
+    }
     int drumNotesSent() const { return renderer.notesSent.load(); }
     juce::String drumPluginName() const { return drumInstReady.load() ? drumInstDesc.name : juce::String(); }
     // Like renderOffline, but plays the song's drum plugin when it has one (the live drum plugin

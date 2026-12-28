@@ -63,6 +63,9 @@ namespace
             const auto& src = grid.cells[(size_t) l];
             for (int i = 0; i < len && i < (int) src.size(); ++i) dst[(size_t) i] = src[(size_t) i];
         }
+        std::vector<int> steps ((size_t) len);
+        for (int i = 0; i < len; ++i) steps[(size_t) i] = i;
+        MidiDrums::markSidesticks (d, grid, steps);   // (cross-stick parts)
         return d;
     }
 }

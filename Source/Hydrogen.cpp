@@ -54,7 +54,17 @@ namespace
                 const double vel = child (*n, "velocity").getDoubleValue();
                 const uint8_t s = vel >= 0.9 ? Step::accent : vel > 0 && vel < 0.45 ? Step::ghost : Step::hit;
                 auto& cell = p.steps[(size_t) lane][(size_t) step];
-                if (cell == 0 || s == Step::accent) cell = s;
+                if (cell == 0 || s == Step::accent)
+                {
+                    cell = s;
+                    if (lane == Lane::snare)
+                    {   // 2.4.6: "Stick", "Side Stick"... stay a sidestick
+                        const bool stick = what.containsIgnoreCase ("stick") && ! what.containsIgnoreCase ("snare");
+                        auto& a = p.art[(size_t) lane];
+                        if (stick && a.empty()) a.assign ((size_t) len, 0);
+                        if (! a.empty()) a[(size_t) step] = stick ? Art::stick : Art::normal;
+                    }
+                }
                 ++hits;
             }
         if (hits == 0) return std::nullopt;
