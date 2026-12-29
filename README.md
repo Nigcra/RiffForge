@@ -120,7 +120,7 @@ Share your finished songs and riffs on **[CloudForge](https://thecloudforge.io)*
 ## System requirements
 | | Windows | macOS | Linux |
 |---|---|---|---|
-| **System** | Windows 10 or 11, 64-bit | macOS 11 Big Sur or newer | Ubuntu 24.04 or newer, or another distribution from 2024 on (Debian 13, Fedora 40, Linux Mint 22...), 64-bit x86_64 |
+| **System** | Windows 10 or 11, 64-bit | macOS 11 Big Sur or newer | Ubuntu 22.04 or newer, or another distribution from mid-2022 on (Debian 12, Fedora 36, Linux Mint 21...), 64-bit x86_64 |
 | **Processor** | Any 64-bit Intel or AMD | Apple Silicon or Intel (one Universal app, native on both) | Any 64-bit Intel or AMD |
 | **Audio** | ASIO (with your interface's ASIO driver) or Windows Audio | Core Audio | ALSA (works with PipeWire and PulseAudio) |
 

@@ -31,7 +31,10 @@ jobs:
           - os: macos-latest
             name: macOS
             extra: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-          - os: ubuntu-24.04
+          # The oldest Ubuntu GitHub offers, on purpose: a Linux program only starts on systems at least
+          # as new as the one it was built on. (GitHub retires this machine on 2027-04-17: after that,
+          # build in an ubuntu:22.04 container or raise the system requirement in the README and guide.)
+          - os: ubuntu-22.04
             name: Linux
     runs-on: ${{ matrix.os }}
     env:
@@ -116,6 +119,21 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           files: RiffForge-${{ env.RELEASE_TAG }}-${{ matrix.name }}.zip
+
+      # Stops the build if the app would need a newer system than the README promises (Ubuntu 22.04)
+      - name: Check the oldest Linux it runs on
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          needs="$(objdump -T build/RiffForge_artefacts/Release/RiffForge | grep -oE 'GLIBC(XX)?_[0-9.]+' | sort -uV)"
+          for limit in GLIBC_2.35 GLIBCXX_3.4.30; do
+            newest="$(grep "^${limit%%_*}_" <<< "$needs" | tail -n 1)"
+            echo "Needs $newest (limit $limit)"
+            if [ "$(printf '%s\n' "$newest" "$limit" | sort -V | tail -n 1)" != "$limit" ]; then
+              echo "::error::RiffForge needs $newest, which Ubuntu 22.04 doesn't have"; exit 1
+            fi
+          done
 
       # ---------------- Linux AppImage
       - name: Build AppImage
