@@ -1578,15 +1578,35 @@ int main (int argc, char** argv)
             for (int k = 1; k <= 12; ++k) least = juce::jmin (least, b.getRMSLevel (0, k * len + 4800, 9600));
             CHECK (least > 0.003f, "ringing on: every change in a long song (" + juce::String (least, 4) + ")");
         }
-        {   // echoes that never end stop after a while
+        {   // echoes that never end: a minute under the song, up to 20 seconds past its last bar, and hiss goes sooner
             auto p = song ({});
             p.riffs[0].mix[0].plugins = { plugA };
-            LayerPluginMap map; auto plug = std::make_shared<TestEchoPlugin>(); plug->feedback = 1.0f; map["ringA"] = plug;
-            p.song = { { "A", 1 }, { "B", 13 } };
-            juce::AudioBuffer<float> b;
-            renderOffline (p, p.songSegments(), 0, sr, b, nullptr, {}, &map);
-            const float early = b.getMagnitude (0, len + 48000, 48000), late = b.getMagnitude (0, len + (int) (SongRenderer::maxRing * sr) + 512, 24000);
-            CHECK (early > 0.05f && late == 0.0f, "ringing on: twenty seconds at the most (" + juce::String (early, 3) + ", then " + juce::String (late, 5) + ")");
+            auto play = [&] (float feedback, float level, int repeats)
+            {
+                LayerPluginMap map; auto plug = std::make_shared<TestEchoPlugin>(); plug->feedback = feedback; map["ringA"] = plug;
+                auto q = p; q.riffs[0].mix[0].volume *= level;
+                q.song = { { "A", 1 }, { "B", repeats } };
+                juce::AudioBuffer<float> b; RenderTail t; t.untilQuiet = true; t.ringOutInFull();
+                renderOffline (q, q.songSegments(), 0, sr, b, nullptr, {}, &map, &t);
+                return b;
+            };
+            auto at = [&] (const juce::AudioBuffer<float>& b, double seconds)
+            {   // (this long after riff A ended)
+                const int from = len + (int) (seconds * sr);
+                return from + 24000 <= b.getNumSamples() ? b.getMagnitude (0, from, 24000) : 0.0f;
+            };
+            const double bLen = len / sr;
+            const auto b = play (1.0f, 1.0f, (int) std::ceil (64.0 / bLen));
+            CHECK (at (b, 1) > 0.05f && at (b, 50) > 0.9f * at (b, 1) && at (b, 60.05) == 0.0f,
+                   "ringing on: a minute at the most while the song plays (" + juce::String (at (b, 1), 3) + ", " + juce::String (at (b, 50), 3) + ", then " + juce::String (at (b, 60.05), 5) + ")");
+            const int reps = (int) std::ceil (24.0 / bLen); const double end = reps * bLen;   // (Cafe Noir: its last riff is 24 s)
+            const auto c = play (1.0f, 1.0f, reps);
+            CHECK (at (c, end - 1) > 0.9f * at (c, 1) && at (c, end + 14) > 0.9f * at (c, 1) && (c.getNumSamples() / sr) <= bLen + end + SongRenderer::maxRing + 0.05
+                     && c.getMagnitude (0, c.getNumSamples() - 480, 480) < 0.02f * at (c, 1),
+                   "ringing on: an echo near feedback carries on through a last riff of 24 s, and past the last bar (" + juce::String (at (c, 1), 3) + ", " + juce::String (at (c, end - 1), 3)
+                     + ", " + juce::String (at (c, end + 14), 3) + ")");
+            const auto h = play (1.0f, 0.0005f / juce::jmax (0.001f, at (b, 1)), (int) std::ceil (30.0 / bLen));
+            CHECK (at (h, 15) > 1.0e-4f && at (h, 25) == 0.0f, "ringing on: faint hiss goes after 20 seconds (" + juce::String (at (h, 15), 5) + ", then " + juce::String (at (h, 25), 5) + ")");
         }
         {   // a long echo through short riffs; and a riff that has to make room fades out, without a click
             auto p = song ({});
@@ -1642,6 +1662,57 @@ int main (int argc, char** argv)
             ren.render (*s, t, out.getWritePointer (0), out.getWritePointer (1), 512);
             CHECK (rang > 0.0f && std::dynamic_pointer_cast<TestEchoPlugin> (map["ringA"])->at == (before + 512) % 4800,
                    "ringing on: the armed layer's plugin rings on when another riff is picked meanwhile");
+        }
+        {   // plugins are told the song's tempo and place: running on from riff to riff, and their own riff's while it rings
+            auto p = song ({});
+            p.riffs[1].bpm = 90; p.riffs[1].beatsPerBar = 3;
+            p.riffs[1].mix[0].plugins = { { "<PLUGIN/>", "Clock", {}, false, "clockB" } };
+            p.riffs[0].mix[0].plugins = { { "<PLUGIN/>", "Clock", {}, false, "clockA" } };
+            struct Clock : TestEchoPlugin
+            {
+                struct At { double bpm, quarter, bar; int beats, n; bool playing; };
+                void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
+                {
+                    if (auto* h = getPlayHead()) if (auto i = h->getPosition())
+                        told.push_back ({ i->getBpm().orFallback (0), i->getPpqPosition().orFallback (-1), i->getPpqPositionOfLastBarStart().orFallback (-1),
+                                          i->getTimeSignature().orFallback (juce::AudioPlayHead::TimeSignature {}).numerator, b.getNumSamples(), i->getIsPlaying() });
+                    ++calls;
+                    TestEchoPlugin::processBlock (b, m);
+                }
+                std::vector<At> told; int calls = 0;
+            };
+            LayerPluginMap map; auto ca = std::make_shared<Clock>(), cb = std::make_shared<Clock>();
+            map["clockA"] = ca; map["clockB"] = cb;
+            p.song = { { "A", 1 }, { "B", 2 } };
+            juce::AudioBuffer<float> b;
+            renderOffline (p, p.songSegments(), -1, sr, b, nullptr, {}, &map);
+            const double aLen = p.riffs[0].bars * p.riffs[0].beatsPerBar, bLen = p.riffs[1].bars * 3.0;
+            auto steady = [&] (const Clock& c, double bpm, int beats, double from)
+            {   // every block, no gap or jump, and bar lines where they are
+                bool ok = c.told.size() > 20 && (int) c.told.size() == c.calls && std::abs (c.told[0].quarter - from) < 0.001;
+                double due = from;
+                for (auto& x : c.told)
+                {
+                    const double bars = (x.bar - from) / beats;
+                    ok = ok && x.playing && x.bpm == bpm && x.beats == beats && std::abs (x.quarter - due) < 0.001 && std::abs (bars - std::round (bars)) < 0.001
+                            && x.quarter - x.bar > -0.001 && x.quarter - x.bar < beats + 0.001;
+                    due += x.n * bpm / (60.0 * sr);
+                }
+                return ok;
+            };
+            CHECK (steady (*ca, p.riffs[0].bpm, p.riffs[0].beatsPerBar, 0.0) && ca->told.back().quarter > aLen + 0.5,
+                   "layer plugins: told the riff's tempo, and it's still theirs while they ring on (" + juce::String (ca->told.empty() ? 0.0 : ca->told.back().quarter, 2) + " quarters)");
+            CHECK (steady (*cb, 90.0, 3, aLen) && cb->told.back().quarter > aLen + bLen * 1.5,
+                   "layer plugins: the next riff's tempo and metre, without a jump when it repeats");
+            CHECK (ca->getPlayHead() == nullptr && cb->getPlayHead() == nullptr, "layer plugins: nothing left pointing at the render's clock");
+            // stopped, with the guitar through the layer: the riff's tempo, not playing
+            const auto s = buildSnapshot (p, sr, p.songSegments(), -1, nullptr, {}, false, {}, &map, 512);
+            SongRenderer ren; ren.prepare (sr); ren.ensureLayerFx (s->fxLayers, s->ringFx);
+            s->live.store (Snapshot::liveOf (1, 0)); cb->told.clear();
+            const std::vector<float> quiet (512, 0.0f); std::vector<float> l (512), r (512);
+            ren.liveL = ren.liveR = quiet.data();
+            ren.renderLive (*s, l.data(), r.data(), 512);
+            CHECK (cb->told.size() == 1 && cb->told[0].bpm == 90.0 && ! cb->told[0].playing, "layer plugins: stopped, they still know the riff's tempo");
         }
         {   // MIX DOWN's Ending: rung out in full, past the usual 2 seconds and gaps between echoes
             auto p = song ({});
