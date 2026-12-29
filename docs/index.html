@@ -227,12 +227,12 @@
   <h3 id="requirements">System requirements</h3>
   <table>
     <tr><th></th><th>Windows</th><th>macOS</th><th>Linux</th></tr>
-    <tr><td>System</td><td>Windows 10 or 11, 64-bit</td><td>macOS 11 Big Sur or newer</td><td>Ubuntu 24.04 or newer, or another distribution from 2024 on (Debian 13, Fedora 40, Linux Mint 22&hellip;), 64-bit (x86_64)</td></tr>
+    <tr><td>System</td><td>Windows 10 or 11, 64-bit</td><td>macOS 11 Big Sur or newer</td><td>Ubuntu 22.04 or newer, or another distribution from mid-2022 on (Debian 12, Fedora 36, Linux Mint 21&hellip;), 64-bit (x86_64)</td></tr>
     <tr><td>Processor</td><td>Any 64-bit Intel or AMD processor</td><td>Apple Silicon (M1 and newer) or Intel: one Universal app runs natively on both</td><td>Any 64-bit Intel or AMD processor</td></tr>
     <tr><td>Audio</td><td>ASIO (with your interface&rsquo;s ASIO driver) or Windows Audio</td><td>Core Audio: any interface macOS sees</td><td>ALSA (works alongside PipeWire and PulseAudio)</td></tr>
   </table>
   <p>For all three: 4 GB of memory (8 GB or more for long songs with many layers), and about 1 GB of free disk space, plus room for any drum kits and basses you download (from about 100 MB to over 1 GB each). A guitar audio interface (or any input) and headphones. NAM captures and amp plugins use the most processing power: on an older computer, a classic amp or a bigger buffer keeps recording smooth.</p>
-  <div class="note"><strong>Older macOS?</strong> RiffForge needs macOS 11 or newer. A Mac that can&rsquo;t update can still run it from a newer macOS on a second partition. <strong>AppImage won&rsquo;t start on Linux?</strong> Install FUSE 2 (<code>sudo apt install libfuse2t64</code> on Ubuntu 24.04), or run it with <code>--appimage-extract-and-run</code>.</div>
+  <div class="note"><strong>Older macOS?</strong> RiffForge needs macOS 11 or newer. A Mac that can&rsquo;t update can still run it from a newer macOS on a second partition. <strong>AppImage won&rsquo;t start on Linux?</strong> Install FUSE 2 (<code>sudo apt install libfuse2t64</code> on Ubuntu 24.04, <code>sudo apt install libfuse2</code> on 22.04), or run it with <code>--appimage-extract-and-run</code>.</div>
 
   <h3 id="asio">ASIO on Windows</h3>
   <p>The Windows download includes ASIO, the low-latency audio standard most interfaces use on Windows. In <strong>SETTINGS</strong>, set the driver type to <strong>ASIO</strong>, then pick your interface&rsquo;s ASIO driver. <strong>Control Panel</strong> opens the driver&rsquo;s own settings, such as its buffer size.</p>
