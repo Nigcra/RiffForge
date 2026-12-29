@@ -38,7 +38,7 @@ namespace Export
     // and riffs loop cleanly; no fade), or let it ring out (up to 2 s past the last bar, cut at soundEnds, with a short
     // fade at the very end so there's never a click). Saved as "exportEnding" (the older "exportEndingIndex" had them
     // the other way round and isn't read, so everyone starts on exact length).
-    enum class Ending { exactLength = 0, ringOut };
+    enum class Ending { exactLength = 0, ringOut, ringOutFull };   // (2.4.6: ringOutFull, for long echoes: as long as they last, up to 20 s)
     const juce::StringArray& endingNames();
     int endingLength (const juce::AudioBuffer<float>&, double sampleRate, juce::int64 musicEnds, Ending);
     // cuts the buffer to `length` samples; with `fade`, the last tailFadeSeconds fade to nothing

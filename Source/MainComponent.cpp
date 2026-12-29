@@ -4215,6 +4215,7 @@ void MainComponent::cmdExport()
     aw->getComboBoxComponent ("end")->setSelectedItemIndex (juce::jlimit (0, Export::endingNames().size() - 1, st.props.getUserSettings()->getIntValue ("exportEnding", 0)));
     aw->getComboBoxComponent ("end")->setTooltip ("Exact length: stops at the end of the last bar, exactly what's in the song, so a riff loops cleanly (echoes past it are cut). "
                                                   "Ring out: echoes and reverb play on past the last bar until they've died away, 2 seconds at most, with a short fade. "
+                                                  "Ring out in full: for long echoes, until they've died away, 20 seconds at most. "
                                                   "Stems always end where the mix does.");
     if (st.project.song.empty()) aw->getComboBoxComponent ("what")->setSelectedItemIndex (1);
     aw->addCustomComponent (stems);
@@ -4287,7 +4288,7 @@ struct ExportJob : juce::ThreadWithProgressWindow
         // 2.4.5: the files end as MIX DOWN's Ending menu says. Ring out: the mix renders on until its echoes and reverb
         // have died away (2 s at most), then ends a second after the last sound with a short fade. Every stem renders
         // as long as the mix did and is cut where the mix is, so they all stay the same length and line up in a DAW.
-        const bool ringOut = plan.ending == Export::Ending::ringOut;
+        const bool ringOut = plan.ending != Export::Ending::exactLength;
         int cutAt = -1;
         juce::int64 mixLength = -1;
         auto writeFile = [&] (const juce::File& f)
@@ -4301,6 +4302,7 @@ struct ExportJob : juce::ThreadWithProgressWindow
         {
             RenderTail tail;
             tail.untilQuiet = ringOut && only == -1;
+            if (plan.ending == Export::Ending::ringOutFull) tail.ringOutInFull();
             if (ringOut && only != -1) tail.totalSamples = mixLength;
             return engine.renderSong (p, segs, only, sr, buf, pr, &tail);
         };
@@ -4308,6 +4310,7 @@ struct ExportJob : juce::ThreadWithProgressWindow
         {
             RenderTail tail;
             tail.untilQuiet = ringOut;
+            if (plan.ending == Export::Ending::ringOutFull) tail.ringOutInFull();
             if (! engine.renderSong (proj, segs, -1, sr, buf, pr, &tail)) return false;
             mixLength = buf.getNumSamples();
             cutAt = Export::endingLength (buf, sr, tail.musicEnds, plan.ending);

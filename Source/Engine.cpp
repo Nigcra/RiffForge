@@ -58,7 +58,7 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
     {
         const int nt = r.numLayers();   // each riff has its own layers
         RiffSnap rs;
-        rs.id = r.id; rs.key = r.id.hashCode64() | 1; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
+        rs.id = r.id; rs.key = r.id.hashCode64(); if (rs.key == 0) rs.key = 1; rs.bars = r.bars; rs.bpm = r.beatBpm(); rs.tempo = r.bpm; rs.beatsPerBar = r.beatsPerBar; rs.beatUnit = r.beatUnit; rs.groupStarts = r.groupStarts(); rs.clickGroups = r.clickGroups && r.beatUnit != 4; rs.drums = r.drums; rs.drums.beatUnit = r.beatUnit;
         rs.length = (int) std::llround (p.riffSeconds (r) * sr);
         rs.rack = r.rack;
         rs.rackPlan = AmpRackProcessor::planFor (r.rack); rs.rackAmpsOn = AmpRackProcessor::ampsOnFor (r.rack);
@@ -193,11 +193,11 @@ std::shared_ptr<Snapshot> buildSnapshot (const Project& p, double sr, const std:
             s->songEnds.push_back (k < endSegs.size() && endSegs[k]);
         }
     for (int idx : s->song)
-    {   // 2.4.6: two riffs can ring on at once, each with all its FX
+    {   // 2.4.6: three riffs can ring on at once (and a fourth fade out), each with all its FX
         const auto& rs = s->riffs[(size_t) idx];
         int on = (int) rs.fx.active() + (int) rs.drumFx.active() + (int) rs.bassFx.active();
         for (size_t i = 0; i < rs.layerFx.size(); ++i) on += rs.takes[i] != nullptr && rs.layerFx[i].active();
-        s->ringFx = juce::jmax (s->ringFx, 2 * on);
+        s->ringFx = juce::jmax (s->ringFx, 4 * on);
     }
     if (bass != nullptr && bass->isLoaded()) s->bass = bass;
     return s;
@@ -352,18 +352,25 @@ void SongRenderer::moveTo (const Snapshot& s, int riff)
     Ring* coming = nullptr;   // the coming riff, still ringing from last time
     for (auto& g : rings) if (g.on && b != nullptr && g.key == key) coming = &g;
     for (;;)
-    {   // at most one other: the oldest makes room
+    {   // at most two others: the oldest makes room, with a quick fade
         Ring* oldest = nullptr; int others = 0;
-        for (auto& g : rings) if (g.on && &g != coming) { ++others; if (oldest == nullptr || g.age > oldest->age) oldest = &g; }
-        if (others <= 1) break;
-        dropRing (*oldest);
+        for (auto& g : rings) if (g.on && &g != coming && g.cutAt < 0) { ++others; if (oldest == nullptr || g.age > oldest->age) oldest = &g; }
+        if (others <= 2) break;
+        oldest->cutAt = oldest->age;
     }
     Ring* out = nullptr;
+    if (std::all_of (rings.begin(), rings.end(), [] (const Ring& g) { return g.on; }))
+    {   // (changes in quick succession: the one that has faded most goes)
+        Ring* most = nullptr;
+        for (auto& g : rings) if (&g != coming && g.cutAt >= 0 && (most == nullptr || g.age - g.cutAt > most->age - most->cutAt)) most = &g;
+        if (most != nullptr) dropRing (*most);
+    }
     for (auto& g : rings) if (! g.on) { out = &g; break; }
     jassert (out != nullptr);
     if (out == nullptr) return;
     out->key = a != nullptr ? a->key : 0;
     out->age = out->quiet = 0; out->numLayers = 0;
+    out->cutAt = -1; out->liveLayer = -1;
     out->riffPlugs = out->drumPlugs = out->bassPlugs = true;
     out->riffFx = out->drumFx = out->bassFx = {};
     bool echoes = false;   // (an echo can come after two seconds of silence)
@@ -445,7 +452,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
         const auto i = (size_t) x.layer;
         Vec::clear (L, n); Vec::clear (R, n);
         laneFx (x.stage.fx, i < r.layerFx.size() ? &r.layerFx[i] : nullptr,
-                plugsOpen && x.plugs && i < r.layerPlugins.size() ? &r.layerPlugins[i] : nullptr, L, R, n, r.tempo, s.plugBlock, sc);
+                plugsOpen && x.plugs && x.layer != g.liveLayer && i < r.layerPlugins.size() ? &r.layerPlugins[i] : nullptr, L, R, n, r.tempo, s.plugBlock, sc);
         if (i < r.filters.size() && r.filters[i].active()) x.filter.process (r.filters[i], pos, renderSr, L, R, n);
     };
     auto mixIn = [&] (const RingLayer& x, const float* L, const float* R)
@@ -459,7 +466,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
     for (int k = 0; k < g.numLayers; ++k)
     {
         auto& x = g.layers[(size_t) k];
-        withPlugins += x.plugs && (size_t) x.layer < r.layerPlugins.size() && anyPlaying (r.layerPlugins[(size_t) x.layer]);
+        withPlugins += x.plugs && x.layer != g.liveLayer && (size_t) x.layer < r.layerPlugins.size() && anyPlaying (r.layerPlugins[(size_t) x.layer]);
         room4all = room4all && laneBuf[(size_t) k].load() != nullptr;
     }
     if (auto* pool = workers.load(); pool != nullptr && plugsOpen && room4all && g.numLayers >= 2 && withPlugins >= parallelFrom)
@@ -475,8 +482,12 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
             mixIn (g.layers[(size_t) k], tmpL.data(), tmpR.data());
         }
     // the fade, for one that would ring for ever
-    const double fadeFrom = (maxRing - 2.0) * renderSr, fadeLen = 2.0 * renderSr;
-    auto level = [&] (juce::int64 at) { return (float) juce::jlimit (0.0, 1.0, 1.0 - ((double) at - fadeFrom) / fadeLen); };
+    const double fadeFrom = (maxRing - 4.0) * renderSr, fadeLen = 4.0 * renderSr, cutLen = 0.3 * renderSr;
+    auto level = [&] (juce::int64 at)
+    {
+        const double end = juce::jlimit (0.0, 1.0, 1.0 - ((double) at - fadeFrom) / fadeLen);
+        return (float) (g.cutAt < 0 ? end : end * juce::jlimit (0.0, 1.0, 1.0 - (double) (at - g.cutAt) / cutLen));
+    };
     const float g0 = level (g.age), g1 = level (g.age + n);
     float peak = 0.0f;
     auto send = [&] (float* L, float* R, std::vector<float>& toL, std::vector<float>& toR)
@@ -512,7 +523,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
     send (ringL.data(), ringR.data(), sumL, sumR);
     g.age += n;
     g.quiet = peak < 1.0e-4f ? g.quiet + n : 0;   // (-80 dB)
-    if ((g.quiet >= g.hold && g.age >= g.least) || (double) g.age >= maxRing * renderSr) dropRing (g);
+    if ((g.quiet >= g.hold && g.age >= g.least) || (double) g.age >= maxRing * renderSr || (g.cutAt >= 0 && (double) (g.age - g.cutAt) >= cutLen)) dropRing (g);
 }
 
 void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float* R, int n, int muteTrack, bool clicks)
@@ -586,9 +597,9 @@ void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float*
             if (! g.on) continue;
             const auto* r = ringRiff (k);
             if (r == nullptr) { dropRing (g); continue; }   // (deleted meanwhile)
-            if (liveAt >= 0 && &s.riffs[(size_t) juce::jmin (liveAt / kMaxLayers, (int) s.riffs.size() - 1)] == r)
-                for (int i = 0; i < g.numLayers; ++i)       // (you're playing through that layer's plugins: they ring on there)
-                    if (auto& x = g.layers[(size_t) i]; x.layer == liveAt % kMaxLayers) x.plugs = false;
+            // (you're playing through one of its layers' plugins: they ring on there. Looked up every block: once you've
+            // chosen another layer or riff, they're the ring's again)
+            g.liveLayer = liveAt >= 0 && &s.riffs[(size_t) juce::jmin (liveAt / kMaxLayers, (int) s.riffs.size() - 1)] == r ? liveAt % kMaxLayers : -1;
             playRing (s, g, *r, k == drumsTo, k == bassTo, gate.open, n);
         }
         if (drumsTo >= 0) { std::fill (busL.begin(), busL.begin() + n, 0.0f); std::fill (busR.begin(), busR.begin() + n, 0.0f); }
@@ -1378,7 +1389,7 @@ bool renderOffline (const Project& p, const std::vector<juce::String>& segs, int
     else if (untilQuiet) total = music + (juce::int64) (juce::jmax (0.5, tail->maxSeconds) * sr);
     if (tail != nullptr) tail->musicEnds = music;
     const float quietLevel = juce::Decibels::decibelsToGain (-80.0f);
-    const juce::int64 quietFor = (juce::int64) (0.5 * sr);
+    const juce::int64 quietFor = (juce::int64) ((tail != nullptr ? tail->quietSeconds : 0.5) * sr);
     juce::int64 lastLoud = music;   // (untilQuiet: the last sample over -80 dB, past the last bar)
     out.setSize (2, (int) total);
     out.clear();

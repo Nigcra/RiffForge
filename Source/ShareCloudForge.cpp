@@ -879,8 +879,7 @@ juce::String ShareCloudForge::reviewText() const
 {
     const bool riff = riffMode();
     auto orNone = [] (const juce::String& s) { return s.trim().isNotEmpty() ? s.trim() : juce::String ("(none)"); };
-    const bool ringOut = (Export::Ending) juce::jlimit (0, Export::endingNames().size() - 1, st.props.getUserSettings()->getIntValue ("exportEnding", 0))
-                         == Export::Ending::ringOut;
+    const auto ending = (Export::Ending) juce::jlimit (0, Export::endingNames().size() - 1, st.props.getUserSettings()->getIntValue ("exportEnding", 0));
     juce::String t;
     t << "YOUR ANSWERS\n"
       << "  Sharing:  " << (riff ? "just the riff \"" + riffName + "\" (CloudForge Riffs)" : juce::String ("the whole song")) << "\n"
@@ -891,7 +890,8 @@ juce::String ShareCloudForge::reviewText() const
       << "  Explicit:  " << (explicitBox.getToggleState() ? "yes" + (topics.isEmpty() ? juce::String() : " (" + topics.joinIntoString (", ") + ")") : juce::String ("no")) << "\n"
       << "  Remix of:  " << (remixBox.getToggleState() && original.id.isNotEmpty() ? original.shownName() : juce::String ("(not a remix)")) << "\n"
       << "  Allow remixing:  " << (includeProject.getToggleState() ? "yes, the project can be downloaded" : "no") << "\n"
-      << "  Ending:  " << (ringOut ? "lets it ring out (up to 2 s), as picked in MIX DOWN" : "exact length, as picked in MIX DOWN") << "\n"
+      << "  Ending:  " << (ending == Export::Ending::ringOutFull ? "lets it ring out in full (up to 20 s), as picked in MIX DOWN"
+                              : ending == Export::Ending::ringOut ? "lets it ring out (up to 2 s), as picked in MIX DOWN" : "exact length, as picked in MIX DOWN") << "\n"
       << "  Lyrics:  " << (st.project.lyrics.trim().isEmpty() ? juce::String ("(none)")
                           : juce::String (Lyrics::fromLrc (st.project.lyrics).size()) + " lines" + (st.project.lyrics.trimStart().startsWithChar ('[') ? ", timed" : "")) << "\n"
       << "  About it:  " << (desc.getText().trim().isNotEmpty() ? "\n" + desc.getText().trim() : juce::String ("(nothing written)")) << "\n\n"
@@ -988,9 +988,8 @@ void ShareCloudForge::upload()
     const bool withProject = includeProject.getToggleState();
     const auto acc = account;
     auto* eng = &engine;
-    const bool ringOut = (Export::Ending) juce::jlimit (0, Export::endingNames().size() - 1, st.props.getUserSettings()->getIntValue ("exportEnding", 0))
-                         == Export::Ending::ringOut;
-    juce::Thread::launch ([alive = alive, cancel = cancel, sp = juce::Component::SafePointer<ShareCloudForge> (this), proj, segs, song, withProject, acc, eng, ringOut,
+    const auto ending = (Export::Ending) juce::jlimit (0, Export::endingNames().size() - 1, st.props.getUserSettings()->getIntValue ("exportEnding", 0));
+    juce::Thread::launch ([alive = alive, cancel = cancel, sp = juce::Component::SafePointer<ShareCloudForge> (this), proj, segs, song, withProject, acc, eng, ending,
                            only = riff ? juce::StringArray (segs.front()) : juce::StringArray()]() mutable
     {
         auto say = [alive, sp] (const juce::String& s, double p)
@@ -1037,8 +1036,10 @@ void ShareCloudForge::upload()
             juce::AudioBuffer<float> buf;
             const juce::String rendering = song.riff ? "Rendering the riff" : "Rendering the song";
             say (rendering, 0.0);
-            RenderTail tail;   // (ends as MIX DOWN's Ending menu says: exactly the song's length, or rung out, 2 s at most)
+            RenderTail tail;   // (ends as MIX DOWN's Ending menu says: exactly the song's length, or rung out)
+            const bool ringOut = ending != Export::Ending::exactLength;
             tail.untilQuiet = ringOut;
+            if (ending == Export::Ending::ringOutFull) tail.ringOutInFull();
             if (! eng->renderSong (*proj, segs, -1, sr, buf, [say, cancel, rendering] (double f) { say (rendering, 0.4 * f); return ! cancel->load(); }, &tail))
             {
                 res.error = cancel->load() ? "Cancelled." : "Couldn't render the song.";

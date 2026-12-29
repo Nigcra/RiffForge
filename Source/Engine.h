@@ -208,7 +208,7 @@ public:
     void ensureLayerFx (int layers, int spares = 0);
     // 2.4.6: is a riff that's over still ringing (its effects' tails, or drums or bass the next riff doesn't play)?
     bool ringing() const { for (auto& g : rings) if (g.on) return true; return false; }
-    static constexpr double maxRing = 10.0;   // seconds a riff rings on at most (the last 2 fading), however long its echoes
+    static constexpr double maxRing = 20.0;   // seconds a riff rings on at most (the last 4 fading), however long its echoes
     // Threads that play the lanes' FX and plugins at the same time (LaneWorkers.h), and a buffer for each of the
     // first `layers` layers. Message thread, before a snapshot that can use them (Snapshot::parallel) is played: it
     // allocates and starts the threads, once. Without it (an offline render) lanes play one after another.
@@ -260,10 +260,12 @@ private:
         RingStage riffFx, drumFx, bassFx;
         bool riffPlugs = true, drumPlugs = true, bassPlugs = true;
         SweepFilter riffFilter;
+        juce::int64 cutAt = -1;                                        // (age) three newer riffs ring already: it fades out from here (-1: no)
+        int liveLayer = -1;                                            // you're playing through this layer's plugins right now: they ring on there
         int numLayers = 0;
         std::array<RingLayer, kMaxLayers> layers;
     };
-    std::array<Ring, 3> rings;          // two at most between blocks, and one more while changing over
+    std::array<Ring, 6> rings;          // three at most, one more while changing over, and what's fading out to make room
     std::array<std::atomic<FxProcessor*>, 64> spares {};
     std::vector<std::unique_ptr<FxProcessor>> spareOwned;
     juce::int64 soundingKey = 0;        // the riff that plays (0: none yet)
@@ -367,8 +369,11 @@ using RenderProgress = std::function<bool (double)>;
 struct RenderTail
 {
     bool untilQuiet = false;          // run on until the sound has died away (under -80 dB for half a second)...
+    double quietSeconds = 0.5;        // (that half a second: longer when an echo may still come after a gap)
     double maxSeconds = 2.0;          // ...but no longer than this past the last bar (Marcus: 1 or 2 s at most;
                                       // amp captures and room reverbs can hiss above -80 dB for ever)
+    // 2.4.6: for long echoes (Export::Ending::ringOutFull): as long as they last, as playback does; an echo can come after 2 s of quiet
+    void ringOutInFull() { maxSeconds = SongRenderer::maxRing; quietSeconds = 2.2; }
     juce::int64 totalSamples = -1;    // or exactly this long in all (stems: as long as their mix), when > 0
     juce::int64 musicEnds = 0;        // set by the render: where the last bar ends (samples)
 };
