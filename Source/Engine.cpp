@@ -369,8 +369,10 @@ void SongRenderer::moveTo (const Snapshot& s, int riff)
     jassert (out != nullptr);
     if (out == nullptr) return;
     out->key = a != nullptr ? a->key : 0;
-    out->age = out->quiet = 0; out->numLayers = 0;
+    out->age = out->quiet = out->faint = 0; out->numLayers = 0;
+    out->limit = (juce::int64) (maxRingInSong * renderSr);
     out->cutAt = -1; out->liveLayer = -1;
+    out->quarter = songClock.end; out->seconds = songClock.endSeconds;
     out->riffPlugs = out->drumPlugs = out->bassPlugs = true;
     out->riffFx = out->drumFx = out->bassFx = {};
     bool echoes = false;   // (an echo can come after two seconds of silence)
@@ -414,7 +416,11 @@ void SongRenderer::moveTo (const Snapshot& s, int riff)
         out->least = s.drumPlugin && out->drums ? (juce::int64) (4.0 * renderSr) : 0;   // (a drum plugin's cymbals aren't heard here)
         out->on = true;
     }
-    if (b == nullptr) return;
+    if (b == nullptr)
+    {   // the end of the song: what still rings gets a while longer, and fades out if it would go on
+        for (auto& g : rings) if (g.on) g.limit = juce::jmin (g.limit, g.age + (juce::int64) (maxRing * renderSr));
+        return;
+    }
     // a plugin that the coming riff plays too can't ring for the last one as well
     auto playsToo = [b] (const std::vector<RiffSnap::LayerPlug>& list)
     {
@@ -452,7 +458,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
         const auto i = (size_t) x.layer;
         Vec::clear (L, n); Vec::clear (R, n);
         laneFx (x.stage.fx, i < r.layerFx.size() ? &r.layerFx[i] : nullptr,
-                plugsOpen && x.plugs && x.layer != g.liveLayer && i < r.layerPlugins.size() ? &r.layerPlugins[i] : nullptr, L, R, n, r.tempo, s.plugBlock, sc);
+                plugsOpen && x.plugs && x.layer != g.liveLayer && i < r.layerPlugins.size() ? &r.layerPlugins[i] : nullptr, L, R, n, timeIn (g, r), s.plugBlock, sc);
         if (i < r.filters.size() && r.filters[i].active()) x.filter.process (r.filters[i], pos, renderSr, L, R, n);
     };
     auto mixIn = [&] (const RingLayer& x, const float* L, const float* R)
@@ -482,7 +488,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
             mixIn (g.layers[(size_t) k], tmpL.data(), tmpR.data());
         }
     // the fade, for one that would ring for ever
-    const double fadeFrom = (maxRing - 4.0) * renderSr, fadeLen = 4.0 * renderSr, cutLen = 0.3 * renderSr;
+    const double fadeLen = 4.0 * renderSr, fadeFrom = (double) g.limit - fadeLen, cutLen = 0.3 * renderSr;
     auto level = [&] (juce::int64 at)
     {
         const double end = juce::jlimit (0.0, 1.0, 1.0 - ((double) at - fadeFrom) / fadeLen);
@@ -509,7 +515,7 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
         if (! with && st.fx == nullptr && ! plugs) return;
         if (with) { Vec::copy (tmpL.data(), bL.data(), n); Vec::copy (tmpR.data(), bR.data(), n); }
         else { Vec::clear (tmpL.data(), n); Vec::clear (tmpR.data(), n); }
-        laneFx (st.fx, &strip, plugs ? &plugins : nullptr, tmpL.data(), tmpR.data(), n, r.tempo, s.plugBlock, *scratch[0]);
+        laneFx (st.fx, &strip, plugs ? &plugins : nullptr, tmpL.data(), tmpR.data(), n, timeIn (g, r), s.plugBlock, *scratch[0]);
         if (riffStage && throughRiff) { Vec::add (ringL.data(), tmpL.data(), n); Vec::add (ringR.data(), tmpR.data(), n); return; }
         Vec::multiply (tmpL.data(), r.gain, n); Vec::multiply (tmpR.data(), r.gain, n);
         const bool past = masterOn && ! throughMaster;
@@ -517,13 +523,16 @@ void SongRenderer::playRing (const Snapshot& s, Ring& g, const RiffSnap& r, bool
     };
     lane (withDrums, busL, busR, g.drumFx, r.drumFx, g.drumPlugs, r.drumPlugins, r.fxDrums, s.songFxDrums);
     lane (withBass, basL, basR, g.bassFx, r.bassFx, g.bassPlugs, r.bassPlugins, r.fxBass, s.songFxBass);
-    laneFx (g.riffFx.fx, &r.fx, riffPlugs ? &r.fxPlugins : nullptr, ringL.data(), ringR.data(), n, r.tempo, s.plugBlock, *scratch[0]);
+    laneFx (g.riffFx.fx, &r.fx, riffPlugs ? &r.fxPlugins : nullptr, ringL.data(), ringR.data(), n, timeIn (g, r), s.plugBlock, *scratch[0]);
     Vec::multiply (ringL.data(), r.gain, n); Vec::multiply (ringR.data(), r.gain, n);
     if (filterOn) g.riffFilter.process (r.riffFilter, pos, renderSr, ringL.data(), ringR.data(), n);
     send (ringL.data(), ringR.data(), sumL, sumR);
     g.age += n;
     g.quiet = peak < 1.0e-4f ? g.quiet + n : 0;   // (-80 dB)
-    if ((g.quiet >= g.hold && g.age >= g.least) || (double) g.age >= maxRing * renderSr || (g.cutAt >= 0 && (double) (g.age - g.cutAt) >= cutLen)) dropRing (g);
+    // (an amp's hiss doesn't die away: once a long tail is that faint, it fades out)
+    g.faint = peak < 1.0e-3f ? g.faint + n : 0;   // (-60 dB)
+    if (g.faint >= g.hold && (double) g.age >= maxRing * renderSr) g.limit = juce::jmin (g.limit, g.age + (juce::int64) fadeLen);
+    if ((g.quiet >= g.hold && g.age >= g.least) || g.age >= g.limit || (g.cutAt >= 0 && (double) (g.age - g.cutAt) >= cutLen)) dropRing (g);
 }
 
 void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float* R, int n, int muteTrack, bool clicks)
@@ -548,6 +557,7 @@ void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float*
     }
     // a new riff, or the end of the song: the last riff rings on
     if (t.preroll <= 0) moveTo (s, t.ended ? -1 : t.curRiff);
+    if (t.ended) songClock.on = false;   // (what rings on has the time it ended: moveTo)
     drumsTo = bassTo = -1; bassLevel = -1.0f;
     const RiffSnap* cur = t.preroll <= 0 && ! t.ended && t.curRiff >= 0 ? &s.riffs[(size_t) t.curRiff] : nullptr;
     if (cur != nullptr) drumLevel = cur->drumGain;
@@ -605,8 +615,8 @@ void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float*
         if (drumsTo >= 0) { std::fill (busL.begin(), busL.begin() + n, 0.0f); std::fill (busR.begin(), busR.begin() + n, 0.0f); }
         if (bassTo >= 0) { std::fill (basL.begin(), basL.begin() + n, 0.0f); std::fill (basR.begin(), basR.begin() + n, 0.0f); }
     }
-    auto drumLane = [&] (PlugScratch& sc) { laneFx (drumFx, fr != nullptr ? &fr->drumFx : nullptr, drumPlugs, busL.data(), busR.data(), n, bpm, s.plugBlock, sc); };
-    auto bassLane = [&] (PlugScratch& sc) { laneFx (bassFx, fr != nullptr ? &fr->bassFx : nullptr, bassPlugs, basL.data(), basR.data(), n, bpm, s.plugBlock, sc); };
+    auto drumLane = [&] (PlugScratch& sc) { laneFx (drumFx, fr != nullptr ? &fr->drumFx : nullptr, drumPlugs, busL.data(), busR.data(), n, timeIn (fr, 0), s.plugBlock, sc); };
+    auto bassLane = [&] (PlugScratch& sc) { laneFx (bassFx, fr != nullptr ? &fr->bassFx : nullptr, bassPlugs, basL.data(), basR.data(), n, timeIn (fr, 0), s.plugBlock, sc); };
     if (auto* pool = workers.load(); pool != nullptr && drumPlugs != nullptr && anyPlaying (*drumPlugs) && anyPlaying (*bassPlugs))
     {
         auto job = [&] (int index, int thread) { if (index == 0) drumLane (*scratch[(size_t) thread]); else bassLane (*scratch[(size_t) thread]); };
@@ -623,7 +633,7 @@ void SongRenderer::renderPart (const Snapshot& s, Transport& t, float* L, float*
     {
         if (fr->fxDrums) addDrums();
         if (fr->fxBass) addBass();
-        laneFx (riffFx, &fr->fx, riffPlugs ? &fr->fxPlugins : nullptr, layL.data(), layR.data(), n, bpm, s.plugBlock, *scratch[0]);   // its FX, then its plugins
+        laneFx (riffFx, &fr->fx, riffPlugs ? &fr->fxPlugins : nullptr, layL.data(), layR.data(), n, timeIn (fr, 0), s.plugBlock, *scratch[0]);   // its FX, then its plugins
     }
     else if (riffFx != nullptr) riffFx->idle();
     const RiffSnap* const over = t.ended && t.prevRiff >= 0 && t.prevRiff < (int) s.riffs.size() ? &s.riffs[(size_t) t.prevRiff] : nullptr;   // (the song is over: its last riff)
@@ -703,7 +713,7 @@ void SongRenderer::liveUpTo (const Snapshot& s, int end)
         const auto i = (size_t) liveLayer;
         const PlugGate gate (plugLock);   // (a mixdown has the plugins: without them for a moment)
         laneFx (liveFx.get(), &liveRiff->layerFx[i], gate.open ? &liveRiff->layerPlugins[i] : nullptr,
-                tmpL.data(), tmpR.data(), n, liveRiff->tempo, s.plugBlock, *scratch[0]);
+                tmpL.data(), tmpR.data(), n, timeIn (liveRiff, from), s.plugBlock, *scratch[0]);
         gl = liveRiff->faderL[i]; gr = liveRiff->faderR[i];
     }
     juce::FloatVectorOperations::addWithMultiply (blockL + from, tmpL.data(), gl, n);
@@ -713,6 +723,7 @@ void SongRenderer::liveUpTo (const Snapshot& s, int end)
 void SongRenderer::renderLive (const Snapshot& s, float* L, float* R, int n)
 {
     blockL = L; blockR = R;
+    songClock.on = false;   // (nothing plays)
     startLive (s);
     for (int at = 0; at < n;) { at = juce::jmin (n, at + busSize); liveUpTo (s, at); }
 }
@@ -919,6 +930,7 @@ void SongRenderer::renderSegmentChunk (const Snapshot& s, Transport& t, const Ri
 {
     fxUsed.fill (false);
     const PlugGate gate (plugLock);   // (a mixdown has the plugins: the layers play without them for a moment)
+    tick (r, t.pos, n);
     if (useBus) liveUpTo (s, chunkBase);   // (before this riff's part: the count-in, or the riff before)
     // Does layer i play through its FX or its plugins here?
     const auto laneWork = [&] (int i, FxProcessor*& fx, bool& plugs)
@@ -1208,7 +1220,7 @@ void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProces
         if (liveFx != nullptr) liveFx->idle();
     }
     if (fx != nullptr) { fx->process (r.layerFx[(size_t) i], L, R, n, r.tempo); fxUsed[(size_t) i] = true; }   // (FX sync to quarter notes)
-    if (plugs) runPlugins (r.layerPlugins[(size_t) i], L, R, n, block, sc);
+    if (plugs) runPlugins (r.layerPlugins[(size_t) i], L, R, n, timeIn (&r, chunkBase), renderSr, block, sc);
     if (i < (int) r.filters.size() && i < kMaxLayers)
     {   // 2.4.6: its filter envelope, after its FX and plugins
         if (r.filters[(size_t) i].active()) layerFilter[(size_t) i].process (r.filters[(size_t) i], pos, renderSr, L, R, n);
@@ -1216,17 +1228,56 @@ void SongRenderer::playLane (const RiffSnap& r, juce::int64 pos, int i, FxProces
     }
 }
 
-void SongRenderer::laneFx (FxProcessor* p, const FxStrip* strip, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, double bpm, int block, PlugScratch& sc)
+void SongRenderer::tick (const RiffSnap& r, juce::int64 pos, int n)
+{
+    auto& c = songClock;
+    const double perSample = r.tempo / (60.0 * renderSr), in = (double) pos * perSample, bar = 4.0 * r.beatsPerBar / juce::jmax (1, r.beatUnit);
+    if (! c.on) { c.on = true; c.end = in; c.endSeconds = (double) pos / renderSr; }   // (play can start inside a riff)
+    c.quarter = c.end; c.seconds = c.endSeconds; c.bpm = r.tempo; c.at = chunkBase;
+    c.bar = c.quarter - std::fmod (in + 1.0e-6, bar) + 1.0e-6;
+    c.end += n * perSample; c.endSeconds += n / renderSr;
+}
+
+SongRenderer::PlugTime SongRenderer::timeIn (const RiffSnap* r, int offset) const
+{
+    PlugTime x;
+    if (r != nullptr) { x.bpm = r->tempo; x.beats = r->beatsPerBar; x.unit = r->beatUnit; }
+    if (! songClock.on) return x;   // (stopped, or counting in: just the tempo)
+    const double on = (offset - songClock.at) / renderSr;
+    x.playing = true;
+    x.quarter = songClock.quarter + on * songClock.bpm / 60.0; x.seconds = songClock.seconds + on; x.bar = songClock.bar;
+    return x;
+}
+
+SongRenderer::PlugTime SongRenderer::timeIn (const Ring& g, const RiffSnap& r) const
+{
+    const double on = (double) g.age / renderSr, in = on * r.tempo / 60.0, bar = 4.0 * r.beatsPerBar / juce::jmax (1, r.beatUnit);
+    return { r.tempo, g.quarter + in, g.quarter + std::floor (in / bar) * bar, g.seconds + on, r.beatsPerBar, r.beatUnit, true };
+}
+
+void SongRenderer::PlugHead::set (const PlugTime& t, int samplesOn, double sampleRate)
+{
+    const double on = t.playing ? samplesOn / sampleRate : 0.0;
+    info.setBpm (t.bpm);
+    info.setTimeSignature (TimeSignature { t.beats, t.unit });
+    info.setPpqPosition (t.quarter + on * t.bpm / 60.0);
+    info.setPpqPositionOfLastBarStart (t.bar);
+    info.setTimeInSeconds (t.seconds + on);
+    info.setTimeInSamples ((juce::int64) std::llround ((t.seconds + on) * sampleRate));
+    info.setIsPlaying (t.playing);
+}
+
+void SongRenderer::laneFx (FxProcessor* p, const FxStrip* strip, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, const PlugTime& time, int block, PlugScratch& sc) const
 {
     if (p != nullptr)
     {
-        if (strip != nullptr && strip->active()) p->process (*strip, L, R, n, bpm);
+        if (strip != nullptr && strip->active()) p->process (*strip, L, R, n, time.bpm);
         else p->idle();
     }
-    if (plugs != nullptr && anyPlaying (*plugs)) runPlugins (*plugs, L, R, n, block, sc);
+    if (plugs != nullptr && anyPlaying (*plugs)) runPlugins (*plugs, L, R, n, time, renderSr, block, sc);
 }
 
-void SongRenderer::runPlugins (const std::vector<RiffSnap::LayerPlug>& plugs, float* L, float* R, int n, int block, PlugScratch& sc)
+void SongRenderer::runPlugins (const std::vector<RiffSnap::LayerPlug>& plugs, float* L, float* R, int n, const PlugTime& time, double sampleRate, int block, PlugScratch& sc)
 {
     auto& plugBuf = sc.buf;
     auto& plugMidi = sc.midi;
@@ -1237,6 +1288,7 @@ void SongRenderer::runPlugins (const std::vector<RiffSnap::LayerPlug>& plugs, fl
         const int ins = p->getTotalNumInputChannels(), outs = p->getTotalNumOutputChannels();
         const int ch = juce::jmax (2, ins, outs);
         if (ch > plugBuf.getNumChannels() || outs == 0) continue;
+        p->setPlayHead (&sc.head);
         for (int off = 0; off < n; off += block)
         {
             const int k = juce::jmin (block, n - off);
@@ -1246,10 +1298,12 @@ void SongRenderer::runPlugins (const std::vector<RiffSnap::LayerPlug>& plugs, fl
             if (ins == 1) { plugBuf.addFrom (0, 0, plugBuf, 1, 0, k); plugBuf.applyGain (0, 0, k, 0.5f); }   // a mono plugin hears both sides
             juce::AudioBuffer<float> view (plugBuf.getArrayOfWritePointers(), ch, k);
             plugMidi.clear();
+            sc.head.set (time, off, sampleRate);
             p->processBlock (view, plugMidi);
             juce::FloatVectorOperations::copy (L + off, plugBuf.getReadPointer (0), k);
             juce::FloatVectorOperations::copy (R + off, plugBuf.getReadPointer (outs > 1 ? 1 : 0), k);
         }
+        p->setPlayHead (nullptr);   // (this thread's; the next block may be another's)
     }
 }
 

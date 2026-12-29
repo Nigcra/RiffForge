@@ -170,7 +170,7 @@ public:
     SongRenderer() { scratch[0] = std::make_unique<PlugScratch>(); }
     void prepare (double sr)
     {
-        renderSr = sr;
+        renderSr = sr; songClock = {};
         drums.prepare (sr);
         room.prepare (sr, busSize);
         busL.assign ((size_t) busSize, 0.0f); busR.assign ((size_t) busSize, 0.0f);
@@ -193,6 +193,7 @@ public:
     void reset()
     {
         drums.reset(); room.reset(); bassReset = true;
+        songClock = {};
         dropRings();
         // FX: whatever's on starts clean (cheap: see FxProcessor::idle)
         if (riffFx != nullptr) for (auto* p : { riffFx, songFx.get(), drumFx, bassFx, liveFx.get() }) p->idle();
@@ -208,7 +209,8 @@ public:
     void ensureLayerFx (int layers, int spares = 0);
     // 2.4.6: is a riff that's over still ringing (its effects' tails, or drums or bass the next riff doesn't play)?
     bool ringing() const { for (auto& g : rings) if (g.on) return true; return false; }
-    static constexpr double maxRing = 20.0;   // seconds a riff rings on at most (the last 4 fading), however long its echoes
+    static constexpr double maxRing = 20.0;   // seconds that riffs ring on past the last bar at most (the last 4 fading), however long their echoes
+    static constexpr double maxRingInSong = 60.0;   // ...and while the song plays on (an echo set close to feedback hardly dies away)
     // Threads that play the lanes' FX and plugins at the same time (LaneWorkers.h), and a buffer for each of the
     // first `layers` layers. Message thread, before a snapshot that can use them (Snapshot::parallel) is played: it
     // allocates and starts the threads, once. Without it (an offline render) lanes play one after another.
@@ -260,6 +262,8 @@ private:
         RingStage riffFx, drumFx, bassFx;
         bool riffPlugs = true, drumPlugs = true, bassPlugs = true;
         SweepFilter riffFilter;
+        juce::int64 limit = 0, faint = 0;                              // (age) it's silent by here, after a fade of 4 s; how long it has been under -60 dB
+        double quarter = 0, seconds = 0;                               // when it ended, on the plugins' clock (PlugTime)
         juce::int64 cutAt = -1;                                        // (age) three newer riffs ring already: it fades out from here (-1: no)
         int liveLayer = -1;                                            // you're playing through this layer's plugins right now: they ring on there
         int numLayers = 0;
@@ -287,7 +291,25 @@ private:
     void dropRings() { for (auto& g : rings) if (g.on) dropRing (g); soundingKey = 0; }
     static constexpr int kPlugChannels = 8;   // (a plugin that wants more is left out)
     // What a thread needs to play plugins: [0] is the audio thread's, then one for each worker
-    struct PlugScratch { juce::AudioBuffer<float> buf; juce::MidiBuffer midi; };
+    // 2.4.6: what plugins are told about the time (their "host tempo"). It runs on from riff to riff, and a riff that
+    // rings on keeps its own tempo, so an echo in time with the song stays there and is never pulled to another tempo.
+    struct PlugTime
+    {
+        double bpm = 120.0, quarter = 0, bar = 0, seconds = 0;   // quarter notes a minute; since play started: quarters, the last bar line, seconds
+        int beats = 4, unit = 4;
+        bool playing = false;
+    };
+    struct SongClock { bool on = false; double quarter = 0, bar = 0, seconds = 0, bpm = 120.0; int at = 0; double end = 0, endSeconds = 0; } songClock;
+    void tick (const RiffSnap&, juce::int64 pos, int n);         // the next n samples are r's from pos on (at chunkBase in this part)
+    PlugTime timeIn (const RiffSnap*, int offset) const;         // the riff that plays, `offset` samples into this part
+    PlugTime timeIn (const Ring&, const RiffSnap&) const;        // a riff that rings on
+    struct PlugHead final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return info; }
+        void set (const PlugTime&, int samplesOn, double sampleRate);
+        PositionInfo info;
+    };
+    struct PlugScratch { juce::AudioBuffer<float> buf; juce::MidiBuffer midi; PlugHead head; };
     std::array<std::unique_ptr<PlugScratch>, LaneWorkers::maxThreads + 1> scratch;
     // The lanes' plugins are only played while plugLock can be taken: see there
     struct PlugGate
@@ -299,9 +321,9 @@ private:
     };
     static bool anyPlaying (const std::vector<RiffSnap::LayerPlug>& plugs) { for (auto& p : plugs) if (p.p != nullptr && ! p.bypassed) return true; return false; }
     // Plugins on L/R, one after another, in blocks of at most `block`
-    static void runPlugins (const std::vector<RiffSnap::LayerPlug>&, float* L, float* R, int n, int block, PlugScratch&);
+    static void runPlugins (const std::vector<RiffSnap::LayerPlug>&, float* L, float* R, int n, const PlugTime&, double sampleRate, int block, PlugScratch&);
     // a lane's own FX and plugins on its bus (the drums', the bass's, RIFF FX's)
-    static void laneFx (FxProcessor*, const FxStrip*, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, double bpm, int block, PlugScratch&);
+    void laneFx (FxProcessor*, const FxStrip*, const std::vector<RiffSnap::LayerPlug>* plugs, float* L, float* R, int n, const PlugTime&, int block, PlugScratch&) const;
     // Layer i's take from pos on, through its FX and its plugins, into L/R (not mixed in yet)
     void playLane (const RiffSnap&, juce::int64 pos, int i, FxProcessor* fx, bool plugs, float* L, float* R, int n, int block, PlugScratch&);
     // The live guitar: the riff and layer it goes through (null: neither), and how much of this block is done
