@@ -425,14 +425,24 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     engine.onTakeRecorded = [this] (juce::String riffId, int track, juce::String id, juce::String old)
     {
         auto* r = st.project.findRiff (riffId);
-        st.history.name ("Record " + (r ? r->layerName (track) : juce::String()));
+        // 2.4.6: the layers that recorded along with the armed one are in the same step: "Lead, Bass and Vocals"
+        juce::StringArray names;
+        if (r != nullptr)
+        {
+            names.add (r->layerName (track));
+            for (int layer : engine.alsoRecorded()) names.add (r->layerName (layer));
+        }
+        const auto last = names.size() > 1 ? names[names.size() - 1] : juce::String();
+        if (names.size() > 1) names.remove (names.size() - 1);
+        const auto layers = names.joinIntoString (", ") + (last.isNotEmpty() ? " and " + last : juce::String());
+        st.history.name ("Record " + layers);
         st.changed (R_EDITOR | R_RIFFS, false);   // (the engine plays it already)
         if (pendingPunch.from < pendingPunch.to && pendingPunch.riffId == riffId && old.isNotEmpty())
         {
             punchIn (riffId, track, id, old);
             return;
         }
-        sayWithUndo ("Recorded " + (r ? r->layerName (track) + " on " + r->name : juce::String()));
+        sayWithUndo ("Recorded " + (r ? layers + " on " + r->name : juce::String()));
     };
 
     // ---------------- SONG section
@@ -598,7 +608,7 @@ MainComponent::MainComponent (AudioEngine& e, juce::ApplicationProperties& props
     tLoopMute.onClick = [this] { setLoopMute (! st.project.loopMuteTakes); };
     engine.onLoopTake = [this] (juce::String riffId, int track, int pass, juce::String id) { loopTake (riffId, track, pass, id); };
     engine.onLoopFinished = [this] (juce::String riffId, int track, int takes) { loopFinished (riffId, track, takes); };
-    armSel.onChange = [this] { const int id = armSel.getSelectedId(); st.armed = id == kNoArm ? -1 : id - 1; refresh (R_EDITOR); };
+    armSel.onChange = [this] { const int id = armSel.getSelectedId(); st.armed = id == kNoArm ? -1 : id - 1; if (st.armed < 0) st.alsoArmed.clear(); refresh (R_EDITOR); };
     ledKey (tMetro, Theme::ok);
     tMetro.setClickingTogglesState (false);
     tMetro.onClick = [this] { st.project.metronome = ! st.project.metronome; st.changed (R_TRANSPORT); };
@@ -971,6 +981,11 @@ void MainComponent::applyRefresh (int f)
 {
     auto& p = st.project;
     engine.setRackRiff (st.riff().id);       // the guitar's tone is the shown riff's (while stopped)
+    {   // 2.4.6: the layers that record along with the armed one: the engine has them from here
+        const int was = st.armed;
+        st.tidyAlso();
+        if (st.armed != was) f |= R_EDITOR | R_SETUP;   // (the first of them took the armed one's place, with its input)
+    }
     FxStripEditor::styleButton (bFx4All, p.songFx, "MASTER FX");
     bRiffFx.setToggleState (! st.riff().fxOff, juce::dontSendNotification);
     bRiffFx.setTooltip (st.riff().fxOff ? "RIFF FX: off in " + st.riff().name + " (click to switch them on: their lane comes after the layers)"
@@ -2094,6 +2109,16 @@ void MainComponent::toggleRecord()
     }
     if (! engine.isInputEnabled()) toggleInput();
     if (! engine.isInputEnabled()) return;
+    // 2.4.6: more layers record along, each from an input of its own: they all have to be there
+    st.tidyAlso();
+    const int inputs = engine.activeInputNames().size();
+    for (auto& a : st.alsoArmed)
+        if (a.input >= inputs)
+        {
+            st.say (TRANS ("LAYER records from input NUM, but the audio device has only COUNT on: switch more on in SETTINGS, or click the layer's icon for another input")
+                        .replace ("NUM", juce::String (a.input + 1)).replace ("COUNT", juce::String (inputs)).replace ("LAYER", st.riff().layerName (a.layer)));
+            return;
+        }
     juce::String err;
     st.mode = PlayMode::loop;
     if (st.project.loopTakes) { loopSession = {}; loopSession.mute = st.project.loopMuteTakes; }
@@ -2114,14 +2139,19 @@ void MainComponent::toggleRecord()
     }
     else if (st.punch.activeFor (st.selRiff))
         st.say ("Punch-in needs a take to punch into - recording the whole riff on this empty layer");
-    const bool loopTakes = st.project.loopTakes && ! punching;
+    const bool several = ! st.alsoArmed.empty();
+    const bool loopTakes = st.project.loopTakes && ! punching && ! several;
     if (punching && st.project.loopTakes) st.say ("Punch-in records one pass (TAKES: LOOP is for whole takes)");
+    // (2.4.6: the engine takes the other layers along on single takes only)
+    if (punching && several) st.say (TRANS ("Punch-in records one layer: only LAYER is recorded this time").replace ("LAYER", st.riff().layerName (st.armed)));
+    else if (several && st.project.loopTakes) st.say (TRANS ("Several layers at once record one pass (TAKES: LOOP is for one layer)"));
     const bool ok = engine.record (st.armed, st.selRiff, err, loopTakes, ! st.project.loopMuteTakes, punchFrom, punchTo, startAt, stopAt);
     if (ok && engine.recordingsProblem.isNotEmpty()) { st.say (engine.recordingsProblem); Diagnostics::log (engine.recordingsProblem); }
     if (ok && engine.lastRecordingFile != juce::File()) Diagnostics::log ("Recording to " + engine.lastRecordingFile.getFullPathName());
     Diagnostics::log (juce::String (ok ? "Recording started" : "Recording didn't start") + ": layer " + juce::String (st.armed + 1)
                       + (st.project.loopTakes ? (st.project.loopMuteTakes ? ", TAKES LOOP" : ", TAKES LOOP (NO MUTE)") : ", TAKES SINGLE")
                       + ", lead-in " + juce::String (st.project.countInBars) + " bar(s), input " + juce::String (engine.getInputChannel() + 1)
+                      + [this, punching] { juce::String s; if (! punching) for (auto& a : st.alsoArmed) s << ", also layer " << (a.layer + 1) << " from input " << (a.input + 1); return s; }()
                       + (ok ? juce::String() : " - " + err)
                       + (Diagnostics::isOn() ? "\n" + engine.latencyReport (engine.effectiveOffsetMs (st.project.latencyOffsetMs)) : juce::String()));
     if (! ok) st.say (err);
@@ -3031,6 +3061,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (ch >= '1' && ch <= '9' && (int) (ch - '1') < st.riff().numLayers())
     {   // the armed layer's number again disarms it
         st.armed = st.armed == (int) (ch - '1') ? -1 : (int) (ch - '1');
+        if (st.armed < 0) st.alsoArmed.clear();
         refresh (R_EDITOR);
         showLayer (st.armed);
         return true;

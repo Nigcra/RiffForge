@@ -45,11 +45,22 @@ public:
     LayerIconPicker (const juce::String& layerName, const juce::String& current, int others);
     ~LayerIconPicker() override;
     std::function<void (const juce::String& icon, bool everyRiff)> onChoose;   // ({}: go by the name)
+    // 2.4.6: under the icons, the input the layer records from (several layers record at once, each from an input of
+    // its own), as the INPUT strip's box has it for the armed layer. names: the audio device's inputs that are on;
+    // current: the layer's (-1: the mix of the first two, -2: it isn't armed); mix: this layer can have the mix;
+    // device: the audio interface they're on, named beside the heading.
+    void setInputs (const juce::StringArray& names, int current, bool mix, const juce::String& device);
+    std::function<void (int input)> onInput;   // (-1: the mix of the first two)
     void resized() override;
 private:
     struct Cell;
+    struct InputCell;
     juce::OwnedArray<Cell> cells;
-    juce::Label title;
+    juce::OwnedArray<InputCell> inputs;
+    juce::Label title, inputTitle, inputDevice;
+    juce::String layer;
+    int inputHeight = 0;
+    static constexpr int inputColumns = 3, inputH = 30;
     juce::ToggleButton everyRiff;
     static constexpr int columns = 6, cellW = 78, cellH = 64;
 };

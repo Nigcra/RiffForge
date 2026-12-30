@@ -449,7 +449,57 @@ struct LayerIconPicker::Cell : juce::Button
     juce::String id, picture; bool current;
 };
 
-LayerIconPicker::LayerIconPicker (const juce::String& layerName, const juce::String& current, int others)
+// An input the layer can record from (2.4.6)
+struct LayerIconPicker::InputCell : juce::Button
+{
+    InputCell (const juce::String& text, bool isCurrent) : juce::Button (text), current (isCurrent) {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (2);
+        const auto paper = over ? Theme::panel2.contrasting (down ? 0.16f : 0.08f) : Theme::panel2;
+        g.setColour (paper); g.fillRoundedRectangle (r, 5);
+        g.setColour (current || over ? Theme::accent : Theme::line2); g.drawRoundedRectangle (r, 5, current ? 2.0f : 1.0f);
+        g.setColour (current ? Theme::text : Theme::muted);
+        g.setFont (juce::FontOptions (12.0f, current ? juce::Font::bold : juce::Font::plain));
+        g.drawFittedText (getName(), getLocalBounds().reduced (8, 2), juce::Justification::centred, 1, 0.8f);
+    }
+    bool current;
+};
+
+void LayerIconPicker::setInputs (const juce::StringArray& names, int current, bool mix, const juce::String& device)
+{
+    inputs.clear();
+    inputDevice.setText (device, juce::dontSendNotification);
+    inputDevice.setFont (juce::FontOptions (12.0f));
+    inputDevice.setColour (juce::Label::textColourId, Theme::muted);
+    inputDevice.setJustificationType (juce::Justification::centredRight);
+    inputDevice.setMinimumHorizontalScale (0.7f);
+    inputDevice.setTooltip (TRANS ("The audio interface these inputs are on (SETTINGS has it)"));
+    addAndMakeVisible (inputDevice);
+    inputTitle.setText (names.isEmpty() ? TRANS ("No inputs enabled") : TRANS ("Record LAYER from").replace ("LAYER", layer), juce::dontSendNotification);
+    inputTitle.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    inputTitle.setColour (juce::Label::textColourId, names.isEmpty() ? Theme::muted : Theme::text);
+    addAndMakeVisible (inputTitle);
+    auto add = [&] (int input, const juce::String& text)
+    {
+        auto* c = inputs.add (new InputCell (text, input == current));
+        c->setTooltip (TRANS ("Arms the layer, and records it from this input"));
+        c->onClick = [this, input]
+        {
+            const auto choose = onInput;
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+            if (choose) choose (input);
+        };
+        addAndMakeVisible (c);
+    };
+    for (int i = 0; i < names.size(); ++i) add (i, names[i]);
+    if (mix && names.size() > 1) add (-1, TRANS ("Mix of first two"));
+    const int was = inputHeight;
+    inputHeight = 8 + 24 + ((inputs.size() + inputColumns - 1) / inputColumns) * inputH;
+    setSize (getWidth(), getHeight() - was + inputHeight);
+}
+
+LayerIconPicker::LayerIconPicker (const juce::String& layerName, const juce::String& current, int others) : layer (layerName)
 {
     title.setText ("Icon for " + layerName, juce::dontSendNotification);
     title.setFont (juce::FontOptions (14.0f, juce::Font::bold));
@@ -484,6 +534,17 @@ LayerIconPicker::~LayerIconPicker() = default;
 void LayerIconPicker::resized()
 {
     auto r = getLocalBounds().reduced (8, 6);
+    if (inputHeight > 0)
+    {   // 2.4.6: the inputs, under the rest
+        auto in = r.removeFromBottom (inputHeight).withTrimmedTop (8);
+        auto head = in.removeFromTop (24);
+        const int titleW = juce::jmin (head.getWidth(), juce::GlyphArrangement::getStringWidthInt (inputTitle.getFont(), inputTitle.getText()) + 14);
+        inputTitle.setBounds (head.removeFromLeft (titleW));
+        inputDevice.setBounds (head);
+        const int w = in.getWidth() / inputColumns;
+        for (int i = 0; i < inputs.size(); ++i)
+            inputs[i]->setBounds (in.getX() + (i % inputColumns) * w, in.getY() + (i / inputColumns) * inputH, w, inputH);
+    }
     title.setBounds (r.removeFromTop (24));
     for (int i = 0; i < cells.size(); ++i)
         cells[i]->setBounds (r.getX() + (i % columns) * cellW, r.getY() + (i / columns) * cellH, cellW, cellH);

@@ -24,6 +24,76 @@ struct AppState
     Project project;
     juce::String selRiff;
     int armed = -1;                // the layer that records next; -1 when none is armed
+    // 2.4.6: more layers that record at the same time as the armed one (AudioEngine::maxAlso more at most), each from an
+    // audio input of its own: an index into the engine's active inputs. (The armed layer's is the INPUT that's chosen.)
+    struct AlsoArmed { int layer = -1, input = 0; };
+    std::vector<AlsoArmed> alsoArmed;
+    int alsoIndex (int layer) const
+    {
+        for (size_t i = 0; i < alsoArmed.size(); ++i) if (alsoArmed[i].layer == layer) return (int) i;
+        return -1;
+    }
+    bool records (int layer) const { return layer >= 0 && (layer == armed || alsoIndex (layer) >= 0); }
+    // The input a layer records from (-1: the mix of the first two; only the armed layer can have that)
+    int inputOf (int layer) const { const int i = alsoIndex (layer); return i >= 0 ? alsoArmed[(size_t) i].input : engine.getInputChannel(); }
+    // The first input no layer records from yet (the last one when they're all taken)
+    int freeInput() const
+    {
+        const int inputs = juce::jmax (1, engine.activeInputNames().size());
+        const int first = engine.getInputChannel();   // (the armed layer's)
+        for (int in = 0; in < inputs; ++in)
+        {
+            bool taken = armed >= 0 && (first == in || (first < 0 && in < 2));
+            for (auto& a : alsoArmed) taken |= a.input == in;
+            if (! taken) return in;
+        }
+        return inputs - 1;
+    }
+    // Without what can't be: layers that are gone, the armed layer itself, a layer twice, more than the engine takes.
+    // With no layer armed, the first of them is the armed one (and its input the INPUT). Then the engine has them.
+    void tidyAlso()
+    {
+        const int layers = riff().numLayers();
+        if (armed < 0 && ! alsoArmed.empty())
+        {
+            const auto first = alsoArmed.front();
+            alsoArmed.erase (alsoArmed.begin());
+            if (first.layer >= 0 && first.layer < layers) { armed = first.layer; engine.setInputChannel (first.input); }
+        }
+        std::vector<AlsoArmed> kept;
+        for (auto& a : alsoArmed)
+        {
+            bool twice = false;
+            for (auto& k : kept) twice |= k.layer == a.layer;
+            if (a.layer >= 0 && a.layer < layers && a.layer != armed && ! twice && (int) kept.size() < AudioEngine::maxAlso) kept.push_back (a);
+        }
+        alsoArmed = kept;
+        std::vector<AudioEngine::AlsoInput> ins;
+        for (auto& a : alsoArmed) ins.push_back ({ a.layer, a.input });
+        engine.setAlsoInputs (ins);
+    }
+    // A click on a layer's REC key: the layer records as well as the ones that are armed already, from the next free
+    // input, or no longer does.
+    void armClicked (int layer)
+    {
+        if (armed < 0) armed = layer;
+        else if (armed == layer) armed = -1;   // (tidyAlso: the next one takes its place, with its input)
+        else if (const int i = alsoIndex (layer); i >= 0) alsoArmed.erase (alsoArmed.begin() + i);
+        else if ((int) alsoArmed.size() >= AudioEngine::maxAlso)
+            say (TRANS ("Up to NUM layers can record at once").replace ("NUM", juce::String (AudioEngine::maxAlso + 1)));
+        else alsoArmed.push_back ({ layer, freeInput() });
+        if (refresh) refresh (R_EDITOR | R_SETUP);
+    }
+    // The input a layer records from (chosen where its icon is: LayerIconPicker). A layer that isn't armed yet is from then on.
+    void setLayerInput (int layer, int input)
+    {
+        if (layer == armed || armed < 0) { armed = layer; engine.setInputChannel (input); }
+        else if (const int i = alsoIndex (layer); i >= 0) alsoArmed[(size_t) i].input = juce::jmax (0, input);
+        else if ((int) alsoArmed.size() >= AudioEngine::maxAlso)
+            say (TRANS ("Up to NUM layers can record at once").replace ("NUM", juce::String (AudioEngine::maxAlso + 1)));
+        else alsoArmed.push_back ({ layer, juce::jmax (0, input) });
+        if (refresh) refresh (R_EDITOR | R_SETUP);
+    }
     PlayMode mode = PlayMode::loop;
     // What Space and the foot switch play: the song if it was played last, or the riff (an empty song has nothing to play)
     bool playsSong() const { return mode == PlayMode::song && ! project.songSegments().empty(); }
@@ -175,6 +245,7 @@ struct AppState
         r.takes.insert (r.takes.begin() + (std::ptrdiff_t) at, r.takes[(size_t) index]);
         r.mix.insert (r.mix.begin() + (std::ptrdiff_t) at, std::move (mix));
         if (armed > index) ++armed;
+        for (auto& a : alsoArmed) if (a.layer > index) ++a.layer;
         history.name ("Duplicate layer " + base);
         changed (R_EDITOR | R_RIFFS);
         sayWithUndo ("Duplicated " + base + " as " + name);
@@ -195,6 +266,8 @@ struct AppState
         }
         engine.stop();
         Project::removeLayer (r, index);
+        alsoArmed.erase (std::remove_if (alsoArmed.begin(), alsoArmed.end(), [index] (const AlsoArmed& a) { return a.layer == index; }), alsoArmed.end());
+        for (auto& a : alsoArmed) if (a.layer > index) --a.layer;
         if (armed >= 0) armed = r.numLayers() == 0 ? -1 : juce::jlimit (0, r.numLayers() - 1, armed > index ? armed - 1 : armed);   // -1: nothing armed
         changed (R_EDITOR | R_RIFFS);
         sayWithUndo ("Deleted layer " + name);

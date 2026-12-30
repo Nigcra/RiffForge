@@ -1899,6 +1899,114 @@ int main (int argc, char** argv)
                "live guitar: the take is recorded without the layer's FX (" + juce::String (taken, 7) + " apart)");
     }
 
+    // ---- 2.4.6: several layers record at once, each from an input of its own and through an AMP RACK of its own
+    {
+        struct Result
+        {
+            std::shared_ptr<const juce::AudioBuffer<float>> first, firstDry, second, secondDry;
+            std::vector<int> also;
+            juce::AudioBuffer<float> heard { 1, 256 * 40 }, heardRecording { 1, 256 * 40 };
+            bool recorded = false;
+        };
+        // Input 1 and input 2 play different notes. mainInput: where the armed layer (the first) records from;
+        // alsoInput (-1: none): where the second layer records from, at the same time; fxOnSecond: the second layer
+        // has FX of its own on
+        auto run = [] (int mainInput, int alsoInput, bool loop = false, bool fxOnSecond = false)
+        {
+            Result res;
+            AudioEngine eng;
+            FakeDevice dev;
+            Project proj = Project::createDemo();
+            proj.countInBars = 0; proj.metronome = false;
+            auto& r = proj.riffs[0];
+            r.bars = 1; r.drums.enabled = false; r.bass.enabled = false;
+            while (r.numLayers() < 3) Project::addLayer (r);
+            for (auto& t : r.takes) t = {};
+            if (fxOnSecond) { r.mix[1].fx.drive.on = true; r.mix[1].volume = 0.5f; }
+            eng.setProject (&proj);
+            eng.audioDeviceAboutToStart (&dev);
+            eng.projectChanged();
+            eng.setInputEnabled (true); eng.setMonitor (true);
+            eng.setInputChannel (mainInput);
+            if (alsoInput >= 0) eng.setAlsoInputs ({ { 1, alsoInput } });
+            eng.setMonitorLayer (r.id, 0);   // (as the app has it: the armed layer, in the riff that's shown)
+            bool done = false;
+            eng.onTakeRecorded = [&] (auto&&...) { done = true; };
+            juce::AudioBuffer<float> inBuf (2, 256), outBuf (2, 256);
+            juce::int64 at = 0;
+            auto block = [&]
+            {
+                for (int i = 0; i < 256; ++i, ++at)
+                {
+                    inBuf.setSample (0, i, 0.2f * (float) std::sin ((double) at * 0.03));
+                    inBuf.setSample (1, i, 0.15f * (float) std::sin ((double) at * 0.047));
+                }
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 2, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            };
+            for (int b = 0; b < 40; ++b) { block(); res.heard.copyFrom (0, b * 256, outBuf, 0, 0, 256); }
+            juce::String err;
+            if (! eng.record (0, r.id, err, loop)) return res;
+            if (loop)
+            {   // (TAKES: LOOP is for one layer: two passes, then stop)
+                eng.onLoopTake = [&] (juce::String, int track, int pass, juce::String id) { if (pass == 0) r.takes[(size_t) track] = id; };
+                for (int b = 0; b < 2 * (int) (proj.riffSeconds (r) * 48000.0 / 256.0) + 40; ++b) block();
+                eng.tickForTesting();
+                eng.stop();
+            }
+            else
+            {
+                for (int b = 0; b < 4000 && eng.isRecording(); ++b) { block(); if (b < 40) res.heardRecording.copyFrom (0, b * 256, outBuf, 0, 0, 256); }
+                for (int i = 0; i < 50 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            }
+            res.recorded = done;
+            auto take = [&] (int layer) { return r.takes[(size_t) layer].isNotEmpty() ? proj.takes[r.takes[(size_t) layer]] : Take(); };
+            res.first = take (0).audio; res.firstDry = take (0).dry;
+            res.second = take (1).audio; res.secondDry = take (1).dry;
+            res.also = eng.alsoRecorded();
+            eng.onTakeRecorded = nullptr; eng.onLoopTake = nullptr;
+            return res;
+        };
+        auto apart = [] (const std::shared_ptr<const juce::AudioBuffer<float>>& a, const std::shared_ptr<const juce::AudioBuffer<float>>& b)
+        {
+            if (a == nullptr || b == nullptr || a->getNumSamples() != b->getNumSamples() || a->getNumChannels() != b->getNumChannels()) return 99.0f;
+            float d = 0;
+            for (int c = 0; c < a->getNumChannels(); ++c)
+                for (int k = 0; k < a->getNumSamples(); ++k) d = juce::jmax (d, std::abs (a->getSample (c, k) - b->getSample (c, k)));
+            return d;
+        };
+        const auto one = run (0, -1), two = run (1, -1), both = run (0, 1);
+        CHECK (one.recorded && one.second == nullptr && one.also.empty(), "several layers: with one armed, only that layer gets a take");
+        CHECK (both.recorded && both.also == std::vector<int> { 1 } && both.second != nullptr && both.second->getMagnitude (0, both.second->getNumSamples()) > 0.001f,
+               "several layers: the second layer gets a take of its own in the same pass");
+        CHECK (apart (both.first, one.first) < 1e-6f && apart (both.firstDry, one.firstDry) < 1e-6f,
+               "several layers: the armed layer's take is what it is alone (" + juce::String (apart (both.first, one.first), 7) + " apart)");
+        CHECK (apart (both.second, two.first) < 1e-4f && apart (both.secondDry, two.firstDry) < 1e-6f,
+               "several layers: the second layer's take is its own input through a rack of its own, in time: the same as that input recorded alone ("
+               + juce::String (apart (both.second, two.first), 7) + " apart, dry " + juce::String (apart (both.secondDry, two.firstDry), 7) + ")");
+        CHECK (apart (both.second, one.first) > 0.01f, "several layers: ...and not the first input");
+        float heardApart = 0;
+        for (int k = 0; k < 256 * 40; ++k) heardApart = juce::jmax (heardApart, std::abs (both.heard.getSample (0, k) - one.heard.getSample (0, k)));
+        CHECK (heardApart > 0.01f, "several layers: you hear the second input too (" + juce::String (heardApart, 3) + " apart from without it)");
+        const auto looped = run (0, 1, true);
+        CHECK (looped.first != nullptr && looped.second == nullptr && looped.also.empty(), "several layers: TAKES: LOOP records the armed layer only");
+        // ...and each is heard through the FX and plugins of its own layer, like the first; the takes are without them
+        const auto bothFx = run (0, 1, false, true), oneFx = run (0, -1, false, true);
+        auto heardApartOf = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            float d = 0;
+            for (int k = 0; k < 256 * 40; ++k) d = juce::jmax (d, std::abs (a.getSample (0, k) - b.getSample (0, k)));
+            return d;
+        };
+        CHECK (heardApartOf (bothFx.heard, both.heard) > 0.01f,
+               "several layers: you hear the second input through its own layer's FX (" + juce::String (heardApartOf (bothFx.heard, both.heard), 3) + " apart from without them)");
+        CHECK (heardApartOf (bothFx.heardRecording, both.heardRecording) > 0.01f,
+               "several layers: ...while it records too (" + juce::String (heardApartOf (bothFx.heardRecording, both.heardRecording), 3) + " apart)");
+        CHECK (bothFx.recorded && apart (bothFx.second, both.second) < 1e-6f && apart (bothFx.first, both.first) < 1e-6f,
+               "several layers: the takes are recorded without the layers' FX (" + juce::String (apart (bothFx.second, both.second), 7) + " apart)");
+        CHECK (heardApartOf (oneFx.heard, one.heard) < 1e-6f && heardApartOf (oneFx.heardRecording, one.heardRecording) < 1e-6f,
+               "several layers: a layer's FX change nothing while no input goes through it (" + juce::String (heardApartOf (oneFx.heard, one.heard), 7) + " apart)");
+    }
+
     // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
     {
         const double sr = 48000;
