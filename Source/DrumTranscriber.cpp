@@ -367,7 +367,7 @@ std::optional<DrumPattern> wholeRiff (const MidiDrums::Performance& perf, int be
     const int spb = grid.stepsPerBar(), passLen = riffBars * spb;
     const int passes = juce::jmax (1, ((int) grid.cells[0].size() + passLen - 1) / passLen);
     for (auto& c : grid.cells) c.resize ((size_t) (passes * passLen), 0);
-    grid.stick.resize ((size_t) (passes * passLen), 0);
+    grid.snareArt.resize ((size_t) (passes * passLen), 0);
     // the pass most like the others (shared hits over all hits; crashes left out, as in findLoop)
     auto similarity = [&] (int a, int b)
     {
@@ -399,7 +399,7 @@ std::optional<DrumPattern> wholeRiff (const MidiDrums::Performance& perf, int be
         p.steps[(size_t) l].assign (grid.cells[(size_t) l].begin() + best * passLen, grid.cells[(size_t) l].begin() + (best + 1) * passLen);
     std::vector<int> from ((size_t) passLen);
     for (int i = 0; i < passLen; ++i) from[(size_t) i] = best * passLen + i;
-    MidiDrums::markSidesticks (p, grid, from);
+    MidiDrums::markSnareArt (p, grid, from);
     fillHiddenTime (p);
     if (p.hitCount() < 2) return std::nullopt;
     return p;

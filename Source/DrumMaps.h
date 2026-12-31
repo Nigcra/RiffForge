@@ -14,15 +14,17 @@
 // the plugins whose maps are published; your own maps are JSON files in the drum library's
 // DrumMaps folder:
 //   { "name": "My e-kit", "notes": { "36": "kick", "38": "snare", "42": "chh", "46": "ohh", ... } }
-// (lanes: kick, snare, sidestick, chh, ohh, tom, crash, ride; "none" for notes that aren't a hit, like chokes)
+// (lanes: kick, snare, sidestick, rimshot, chh, ohh, tom, crash, ride; "none" for notes that aren't a hit, like chokes)
 // =====================================================================================
 struct DrumMap
 {
     juce::String id, name, about;
     std::array<int8_t, 128> lane;   // Lane::... or -1
     std::array<bool, 128> sidestick {};   // this note is the snare played as a sidestick
+    std::array<bool, 128> rimshot {};     // ... or as a rimshot
     DrumMap() { lane.fill (-1); }
     bool isSidestick (int note) const { return note >= 0 && note < 128 && sidestick[(size_t) note]; }
+    bool isRimshot (int note) const { return note >= 0 && note < 128 && rimshot[(size_t) note]; }
     int laneFor (int note) const { return note >= 0 && note < 128 ? lane[(size_t) note] : -1; }
 };
 
