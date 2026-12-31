@@ -23,9 +23,10 @@ bool SfzKitPlayer::load (const juce::File& sfzFile, const KitLaneMap& m, juce::S
     if (! sfzFile.existsAsFile()) { error = "The kit file is missing: " + sfzFile.getFullPathName(); return false; }
     // 2.4.6: each drum on its own output, for the KIT MIXER; the kit as it is if that doesn't work out
     int tagged = 0;
-    bool stick = false;
-    const auto text = tagOutputs (sfzFile, map, tagged, &stick);
+    bool stick = false, rim = false;
+    const auto text = tagOutputs (sfzFile, map, tagged, &stick, &rim);
     if (! stick) map.sidestick = -1;   // (the snare plays instead)
+    if (! rim) map.rimshot = -1;
     if (tagged > 0 && synth->loadSfzString (sfzFile.getFullPathName().toStdString(), text) && synth->getNumRegions() > 0)
         groupsTagged = true;
     else if (! synth->loadSfzFile (sfzFile.getFullPathName().toStdString()) || synth->getNumRegions() == 0)
@@ -90,21 +91,25 @@ namespace
                 std::stable_sort (defs.begin(), defs.end(), [] (auto& x, auto& y) { return x.first.length() > y.first.length(); });   // ($KICK2 before $KICK)
                 continue;
             }
-            if (t.startsWith ("#include"))
+            // (a line can have several includes, and settings after them: the DRS and Muldjord kits do)
+            while (line.contains ("#include"))
             {
-                const auto name = applyDefines (t, defs).fromFirstOccurrenceOf ("\"", false, false).upToFirstOccurrenceOf ("\"", false, false).replaceCharacter ('\\', '/');
+                out << applyDefines (line.upToFirstOccurrenceOf ("#include", false, false), defs);
+                const auto quoted = line.fromFirstOccurrenceOf ("#include", false, false).fromFirstOccurrenceOf ("\"", false, false);
+                const auto name = applyDefines (quoted.upToFirstOccurrenceOf ("\"", false, false), defs).replaceCharacter ('\\', '/');
                 inlineSfz (root.getChildFile (name), root, out, defs, depth + 1);
-                continue;
+                line = quoted.fromFirstOccurrenceOf ("\"", false, false);
             }
             out << applyDefines (line, defs) << "\n";
         }
     }
 }
 
-std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged, bool* sidestick)
+std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged, bool* sidestick, bool* rimshot)
 {
     regionsTagged = 0;
     if (sidestick != nullptr) *sidestick = false;
+    if (rimshot != nullptr) *rimshot = false;
     juce::String flat;
     Defines defs;
     inlineSfz (sfzFile, sfzFile.getParentDirectory(), flat, defs, 0);
@@ -115,7 +120,7 @@ std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMa
         for (juce::uint32 h = 0; h < 4; ++h)
             for (float pos : { 0.0f, 0.3f, 0.6f, 0.9f })
                 if (const int n = map.noteFor (lane, pos, h); n >= 0 && ! groupOf.count (n)) groupOf[n] = Lane::mixGroup (lane);
-    if (map.sidestick >= 0 && ! groupOf.count (map.sidestick)) groupOf[map.sidestick] = Lane::mixGroup (Lane::snare);
+    for (int n : { map.sidestick, map.rimshot }) if (n >= 0 && ! groupOf.count (n)) groupOf[n] = Lane::mixGroup (Lane::snare);
     // headers and what each sets (a region gets its key from itself, its group, master or global)
     juce::String out;
     out.preallocateBytes ((size_t) flat.length() + 4096);
@@ -156,9 +161,15 @@ std::string SfzKitPlayer::tagOutputs (const juce::File& sfzFile, const KitLaneMa
             keyOf (body, r);
             int key = r.count ("key") ? sfzNote (r["key"]) : r.count ("lokey") ? sfzNote (r["lokey"]) : r.count ("hikey") ? sfzNote (r["hikey"]) : -1;
             if (key >= 0) key -= control["note_offset"].getIntValue() + 12 * control["octave_offset"].getIntValue();   // (the note that's sent)
-            if (sidestick != nullptr && key >= 0 && key == map.sidestick && r["sample"].containsIgnoreCase ("stick")
+            if (key >= 0 && (key == map.sidestick || key == map.rimshot)
                 && sfzFile.getParentDirectory().getChildFile (control["default_path"] + r["sample"]).existsAsFile())
-                *sidestick = true;
+            {
+                const auto name = r["sample"].toLowerCase().removeCharacters (" -_");
+                const bool isRimshot = name.contains ("rimshot");
+                // ("Snare_rim": the DRS Kit's name for its sidestick)
+                if (sidestick != nullptr && key == map.sidestick && ! isRimshot && (name.contains ("stick") || name.contains ("snarerim"))) *sidestick = true;
+                if (rimshot != nullptr && key == map.rimshot && isRimshot) *rimshot = true;
+            }
             const auto it = groupOf.find (key);
             const int out1 = it == groupOf.end() ? 0 : 1 + it->second;
             if (out1 > 0) ++regionsTagged;
@@ -214,7 +225,7 @@ int KitLaneMap::noteFor (int lane, float barPos, juce::uint32 hits, int art) con
     switch (lane)
     {
         case Lane::kick:   return kick;
-        case Lane::snare:  return art == Art::stick ? or_ (sidestick, snare) : snare;
+        case Lane::snare:  return art == Art::stick ? or_ (sidestick, snare) : art == Art::rim ? or_ (rimshot, snare) : snare;
         case Lane::chh:    return hatClosed;
         case Lane::ohh:    return hatOpen;
         case Lane::ride:   return ride;

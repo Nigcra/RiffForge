@@ -98,7 +98,8 @@ private:
         bool square = false, triangle = false, useToneFilter = false;
     };
     Voice& allocate();
-    void triggerSample (int lane, float velocity, float barPos, int art);
+    void triggerSample (int lane, float velocity, float barPos, int art, float level = 1.0f);
+    void rimCrack (float velocity);   // 2.4.6: the stick on the rim, over a snare: a rimshot for kits without their own
     void damp (int lane, bool ringingOnly);
     void renderSamples (float* L, float* R, int n, float gain);
     struct SampleVoice

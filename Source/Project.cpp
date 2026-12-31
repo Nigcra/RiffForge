@@ -923,7 +923,7 @@ static juce::var projectToVar (const Project& p, const juce::StringArray* only)
     {
         const auto& m = p.drumNotes;
         auto* dn = new juce::DynamicObject();
-        dn->setProperty ("kick", m.kick); dn->setProperty ("snare", m.snare); dn->setProperty ("sidestick", m.sidestick); dn->setProperty ("hatClosed", m.hatClosed); dn->setProperty ("hatOpen", m.hatOpen);
+        dn->setProperty ("kick", m.kick); dn->setProperty ("snare", m.snare); dn->setProperty ("sidestick", m.sidestick); dn->setProperty ("rimshot", m.rimshot); dn->setProperty ("hatClosed", m.hatClosed); dn->setProperty ("hatOpen", m.hatOpen);
         dn->setProperty ("ride", m.ride); dn->setProperty ("crash1", m.crash1); dn->setProperty ("crash2", m.crash2);
         dn->setProperty ("tomHigh", m.tomHigh); dn->setProperty ("tomMid", m.tomMid); dn->setProperty ("tomFloor", m.tomFloor);
         // 2.4.6 lanes
@@ -1127,7 +1127,7 @@ static void projectFromVar (Project& p, const juce::var& v)
         m.tomHigh = note ("tomHigh", m.tomHigh); m.tomMid = note ("tomMid", m.tomMid); m.tomFloor = note ("tomFloor", m.tomFloor);
         // 2.4.6 lanes (-1: the plugin's kit has none); songs from before keep General MIDI
         auto own = [&dn] (const char* k, int def) { return juce::jlimit (-1, 127, (int) dn.getProperty (k, def)); };
-        m.sidestick = own ("sidestick", m.sidestick);
+        m.sidestick = own ("sidestick", m.sidestick); m.rimshot = own ("rimshot", m.rimshot);
         m.china = own ("china", m.china); m.splash = own ("splash", m.splash); m.rideBell = own ("rideBell", m.rideBell); m.hatPedal = own ("hatPedal", m.hatPedal);
         if (auto* t = dn["toms"].getArray())
             for (int i = 0; i < 5 && i < t->size(); ++i) m.toms[i] = juce::jlimit (-1, 127, (int) (*t)[i]);

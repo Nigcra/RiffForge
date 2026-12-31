@@ -21,12 +21,13 @@ struct KitLaneMap
     int crash1 = 49, crash2 = 57;
     int tomHigh = 48, tomMid = 45, tomFloor = 41;
     int sidestick = 37;                    // 2.4.6: the snare played as a sidestick (-1: the kit has none; the snare plays)
+    int rimshot = 40;                      // 2.4.6: the snare played as a rimshot (-1: none; the snare plays, and DrumSynth adds the crack of the rim)
     // 2.4.6 lanes (General MIDI by default; -1: the kit hasn't got one, so the nearest drum it has plays)
     int china = 52, splash = 55, rideBell = 53, hatPedal = 44;
     int toms[5] { 50, 48, 45, 43, 41 };    // high, mid, low, floor, floor 2
     // The note a hit on this lane plays (-1: none). barPos (0..1) walks the old tom lane down the kit
     // in a fill; hits alternates the two crashes.
-    // art (2.4.6): Art::stick for a sidestick
+    // art (2.4.6): Art::stick for a sidestick, Art::rim for a rimshot
     int noteFor (int lane, float barPos, juce::uint32 hits, int art = 0) const;
     // the kit has a drum of its own for this lane (not just a stand-in)
     bool hasOwn (int lane) const;
@@ -70,7 +71,8 @@ public:
     // file couldn't be read. regionsTagged: how many regions got a group.
     // sidestick: set if the kit has a real one on map.sidestick. (Kits put rimshots, or nothing, on General MIDI's 37
     // too, so it goes by the samples' names, and by the sample being there.)
-    static std::string tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged, bool* sidestick = nullptr);
+    // rimshot: the same for map.rimshot (40, General MIDI's second snare, is often just another snare).
+    static std::string tagOutputs (const juce::File& sfzFile, const KitLaneMap& map, int& regionsTagged, bool* sidestick = nullptr, bool* rimshot = nullptr);
 
     int numRegions() const;
     int numActiveVoices() const;
