@@ -535,7 +535,7 @@ public:
             }
             {   // 2.4.6: a layer's icon picker, with the inputs it can record from under the icons
                 LayerIconPicker pick ("Layer 1", {}, 0);
-                pick.setInputs ({ "Input channel 1", "Input channel 2", "Input channel 3", "Input channel 4" }, 1, true, "USB Audio Interface");   // (as an interface with four has them)
+                pick.setInputs ({ "Input channel 1", "Input channel 2", "Input channel 3", "Input channel 4" }, 1, "Input channel 1", "USB Audio Interface");   // (as an interface with four has them)
                 pick.setLookAndFeel (&window->main->getLookAndFeel());
                 juce::Image im (juce::Image::ARGB, pick.getWidth(), pick.getHeight(), true);
                 { juce::Graphics pg (im); pg.fillAll (Theme::bg); pick.paintEntireComponent (pg, false); }
@@ -836,7 +836,7 @@ public:
         {   // 2.4.6: the first layer armed, and N more that record along with it, each from the next input
             auto& st = window->main->stateForTesting();
             st.armed = 0; st.alsoArmed.clear();
-            for (int i = 1; i <= alsoArmedForScreenshots && i < st.riff().numLayers(); ++i) st.armClicked (i);
+            for (int i = 1; i <= alsoArmedForScreenshots && i < st.riff().numLayers(); ++i) { st.riff().mix[(size_t) i].input = i; st.armClicked (i); }
             alsoArmedForScreenshots = 0;
         }
         if (tab == 0 && songLaneForScreenshots >= 0)

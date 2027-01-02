@@ -2007,6 +2007,142 @@ int main (int argc, char** argv)
                "several layers: a layer's FX change nothing while no input goes through it (" + juce::String (heardApartOf (oneFx.heard, one.heard), 7) + " apart)");
     }
 
+    // ---- 2.4.6: which layers are armed together, and the input each records from (AppState)
+    {
+        AudioEngine eng;
+        FakeDevice dev;
+        juce::ApplicationProperties props;
+        AppState st (eng, props);
+        juce::StringArray said;
+        st.toast = [&] (const juce::String& m, const juce::String&, std::function<void()>) { said.add (m); };
+        st.project = Project::createDemo();
+        st.project.countInBars = 0; st.project.metronome = false;
+        for (auto& r : st.project.riffs) while (r.numLayers() < 4) Project::addLayer (r);
+        st.selRiff = st.project.riffs[0].id;
+        {
+            auto& r = st.riff();
+            r.bars = 1; r.drums.enabled = false; r.bass.enabled = false;
+            for (auto& t : r.takes) t = {};
+        }
+        eng.setProject (&st.project);
+        eng.audioDeviceAboutToStart (&dev);
+        eng.projectChanged();
+        juce::StringArray inputs { "In 1", "In 2", "In 3", "In 4" };
+        eng.inputNamesForTesting = [&] { return inputs; };
+        eng.setInputEnabled (true); eng.setInputChannel (0);
+        using Layers = std::vector<int>;
+        auto click = [&] (int layer) { st.armClicked (layer); st.tidyAlso(); };
+        auto fresh = [&] { for (auto& x : st.project.riffs) for (auto& m : x.mix) m.input = LayerMix::defaultInput; st.alsoArmed.clear(); st.armed = 0; st.tidyAlso(); said.clear(); };
+        fresh();
+        click (1);
+        CHECK (st.armed == 1 && st.alsoArmed.empty() && said.isEmpty(), "arming: layers without an input of their own share INPUT's, so REC moves the arming, as ever");
+        fresh();
+        st.setLayerInput (1, 1, false); st.tidyAlso();
+        CHECK (st.armed == 0 && st.alsoArmed == Layers { 1 } && st.inputOf (0) == 0 && st.inputOf (1) == 1, "arming: a layer with an input of its own records along");
+        click (1);
+        const bool out = st.armed == 0 && st.alsoArmed.empty();
+        click (1);
+        CHECK (out && st.alsoArmed == Layers { 1 }, "arming: its REC key takes it out and in again, and it keeps its input");
+        st.setLayerInput (2, 2, false); st.tidyAlso();
+        st.setLayerInput (3, 3, false); st.tidyAlso();
+        CHECK (st.armed == 0 && st.alsoArmed == Layers ({ 1, 2 }) && said.size() == 1, "arming: three at most, and it says so");
+        said.clear();
+        st.setLayerInput (3, 1, false); st.tidyAlso();
+        CHECK (st.armed == 3 && st.alsoArmed.empty() && said.size() == 1, "arming: choosing an input that's taken moves the arming, and says why");
+        fresh();
+        st.setLayerInput (1, 1, false); st.tidyAlso();
+        eng.setInputChannel (-1);
+        CHECK (! st.tidyAlso() && st.alsoArmed.empty() && said.size() == 1, "arming: INPUT set to the mix of the first two takes the second layer's input: it isn't armed any more, and it says so");
+        eng.setInputChannel (0);
+        fresh();
+        inputs = { "In 1" };
+        click (1);
+        CHECK (st.armed == 1 && st.alsoArmed.empty(), "arming: with one input on, a second layer is never armed as well");
+        inputs = { "In 1", "In 2", "In 3", "In 4" };
+        fresh();
+        st.setLayerInput (1, 1, false); st.tidyAlso();
+        st.arm (2);
+        CHECK (st.armed == 2 && st.alsoArmed.empty(), "arming: when the armed layer moves (1-9, the ARM list, the foot switch), the others aren't armed any more");
+        fresh();
+        st.setLayerInput (1, 1, false); st.tidyAlso();
+        st.addLayer(); st.tidyAlso();
+        const int added = st.riff().numLayers() - 1;
+        CHECK (st.armed == added && added >= 4 && st.alsoArmed.empty() && st.ownInput (added) == LayerMix::defaultInput,
+               "arming: ADD LAYER arms only the new layer, and that has the default input (layer " + juce::String (st.armed) + " of " + juce::String (added) + ", own input " + juce::String (st.ownInput (added)) + ")");
+        fresh();
+        st.setLayerInput (0, 2, false); st.setLayerInput (1, 1, false); st.tidyAlso();
+        st.deleteLayer (0, false); st.tidyAlso();
+        CHECK (st.armed == 0 && st.alsoArmed.empty() && st.inputOf (0) == 1, "arming: the layer that takes a deleted one's place keeps its own input");
+        st.deleteLayer (0, false); st.tidyAlso();
+        CHECK (st.armed == 0 && st.ownInput (0) == LayerMix::defaultInput && st.inputOf (0) == 0, "arming: ...or has the default one if none was chosen for it");
+        fresh();
+        {   // the other riffs' layers
+            auto& other = st.project.riffs[1];
+            other.names[1] = "Same"; st.riff().names[1] = "Same"; other.names[0] = "First"; other.names[2] = "Third";
+            st.setLayerInput (1, 1, true); st.tidyAlso();
+            const bool everywhere = other.mix[1].input == 1 && other.mix[0].input == LayerMix::defaultInput;
+            const auto back = st.selRiff;
+            st.selRiff = other.id; st.tidyAlso();
+            CHECK (everywhere && st.armed == 0 && st.alsoArmed == Layers { 1 }, "arming: the input goes to the layers with this name in every riff, and they stay armed together there");
+            other.mix[1].input = LayerMix::defaultInput; said.clear();
+            CHECK (st.tidyAlso() == false && st.alsoArmed.empty(), "arming: ...but not when they'd share an input");
+            st.selRiff = back; st.tidyAlso();
+        }
+        {   // saved with the song
+            st.riff().mix[1].input = LayerMix::mixInput; st.riff().mix[2].input = 3;
+            const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf_layer_inputs.riffforge");
+            juce::String err;
+            Project loaded;
+            const bool ok = saveProjectFile (st.project, f, err) && loadProjectFile (loaded, f, err);
+            CHECK (ok && loaded.riffs[0].mix[0].input == LayerMix::defaultInput && loaded.riffs[0].mix[1].input == LayerMix::mixInput && loaded.riffs[0].mix[2].input == 3,
+                   "arming: a layer's input is saved with the song " + err);
+            f.deleteFile();
+        }
+        // while it records: nothing changes what the take is recorded from
+        fresh();
+        auto record = [&] (bool meddle, bool along)
+        {
+            fresh();
+            st.riff().mix[1].input = 1; st.alsoArmed = { 1 }; st.tidyAlso();
+            for (auto& t : st.riff().takes) t = {};
+            eng.projectChanged();
+            bool done = false;
+            eng.onTakeRecorded = [&] (auto&&...) { done = true; };
+            juce::AudioBuffer<float> inBuf (4, 256), outBuf (2, 256);
+            juce::int64 at = 0;
+            auto block = [&]
+            {
+                for (int i = 0; i < 256; ++i, ++at) for (int c = 0; c < 4; ++c) inBuf.setSample (c, i, 0.15f * (float) std::sin ((double) at * (0.03 + 0.017 * c)));
+                eng.audioDeviceIOCallbackWithContext (inBuf.getArrayOfReadPointers(), 4, outBuf.getArrayOfWritePointers(), 2, 256, {});
+            };
+            juce::String err;
+            eng.record (st.armed, st.selRiff, err, false, false, -1, -1, 0, -1, along);
+            for (int b = 0; b < 4000 && eng.isRecording(); ++b)
+            {
+                block();
+                if (meddle && b == 20) { click (0); st.setLayerInput (0, 2, false); st.tidyAlso(); st.arm (1); st.tidyAlso(); }
+                if (b > 20 && ! eng.isPlaying()) break;
+            }
+            for (int i = 0; i < 50 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            eng.onTakeRecorded = nullptr;
+            auto take = [&] (int layer) { const auto id = st.riff().takes[(size_t) layer]; return id.isNotEmpty() ? st.project.takes[id].dry : nullptr; };
+            return std::make_pair (take (0), take (1));
+        };
+        auto same = [] (const auto& a, const auto& b)
+        {
+            if (a == nullptr || b == nullptr || a->getNumSamples() != b->getNumSamples()) return false;
+            for (int k = 0; k < a->getNumSamples(); ++k) if (std::abs (a->getSample (0, k) - b->getSample (0, k)) > 1e-6f) return false;
+            return a->getMagnitude (0, a->getNumSamples()) > 0.001f;
+        };
+        const auto left = record (false, true);
+        const auto meddled = record (true, true);
+        CHECK (same (left.first, meddled.first) && same (left.second, meddled.second) && ! same (left.first, left.second),
+               "arming: clicks on REC, another input or another armed layer don't change a take that's being recorded");
+        CHECK (said.size() >= 2 && st.ownInput (0) == LayerMix::defaultInput, "arming: ...and it says why");
+        const auto alone = record (false, false);
+        CHECK (same (alone.first, left.first) && alone.second == nullptr, "arming: with a punch range, only the armed layer records");
+    }
+
     // ---- 2.4.6: Riff Editor LOOP: a riff loop plays just [loopFrom, loopTo) round and round
     {
         const double sr = 48000;

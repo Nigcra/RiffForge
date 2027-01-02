@@ -4,6 +4,7 @@
 
 #include "LayerIcons.h"
 #include "Widgets.h"
+#include "Project.h"
 
 namespace LayerIcons
 {
@@ -466,7 +467,7 @@ struct LayerIconPicker::InputCell : juce::Button
     bool current;
 };
 
-void LayerIconPicker::setInputs (const juce::StringArray& names, int current, bool mix, const juce::String& device)
+void LayerIconPicker::setInputs (const juce::StringArray& names, int current, const juce::String& standard, const juce::String& device)
 {
     inputs.clear();
     inputDevice.setText (device, juce::dontSendNotification);
@@ -480,20 +481,24 @@ void LayerIconPicker::setInputs (const juce::StringArray& names, int current, bo
     inputTitle.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     inputTitle.setColour (juce::Label::textColourId, names.isEmpty() ? Theme::muted : Theme::text);
     addAndMakeVisible (inputTitle);
-    auto add = [&] (int input, const juce::String& text)
+    auto add = [&] (int input, const juce::String& text, const juce::String& tip)
     {
         auto* c = inputs.add (new InputCell (text, input == current));
-        c->setTooltip (TRANS ("Arms the layer, and records it from this input"));
+        c->setTooltip (tip);
         c->onClick = [this, input]
         {
             const auto choose = onInput;
+            const bool every = everyRiff.isVisible() && everyRiff.getToggleState();
             if (auto* box = findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
-            if (choose) choose (input);
+            if (choose) choose (input, every);
         };
         addAndMakeVisible (c);
     };
-    for (int i = 0; i < names.size(); ++i) add (i, names[i]);
-    if (mix && names.size() > 1) add (-1, TRANS ("Mix of first two"));
+    const auto own = TRANS ("The layer has this input from now on, and is armed");
+    if (! names.isEmpty()) add (LayerMix::defaultInput, TRANS ("Default (INPUT)"), TRANS ("The input chosen under INPUT at the bottom, now NAME").replace ("NAME", standard));
+    for (int i = 0; i < names.size(); ++i) add (i, names[i], own);
+    if (names.size() > 1) add (LayerMix::mixInput, TRANS ("Mix of first two"), own);
+    if (current >= names.size()) add (current, TRANS ("input NUM (not switched on)").replace ("NUM", juce::String (current + 1)), TRANS ("The layer's input, but it isn't on: SETTINGS has the inputs"));
     const int was = inputHeight;
     inputHeight = 8 + 24 + ((inputs.size() + inputColumns - 1) / inputColumns) * inputH;
     setSize (getWidth(), getHeight() - was + inputHeight);
@@ -522,7 +527,7 @@ LayerIconPicker::LayerIconPicker (const juce::String& layerName, const juce::Str
     for (auto& i : LayerIcons::all()) add (i.id, i.id, i.label);
     const int rows = (cells.size() + columns - 1) / columns;
     everyRiff.setButtonText (others == 1 ? "Also on the other layer called " + layerName : "Also on the other " + juce::String (others) + " layers called " + layerName);
-    everyRiff.setTooltip ("Every riff has its own layers: this gives the ones with this name the same icon, in every riff");
+    everyRiff.setTooltip ("Every riff has its own layers: this gives the ones with this name the same icon or input, in every riff");
     everyRiff.setToggleState (true, juce::dontSendNotification);
     everyRiff.setColour (juce::ToggleButton::textColourId, Theme::text);
     if (others > 0) addAndMakeVisible (everyRiff);

@@ -594,9 +594,9 @@ struct TrackRow : RowBase
         open = owner.isDrawerOpen (LayerDrawer::Kind::fx, i) || owner.isDrawerOpen (LayerDrawer::Kind::plugins, i);
         // 2.4.6: up to three layers record at once, each from an input of its own: a click arms one more, and with
         // more than one armed each REC key says which input its layer records from
-        arm.setTooltip (TRANS ("Arm this layer for recording (or press 1-9). Click again to disarm it. Up to 3 layers record at once, each from an input of its own and through an AMP RACK of its own. Its input: click the layer's icon"));
+        arm.setTooltip (TRANS ("Arm this layer for recording (or press 1-9). Click again to disarm it. Up to 3 layers record at once, each from an input of its own and through an AMP RACK of its own. To choose its input, click the layer's icon: until then it has INPUT's"));
         arm.setToggleState (st.records (i), juce::dontSendNotification);
-        if (st.records (i) && ! st.alsoArmed.empty())
+        if (st.records (i) && showsInput())
         {
             const int in = st.inputOf (i);
             arm.setButtonText (in < 0 ? juce::String ("1+2") : "IN " + juce::String (in + 1));
@@ -1042,7 +1042,7 @@ struct TrackRow : RowBase
         {
             g.setColour (Theme::muted.withAlpha (0.65f));
             g.setFont (Skin::font (12.0f));
-            g.drawText (st.records (index) && ! st.alsoArmed.empty() ? TRANS ("Armed - press Record to record this layer from INPUT").replace ("INPUT", inputName (st.inputOf (index)))
+            g.drawText (st.records (index) && showsInput() ? TRANS ("Armed - press Record to record this layer from INPUT").replace ("INPUT", inputName (st.inputOf (index)))
                         : st.armed == index ? "Armed - press Record to record this riff" : owner.editor ? "Empty  (paste a part here: click, then Ctrl+V)" : "Empty  (record, or drop an audio file or REX loop on RiffForge)", realBody().withTrimmedLeft (14), juce::Justification::centredLeft);
             return;
         }
@@ -1095,6 +1095,7 @@ struct TrackRow : RowBase
         g.setColour (Theme::mix (col, Theme::text, 0.88f).withAlpha (alpha)); g.fillPath (played);
     }
     // ---- 2.4.6: the input a layer records from (several layers record at once, each from its own)
+    bool showsInput() const { return ! st.alsoArmed.empty() || st.ownInput (index) != LayerMix::defaultInput; }
     juce::String inputName (int input) const
     {
         const auto names = st.engine.activeInputNames();
@@ -1595,12 +1596,14 @@ void LanesComponent::pickIcon (int layer)
         if (sp != nullptr) sp->setIcon (riffId, layer, icon, everyRiff);
     };
     // 2.4.6: and the input the layer records from (several layers record at once, each from an input of its own).
-    // (The mix of the first two inputs is the INPUT setting's, so only the layer that records from INPUT has it.)
-    picker->setInputs (st.engine.activeInputNames(), st.records (layer) ? st.inputOf (layer) : -2, st.armed == layer || st.armed < 0,
+    const auto names = st.engine.activeInputNames();
+    const int standard = st.engine.getInputChannel();
+    picker->setInputs (names, r.mix[(size_t) layer].input,
+                       standard < 0 && names.size() > 1 ? TRANS ("Mix of first two") : names[juce::jlimit (0, juce::jmax (0, names.size() - 1), standard)],
                        st.engine.deviceManager.getAudioDeviceSetup().inputDeviceName);
-    picker->onInput = [sp = juce::Component::SafePointer<LanesComponent> (this), riffId = r.id, layer] (int input)
+    picker->onInput = [sp = juce::Component::SafePointer<LanesComponent> (this), riffId = r.id, layer] (int input, bool everyRiff)
     {
-        if (sp != nullptr && sp->st.selRiff == riffId) sp->st.setLayerInput (layer, input);
+        if (sp != nullptr && sp->st.selRiff == riffId) sp->st.setLayerInput (layer, input, everyRiff);
     };
     juce::CallOutBox::launchAsynchronously (std::move (picker), rows[row]->localAreaToGlobal (juce::Rectangle<int> (68, 8, 34, rowH() - 16)), nullptr);
 }

@@ -473,7 +473,7 @@ public:
     // before the punch), stopAt where recording stops (a beat after it; -1: the riff's end). The take is still
     // the riff's whole length, silent outside what was played.
     bool record (int track, const juce::String& riffId, juce::String& error, bool loop = false, bool hearTakes = false,
-                 juce::int64 punchFrom = -1, juce::int64 punchTo = -1, juce::int64 startAt = 0, juce::int64 stopAt = -1);
+                 juce::int64 punchFrom = -1, juce::int64 punchTo = -1, juce::int64 startAt = 0, juce::int64 stopAt = -1, bool along = true);   // (along: with the layers of setAlsoInputs)
     bool isLoopRecording() const { return recLoop && recActive.load(); }
     // MUTE flipped during loop recording: whether the takes already recorded play under the next.
     void setLoopHearTakes (bool hear);
@@ -515,13 +515,15 @@ public:
     bool isInputEnabled() const { return inputOn.load(); }
     void setInputChannel (int c) { inputChannel.store (c); }   // index into active inputs, -1 = mix of first two
     int getInputChannel() const { return inputChannel.load(); }
+    // 2.4.6: the armed layer's own input, in place of inputChannel (LayerMix::input; its defaultInput: it has none)
+    void setArmedInput (int c) { armedInput.store (c); }
     void setMonitor (bool b) { monitor.store (b); }
     bool getMonitor() const { return monitor.load(); }
     // The layer you hear yourself through while monitoring (the armed one): after the rack and PLUGINS, the guitar goes
     // through its FX, its plugins and its fader. Takes are recorded without them: they're on the layer when it plays.
     void setMonitorLayer (const juce::String& riffId, int layer);   // (layer -1: none)
     // 2.4.6: more layers that record at the same time as the armed one (maxAlso more at most), each from an input of its
-    // own (an index into the active inputs, as setInputChannel's) and through an AMP RACK of its own, with the riff's
+    // own (as setInputChannel's: an index into the active inputs, or -1) and through an AMP RACK of its own, with the riff's
     // tone like the first. Not through PLUGINS: there's one of each of those. While monitoring you hear them too, each
     // through the FX, the plugins and the fader of its own layer, like the first (setMonitorLayer has the riff).
     // record() takes them along on single takes (not TAKES: LOOP, not a punch-in): each gets a take of its own, and
@@ -568,6 +570,7 @@ public:
     juce::String latencyReport (int extraOffsetMs, juce::AudioIODevice* device = nullptr);   // (default: the open device)
     double getSampleRate() const { return sampleRate.load(); }
     juce::StringArray activeInputNames();
+    std::function<juce::StringArray()> inputNamesForTesting;   // (in place of the audio device's)
 
     // ---- 2.4.5: latency calibration. Clicks go out and come back in (a loopback cable, or the guitar
     // cable held to a headphone), and the time they take is measured. While it runs nothing else plays.
@@ -870,6 +873,7 @@ private:
     bool clockRestarted = false;   // (Beta 3: a wrong speed was found and the device restarted once, by itself, to fix it)   // (the rate the first measurement suggested, waiting for the second to agree)
     std::atomic<bool> inputOn { false }, monitor { true }, masterMute { false };
     std::atomic<int> inputChannel { 0 };
+    std::atomic<int> armedInput { LayerMix::defaultInput };
     std::atomic<bool> calActive { false }, calDone { false };
     juce::AudioBuffer<float> calBuf;   // what came in (one channel)
     std::vector<float> calClick;

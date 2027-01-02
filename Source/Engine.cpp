@@ -1875,7 +1875,7 @@ void AudioEngine::setAlsoInputs (const std::vector<AlsoInput>& inputs)
         auto& c = also[k];
         if (k >= inputs.size() || inputs[k].layer < 0) { c.on.store (false); c.layer = -1; continue; }
         c.layer = inputs[k].layer;
-        c.input.store (juce::jmax (0, inputs[k].input));
+        c.input.store (juce::jmax (-1, inputs[k].input));
         if (c.on.load()) continue;
         // It was idle, or it's new: the tone and tempo the AMP RACK has right now (while idle it missed the riffs that
         // played), and for a new one the captures and IRs the song uses
@@ -2042,7 +2042,7 @@ void AudioEngine::setLoopRiff (const juce::String& id)
 }
 
 bool AudioEngine::record (int track, const juce::String& riffId, juce::String& error, bool loop, bool hearTakes,
-                          juce::int64 punchFrom, juce::int64 punchTo, juce::int64 startAt, juce::int64 stopAt)
+                          juce::int64 punchFrom, juce::int64 punchTo, juce::int64 startAt, juce::int64 stopAt, bool along)
 {
     if (! project) return false;
     if (! inputOn.load()) { error = "Turn on your guitar input first"; return false; }
@@ -2071,7 +2071,7 @@ bool AudioEngine::record (int track, const juce::String& riffId, juce::String& e
         c.recording = false;
         const auto* pr = project->findRiff (riffId);
         const int layers = pr != nullptr ? pr->numLayers() : 0;
-        if (loop || punching || ! c.on.load() || c.layer < 0 || c.layer >= layers || c.layer == track) continue;
+        if (! along || loop || punching || ! c.on.load() || c.layer < 0 || c.layer >= layers || c.layer == track) continue;
         bool twice = false;
         for (auto& o : also) twice |= &o != &c && o.recording && o.recTrack == c.layer;
         if (twice) continue;
@@ -2525,6 +2525,7 @@ juce::String AudioEngine::latencyReport (int extraOffsetMs, juce::AudioIODevice*
 
 juce::StringArray AudioEngine::activeInputNames()
 {
+    if (inputNamesForTesting) return inputNamesForTesting();
     juce::StringArray out;
     if (auto* dev = deviceManager.getCurrentAudioDevice())
     {
@@ -2589,10 +2590,11 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
     float pk = 0;
     if (inputOn.load() && numIn > 0)
     {
-        const int ch = inputChannel.load();
+        const int own = armedInput.load();   // (2.4.6: the armed layer's, if one was chosen for it: silent if it isn't on)
+        const int ch = own != LayerMix::defaultInput ? own : inputChannel.load();
         const float* a = nullptr; const float* b = nullptr;
         if (ch < 0 && numIn > 1) { a = in[0]; b = in[1]; }
-        else a = in[juce::jlimit (0, numIn - 1, ch < 0 ? 0 : ch)];
+        else if (own == LayerMix::defaultInput || ch < numIn) a = in[juce::jlimit (0, numIn - 1, ch < 0 ? 0 : ch)];
         const float g = inputGain.load();
         for (int i = 0; i < n; ++i)
         {
@@ -2644,9 +2646,12 @@ void AudioEngine::processChunk (const float* const* in, int numIn, float* const*
         alsoOn[k] = true;
         float* a0 = c.io.getWritePointer (0); float* a1 = c.io.getWritePointer (1); float* ad = c.io.getWritePointer (2);
         const int ch = c.input.load();
-        if (inputOn.load() && ch >= 0 && ch < numIn && in[ch] != nullptr)
+        const int from = juce::jmax (0, ch);
+        if (inputOn.load() && from < numIn && in[from] != nullptr)
         {
-            juce::FloatVectorOperations::copyWithMultiply (a0, in[ch] + off, inputGain.load(), n);
+            const bool mixed = ch < 0 && numIn > 1 && in[1] != nullptr;   // (the mix of the first two)
+            juce::FloatVectorOperations::copyWithMultiply (a0, in[from] + off, inputGain.load() * (mixed ? 0.5f : 1.0f), n);
+            if (mixed) juce::FloatVectorOperations::addWithMultiply (a0, in[1] + off, inputGain.load() * 0.5f, n);
             if (const float apk = c.io.getMagnitude (0, 0, n); apk > c.peak.load()) c.peak.store (apk);
         }
         else juce::FloatVectorOperations::clear (a0, n);
