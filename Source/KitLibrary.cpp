@@ -67,6 +67,7 @@ const std::vector<DownloadableKit>& KitLibrary::catalogue()
             k.map.kick = 36; k.map.snare = 38; k.map.hatClosed = 42; k.map.hatOpen = 46; k.map.ride = 52;
             k.map.crash1 = 55; k.map.crash2 = 57; k.map.tomHigh = 45; k.map.tomMid = 45; k.map.tomFloor = 43;
             ownDrums (k.map, -1, -1, -1, -1, { 45, -1, -1, 43, -1 });
+            k.map.sidestick = 41;   // (its snareStick samples)
             k.map.trim = 3.5f;
             v.push_back (k);
         }

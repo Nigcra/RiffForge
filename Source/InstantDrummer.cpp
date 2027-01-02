@@ -65,7 +65,7 @@ namespace
         }
         std::vector<int> steps ((size_t) len);
         for (int i = 0; i < len; ++i) steps[(size_t) i] = i;
-        MidiDrums::markSidesticks (d, grid, steps);   // (cross-stick parts)
+        MidiDrums::markSnareArt (d, grid, steps);   // (cross-stick parts)
         return d;
     }
 }

@@ -375,6 +375,8 @@ countries: en
 "Snare" = "Snare"
 "Sidestick" = "Sidestick"
 "Sidestick (this kit has none: it plays a softer snare)" = "Sidestick (this kit has none: it plays a softer snare)"
+"Rimshot (no note set for it: it plays the snare)" = "Rimshot (no note set for it: it plays the snare)"
+"Rimshot" = "Rimshot"
 "The strings to tune to: each note shows which string it's for. Chromatic: any note" = "The strings to tune to: each note shows which string it's for. Chromatic: any note"
 "The pitch A is tuned to: 440 Hz is standard. Match a piano or a recording that's a little sharp or flat" = "The pitch A is tuned to: 440 Hz is standard. Match a piano or a recording that's a little sharp or flat"
 "STROBE: bands that drift left when flat and right when sharp, and stand still in tune. Finer than the needle" = "STROBE: bands that drift left when flat and right when sharp, and stand still in tune. Finer than the needle"

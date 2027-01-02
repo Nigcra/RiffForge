@@ -7026,6 +7026,127 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     }
 
+    // ---- 2.4.6: the rimshot
+    {
+        auto hit = [] (const juce::String& kitId, int art, float vel)
+        {
+            DrumSynth syn; syn.prepare (48000);
+            syn.setKit (Kits::get (kitId));
+            syn.trigger (Lane::snare, vel, 0.0f, art);
+            std::vector<float> L (14400, 0.0f), R (14400, 0.0f);
+            syn.render (L.data(), R.data(), 14400, 1.0f, 1.0f);
+            return L;
+        };
+        // energy above about 900 Hz (a one-pole high-pass, twice) in the first 60 ms, and all of it
+        auto crackOf = [] (const std::vector<float>& x)
+        {
+            double e = 0; float l1 = 0, l2 = 0;
+            for (size_t i = 0; i < 2880; ++i) { l1 += 0.111f * (x[i] - l1); const float h = x[i] - l1; l2 += 0.111f * (h - l2); e += (double) (h - l2) * (h - l2); }
+            return e;
+        };
+        auto energyOf = [] (const std::vector<float>& x, size_t from) { double e = 0; for (size_t i = from; i < x.size(); ++i) e += (double) x[i] * x[i]; return e; };
+        auto peakOf = [] (const std::vector<float>& x) { float p = 0; for (float v : x) p = juce::jmax (p, std::abs (v)); return p; };
+        for (auto* kitId : { "Classic", "Black Pearl", "Red Zeppelin" })
+        {
+            const auto snare = hit (kitId, Art::normal, 0.7f), rim = hit (kitId, Art::rim, 0.7f), stick = hit (kitId, Art::stick, 0.7f);
+            CHECK (crackOf (rim) > crackOf (snare) * 1.3 && energyOf (rim, 4800) > energyOf (stick, 4800) * 2.0 && peakOf (rim) < peakOf (snare) * 2.1f,
+                   juce::String ("rimshot: ") + kitId + " cracks more than its snare and rings on as a sidestick doesn't (crack " + juce::String (crackOf (rim) / crackOf (snare), 2)
+                   + " times, tail " + juce::String (energyOf (rim, 4800), 4) + " against " + juce::String (energyOf (stick, 4800), 4) + ", peak " + juce::String (peakOf (rim), 2) + " against " + juce::String (peakOf (snare), 2) + ")");
+        }
+        DrumPart d = defaultDrums (4);
+        const size_t len = (size_t) d.length();
+        auto& sn = d.pattern[(size_t) Lane::snare];
+        auto& sa = d.art[(size_t) Lane::snare];
+        sn.assign (len, 0); sa.assign (len, 0);
+        sn[0] = sn[4] = sn[12] = Step::hit;
+        sa[0] = Art::stick; sa[4] = Art::rim;
+        bool always = true;
+        for (float in : { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f })
+        {
+            d.intensity = in;
+            const auto s4 = riffStep (d, 1, Lane::snare, 4, 0, false);
+            always = always && (s4.value == 0 || s4.art == Art::rim);
+        }
+        d.intensity = 0.5f;
+        CHECK (always && riffStep (d, 1, Lane::snare, 4, 0, false).art == Art::rim, "rimshot: stays one at every INTENSITY");
+        Project p;
+        p.riffs.push_back (p.makeRiff ("Rim"));
+        p.riffs[0].bars = 1; p.riffs[0].drums = d;
+        p.drumNotes.rimshot = 34;
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-rim-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)) + ".riffforge");
+        juce::String err, note;
+        Project back;
+        CHECK (saveProjectFile (p, tmp, err) && loadProjectFile (back, tmp, err) && back.riffs[0].drums.artAt (Lane::snare, 4) == Art::rim
+               && back.riffs[0].drums.artAt (Lane::snare, 0) == Art::stick && back.drumNotes.rimshot == 34, "rimshot: comes back after saving, with the plugin's note for it");
+        tmp.deleteFile();
+        auto count = [] (const juce::MidiFile& mf, int n)
+        {
+            int c = 0;
+            for (int tr = 0; tr < mf.getNumTracks(); ++tr) for (auto* e : *mf.getTrack (tr)) c += e->message.isNoteOn() && e->message.getNoteNumber() == n;
+            return c;
+        };
+        const auto gm = SongMidi::drums (p, { p.riffs[0].id });
+        const auto plug = SongMidi::drums (p, { p.riffs[0].id }, SongMidi::Mapping::drumPlugin);
+        p.drumNotes.rimshot = -1;
+        const auto none = SongMidi::drums (p, { p.riffs[0].id }, SongMidi::Mapping::drumPlugin);
+        CHECK (count (gm, 40) == 1 && count (gm, 37) == 1 && count (gm, 38) == 1 && count (plug, 34) == 1 && count (none, 38) == 2, "rimshot: goes out to MIDI on 40, or the plugin's note, or its snare");
+        auto pat = DrumPattern::fromPart (d, 4);
+        pat.id = "user:rim"; pat.name = "Rim";
+        const auto out = MidiDrums::toMidi (pat, 4);
+        const auto in = MidiDrums::importMidi (out, "Rim", err, note, "gm");
+        DrumPart played = defaultDrums (4);
+        if (in) in->applyTo (played, 4);
+        CHECK (count (out, 40) == 4 && in && played.artAt (Lane::snare, 0) == Art::stick && played.artAt (Lane::snare, 4) == Art::rim && played.artAt (Lane::snare, 12) == 0,
+               "rimshot: a pattern's MIDI has it on 40, and it comes back from that");
+        // a file whose only snare is 40 (General MIDI's electric snare): plain snares
+        auto only40 = pat;
+        only40.art[(size_t) Lane::snare].assign (len, (uint8_t) Art::rim);
+        const auto in40 = MidiDrums::importMidi (MidiDrums::toMidi (only40, 4), "Forty", err, note, "gm");
+        DrumPart plain = defaultDrums (4);
+        if (in40) in40->applyTo (plain, 4);
+        CHECK (in40 && plain.pattern[(size_t) Lane::snare][4] != 0 && plain.artAt (Lane::snare, 4) == 0, "rimshot: a MIDI file that only uses 40 plays the snare");
+        const auto tm = DrumMaps::fromJson ("{\"name\":\"Mine\",\"notes\":{\"36\":\"kick\",\"38\":\"snare\",\"41\":\"rim shot\"}}", "user:mine", err);
+        const auto again = tm ? DrumMaps::fromJson (DrumMaps::toJson (*tm), "user:mine", err) : tm;
+        CHECK (again && again->laneFor (41) == Lane::snare && again->isRimshot (41) && ! again->isRimshot (38) && ! again->isSidestick (41), "rimshot: a drum map of your own can name one");
+        CHECK (GuitarPro::gp6DrumNote (1, 1) == 40, "rimshot: Guitar Pro's rim shot is one");
+        // downloaded kits: a rimshot of their own on 40, or another snare there (then RiffForge adds the crack)
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("rf-rimkit-" + juce::String (juce::Random::getSystemRandom().nextInt (1 << 30)));
+        dir.createDirectory();
+        for (auto* name : { "snare.wav", "Snare Rim-Shot 1.wav", "1-Snare_rim-top.wav" })
+        {
+            juce::AudioBuffer<float> b (1, 4800);
+            for (int i = 0; i < 4800; ++i) b.setSample (0, i, 0.5f * std::sin ((float) i * 0.02f));
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> os (dir.getChildFile (name).createOutputStream().release());
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (os.get(), 48000, 1, 16, {}, 0))) { os.release(); w->writeFromAudioSampleBuffer (b, 0, 4800); }
+        }
+        auto tryKit = [&] (const char* on40, const char* on37, int& rimNote, int& stickNote, double& crack)
+        {
+            dir.getChildFile ("kit.sfz").replaceWithText (juce::String ("<region> key=38 sample=snare.wav\n<region> key=40 sample=") + on40 + " lovel=1\n<region> key=37 sample=" + on37 + " lovel=1\n");
+            // (two includes on a line and a setting after them, as the DRS Kit has)
+            dir.getChildFile ("empty.txt").replaceWithText ("// nothing\n");
+            dir.getChildFile ("kit.sfz").copyFileTo (dir.getChildFile ("regions.txt"));
+            dir.getChildFile ("kit.sfz").replaceWithText ("#include \"empty.txt\" #include \"regions.txt\"volume=0\n");
+            SfzKitPlayer player;
+            player.load (dir.getChildFile ("kit.sfz"), KitLaneMap(), err);
+            rimNote = player.laneMap().noteFor (Lane::snare, 0, 0, Art::rim);
+            stickNote = player.laneMap().noteFor (Lane::snare, 0, 0, Art::stick);
+            player.prepare (48000, 512); player.setOffline (true);
+            DrumSynth syn; syn.prepare (48000); syn.setSfzKit (&player);
+            syn.trigger (Lane::snare, 0.7f, 0.0f, Art::rim);
+            std::vector<float> L (4800, 0.0f), R (4800, 0.0f);
+            for (int at = 0; at + 480 <= 4800; at += 480) syn.render (L.data() + at, R.data() + at, 480, 1.0f, 1.0f);
+            crack = crackOf (L);
+        };
+        int ownRim = 0, ownStick = 0, madeRim = 0, madeStick = 0; double ownCrack = 0, madeCrack = 0;
+        tryKit ("Snare Rim-Shot 1.wav", "Snare Rim-Shot 1.wav", ownRim, ownStick, ownCrack);
+        tryKit ("snare.wav", "1-Snare_rim-top.wav", madeRim, madeStick, madeCrack);
+        CHECK (ownRim == 40 && ownStick == 38 && madeRim == 38 && madeStick == 37, "rimshot: a downloaded kit plays its own if it has one, and a rimshot isn't a sidestick ("
+               + juce::String (ownRim) + " " + juce::String (ownStick) + " " + juce::String (madeRim) + " " + juce::String (madeStick) + ")");
+        CHECK (madeCrack > ownCrack * 2.0 + 1.0e-3, "rimshot: a kit without one gets the crack of the rim added (" + juce::String (madeCrack, 4) + " against " + juce::String (ownCrack, 4) + ")");
+        dir.deleteRecursively();
+    }
+
     // ---- 2.4.6: KIT MIXER and HUMANIZE
     {
         auto peak = [] (int lane, std::array<float, Lane::mixCount> mix)

@@ -440,7 +440,7 @@ int gp6DrumNote (int element, int variation)
     // elements 0-16 of Guitar Pro 6's drum kit, each with up to 3 variations, as General MIDI
     static const int table[17][3] = {
         { 36, 36, 36 },   // kick
-        { 38, 38, 37 },   // snare: hit, rim shot, side stick
+        { 38, 40, 37 },   // snare: hit, rim shot, side stick
         { 56, 56, 56 },   // cowbell low
         { 56, 56, 56 },   // cowbell medium
         { 56, 56, 56 },   // cowbell high

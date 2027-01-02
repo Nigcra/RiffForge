@@ -58,11 +58,12 @@ namespace
                 {
                     cell = s;
                     if (lane == Lane::snare)
-                    {   // 2.4.6: "Stick", "Side Stick"... stay a sidestick
+                    {   // 2.4.6: "Stick", "Side Stick"... stay a sidestick, "Snare Rimshot" a rimshot
                         const bool stick = what.containsIgnoreCase ("stick") && ! what.containsIgnoreCase ("snare");
+                        const bool rim = what.removeCharacters (" -_").containsIgnoreCase ("rimshot");
                         auto& a = p.art[(size_t) lane];
-                        if (stick && a.empty()) a.assign ((size_t) len, 0);
-                        if (! a.empty()) a[(size_t) step] = stick ? Art::stick : Art::normal;
+                        if ((stick || rim) && a.empty()) a.assign ((size_t) len, 0);
+                        if (! a.empty()) a[(size_t) step] = rim ? Art::rim : stick ? Art::stick : Art::normal;
                     }
                 }
                 ++hits;

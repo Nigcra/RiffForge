@@ -157,9 +157,9 @@ PlayedStep playedStep (const DrumPart& d, int lane, int k)
     // softer or harder overall (which also picks quieter or harder samples); 2.4.6: a hit's own loudness, when dragged
     const int own = v == L[(size_t) k] ? d.velAt (lane, k) : 0;
     const float vel = juce::jlimit (0.05f, 1.0f, (own > 0 ? (float) own / 127.0f : stepVelocity (v)) * (0.6f + 0.8f * x));
-    // (a sidestick stays one however hard the drummer plays)
+    // (a sidestick or a rimshot stays one however hard the drummer plays)
     const int art = d.artAt (lane, k);
-    return { v, vel, v == L[(size_t) k] || (art == Art::stick && L[(size_t) k] != 0) ? art : 0 };
+    return { v, vel, v == L[(size_t) k] || ((art == Art::stick || art == Art::rim) && L[(size_t) k] != 0) ? art : 0 };
 }
 
 namespace
@@ -319,7 +319,7 @@ static int laneNote (const SampleKit& kit, int lane, float barPos, juce::uint32 
     }
 }
 
-void DrumSynth::triggerSample (int lane, float vel, float barPos, int art)
+void DrumSynth::triggerSample (int lane, float vel, float barPos, int art, float level)
 {
     const int note = laneNote (*kit, lane, barPos, hits++, art);
     if (note < 0) return;
@@ -347,7 +347,7 @@ void DrumSynth::triggerSample (int lane, float vel, float barPos, int art)
     if (lane == Lane::ohh && (art == Art::half || art == Art::crack)) v.chokeIn = (int) ((art == Art::half ? 0.2 : 0.09) * sr);   // a kit with one open hat: damp it early
     v.step = region->sample->rate / sr * (1.0 + (rand01() - 0.5) * 0.008);
     const float velCurve = (float) (midiVel * midiVel) / (127.0f * 127.0f);      // SFZ default amp_veltrack
-    const float g = velCurve * region->gain * kit->trim * juce::Decibels::decibelsToGain ((rand01() - 0.5f) * 1.5f) * mix[(size_t) Lane::mixGroup (lane)];
+    const float g = velCurve * region->gain * kit->trim * juce::Decibels::decibelsToGain ((rand01() - 0.5f) * 1.5f) * mix[(size_t) Lane::mixGroup (lane)] * level;
     const float a = (region->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
     v.gl = g * std::cos (a) * juce::MathConstants<float>::sqrt2;
     v.gr = g * std::sin (a) * juce::MathConstants<float>::sqrt2;
@@ -376,8 +376,33 @@ void DrumSynth::renderSamples (float* L, float* R, int n, float gain)
     }
 }
 
+void DrumSynth::rimCrack (float vel)
+{
+    auto& v = allocate();
+    v = Voice();
+    v.lane = Lane::snare; v.vel = vel;
+    auto decay = [this] (double seconds) { return (float) std::exp (std::log (1.0e-4) / (seconds * sr)); };
+    v.nf1.copyCoefficients (laneF1[(size_t) Lane::snare]);
+    v.nf2.copyCoefficients (laneF2[(size_t) Lane::snare]);
+    const float m = mix[(size_t) Lane::mixGroup (Lane::snare)];
+    v.noiseAmp = 0.42f * vel * m; v.noiseDecay = decay (0.025);
+    v.freq = 1250; v.freqEnd = 900; v.freqMul = std::pow (900.0 / 1250.0, 1.0 / (0.02 * sr)); v.triangle = true;
+    v.toneAmp = 0.42f * vel * m; v.toneDecay = decay (0.08);
+    v.length = (int) (0.11 * sr);
+}
+
 void DrumSynth::trigger (int lane, float vel, float barPos, int art)
 {
+    // 2.4.6: a rimshot is the rim and the head struck at once. A kit without one of its own plays its snare
+    // harder with the rim on top: its own sidestick (the sampled kits), or a crack made here.
+    if (lane == Lane::snare && art == Art::rim && ! (sfzKit != nullptr && sfzKit->laneMap().rimshot >= 0))
+    {
+        const float hard = juce::jmin (1.0f, vel * 1.15f);
+        trigger (lane, hard, barPos, Art::normal);
+        if (sfzKit == nullptr && kit != nullptr && kit->hasKey (37)) triggerSample (lane, hard, barPos, Art::stick, 0.6f);
+        else rimCrack (hard);
+        return;
+    }
     if (sfzKit != nullptr)
     {
         const int midiVel = juce::jlimit (1, 127, (int) std::lround (24.0f + vel * 96.0f + (rand01() - 0.5f) * 10.0f));

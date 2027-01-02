@@ -226,15 +226,25 @@ std::optional<Performance> read (const juce::MidiFile& file, juce::String& error
 
     // With bpmOverride, the file's own tempo is only how its ticks map to seconds.
     const double ticksToBeats = bpmOverride > 0 ? (tempoSecs / (60.0 / bpmOverride)) / tpq : 1.0 / tpq;
+    const auto& dm = map != nullptr ? *map : DrumMaps::generalMidi();
+    // 40 is a rimshot beside a plain snare; in a file that only uses 40, it's the snare (a map of your own says what it means)
+    bool rims = dm.id.startsWith ("user:");
+    for (int t = 0; t < file.getNumTracks() && ! rims; ++t)
+        for (auto* e : *file.getTrack (t))
+        {
+            const auto& m = e->message;
+            if (! m.isNoteOn() || (onlyTen && m.getChannel() != 10)) continue;
+            const int n = m.getNoteNumber();
+            if (dm.laneFor (n) == Lane::snare && ! dm.isSidestick (n) && ! dm.isRimshot (n)) { rims = true; break; }
+        }
     for (int t = 0; t < file.getNumTracks(); ++t)
         for (auto* e : *file.getTrack (t))
         {
             const auto& m = e->message;
             if (! m.isNoteOn() || (onlyTen && m.getChannel() != 10)) continue;
-            const auto& dm = map != nullptr ? *map : DrumMaps::generalMidi();
             const int lane = dm.laneFor (m.getNoteNumber());
             if (lane < 0) { ++p.ignoredNotes; continue; }
-            p.hits.push_back ({ m.getTimeStamp() * ticksToBeats, lane, (int) m.getVelocity(), dm.isSidestick (m.getNoteNumber()) ? (int) Art::stick : 0 });
+            p.hits.push_back ({ m.getTimeStamp() * ticksToBeats, lane, (int) m.getVelocity(), dm.isSidestick (m.getNoteNumber()) ? (int) Art::stick : rims && dm.isRimshot (m.getNoteNumber()) ? (int) Art::rim : 0 });
         }
     if (p.hits.empty())
     {
@@ -309,7 +319,7 @@ Grid quantise (const Performance& p)
     const int lastStep = (int) std::llround (placeOnGrid (p.hits.back().beat + shift, best));
     g.bars = juce::jmax (1, lastStep / spb + 1);
     for (auto& c : g.cells) c.assign ((size_t) (g.bars * spb), 0);
-    g.stick.assign ((size_t) (g.bars * spb), 0);
+    g.snareArt.assign ((size_t) (g.bars * spb), 0);
 
     // loudness: each lane against its own loudest hits (players differ, and so do kits)
     std::array<int, Lane::count> loud {};
@@ -337,7 +347,7 @@ Grid quantise (const Performance& p)
         if (rank (v) > rank (c))
         {
             c = v;
-            if (h.lane == Lane::snare) g.stick[(size_t) s] = h.art == Art::stick;
+            if (h.lane == Lane::snare) g.snareArt[(size_t) s] = (uint8_t) h.art;
         }
     }
     return g;
@@ -370,10 +380,10 @@ void alignDownbeat (Grid& g)
         if (const double v = score (sh); v > best * 1.15 + 1.0) { best = v; bestShift = sh; }
     if (bestShift == 0) return;
     for (auto& c : g.cells) c.erase (c.begin(), c.begin() + bestShift);
-    if ((int) g.stick.size() >= bestShift) g.stick.erase (g.stick.begin(), g.stick.begin() + bestShift);
+    if ((int) g.snareArt.size() >= bestShift) g.snareArt.erase (g.snareArt.begin(), g.snareArt.begin() + bestShift);
     g.bars = juce::jmax (1, (int) g.cells[0].size() / spb);
     for (auto& c : g.cells) c.resize ((size_t) (g.bars * spb), 0);
-    g.stick.resize ((size_t) (g.bars * spb), 0);
+    g.snareArt.resize ((size_t) (g.bars * spb), 0);
 }
 
 static bool barIsEmpty (const Grid& g, int bar)
@@ -455,15 +465,15 @@ Loop findLoop (const Grid& g, int maxBars)
     return loops.back();
 }
 
-void markSidesticks (DrumPattern& p, const Grid& g, const std::vector<int>& from)
+void markSnareArt (DrumPattern& p, const Grid& g, const std::vector<int>& from)
 {
     auto& a = p.art[(size_t) Lane::snare];
     a.clear();
     for (size_t k = 0; k < from.size() && k < p.steps[(size_t) Lane::snare].size(); ++k)
-        if (from[k] >= 0 && from[k] < (int) g.stick.size() && g.stick[(size_t) from[k]] && p.steps[(size_t) Lane::snare][k])
+        if (from[k] >= 0 && from[k] < (int) g.snareArt.size() && g.snareArt[(size_t) from[k]] && p.steps[(size_t) Lane::snare][k])
         {
             if (a.empty()) a.assign (p.steps[(size_t) Lane::snare].size(), 0);
-            a[k] = Art::stick;
+            a[k] = g.snareArt[(size_t) from[k]];
         }
 }
 
@@ -482,9 +492,9 @@ DrumPattern cut (const Grid& g, const Loop& loop)
             dst.insert (dst.end(), src.begin() + b * spb, src.begin() + (b + 1) * spb);
         }
     }
-    std::vector<int> steps;   // the sidesticks (2.4.6) go with their hits
+    std::vector<int> steps;   // the sidesticks and rimshots (2.4.6) go with their hits
     for (int b : loop.barIndex) for (int i = 0; i < spb; ++i) steps.push_back (b * spb + i);
-    markSidesticks (p, g, steps);
+    markSnareArt (p, g, steps);
     return p;
 }
 
@@ -518,7 +528,7 @@ SongSplit splitGrid (const Grid& g, int phraseBars)
         Grid s; s.beats = g.beats; s.unit = g.unit; s.swing = g.swing; s.bars = bars;
         for (int l = 0; l < Lane::count; ++l)
             s.cells[(size_t) l].assign (g.cells[(size_t) l].begin() + from * spb, g.cells[(size_t) l].begin() + (from + bars) * spb);
-        if (g.stick.size() == g.cells[0].size()) s.stick.assign (g.stick.begin() + from * spb, g.stick.begin() + (from + bars) * spb);
+        if (g.snareArt.size() == g.cells[0].size()) s.snareArt.assign (g.snareArt.begin() + from * spb, g.snareArt.begin() + (from + bars) * spb);
         return s;
     };
     for (int from = 0; from < g.bars; from += phraseBars)
@@ -548,8 +558,8 @@ SongSplit splitGrid (const Grid& g, int phraseBars)
             {
                 for (int l = 0; l < Lane::count; ++l)
                     all.cells[(size_t) l].insert (all.cells[(size_t) l].end(), g.cells[(size_t) l].begin() + sec.fromBar * spb, g.cells[(size_t) l].begin() + (sec.fromBar + sec.bars) * spb);
-                if (g.stick.size() == g.cells[0].size())
-                    all.stick.insert (all.stick.end(), g.stick.begin() + sec.fromBar * spb, g.stick.begin() + (sec.fromBar + sec.bars) * spb);
+                if (g.snareArt.size() == g.cells[0].size())
+                    all.snareArt.insert (all.snareArt.end(), g.snareArt.begin() + sec.fromBar * spb, g.snareArt.begin() + (sec.fromBar + sec.bars) * spb);
                 all.bars += sec.bars;
             }
         out.grooves[(size_t) k] = cut (all, findLoop (all, juce::jmin (4, all.bars)));
@@ -578,7 +588,7 @@ std::optional<SongSplit> splitSong (const juce::MidiFile& mf, const juce::String
     if (first > 0)
     {
         for (auto& c : grid.cells) c.erase (c.begin(), c.begin() + first * grid.stepsPerBar());
-        grid.stick.erase (grid.stick.begin(), grid.stick.begin() + first * grid.stepsPerBar());
+        grid.snareArt.erase (grid.snareArt.begin(), grid.snareArt.begin() + first * grid.stepsPerBar());
         grid.bars -= first;
     }
     if (grid.bars < phraseBars * 2) { error = fileName + " is only " + juce::String (grid.bars) + " bars: import it as a pattern instead."; return std::nullopt; }
@@ -612,7 +622,7 @@ std::optional<DrumPattern> importMidi (const juce::MidiFile& mf, const juce::Str
     if (first > 0)
     {
         for (auto& c : grid.cells) c.erase (c.begin(), c.begin() + first * grid.stepsPerBar());
-        grid.stick.erase (grid.stick.begin(), grid.stick.begin() + first * grid.stepsPerBar());
+        grid.snareArt.erase (grid.snareArt.begin(), grid.snareArt.begin() + first * grid.stepsPerBar());
         grid.bars -= first;
     }
     const auto loop = findLoop (grid, 4);
@@ -649,8 +659,8 @@ juce::MidiFile toMidi (const DrumPattern& p, int repeats)
                     t += p.unit == 8 ? p.swing * stepTicks * k8[i % 4] : (i % 2 == 1 ? p.swing * stepTicks * 0.333 : 0.0);
                 }
                 const auto& arts = p.art[(size_t) l];
-                const bool stick = l == Lane::snare && i < (int) arts.size() && arts[(size_t) i] == Art::stick;
-                const int note = stick ? 37 : l == Lane::tom ? 45 : Lane::gmNote[l];
+                const int art = l == Lane::snare && i < (int) arts.size() ? arts[(size_t) i] : 0;
+                const int note = art == Art::stick ? 37 : art == Art::rim ? 40 : l == Lane::tom ? 45 : Lane::gmNote[l];
                 const juce::uint8 vel = v == Step::accent ? 120 : v == Step::ghost ? 45 : 90;
                 seq.addEvent (juce::MidiMessage::noteOn (10, note, vel), t);
                 seq.addEvent (juce::MidiMessage::noteOff (10, note), t + stepTicks / 2);

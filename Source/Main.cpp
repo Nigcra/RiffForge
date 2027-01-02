@@ -962,7 +962,7 @@ public:
                 d.pattern[(size_t) Lane::ohh][(size_t) (4 * beat - beat / 2)] = Step::hit; d.art[(size_t) Lane::ohh][(size_t) (4 * beat - beat / 2)] = Art::crack;
                 d.pattern[(size_t) Lane::crash][0] = Step::accent; d.art[(size_t) Lane::crash][0] = Art::choke;
                 d.art[(size_t) Lane::snare].assign ((size_t) len, 0);
-                for (int i = 0; i < len; ++i) if (d.pattern[(size_t) Lane::snare][(size_t) i] != Step::off) d.art[(size_t) Lane::snare][(size_t) i] = Art::stick;
+                for (int i = 0, n = 0; i < len; ++i) if (d.pattern[(size_t) Lane::snare][(size_t) i] != Step::off) d.art[(size_t) Lane::snare][(size_t) i] = n++ % 2 == 0 ? Art::stick : Art::rim;
             }
             window->main->stateForTesting().changed (R_ALL);
         }
